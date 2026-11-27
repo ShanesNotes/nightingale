@@ -1,7 +1,13 @@
 """Breaks one rule at a time on a commit and reports whether a test notices.
 
     python3 -I tools/mutate.py TABLE [--rev REV] [--only NAME ...] [--since REV] [--budget SECONDS] [--check]
-                                     [--tested RECORD]
+                                     [--tested RECORD] [--lanes K]
+
+--lanes K runs the rows in K lanes in the seed shape: lane 0 extracts and builds as a serial sweep does, then each
+other lane takes a reflinked copy of lane 0's extract and target, checks with `cargo test --no-run` that the copy
+compiles nothing, and the lanes take rows from one queue in table order. A row over its limit whose baseline another
+lane is running waits for it, then runs again with its baseline's limit when that limit is larger. --lanes 1 is the
+serial sweep.
 
 Python 3.11 stdlib only. TABLE is either a TOML file or a directory of `*.toml` files read in sorted filename order,
 with one [[mutant]] per rule, aimed at the test that holds it. `old` must match exactly once. `test` is what follows
@@ -64,13 +70,14 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 import tomllib
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 WORK = ROOT / "target" / "mutate"
-TREE = WORK / "tree"
 PASSED = re.compile(r"^test .+ \.\.\. ok$", re.M)
+COMPILING = re.compile(r"^\s*Compiling (\S+)", re.M)
 FAILED = re.compile(r"^test (.+) \.\.\. FAILED$", re.M)
 CODED_ERROR = re.compile(r"^.*\berror\[E\d{4}\].*$", re.M)
 DIED = re.compile(r"process didn't exit successfully: .*\((signal: (\d+), .*)\)$", re.M)
@@ -85,6 +92,10 @@ CARGO_CONFIGS = ("target/.cargo", "target/mutate/.cargo")
 
 
 def refuse(why):
+    if threading.current_thread() is not threading.main_thread():
+        sys.stderr.write(f"mutate: {why}; no sweep\n")
+        sys.stderr.flush()
+        os._exit(1)
     sys.exit(f"mutate: {why}; no sweep")
 
 
@@ -164,6 +175,16 @@ def built(test):
     return " ".join([*(f"-p {crate}" for crate in crates), *(f"--{t}" for t in sorted(targets - {"all"}))])
 
 
+def build_key(test):
+    kept, args = [], iter(shlex.split(test))
+    for arg in args:
+        if arg in ("-p", "--package", "--test", "--features", "-F", "--bin", "--example", "--bench", "--profile"):
+            kept += [arg, next(args, "")]
+        elif arg.startswith("-"):
+            kept.append(arg)
+    return shlex.join(kept)
+
+
 def passed_calls(record, sha, settings):
     try:
         lines = pathlib.Path(record).read_text().splitlines()
@@ -234,21 +255,19 @@ def run_tethered(argv, limit=None, **popen):
         child.wait()
 
 
-def extract(sha):
-    if TREE.exists():
-        shutil.rmtree(TREE)
-    TREE.mkdir(parents=True)
+def extract(sha, tree):
+    tree.mkdir(parents=True)
     archive = WORK / "tree.tar"
     # -m dates each file now. By its commit date a file can read older than target/'s last build, and cargo then links
     # a stale library.
-    for argv in (["git", "archive", "--output", archive, sha], ["tar", "-x", "-m", "-C", TREE, "-f", archive]):
+    for argv in (["git", "archive", "--output", archive, sha], ["tar", "-x", "-m", "-C", tree, "-f", archive]):
         code, output = run_tethered(argv, cwd=ROOT)
         if code != 0:
             refuse(f"{argv[0]} failed:\n{output.decode(errors='replace')}")
     code, listed = run_tethered(["git", "ls-tree", "-r", "-z", "--name-only", sha], cwd=ROOT)
     if code != 0:
         refuse(f"git ls-tree failed:\n{listed.decode(errors='replace')}")
-    if lacking := [path for path in listed.decode().split("\0") if path and not os.path.lexists(TREE / path)]:
+    if lacking := [path for path in listed.decode().split("\0") if path and not os.path.lexists(tree / path)]:
         refuse(f"the extract lacks {lacking[:3]}, which git archive left out")
 
 
@@ -257,9 +276,27 @@ def matches(sha, row):
     return blob.count(row["old"].encode()) if code == 0 else 0
 
 
-def cargo_test(test, env, limit):
-    argv = ["cargo", "test", "--manifest-path", TREE / "Cargo.toml", *shlex.split(test)]
-    code, output = run_tethered(argv, limit, cwd=TREE, env=env)
+class Lane:
+    def __init__(self, index):
+        self.index = index
+        self.home = WORK / f"lane-{index}"
+        self.tree = self.home / "tree"
+        target = str(self.home / "target")
+        # An inherited target or build dir links another checkout's crates.
+        self.env = dict(
+            os.environ,
+            CARGO_TARGET_DIR=target,
+            CARGO_BUILD_BUILD_DIR=target,
+            CARGO_TERM_COLOR="never",
+            CARGO_NET_OFFLINE="true",
+        )
+        # UPDATE_EXPECT rewrites a trace where it should fail.
+        self.env.pop("UPDATE_EXPECT", None)
+
+
+def cargo_test(lane, test, limit):
+    argv = ["cargo", "test", "--manifest-path", lane.tree / "Cargo.toml", *shlex.split(test)]
+    code, output = run_tethered(argv, limit, cwd=lane.tree, env=lane.env)
     return code, output.decode(errors="replace")
 
 
@@ -289,7 +326,10 @@ def main():
     parser.add_argument("--since", metavar="REV", help="only rows whose path or test crate's tests/ changed after REV")
     parser.add_argument("--check", action="store_true", help="stop before any build")
     parser.add_argument("--tested", metavar="RECORD", help="skip the baselines 10-rust's passed test calls cover")
+    parser.add_argument("--lanes", type=int, default=1, metavar="K", help="rows at once, each lane its own extract")
     args = parser.parse_args()
+    if args.lanes < 1:
+        refuse("--lanes takes 1 or more")
 
     rows = load_rows(args.table, args.only)
     code, found = run_tethered(["git", "rev-parse", "--verify", "--quiet", f"{args.rev}^{{commit}}"], cwd=ROOT)
@@ -316,11 +356,17 @@ def main():
     )
 
     tally = collections.Counter()
+    say = threading.Lock()
+
+    def line(text):
+        with say:
+            print(text, flush=True)
 
     def report(verdict, name, seconds, detail, limit=None):
-        tally[verdict] += 1
         given = "" if limit is None else f"limit {limit:.0f} s  "
-        print(f"{verdict:<15}  {name}  {seconds:.0f} s  {given}{detail}".rstrip(), flush=True)
+        with say:
+            tally[verdict] += 1
+            print(f"{verdict:<15}  {name}  {seconds:.0f} s  {given}{detail}".rstrip(), flush=True)
 
     applied = []
     for row in rows:
@@ -341,75 +387,139 @@ def main():
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         refuse(f"another sweep is running in {ROOT}")
-    extract(sha)
-    target = str(WORK / "target")
-    # An inherited target or build dir links another checkout's crates.
-    env = dict(
-        os.environ,
-        CARGO_TARGET_DIR=target,
-        CARGO_BUILD_BUILD_DIR=target,
-        CARGO_TERM_COLOR="never",
-        CARGO_NET_OFFLINE="true",
-    )
-    # UPDATE_EXPECT rewrites a trace where it should fail.
-    env.pop("UPDATE_EXPECT", None)
+    began_setup = time.monotonic()
+    for old in WORK.glob("lane-*"):
+        shutil.rmtree(old)
+    lanes = [Lane(index) for index in range(args.lanes)]
+    first = lanes[0]
+    extract(sha, first.tree)
+    line(f"extract   {time.monotonic() - began_setup:.0f} s  lane 0")
 
-    calls = passed_calls(args.tested, sha, build_settings(env)) if args.tested else []
+    calls = passed_calls(args.tested, sha, build_settings(first.env)) if args.tested else []
     code, status = run_tethered(["git", "status", "--porcelain", "-z", "--untracked-files=all"], cwd=ROOT)
     if code != 0:
         refuse(f"git status failed:\n{status.decode(errors='replace')}")
     if calls and (moved := [*filter(None, status.decode().split("\0")), *unseen(ROOT)]):
-        print(f"the checkout holds {moved[:3]} outside {sha}, so every baseline runs", flush=True)
+        line(f"the checkout holds {moved[:3]} outside {sha}, so every baseline runs")
         calls = []
 
     took = {}
 
-    def baseline(test):
+    def baseline(lane, test):
         began = time.monotonic()
-        code, output = cargo_test(test, env, held)
+        code, output = cargo_test(lane, test, held)
         if code != 0 or not PASSED.search(output):
             gave = output[-2000:] or f"nothing in {held} s"
             refuse(f"`cargo test {test}` must pass some test on the unmutated tree, and it gave:\n{gave}\n")
         took[test] = time.monotonic() - began
-        print(f"baseline  {took[test]:.0f} s  cargo test {test}", flush=True)
+        line(f"baseline  {took[test]:.0f} s  lane {lane.index}  cargo test {test}")
 
-    skipped = []
-    for test in dict.fromkeys(row["test"] for row in applied):
-        if covered(test, calls):
-            skipped.append(test)
-        else:
-            baseline(test)
-    if skipped:
-        print(f"baselines skipped: {len(skipped)}, whose tests 10-rust passed on this commit", flush=True)
-    for build in dict.fromkeys(built(test) for test in skipped):
+    def no_run(lane, build, what):
         began = time.monotonic()
-        code, output = cargo_test(f"--no-run {build}", env, held)
+        code, output = cargo_test(lane, f"--no-run {build}", held)
         if code != 0:
             gave = output[-2000:] or f"nothing in {held} s"
             refuse(f"`cargo test --no-run {build}` must build on the unmutated tree, and it gave:\n{gave}\n")
-        print(f"build     {time.monotonic() - began:.0f} s  cargo test --no-run {build}", flush=True)
+        compiled = COMPILING.findall(output)
+        more = f"  compiled {len(compiled)}: {' '.join(compiled[:SHOWN])}" if compiled else ""
+        line(f"{what:<9} {time.monotonic() - began:.0f} s  lane {lane.index}  cargo test --no-run {build}{more}")
+        return compiled
 
-    def mutated(row):
+    tests = list(dict.fromkeys(row["test"] for row in applied))
+    skipped = []
+    began = time.monotonic()
+    for test in tests:
+        if covered(test, calls):
+            skipped.append(test)
+        else:
+            baseline(first, test)
+    line(f"baselines {time.monotonic() - began:.0f} s  lane 0  {len(tests) - len(skipped)} run")
+    if skipped:
+        line(f"baselines skipped: {len(skipped)}, whose tests 10-rust passed on this commit")
+    began = time.monotonic()
+    for build in dict.fromkeys(built(test) for test in skipped):
+        no_run(first, build, "build")
+    line(f"builds    {time.monotonic() - began:.0f} s  lane 0")
+
+    if len(lanes) > 1:
+        keys = list(dict.fromkeys(build_key(test) for test in tests if "--doc" not in shlex.split(test)))
+        for lane in lanes[1:]:
+            began = time.monotonic()
+            code, output = run_tethered(["cp", "-a", "--reflink=auto", first.home, lane.home], cwd=ROOT)
+            if code != 0:
+                refuse(f"cp failed:\n{output.decode(errors='replace')}")
+            line(f"copy      {time.monotonic() - began:.0f} s  lane {lane.index}")
+        stale = collections.Counter()
+
+        def fresh(lane):
+            began = time.monotonic()
+            for key in keys:
+                stale[lane.index] += len(no_run(lane, key, "fresh"))
+            line(f"fresh     {time.monotonic() - began:.0f} s  lane {lane.index}  {len(keys)} builds, compiled {stale[lane.index]}")
+
+        started = [threading.Thread(target=fresh, args=(lane,)) for lane in lanes[1:]]
+        for thread in started:
+            thread.start()
+        for thread in started:
+            thread.join()
+    line(f"setup     {time.monotonic() - began_setup:.0f} s  {args.lanes} lanes")
+
+    def mutated(lane, row):
         limit = max(args.budget, ROW_TIMES * took.get(row["test"], 0))
-        file = TREE / row["path"]
+        file = lane.tree / row["path"]
         original = file.read_bytes()
         file.write_bytes(original.replace(row["old"].encode(), row["new"].encode()))
         began = time.monotonic()
-        code, output = cargo_test(row["test"], env, limit)
+        code, output = cargo_test(lane, row["test"], limit)
         file.write_bytes(original)
         return code, *judge(code, output, limit), time.monotonic() - began, limit
 
-    for row in applied:
-        code, verdict, detail, seconds, limit = mutated(row)
-        if verdict == "CAUGHT at build" and row["test"] in skipped:
-            skipped.remove(row["test"])
-            baseline(row["test"])
-        if code is None and row["test"] in skipped:
-            print(f"over      {limit:.0f} s  {row['name']} runs again after its skipped baseline", flush=True)
-            skipped.remove(row["test"])
-            baseline(row["test"])
-            code, verdict, detail, seconds, limit = mutated(row)
-        report(verdict, row["name"], seconds, detail, limit)
+    queue = iter(applied)
+    take = threading.Lock()
+    timed = {}
+    began_rows = time.monotonic()
+
+    def claim(test):
+        with take:
+            if test in skipped:
+                skipped.remove(test)
+                timed[test] = threading.Event()
+                return True, timed[test]
+            return False, timed.get(test)
+
+    def work(lane):
+        while True:
+            with take:
+                row = next(queue, None)
+            if row is None:
+                line(f"done      {time.monotonic() - began_rows:.0f} s  lane {lane.index}")
+                return
+            known = row["test"] in took
+            code, verdict, detail, seconds, limit = mutated(lane, row)
+            if verdict == "CAUGHT at build":
+                owner, event = claim(row["test"])
+                if owner:
+                    baseline(lane, row["test"])
+                    event.set()
+            if code is None and not known:
+                owner, event = claim(row["test"])
+                if owner:
+                    line(f"over      {limit:.0f} s  lane {lane.index}  {row['name']} runs again after its skipped baseline")
+                    baseline(lane, row["test"])
+                    event.set()
+                else:
+                    line(f"over      {limit:.0f} s  lane {lane.index}  {row['name']} waits for its baseline in another lane")
+                    event.wait()
+                code, verdict, detail, seconds, limit = mutated(lane, row)
+            report(verdict, row["name"], seconds, f"lane {lane.index}  {detail}".rstrip(), limit)
+
+    threading.excepthook = lambda failed: refuse(f"a lane failed: {failed.exc_value!r}")
+    started = [threading.Thread(target=work, args=(lane,)) for lane in lanes]
+    for thread in started:
+        thread.start()
+    for thread in started:
+        thread.join()
+    line(f"rows      {time.monotonic() - began_rows:.0f} s  {args.lanes} lanes")
 
     counts = ", ".join(f"{count} {verdict}" for verdict, count in tally.items())
     print(f"summary: {counts}, of {len(rows)} rows at {sha}")
