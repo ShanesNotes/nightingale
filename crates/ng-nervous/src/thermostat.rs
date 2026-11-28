@@ -135,9 +135,9 @@ fn command<'b>(
 
 /// Arrow 87's shiver drive from the shiver command `u`, `(smooth_min(u, 1, w) - s_0) / (1 - s_0)` with
 /// `s_0 = smooth_min(0, 1, w)`: zero at a zero command, rising and under one over the tested range (to a command of
-/// 1e6), at most one to 1e15, and the contract's smooth minimum does not hold a command of 1e16 or more. Model default:
-/// research 12's `smooth_min(u, 1, w)` alone dips below zero for a small command, and the offset alone passes one at
-/// `u = 2`.
+/// 1e6). Past about 1e7 the contract's smooth minimum carries binary64's spacing at the command, so the drive can pass
+/// one (1.0312 just under 2^49), and from 1e16 the command is lost. Model default: research 12's `smooth_min(u, 1, w)`
+/// alone dips below zero for a small command, and the offset alone passes one at `u = 2`.
 pub(crate) fn shiver_drive<'b>(
     ns: &mut FragmentBuilder<'b, Nervous>,
     command: &AlgebraicSlot<'b, Nervous, Dimensionless>,

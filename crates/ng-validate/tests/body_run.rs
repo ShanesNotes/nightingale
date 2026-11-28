@@ -4902,7 +4902,8 @@ fn the_thermostats_set_point_moves_toward_its_target_at_its_speed_from_above_and
 }
 
 const SHIVER_COMMANDS: [f64; 11] = [0.0, 1e-3, 0.05, 0.3, 1.0, 1.7, 2.0, 5.0, 1e3, 1e6, 1e7];
-/// Past this command binary64 rounds the smooth minimum to its cap, so the drive is held at most one, not under it.
+/// The largest tested command the drive is held under one at. At exactly 1e7 it is one, and past that binary64's
+/// spacing at the command enters the smooth minimum.
 const SHIVER_UNDER_ONE: f64 = 1e6;
 const SHIVER_WIDTH: f64 = 0.1;
 const SHIVER_NOTE: &str = "shiver drive fixture: synthetic";
