@@ -1,0 +1,26 @@
+[[mutant]]
+name = "admission-undefined-jacobian-falls-into-rank-fallback"
+path = "crates/ng-contract/src/admission.rs"
+old = '''            Err(
+                rank_failure @ (InitializationFailure::NoRank { .. }
+                | InitializationFailure::CrossingRank { .. }),
+            ) => {
+                if let Err(failure) = self.check_fits_felt(workspace, values) {
+                    return failure;
+                }
+                if let Err(failure) = self.check_unpaced(workspace) {
+                    return failure;
+                }
+                rank_failure
+            }
+            Err(other) => other,'''
+new = '''            Err(rank_failure) => {
+                if let Err(failure) = self.check_fits_felt(workspace, values) {
+                    return failure;
+                }
+                if let Err(failure) = self.check_unpaced(workspace) {
+                    return failure;
+                }
+                rank_failure
+            }'''
+test = "-p ng-validate --test admission a_nonfinite_jacobian_on_an_unsolved_ring_names_undefined_not_fit_unread"
