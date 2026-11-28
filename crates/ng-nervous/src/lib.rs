@@ -4,6 +4,7 @@
 //! junction and whose rate the chemoreflex's drive scale sets, and the thermostat, whose sudomotor and constrictor
 //! commands are released at the skin junction and whose shiver command becomes arrow 87's shiver drive.
 
+use ng_contract::catalog::{CoreTemperature, Reads};
 use ng_contract::*;
 
 mod afferent_filter;
@@ -100,6 +101,19 @@ pub fn shiver_drive<'b>(
 ) -> Result<(), AdmissionError> {
     let reflex = RateClass::new(RateBand::Reflex, REFLEX_NS)?;
     thermostat::shiver_drive(ns, command, reflex);
+    Ok(())
+}
+
+/// The thermostat's set point and its law alone, for a fixture that states its own start.
+pub fn thermostat_set_point<'b>(
+    ns: &mut FragmentBuilder<'b, Nervous>,
+    (core, set_point): (
+        CoreTemperature<Reads<'b, Nervous>>,
+        StateSlot<'b, Nervous, Reference<Temperature>>,
+    ),
+) -> Result<(), AdmissionError> {
+    let slow = RateClass::new(RateBand::Hours, SET_POINT_NS)?;
+    thermostat::set_point_rate(ns, &thermostat::Guarded { core, set_point }, slow);
     Ok(())
 }
 

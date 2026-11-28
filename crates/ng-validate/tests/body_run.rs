@@ -5,6 +5,7 @@ use core::cell::Cell;
 use core::fmt::Write;
 use core::num::NonZeroU64;
 use expect_test::expect;
+use ng_contract::catalog::{CoreTemperature, Defines, Reads};
 use ng_contract::*;
 use ng_record::{AuthorizedInput, Checkpoint, Curve, Running, Session, Step};
 use ng_validate::*;
@@ -3882,8 +3883,9 @@ fn stores(start: &Start, session: &Session<'_, Running>) -> [f64; 3] {
 
 /// The sweat rate's row at the accepted state, after it meets research 12's form, `m_max E_m exp(L2 e_s / b_sw)` from
 /// the packet, the acetylcholine effect at the skin junction and the skin store's published temperature against the
-/// skin reference, within the packet's error scale: the row and its form read the same accepted rows, so they part only
-/// by the row's own residual, which the solve holds within that scale.
+/// skin reference, within `error_scale`'s stated tolerance, the packet's figures written in the test and not read from
+/// the packet: the row and its form read the same accepted rows, so they part only by the row's own residual, which the
+/// solve holds within those figures.
 fn sweat_rate(start: &Start, session: &Session<'_, Running>) -> f64 {
     let value = |name| lead(parameter(start, name));
     let view = session.record().accepted();
@@ -4262,9 +4264,10 @@ fn evaporation_bears_its_forcing_on_the_diffusion_term_alone_where_the_sweat_ter
 }
 
 /// Record 0011's ninth and tenth consequences on the body: MT publishes each tissue heat store's temperature as the
-/// thermal zero plus the store's heat over its own capacity, at the admitted start and a second on, within the packet's
-/// error scale. The skin's and the airway's capacities differ, so a temperature published on another store's capacity
-/// shows here.
+/// thermal zero plus the store's heat over its own capacity, at the admitted start and a second on, within a stated
+/// tolerance of 1e-9 absolute and 1e-10 relative, the packet's figures written in the test and not read from the
+/// packet. The skin's and the airway's capacities differ, so a temperature published on another store's capacity shows
+/// here.
 #[test]
 fn each_tissue_heat_store_publishes_the_thermal_zero_plus_its_heat_over_its_own_capacity() {
     let start = Start::admitted();
@@ -4806,6 +4809,118 @@ fn the_thermostats_set_point_and_each_command_meet_their_forms_at_the_admitted_s
     .assert_eq(&report);
 }
 
+const SET_POINT_TARGET: f64 = 310.15;
+const SET_POINT_SPEED: f64 = 1e-4;
+const SET_POINT_OFFSETS: [f64; 2] = [1.0, -1.0];
+const SET_POINT_NOTE: &str = "set point fixture: synthetic";
+
+fn set_point_fixture() -> Result<CompiledBody, AdmissionError> {
+    let origin = Position::new(Measure::new(0.0)?, Measure::new(0.0)?, Measure::new(0.0)?);
+    let mut map = AnatomyBuilder::new();
+    map.site::<TissueSite>("body", origin);
+    let schema = Schema::new(map.finish()?)?;
+    assemble(schema, |mut body| {
+        let class = RateClass::new(RateBand::Reflex, SECOND)?;
+        let declaration = HeldDeclaration::<Metabolism>::new(vec![], vec![], SET_POINT_NOTE);
+        let (mut mt, _) = body.hold(declaration)?.parts();
+        let out: CoreTemperature<Defines<'_, Metabolism>> = mt.emit();
+        let stated = mt.parameter::<Temperature>(
+            ParameterKey::new("fixture.core-temperature"),
+            Admissible::finite(),
+        );
+        let core = mt.kernel(|mut k| {
+            let value = k.parameter(&stated);
+            k.finish(value, mt.every_mode(), class)
+        });
+        mt.define(&out.core_temperature, core);
+        body.add(mt.finish());
+        let (mut ns, _) = body.nervous()?.parts();
+        let core: CoreTemperature<Reads<'_, Nervous>> = ns.receive();
+        let set_point = ns.set_point::<Temperature>("thermostat set point", Admissible::finite());
+        ng_nervous::thermostat_set_point(&mut ns, (core, set_point))?;
+        body.add(ns.finish());
+        body.compile()
+    })
+}
+
+/// Research 12's set point row, `dT_set/dt = k_set (M - T_set)`, on a fixture that starts the set point a stated offset
+/// above and below its target: the whole body admits its set point on the target, where the rate is zero. The change
+/// over the first second is held between the form at the window's two ends, which the speed times `error_scale`'s
+/// stated tolerance at the target bounds.
+#[test]
+fn the_thermostats_set_point_moves_toward_its_target_at_its_speed_from_above_and_below()
+-> Result<(), InitializationFailure> {
+    let body = set_point_fixture()?;
+    let row = (body.rows().iter())
+        .find(|row| matches!(row.kind(), RowKind::Memory(slot) if slot.law.local == "thermostat set point"))
+        .expect("the set point's row")
+        .id();
+    let mut report = String::new();
+    for offset in SET_POINT_OFFSETS {
+        let mut packet = ParameterPacket::new();
+        for (key, value) in [
+            ("ns.thermostat-target", SET_POINT_TARGET),
+            ("fixture.core-temperature", SET_POINT_TARGET),
+        ] {
+            let value = Measure::<Temperature>::new(value)?;
+            packet.synthetic(ParameterKey::new(key), Binding::Body, value, SET_POINT_NOTE)?;
+        }
+        let speed = Measure::<Rate<Dimensionless>>::new(SET_POINT_SPEED)?;
+        packet.synthetic(
+            ParameterKey::new("ns.thermostat-speed"),
+            Binding::Body,
+            speed,
+            SET_POINT_NOTE,
+        )?;
+        let start = SET_POINT_TARGET + offset;
+        packet.start_rest(
+            &body,
+            |kind| match kind {
+                RowKind::Memory(_) => start,
+                _ => SET_POINT_TARGET,
+            },
+            SET_POINT_NOTE,
+        )?;
+        packet.within(ErrorScales::uniform(Measure::new(1e-12)?, Measure::new(1e-13)?)?);
+        let core = ng_solver::Core::new(SECOND / 1_000);
+        let store = MemoryStore::default();
+        let lens = body.lens(Vec::new(), NonZeroU64::MIN.saturating_add(SECOND - 1))?;
+        let port = BoundaryPort::new(Vec::new())?;
+        let session = admit_solved(&body, packet, port, &core, &lens, &store)?.session;
+        let from = session.record().accepted().value(row);
+        let session = match run_until(session, SimTime::from_ns(SECOND)) {
+            Ok(reached) => reached,
+            Err(stopped) => panic!("{:?}", stopped.fault()),
+        };
+        let view = session.record().accepted();
+        let (to, over) = (view.value(row), view.time().nanoseconds() as f64 / SECOND as f64);
+        let moved = lead(to.minus(from)) / over;
+        let [first, last] = [from, to].map(|value| SET_POINT_SPEED * (SET_POINT_TARGET - lead(value)));
+        let (low, high) = if first < last {
+            (first, last)
+        } else {
+            (last, first)
+        };
+        let slack = SET_POINT_SPEED * error_scale(SET_POINT_TARGET);
+        assert!(
+            low - slack <= moved && moved <= high + slack,
+            "started {offset} K from its target, the set point moves {moved:e} a second, its form {first:e} to {last:e}"
+        );
+        writeln!(
+            report,
+            "started {offset:+.1} K from its target at {:.6}: moves {moved:.9e} a second over the first second",
+            lead(from)
+        )
+        .expect("a string takes it");
+    }
+    expect![[r#"
+        started +1.0 K from its target at 311.150000: moves -9.999499764e-5 a second over the first second
+        started -1.0 K from its target at 309.150000: moves 9.999499764e-5 a second over the first second
+    "#]]
+    .assert_eq(&report);
+    Ok(())
+}
+
 const SHIVER_COMMANDS: [f64; 11] = [0.0, 1e-3, 0.05, 0.3, 1.0, 1.7, 2.0, 5.0, 1e3, 1e6, 1e7];
 /// Past this command binary64 rounds the smooth minimum to its cap, so the drive is held at most one, not under it.
 const SHIVER_UNDER_ONE: f64 = 1e6;
@@ -5318,9 +5433,10 @@ fn the_skin_arteriole_opens_with_the_dilator_and_the_skins_warmth_and_no_other_e
 }
 
 /// The warm room of ticket 12's third box: the body's own room with its air and radiant temperatures 5 K warmer, so
-/// the change is temperature's. It cuts the skin's dry heat loss by about 62% at admission (1.237e5 J a second a
-/// kelvin, the form test's 9.934e5 over the skin's 8.03 K above the room), which warms the skin about 3.6e-3 K a second
-/// at first, about fourteen times as fast as the skin cools over the body's first minute.
+/// the change is temperature's. By a projection made before the run, it cuts the skin's dry heat loss by about 62% at
+/// admission (1.237e5 J a second a kelvin, the form test's 9.934e5 over the skin's 8.03 K above the room), which would
+/// warm the skin about 3.6e-3 K a second at first, about fourteen times as fast as the skin cools over the body's first
+/// minute.
 const WARM_ROOM: Weather = Weather {
     air: 303.15,
     radiant: 303.15,

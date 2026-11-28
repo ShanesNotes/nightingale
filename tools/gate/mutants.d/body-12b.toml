@@ -27,6 +27,25 @@ test = "-p ng-validate --test body_run the_thermostats_set_point_and_each_comman
 budget = 1000
 
 [[mutant]]
+name = "the-thermostats-set-point-runs-away-from-its-target"
+path = "crates/ng-nervous/src/thermostat.rs"
+old = '''        let off = k.deviation(target, current);'''
+new = '''        let off = k.deviation(target, current);
+        let none = k.subtract(off, off);
+        let off = k.subtract(none, off);'''
+test = "-p ng-validate --test body_run the_thermostats_set_point_moves_toward_its_target_at_its_speed_from_above_and_below"
+budget = 1000
+
+[[mutant]]
+name = "the-thermostats-set-point-follows-at-twice-its-speed"
+path = "crates/ng-nervous/src/thermostat.rs"
+old = '''        let product = k.multiply(off, speed);'''
+new = '''        let speed = k.add(speed, speed);
+        let product = k.multiply(off, speed);'''
+test = "-p ng-validate --test body_run the_thermostats_set_point_moves_toward_its_target_at_its_speed_from_above_and_below"
+budget = 1000
+
+[[mutant]]
 name = "the-sudomotor-command-answers-the-skins-cold"
 path = "crates/ng-nervous/src/thermostat.rs"
 old = '''        let load = k.add(from_core, from_skin);'''
