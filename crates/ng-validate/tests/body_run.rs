@@ -5,7 +5,6 @@ use core::cell::Cell;
 use core::fmt::Write;
 use core::num::NonZeroU64;
 use expect_test::expect;
-use ng_contract::catalog::{CoreTemperature, Defines, Reads};
 use ng_contract::*;
 use ng_record::{AuthorizedInput, Checkpoint, Curve, Running, Session, Step};
 use ng_validate::*;
@@ -4820,24 +4819,9 @@ fn set_point_fixture() -> Result<CompiledBody, AdmissionError> {
     map.site::<TissueSite>("body", origin);
     let schema = Schema::new(map.finish()?)?;
     assemble(schema, |mut body| {
-        let class = RateClass::new(RateBand::Reflex, SECOND)?;
-        let declaration = HeldDeclaration::<Metabolism>::new(vec![], vec![], SET_POINT_NOTE);
-        let (mut mt, _) = body.hold(declaration)?.parts();
-        let out: CoreTemperature<Defines<'_, Metabolism>> = mt.emit();
-        let stated = mt.parameter::<Temperature>(
-            ParameterKey::new("fixture.core-temperature"),
-            Admissible::finite(),
-        );
-        let core = mt.kernel(|mut k| {
-            let value = k.parameter(&stated);
-            k.finish(value, mt.every_mode(), class)
-        });
-        mt.define(&out.core_temperature, core);
-        body.add(mt.finish());
         let (mut ns, _) = body.nervous()?.parts();
-        let core: CoreTemperature<Reads<'_, Nervous>> = ns.receive();
         let set_point = ns.set_point::<Temperature>("thermostat set point", Admissible::finite());
-        ng_nervous::thermostat_set_point(&mut ns, (core, set_point))?;
+        ng_nervous::thermostat_set_point(&mut ns, &set_point)?;
         body.add(ns.finish());
         body.compile()
     })
@@ -4858,13 +4842,13 @@ fn the_thermostats_set_point_moves_toward_its_target_at_its_speed_from_above_and
     let mut report = String::new();
     for offset in SET_POINT_OFFSETS {
         let mut packet = ParameterPacket::new();
-        for (key, value) in [
-            ("ns.thermostat-target", SET_POINT_TARGET),
-            ("fixture.core-temperature", SET_POINT_TARGET),
-        ] {
-            let value = Measure::<Temperature>::new(value)?;
-            packet.synthetic(ParameterKey::new(key), Binding::Body, value, SET_POINT_NOTE)?;
-        }
+        let target = Measure::<Temperature>::new(SET_POINT_TARGET)?;
+        packet.synthetic(
+            ParameterKey::new("ns.thermostat-target"),
+            Binding::Body,
+            target,
+            SET_POINT_NOTE,
+        )?;
         let speed = Measure::<Rate<Dimensionless>>::new(SET_POINT_SPEED)?;
         packet.synthetic(
             ParameterKey::new("ns.thermostat-speed"),

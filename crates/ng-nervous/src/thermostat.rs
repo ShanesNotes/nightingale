@@ -7,15 +7,11 @@ pub(crate) struct Commands<'b> {
 }
 
 struct Sensed<'b> {
-    guarded: Guarded<'b>,
+    core: CoreTemperature<Reads<'b, Nervous>>,
     skin: SkinThermoreceptor<'b>,
+    set_point: StateSlot<'b, Nervous, Reference<Temperature>>,
     reference: Parameter<'b, Nervous, Reference<Temperature>>,
     width: Parameter<'b, Nervous, Dimensionless>,
-}
-
-pub(crate) struct Guarded<'b> {
-    pub(crate) core: CoreTemperature<Reads<'b, Nervous>>,
-    pub(crate) set_point: StateSlot<'b, Nervous, Reference<Temperature>>,
 }
 
 #[derive(Clone, Copy)]
@@ -63,15 +59,14 @@ pub(crate) fn declare<'b>(
     slow: RateClass,
 ) -> Commands<'b> {
     let key = ParameterKey::new;
-    let (core, skin) = (ns.receive(), ns.receive());
-    let set_point = ns.set_point::<Temperature>("thermostat set point", Admissible::finite());
     let sensed = Sensed {
-        guarded: Guarded { core, set_point },
-        skin,
+        core: ns.receive(),
+        skin: ns.receive(),
+        set_point: ns.set_point::<Temperature>("thermostat set point", Admissible::finite()),
         reference: ns.parameter(key("ns.skin-reference"), Admissible::finite()),
         width: ns.parameter(key("ns.command-width"), Admissible::positive()),
     };
-    set_point_rate(ns, &sensed.guarded, slow);
+    set_point_rate(ns, &sensed.set_point, slow);
     let sudomotor = command(ns, &sensed, (Side::Warm, SUDOMOTOR), reflex);
     let constrictor = command(ns, &sensed, (Side::Cold, CONSTRICTOR), reflex);
     let shiver = command(ns, &sensed, (Side::Cold, SHIVER), reflex);
@@ -84,21 +79,21 @@ pub(crate) fn declare<'b>(
 
 pub(crate) fn set_point_rate<'b>(
     ns: &mut FragmentBuilder<'b, Nervous>,
-    sensed: &Guarded<'b>,
+    set_point: &StateSlot<'b, Nervous, Reference<Temperature>>,
     slow: RateClass,
 ) {
     let key = ParameterKey::new;
     let target = ns.parameter::<Temperature>(key("ns.thermostat-target"), Admissible::finite());
     let speed = ns.parameter::<Rate<Dimensionless>>(key("ns.thermostat-speed"), Admissible::positive());
     let following = ns.kernel(|mut k| {
-        let (target, current) = (k.parameter(&target), k.state(&sensed.set_point));
+        let (target, current) = (k.parameter(&target), k.state(set_point));
         let off = k.deviation(target, current);
         let speed = k.parameter(&speed);
         let product = k.multiply(off, speed);
         let rate = k.as_dimension(product);
         k.finish(rate, ns.every_mode(), slow)
     });
-    ns.memory_rate(&sensed.set_point, following);
+    ns.memory_rate(set_point, following);
 }
 
 fn command<'b>(
@@ -113,11 +108,7 @@ fn command<'b>(
     let skin_width = ns.parameter::<Deviation<Temperature>>(key(keys.skin_width), Admissible::positive());
     let threshold = ns.parameter::<Dimensionless>(key(keys.threshold), Admissible::finite());
     let residual = ns.kernel(|mut k| {
-        let guarded = &sensed.guarded;
-        let (core, set_point) = (
-            k.read(&guarded.core.core_temperature),
-            k.state(&guarded.set_point),
-        );
+        let (core, set_point) = (k.read(&sensed.core.core_temperature), k.state(&sensed.set_point));
         let core_off = k.deviation(core, set_point);
         let (skin, reference) = (sensed.skin.temperature(&mut k), k.parameter(&sensed.reference));
         let skin_off = k.deviation(skin, reference);

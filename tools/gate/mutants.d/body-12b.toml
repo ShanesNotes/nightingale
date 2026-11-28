@@ -17,13 +17,12 @@ test = "-p ng-validate --test body_run each_tissue_heat_store_publishes_the_ther
 budget = 1000
 
 [[mutant]]
-name = "the-thermostats-set-point-follows-the-core"
+name = "the-thermostats-set-point-follows-twice-its-target"
 path = "crates/ng-nervous/src/thermostat.rs"
-old = '''        let (target, current) = (k.parameter(&target), k.state(&sensed.set_point));'''
-new = '''        let (target, current) = (k.parameter(&target), k.state(&sensed.set_point));
-        let (core, none) = (k.read(&sensed.core.core_temperature), k.subtract(target, target));
-        let target = k.add(core, none);'''
-test = "-p ng-validate --test body_run the_thermostats_set_point_and_each_command_meet_their_forms_at_the_admitted_start_and_a_second_on"
+old = '''        let (target, current) = (k.parameter(&target), k.state(set_point));'''
+new = '''        let (target, current) = (k.parameter(&target), k.state(set_point));
+        let target = k.add(target, target);'''
+test = "-p ng-validate --test body_run the_thermostats_set_point_moves_toward_its_target_at_its_speed_from_above_and_below"
 budget = 1000
 
 [[mutant]]
