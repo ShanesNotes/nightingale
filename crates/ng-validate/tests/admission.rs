@@ -3741,3 +3741,135 @@ fn a_full_rank_unsolved_workspace_with_a_zero_fit_guess_refuses_inconsistent_not
         "expected Inconsistent on full-rank unsolved workspace, got {refused:?}"
     );
 }
+
+#[test]
+fn a_nonfinite_jacobian_on_an_unsolved_ring_names_undefined_not_fit_unread() {
+    let mut map = AnatomyBuilder::new();
+    let root = map.site::<TissueSite>("body", origin());
+    let alpha = map.site::<VesselSegment>("alpha", origin());
+    let beta = map.site::<VesselSegment>("beta", origin());
+    map.contain(root.id(), alpha.id());
+    map.contain(root.id(), beta.id());
+    let mut schema = Schema::new(map.finish().expect("an anatomy")).expect("a schema");
+    schema
+        .boundary::<Water>("drain_a", BoundaryDirection::OutOfBody, alpha.id(), Space::Lumen)
+        .expect("a boundary");
+    schema
+        .boundary::<Water>("drain_b", BoundaryDirection::OutOfBody, beta.id(), Space::Lumen)
+        .expect("a boundary");
+    let body = assemble(schema, |mut body| {
+        let class = RateClass::new(RateBand::Wave, 3_600_000_000_000)?;
+        let (mut bd, bd_ports) = body.boundary()?.parts();
+        let drain_a = bd_ports.route::<Water>("drain_a")?.route;
+        let drain_b = bd_ports.route::<Water>("drain_b")?.route;
+        let rate_k = bd.parameter::<Rate<Water>>(ParameterKey::new("bd.rate_k"), Admissible::positive());
+        let ref_amt = bd.parameter::<Water>(ParameterKey::new("bd.ref"), Admissible::positive());
+        let speed_b =
+            bd.parameter::<Rate<Dimensionless>>(ParameterKey::new("bd.speed_b"), Admissible::positive());
+        let target = bd.parameter::<Water>(ParameterKey::new("bd.target"), Admissible::nonnegative());
+        let flow_a = bd.kernel(|mut k| {
+            let amount = k.read(&drain_a.amount::<Water>());
+            let ref_amt = k.parameter(&ref_amt);
+            let ratio = k.divide(amount, ref_amt);
+            let ratio = k.as_dimension::<_, Dimensionless>(ratio);
+            let log = k.ln(ratio);
+            let rate_k = k.parameter(&rate_k);
+            let rate = k.scale(rate_k, log);
+            k.finish(rate, bd.every_mode(), class)
+        });
+        let flow_b = bd.kernel(|mut k| {
+            let amount = k.read(&drain_b.amount::<Water>());
+            let target = k.parameter(&target);
+            let speed = k.parameter(&speed_b);
+            let rate = k.relax(amount, target, speed);
+            k.finish(rate, bd.every_mode(), class)
+        });
+        bd.transfer(Transfer::new(&drain_a, flow_a));
+        bd.transfer(Transfer::new(&drain_b, flow_b));
+        body.add(bd.finish());
+        body.compile()
+    })
+    .expect("compiled");
+
+    let mut packet = ParameterPacket::periodic(cycle(1));
+    packet.within(admission_tolerance());
+    packet
+        .synthetic(
+            ParameterKey::new("bd.rate_k"),
+            Binding::Body,
+            measure::<Rate<Water>>(1.0),
+            NOTE,
+        )
+        .expect("once");
+    packet
+        .synthetic(
+            ParameterKey::new("bd.ref"),
+            Binding::Body,
+            measure::<Water>(1.0),
+            NOTE,
+        )
+        .expect("once");
+    packet
+        .synthetic(
+            ParameterKey::new("bd.speed_b"),
+            Binding::Body,
+            measure::<Rate<Dimensionless>>(1e-3),
+            NOTE,
+        )
+        .expect("once");
+    packet
+        .start(lumen(alpha.id()), measure::<Water>(1e-310), NOTE)
+        .expect("once");
+    packet
+        .start(lumen(beta.id()), measure::<Water>(1.0), NOTE)
+        .expect("once");
+    let anchor_id = AnchorId::new("fixture.beta_mean");
+    let read = Snapshot::new(
+        lumen(beta.id()),
+        GAUGE,
+        AnchorStatistic::CycleMean,
+        measure::<Water>(1.0),
+    );
+    packet
+        .anchor(Synthetic::new(anchor_id, read, NOTE))
+        .expect("once");
+    packet
+        .calibrated(
+            ParameterKey::new("bd.target"),
+            Binding::Body,
+            measure::<Water>(0.0),
+            anchor_id,
+        )
+        .expect("once");
+    let lens = body
+        .lens(vec![ChannelSpec::new(GAUGE, lumen(beta.id()))], count(SECOND))
+        .expect("a lens");
+    let parameters = body.bind(packet).expect("bound");
+    let system = body
+        .initialization(
+            parameters,
+            empty_port(),
+            InitializationRequest::at(at(0)).reading(&lens),
+        )
+        .expect("a system");
+    let workspace = system.workspace();
+    assert!(
+        system.evaluate(&workspace).is_ok(),
+        "residual at alpha = 1e-310 must stay finite"
+    );
+    let expected = InitializationFailure::Undefined {
+        law: LawName {
+            owner: "Boundary",
+            local: "drain_a",
+        },
+    };
+    assert_eq!(system.linearize(&workspace).err(), Some(expected));
+
+    let history = MethodHistory::new(Digest::of_canonical(b"a schema"), at(0), Vec::new());
+    let refused = system.admit(workspace, history).err();
+    assert_eq!(
+        refused,
+        Some(expected),
+        "expected Undefined from non-finite Jacobian, not a fallback diagnostic, got {refused:?}"
+    );
+}

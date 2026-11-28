@@ -1744,16 +1744,22 @@ impl InitializationSystem<'_> {
         values: &[f64],
         row: AdmissionRow,
     ) -> InitializationFailure {
-        if let Err(rank_failure) = self.check_ring_rank(workspace) {
-            if let Err(failure) = self.check_fits_felt(workspace, values) {
-                return failure;
+        match self.check_ring_rank(workspace) {
+            Ok(()) => InitializationFailure::Inconsistent { row },
+            Err(
+                rank_failure @ (InitializationFailure::NoRank { .. }
+                | InitializationFailure::CrossingRank { .. }),
+            ) => {
+                if let Err(failure) = self.check_fits_felt(workspace, values) {
+                    return failure;
+                }
+                if let Err(failure) = self.check_unpaced(workspace) {
+                    return failure;
+                }
+                rank_failure
             }
-            if let Err(failure) = self.check_unpaced(workspace) {
-                return failure;
-            }
-            return rank_failure;
+            Err(other) => other,
         }
-        InitializationFailure::Inconsistent { row }
     }
     fn felt(
         &self,

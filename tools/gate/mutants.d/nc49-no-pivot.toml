@@ -1,16 +1,24 @@
 [[mutant]]
 name = "admission-no-pivot-names-recheck-row"
 path = "crates/ng-contract/src/admission.rs"
-old = '''        if let Err(rank_failure) = self.check_ring_rank(workspace) {
-            if let Err(failure) = self.check_fits_felt(workspace, values) {
-                return failure;
+old = '''        match self.check_ring_rank(workspace) {
+            Ok(()) => InitializationFailure::Inconsistent { row },
+            Err(
+                rank_failure @ (InitializationFailure::NoRank { .. }
+                | InitializationFailure::CrossingRank { .. }),
+            ) => {
+                if let Err(failure) = self.check_fits_felt(workspace, values) {
+                    return failure;
+                }
+                if let Err(failure) = self.check_unpaced(workspace) {
+                    return failure;
+                }
+                rank_failure
             }
-            if let Err(failure) = self.check_unpaced(workspace) {
-                return failure;
-            }
-            return rank_failure;
+            Err(other) => other,
         }'''
-new = '''        let _ = (workspace, values);'''
+new = '''        let _ = (workspace, values);
+        InitializationFailure::Inconsistent { row }'''
 test = "-p ng-validate --test admission a_free_direction_on_the_ring_names_the_unknown_and_stage_not_the_recheck_row"
 
 [[mutant]]
