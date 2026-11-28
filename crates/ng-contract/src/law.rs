@@ -545,7 +545,7 @@ impl Seal for Where {
             Where::Down => out.number(2),
             Where::Junction => out.number(3),
             Where::Drain => out.number(4),
-            Where::Mark(landmark) | Where::MarkOn(_, landmark) => {
+            Where::Mark(landmark) => {
                 out.number(5);
                 out.number(landmark as u64);
             }
@@ -556,6 +556,11 @@ impl Seal for Where {
             Where::DownIn(set) => {
                 out.number(7);
                 set.seal(out);
+            }
+            Where::MarkOn(sites, landmark) => {
+                out.number(8);
+                sites.seal(out);
+                out.number(landmark as u64);
             }
         }
     }

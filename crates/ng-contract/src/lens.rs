@@ -194,9 +194,9 @@ impl CompiledBody {
                 None => None,
             };
             // A sampled channel keeps the bytes it had before time means, so no existing lens moves.
-            let (version, length) = match window {
-                Window::Samples(count) => ("ng-contract channel 1", count),
-                Window::Time(ns) => ("ng-contract channel 2", ns),
+            let (version, length, timed) = match window {
+                Window::Samples(count) => ("ng-contract channel 1", count, false),
+                Window::Time(ns) => ("ng-contract channel 2", ns, true),
             };
             let mut reading = Canonical::new(version);
             method.seal(&mut reading);
@@ -204,7 +204,7 @@ impl CompiledBody {
             reading.number(length.get());
             reading.number(delay_ns);
             sd.seal(&mut reading);
-            if let Window::Time(_) = window {
+            if timed {
                 reading.number(1);
             }
             let digest = reading.digest();
