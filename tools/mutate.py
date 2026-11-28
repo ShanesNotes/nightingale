@@ -223,9 +223,10 @@ def _test_bin_paths(crate, bin_name, root):
         entry = tests_dir / bin_name / "main.rs"
         if not entry.is_file():
             return None
+    entry_resolved = entry.resolve()
     paths = set()
     seen = set()
-    queue = collections.deque([entry])
+    queue = collections.deque([entry_resolved])
     while queue:
         current = queue.popleft()
         resolved = current.resolve()
@@ -266,17 +267,19 @@ def _test_bin_paths(crate, bin_name, root):
                         queue.append(cand)
             if not matched_any:
                 return None
+        mod_bases = [resolved.parent]
+        if resolved != entry_resolved and resolved.stem not in ("mod", "main"):
+            mod_bases.insert(0, resolved.parent / resolved.stem)
         for ident in _MOD_DECL.findall(text):
-            sibling = (resolved.parent / f"{ident}.rs").resolve()
-            try:
-                paths.add(sibling.relative_to(root_path).as_posix())
-            except ValueError:
-                return None
-            if sibling.is_file() and sibling not in seen:
-                queue.append(sibling)
-            nested_mod = (resolved.parent / ident / "mod.rs").resolve()
-            if nested_mod.is_file() and nested_mod not in seen:
-                queue.append(nested_mod)
+            for base in mod_bases:
+                for cand in (base / f"{ident}.rs", base / ident / "mod.rs"):
+                    cand = cand.resolve()
+                    try:
+                        paths.add(cand.relative_to(root_path).as_posix())
+                    except ValueError:
+                        return None
+                    if cand.is_file() and cand not in seen:
+                        queue.append(cand)
     return paths
 
 
@@ -304,11 +307,8 @@ def touched(row, changed, root=ROOT):
                     if any(path.startswith(tests_prefix) for path in changed):
                         return True
                     continue
-                for path in changed:
-                    if path == exact or path in bin_paths or path.startswith(nested):
-                        return True
-                    if path.startswith(tests_prefix) and "/" in path[len(tests_prefix) :]:
-                        return True
+                if any(path == exact or path in bin_paths or path.startswith(nested) for path in changed):
+                    return True
             elif kind == "lib":
                 src_prefix = f"{prefix}src/"
                 mod0 = _lib_module(crate, filters, root)
