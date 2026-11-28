@@ -4263,10 +4263,9 @@ fn evaporation_bears_its_forcing_on_the_diffusion_term_alone_where_the_sweat_ter
 }
 
 /// Record 0011's ninth and tenth consequences on the body: MT publishes each tissue heat store's temperature as the
-/// thermal zero plus the store's heat over its own capacity, at the admitted start and a second on, within a stated
-/// tolerance of 1e-9 absolute and 1e-10 relative, the packet's figures written in the test and not read from the
-/// packet. The skin's and the airway's capacities differ, so a temperature published on another store's capacity shows
-/// here.
+/// thermal zero plus the store's heat over its own capacity, at the admitted start and a second on, within
+/// `error_scale`'s stated tolerance. The skin's and the airway's capacities differ, so a temperature published on
+/// another store's capacity shows here.
 #[test]
 fn each_tissue_heat_store_publishes_the_thermal_zero_plus_its_heat_over_its_own_capacity() {
     let start = Start::admitted();
@@ -4643,8 +4642,7 @@ fn smooth_min(a: f64, b: f64, width: f64) -> f64 {
     0.5 * (a + b - ((a - b) * (a - b) + width * width).sqrt())
 }
 
-/// A stated tolerance at a value, 1e-9 absolute and 1e-10 relative: the packet's figures, written in the test and
-/// not read from the packet.
+/// A stated tolerance at a value: the packet's figures, written in the test and not read from the packet.
 fn error_scale(value: f64) -> f64 {
     1e-9 + 1e-10 * value.abs()
 }
@@ -4828,9 +4826,7 @@ fn set_point_fixture() -> Result<CompiledBody, AdmissionError> {
 }
 
 /// Research 12's set point row, `dT_set/dt = k_set (M - T_set)`, on a fixture that starts the set point a stated offset
-/// above and below its target: the whole body admits its set point on the target, where the rate is zero. The change
-/// over the first second is held between the form at the window's two ends, which the speed times `error_scale`'s
-/// stated tolerance at the target bounds.
+/// above and below its target: the whole body admits its set point on the target, where the rate is zero.
 #[test]
 fn the_thermostats_set_point_moves_toward_its_target_at_its_speed_from_above_and_below()
 -> Result<(), InitializationFailure> {
