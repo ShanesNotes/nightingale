@@ -39,8 +39,8 @@ flushes verdicts in exact table order, and removes target/mutate/lanes/ on exit.
 
 Exit 0 only when every row is CAUGHT. --check lists the NOT APPLIED rows and stops before any build. --since keeps the
 rows whose path, crate Cargo.toml, or test target's source or test file changed after REV (--test <bin> matches its own
-file, imported local helpers and shared helper subdirs under tests/, --lib matches its module or lib.rs and fails closed
-to src/, --doc matches src/). Each command runs in its own process group, and that group dies with the command and with
+file and transitively imported helpers under tests/, failing closed to tests/ on inline modules, cfg_attr or unresolved paths,
+--lib matches its module or lib.rs and fails closed to src/, --doc matches src/). Each command runs in its own process group, and that group dies with the command and with
 this script, however this script dies.
 
 tools/verify's 40-mutants step runs this script through `gate.py mutants`. Before 10-rust it replays the rows a change
@@ -197,7 +197,9 @@ def parse_test_command(test):
 
 
 _MOD_DECL = re.compile(r"\bmod\s+(?:r#)?([A-Za-z_][A-Za-z0-9_]*)\s*;")
+_INLINE_MOD = re.compile(r"\bmod\s+(?:r#)?[A-Za-z_][A-Za-z0-9_]*\s*\{")
 _PATH_ATTR = re.compile(r"#\[\s*path\s*=")
+_CFG_ATTR = re.compile(r"#\[\s*cfg_attr\b")
 _PATH_STR = re.compile(r'#\[\s*path\s*=\s*"([^"]+)"\s*\]')
 _INCLUDE_CALL = re.compile(r"\binclude(?:_str|_bytes)?!\s*\(")
 _INCLUDE_STR = re.compile(r'\binclude(?:_str|_bytes)?!\s*\(\s*"([^"]+)"\s*\)')
@@ -241,6 +243,8 @@ def _test_bin_paths(crate, bin_name, root):
         if not resolved.is_file():
             continue
         text = resolved.read_text(encoding="utf-8", errors="replace")
+        if _INLINE_MOD.search(text) or _CFG_ATTR.search(text):
+            return None
         path_attrs = _PATH_ATTR.findall(text)
         path_strs = _PATH_STR.findall(text)
         if len(path_attrs) != len(path_strs):
@@ -249,7 +253,8 @@ def _test_bin_paths(crate, bin_name, root):
         include_strs = _INCLUDE_STR.findall(text)
         if len(include_calls) != len(include_strs):
             return None
-        for rel_target in (*path_strs, *include_strs):
+        targets = [(True, s) for s in path_strs] + [(False, s) for s in include_strs]
+        for is_path_attr, rel_target in targets:
             bases = [resolved.parent]
             if resolved.stem not in ("mod", "main"):
                 bases.append(resolved.parent / resolved.stem)
@@ -259,6 +264,8 @@ def _test_bin_paths(crate, bin_name, root):
                 try:
                     cand_rel = cand.relative_to(root_path).as_posix()
                 except ValueError:
+                    return None
+                if is_path_attr and (cand.is_dir() or cand.suffix != ".rs"):
                     return None
                 if base == resolved.parent or cand.is_file():
                     paths.add(cand_rel)
