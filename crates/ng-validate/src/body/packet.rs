@@ -1346,7 +1346,8 @@ fn carbon_dioxide(packet: &mut ParameterPacket<SyntheticFixture>) -> Result<(), 
 /// figures are taken there, inside the admission's own fall of energy, which puts energy's above a settled onset's, so
 /// moving the onset moves them. The salts' excess grows to the run's end, so a longer run leaves their bounds (body
 /// ticket 17). Their figures carry the sweat's salts, which follow the skin as evaporation's forcing leaves the mean
-/// that admission holds it at, and vasopressin's drift and settling rate carry the sweat's water (body ticket 12).
+/// that admission holds it at, and vasopressin's drift and settling rate carry the sweat, whose water the run that
+/// lowers the gland's maximal rate does not part from its heat (body ticket 12).
 /// Energy's figures are sized by native-contract 85's rule from the reference run, which includes the airway's latent
 /// heat (body ticket 12), and are sized again when body tickets 13 to 16 land. The payers of the stroke work and of the
 /// work of breathing take a hydrogen bound of their own, since their cells settle as their works do, and each is judged

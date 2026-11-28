@@ -1,10 +1,18 @@
 [[mutant]]
-name = "a-tissue-temperature-is-published-on-the-core-capacity"
+name = "a-tissue-temperature-adds-its-heat-over-the-core-capacity"
 path = "crates/ng-metabolism/src/heat.rs"
-old = '''        let (heat, capacity) = (k.at_site(&stores.tissue_heat), k.site_parameter(&own));'''
-new = '''        let (heat, own) = (k.at_site(&stores.tissue_heat), k.site_parameter(&own));
-        let (core, none) = (k.parameter(&core), k.subtract(own, own));
-        let capacity = k.add(core, none);'''
+old = '''        let value = above_zero(&mut k, &zero, heat, capacity);
+        k.finish(value, laws.every_mode(), class)
+    });
+    laws.define_at(&stores.other, value);'''
+new = '''        let value = above_zero(&mut k, &zero, heat, capacity);
+        let core = k.parameter(&core);
+        let ratio = k.divide(heat, core);
+        let more = k.as_dimension(ratio);
+        let value = k.add(value, more);
+        k.finish(value, laws.every_mode(), class)
+    });
+    laws.define_at(&stores.other, value);'''
 test = "-p ng-validate --test body_run each_tissue_heat_store_publishes_the_thermal_zero_plus_its_heat_over_its_own_capacity"
 budget = 1000
 
@@ -19,10 +27,13 @@ test = "-p ng-validate --test body_run the_thermostats_set_point_and_each_comman
 budget = 1000
 
 [[mutant]]
-name = "the-sudomotor-command-answers-cold"
+name = "the-sudomotor-command-answers-the-skins-cold"
 path = "crates/ng-nervous/src/thermostat.rs"
-old = '''    let sudomotor = command(ns, &sensed, (Side::Warm, SUDOMOTOR), reflex);'''
-new = '''    let sudomotor = command(ns, &sensed, (Side::Cold, SUDOMOTOR), reflex);'''
+old = '''        let load = k.add(from_core, from_skin);'''
+new = '''        let load = match side {
+            Side::Warm => k.subtract(from_core, from_skin),
+            Side::Cold => k.add(from_core, from_skin),
+        };'''
 test = "-p ng-validate --test body_run the_thermostats_set_point_and_each_command_meet_their_forms_at_the_admitted_start_and_a_second_on"
 budget = 1000
 
@@ -47,7 +58,7 @@ name = "the-shiver-drive-keeps-the-caps-dip-below-zero"
 path = "crates/ng-nervous/src/thermostat.rs"
 old = '''        let raised = k.subtract(capped, at_zero);'''
 new = '''        let raised = capped;'''
-test = "-p ng-validate --test body_run the_shiver_drive_rises_from_zero_stays_under_one_and_meets_its_form_at_the_admitted_start"
+test = "-p ng-validate --test body_run the_shiver_drive_rises_from_zero_under_one_to_1e6_at_most_one_at_1e7_and_meets_its_form_at_the_admitted_start"
 budget = 1000
 
 [[mutant]]
@@ -57,14 +68,15 @@ old = '''        let share = k.divide(raised, span);
         let value = k.as_dimension(share);'''
 new = '''        let _ = span;
         let value = raised;'''
-test = "-p ng-validate --test body_run the_shiver_drive_rises_from_zero_stays_under_one_and_meets_its_form_at_the_admitted_start"
+test = "-p ng-validate --test body_run the_shiver_drive_rises_from_zero_under_one_to_1e6_at_most_one_at_1e7_and_meets_its_form_at_the_admitted_start"
 budget = 1000
 
 [[mutant]]
-name = "the-skin-junction-releases-acetylcholine-by-the-vagal-traffic"
+name = "the-skin-junction-releases-acetylcholine-at-twice-the-sudomotor-command"
 path = "crates/ng-nervous/src/shared.rs"
-old = '''                let (command, share) = (k.algebraic(command), k.site_parameter(share));'''
-new = '''                let (command, share) = (k.algebraic(traffic), k.site_parameter(share));'''
+old = '''                let sweating = k.scale(command, share);'''
+new = '''                let twice = k.add(command, command);
+                let sweating = k.scale(twice, share);'''
 test = "-p ng-validate --test body_run the_skin_junction_releases_by_its_shares_and_the_sinoatrial_junction_as_on_the_base"
 budget = 2000
 
@@ -77,11 +89,11 @@ test = "-p ng-validate --test body_run the_skin_junction_releases_by_its_shares_
 budget = 2000
 
 [[mutant]]
-name = "the-carriage-reads-each-temperature-against-itself"
+name = "the-carriage-carries-twice-its-temperature-difference"
 path = "crates/ng-cardiovascular/src/carriage.rs"
 old = '''        let across = k.subtract(core, tissue);'''
-new = '''        let (nothing, none) = (k.subtract(core, core), k.subtract(tissue, tissue));
-        let across = k.add(nothing, none);'''
+new = '''        let across = k.subtract(core, tissue);
+        let across = k.add(across, across);'''
 test = "-p ng-validate --test body_run blood_carries_heat_from_the_core_store_to_the_skin_store_at_the_skin_beds_inflow"
 budget = 2000
 

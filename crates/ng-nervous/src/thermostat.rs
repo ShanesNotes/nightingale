@@ -125,7 +125,8 @@ fn command<'b>(
 }
 
 /// Arrow 87's shiver drive from the shiver command `u`, `(smooth_min(u, 1, w) - s_0) / (1 - s_0)` with
-/// `s_0 = smooth_min(0, 1, w)`: zero at a zero command, rising with it and under one for every command. Model default:
+/// `s_0 = smooth_min(0, 1, w)`: zero at a zero command, rising and under one over the tested range (to a command of
+/// 1e6), at most one to 1e15, and the contract's smooth minimum does not hold a command of 1e16 or more. Model default:
 /// research 12's `smooth_min(u, 1, w)` alone dips below zero for a small command, and the offset alone passes one at
 /// `u = 2`.
 pub(crate) fn shiver_drive<'b>(

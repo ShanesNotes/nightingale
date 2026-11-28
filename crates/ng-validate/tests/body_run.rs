@@ -4641,7 +4641,8 @@ fn smooth_min(a: f64, b: f64, width: f64) -> f64 {
     0.5 * (a + b - ((a - b) * (a - b) + width * width).sqrt())
 }
 
-/// The packet's error scale at a value, which judges each row the body solves.
+/// A stated tolerance at a value, 1e-9 absolute and 1e-10 relative: the packet's figures, written in the test and
+/// not read from the packet.
 fn error_scale(value: f64) -> f64 {
     1e-9 + 1e-10 * value.abs()
 }
@@ -4739,9 +4740,9 @@ impl Thermostat {
 }
 
 /// Ticket 12's PR 12b, the thermostat on the body, at the admitted start and a second on: each command against
-/// research 12's warm or cold form from the packet and the accepted state, within the packet's error scale, and the
-/// set point's change over a millisecond against its rate toward the target's mean, `k_set (M - T_set)`, at the
-/// window's two ends, which the speed times the set point's own error scale bounds.
+/// research 12's warm or cold form from the packet and the accepted state, within `error_scale`'s stated tolerance,
+/// and the set point's change over a millisecond against its rate toward the target's mean, `k_set (M - T_set)`, at
+/// the window's two ends, which the speed times that tolerance at the target bounds.
 #[test]
 fn the_thermostats_set_point_and_each_command_meet_their_forms_at_the_admitted_start_and_a_second_on() {
     let start = Start::admitted();
@@ -4805,7 +4806,9 @@ fn the_thermostats_set_point_and_each_command_meet_their_forms_at_the_admitted_s
     .assert_eq(&report);
 }
 
-const SHIVER_COMMANDS: [f64; 9] = [0.0, 1e-3, 0.05, 0.3, 1.0, 1.7, 2.0, 5.0, 1e3];
+const SHIVER_COMMANDS: [f64; 11] = [0.0, 1e-3, 0.05, 0.3, 1.0, 1.7, 2.0, 5.0, 1e3, 1e6, 1e7];
+/// Past this command binary64 rounds the smooth minimum to its cap, so the drive is held at most one, not under it.
+const SHIVER_UNDER_ONE: f64 = 1e6;
 const SHIVER_WIDTH: f64 = 0.1;
 const SHIVER_NOTE: &str = "shiver drive fixture: synthetic";
 
@@ -4834,13 +4837,13 @@ fn shiver_fixture() -> Result<CompiledBody, AdmissionError> {
     })
 }
 
-fn stated_shiver_drives() -> Result<[f64; 9], InitializationFailure> {
+fn stated_shiver_drives() -> Result<[f64; 11], InitializationFailure> {
     let body = shiver_fixture()?;
     let drive = (body.rows().iter())
         .find(|row| matches!(row.kind(), RowKind::Algebraic(slot) if slot.law.local == "shiver_drive"))
         .expect("the shiver drive's row")
         .id();
-    let mut drives = [0.0; 9];
+    let mut drives = [0.0; 11];
     for (at, command) in SHIVER_COMMANDS.into_iter().enumerate() {
         let mut packet = ParameterPacket::new();
         for (key, value) in [
@@ -4866,19 +4869,29 @@ fn stated_shiver_drives() -> Result<[f64; 9], InitializationFailure> {
 /// Ticket 12's ruling on the shiver drive, a model default that departs from research 12's `smooth_min(u, 1, w)`:
 /// `(smooth_min(u, 1, w) - s_0) / (1 - s_0)` with `s_0 = smooth_min(0, 1, w)`.
 #[test]
-fn the_shiver_drive_rises_from_zero_stays_under_one_and_meets_its_form_at_the_admitted_start()
+fn the_shiver_drive_rises_from_zero_under_one_to_1e6_at_most_one_at_1e7_and_meets_its_form_at_the_admitted_start()
 -> Result<(), InitializationFailure> {
     let drives = stated_shiver_drives()?;
     for (command, drive) in SHIVER_COMMANDS.into_iter().zip(drives) {
+        let (holds, top) = if command <= SHIVER_UNDER_ONE {
+            (drive < 1.0, "under one")
+        } else {
+            (drive <= 1.0, "at most one")
+        };
         assert!(
-            (0.0..1.0).contains(&drive),
-            "at a command of {command} the shiver drive is {drive:e}, outside zero to under one"
+            drive >= 0.0 && holds,
+            "at a command of {command} the shiver drive is {drive:e}, outside zero to {top}"
         );
     }
     for (at, pair) in drives.windows(2).enumerate() {
+        let rises = if SHIVER_COMMANDS[at + 1] <= SHIVER_UNDER_ONE {
+            pair[1] > pair[0]
+        } else {
+            pair[1] >= pair[0]
+        };
         assert!(
-            pair[1] > pair[0],
-            "the shiver drive falls from {:e} to {:e} as its command rises from {} to {}",
+            rises,
+            "the shiver drive does not rise from {:e} to {:e} as its command rises from {} to {}",
             pair[0],
             pair[1],
             SHIVER_COMMANDS[at],
