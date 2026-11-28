@@ -16,8 +16,8 @@ use crate::law::{
 };
 use crate::scheme::greatest_common_divisor;
 use crate::scope::{
-    BINARY64_EXACT, CORE_TEMPERATURE, ENCLOSURE_PRESSURE, HeldCard, HeldSpecies, PoolRef, RouteBoundary,
-    TISSUE_TEMPERATURE,
+    BINARY64_EXACT, CORE_TEMPERATURE, ENCLOSURE_PRESSURE, HeldCard, HeldSpecies, PAID_PUMP_WORK, PoolRef,
+    RouteBoundary, TISSUE_TEMPERATURE,
 };
 use crate::{
     AdmissibleSet, AdmissionError, Anatomy, Book, Boundary, BoundaryDirection, Class, CompileDefect,
@@ -459,11 +459,15 @@ fn flows(family: Family, schema: &Schema) -> bool {
     family == Family::Valves || (family.fluid() && carries)
 }
 
+fn lifted(family: Family, schema: &Schema) -> bool {
+    flows(family, schema) || family == Family::Heat(HeatRoute::PaidPumps)
+}
+
 fn lift_flows(fragments: &mut [FragmentData], schema: &Schema) {
     for fragment in fragments {
         for law in &mut fragment.laws {
             if let Obligation::Family(family) = law.serves
-                && flows(family, schema)
+                && lifted(family, schema)
             {
                 law.serves = Obligation::Defined(family.name());
                 law.kernel = law.kernel.clone().defining(family.name());
@@ -472,6 +476,9 @@ fn lift_flows(fragments: &mut [FragmentData], schema: &Schema) {
         for family in fragment.families.clone() {
             if flows(family, schema) && family != Family::Valves {
                 fragment.owe_flow(family);
+            } else if family == Family::Heat(HeatRoute::PaidPumps) {
+                fragment
+                    .owe_defined_route(family, crate::quantity::dimension::<crate::Rate<crate::Energy>>());
             }
         }
     }
@@ -488,7 +495,7 @@ fn check_names(fragment: &FragmentData, schema: &Schema, held: &[HeldCard]) -> R
         .chain(fragment.forcings.iter().map(|forcing| forcing.name))
         .chain(
             (fragment.families.iter())
-                .filter(|family| !flows(**family, schema))
+                .filter(|family| !lifted(**family, schema))
                 .map(|family| family.name()),
         )
         .chain(
@@ -552,13 +559,33 @@ fn check_payers(schema: &Schema, fragments: &[FragmentData]) -> Result<(), Compi
         let family = match work {
             Work::Stroke => Family::StrokeWork,
             Work::Walls => Family::WallWork,
+            Work::Pumps => Family::Heat(HeatRoute::PaidPumps),
         };
         (fragments.iter()).any(|fragment| fragment.families.contains(&family))
     };
-    match (schema.payers.iter()).find(|&&(work, _)| !stored && requested(work)) {
-        Some(&(work, _)) => Err(CompileDefect::PaidWorkHasNoStore { work }),
-        None => Ok(()),
+    if let Some(&(work, _)) = (schema.payers.iter()).find(|&&(work, _)| !stored && requested(work)) {
+        return Err(CompileDefect::PaidWorkHasNoStore { work });
     }
+    let has_paid_pumps = requested(Work::Pumps);
+    let has_receipt_pumps =
+        (fragments.iter()).any(|fragment| fragment.families.contains(&Family::Heat(HeatRoute::Pumps)));
+    if has_paid_pumps && has_receipt_pumps {
+        return Err(CompileDefect::PumpWorkTwice);
+    }
+    if has_paid_pumps && !schema.pumps_paid {
+        return Err(CompileDefect::UnpaidWork { work: Work::Pumps });
+    }
+    if schema.pumps_paid {
+        let beds = schema.anatomy.in_set(Sites::Class(Class::CapillaryBed));
+        if let Some(&site) = beds.iter().find(|&&bed| !held(bed, Space::Thermal)) {
+            return Err(CompileDefect::PayerHoldsNoHeat { site });
+        }
+        let core_thermal = root.is_some_and(|root| held(root, Space::Thermal));
+        if has_paid_pumps && !core_thermal {
+            return Err(CompileDefect::PaidWorkHasNoStore { work: Work::Pumps });
+        }
+    }
+    Ok(())
 }
 
 fn check_places(schema: &Schema) -> Result<(), CompileDefect> {
@@ -796,7 +823,11 @@ fn obligations<'f>(
             };
             owed.push(Owed::gather(fragment, slot.name, serves, obligation));
         }
-        for &family in fragment.families.iter().filter(|family| !flows(**family, schema)) {
+        for &family in fragment
+            .families
+            .iter()
+            .filter(|family| !lifted(**family, schema))
+        {
             owed.push(Owed::gather(
                 fragment,
                 family.name(),
@@ -1127,6 +1158,9 @@ fn temperature_at(schema: &Schema, store: SiteId) -> (LawName, Context) {
 }
 fn store_temperature(field: LawName) -> bool {
     field.owner == crate::Metabolism::CARD && [CORE_TEMPERATURE, TISSUE_TEMPERATURE].contains(&field.local)
+}
+fn paid_pump_work_field(field: LawName) -> bool {
+    field.owner == crate::Fluids::CARD && field.local == PAID_PUMP_WORK
 }
 
 struct Rows {
@@ -1639,6 +1673,15 @@ fn reaches_of(law: LawName, family: Family, schema: &Schema) -> Result<Vec<Reach
                 ends: [Terminal::Exterior("chemical energy"), Terminal::Pool(heat(bed))],
             })
             .collect(),
+        Family::Heat(HeatRoute::PaidPumps) => {
+            let list: Vec<_> = beds().collect();
+            if list.is_empty() {
+                Vec::new()
+            } else {
+                let core = require_store(Space::Thermal)?;
+                list.into_iter().map(|bed| at(bed, [heat(bed), core])).collect()
+            }
+        }
     })
 }
 
@@ -2013,6 +2056,7 @@ fn place(owed: &[Owed], places: &Places, unread: &[LawName]) -> Result<Placement
         }
     }
     fluid_columns(&mut placement, places)?;
+    paid_pump_columns(&mut placement, places)?;
     let first = placement.programs.len();
     for placed in &mut placement.instances {
         if let Some(index) = placed.program.index().checked_sub(VARIANT) {
@@ -2202,6 +2246,9 @@ fn check_granted(
             Source::Field(field) if store_temperature(field) && !catalog::reads_plainly(law.owner, field) => {
                 return Err(CompileDefect::UnwiredRead { law, field });
             }
+            Source::Field(field) if paid_pump_work_field(field) => {
+                pump_work_granted(law, field, place, context)?;
+            }
             Source::TissueHeat(store) if law.owner != crate::Metabolism::CARD => {
                 let local = match store {
                     StoreHeat::Core => "core_heat",
@@ -2230,6 +2277,23 @@ fn check_granted(
         }
     }
     Ok(())
+}
+
+fn pump_work_granted(
+    law: LawName,
+    field: LawName,
+    place: Where,
+    context: Option<Context>,
+) -> Result<(), CompileDefect> {
+    let unwired = CompileDefect::UnwiredRead { law, field };
+    if law.owner != crate::Metabolism::CARD || place != Where::Here {
+        return Err(unwired);
+    }
+    match context {
+        None => Ok(()),
+        Some(Context::Site(site)) if site.class() == Class::CapillaryBed => Ok(()),
+        Some(_) => Err(unwired),
+    }
 }
 
 fn effect_granted(
@@ -2502,6 +2566,48 @@ fn fluid_columns(placement: &mut Placement, places: &Places) -> Result<(), Compi
                 context: Context::Body,
                 target,
                 addresses,
+            });
+        }
+    }
+    Ok(())
+}
+
+fn paid_pump_columns(placement: &mut Placement, places: &Places) -> Result<(), CompileDefect> {
+    let Places {
+        rows,
+        reaches,
+        fragments,
+        ..
+    } = *places;
+    let family = Family::Heat(HeatRoute::PaidPumps);
+    for fragment in fragments {
+        if !fragment.families.contains(&family) {
+            continue;
+        }
+        let law = LawName {
+            owner: fragment.owner,
+            local: family.name(),
+        };
+        let class = (fragment.laws.iter())
+            .find(|known| known.serves.local() == family.name())
+            .map_or(RateClass::UNMOVED, |known| known.kernel.rate);
+        let ops = vec![Op::Input(Input::Read(Source::Flow(family), Where::Here))];
+        let program = fluid_program(
+            placement,
+            law,
+            ops,
+            class,
+            crate::quantity::dimension::<crate::Rate<crate::Energy>>(),
+        );
+        for reach in reaches.of_family(family) {
+            let target = Target::Column(ColumnId::at(placement.columns.len()));
+            placement.columns.push(column(law, reach, rows)?);
+            let row = Address::Unknown(UnknownId::at(rows.declared(law, reach.context)));
+            placement.instances.push(Placed {
+                program,
+                context: reach.context,
+                target,
+                addresses: vec![row],
             });
         }
     }
@@ -2838,6 +2944,7 @@ fn addresses(
                 let row = match field.local {
                     CORE_TEMPERATURE if store_temperature(field) => rows.exactly(field, Context::Body),
                     TISSUE_TEMPERATURE if store_temperature(field) => rows.exactly(field, at),
+                    PAID_PUMP_WORK if paid_pump_work_field(field) => rows.exactly(field, at),
                     _ => rows.defined(field, at),
                 };
                 checked(
@@ -4013,6 +4120,7 @@ mod tests {
             Family::Lymph,
             Family::Filtration,
             Family::Tubular,
+            Family::Heat(HeatRoute::PaidPumps),
         ] {
             assert_eq!(
                 family.missing_pool(Cardiovascular::CARD),
@@ -4020,5 +4128,237 @@ mod tests {
                 "{family:?}"
             );
         }
+    }
+
+    #[test]
+    fn only_metabolism_at_a_capillary_bed_may_read_paid_pump_work() -> Result<(), AdmissionError> {
+        use crate::law::ReadPort;
+        use crate::scope::PAID_PUMP_WORK;
+
+        #[derive(Clone, Copy, PartialEq)]
+        enum Case {
+            Granted,
+            Unemitted,
+            CvKept,
+            CvDiscarded,
+            CvUnreadExplicit,
+            CvGuard,
+            FlOwnBed,
+            MtAtBody,
+            MtAtTissue,
+            MtAtJunction,
+        }
+
+        let field = LawName {
+            owner: crate::Fluids::CARD,
+            local: PAID_PUMP_WORK,
+        };
+        let build = |case: Case| -> Result<CompiledBody, AdmissionError> {
+            let mut map = AnatomyBuilder::new();
+            let root = map.site::<TissueSite>("body", at()?);
+            let skin = map.site::<TissueSite>("skin heat site", at()?);
+            let vessel = map.site::<VesselSegment>("vessel", at()?);
+            let junction = map.site::<Junction>("bed junction", at()?);
+            let bed = map.site::<CapillaryBed>("bed", at()?);
+            for child in [skin.id(), vessel.id(), junction.id()] {
+                map.contain(root.id(), child);
+            }
+            map.contain(skin.id(), bed.id());
+            map.connect(Network::Vascular, vessel.id(), bed.id());
+            map.connect(Network::Vascular, bed.id(), vessel.id());
+            map.supply(&junction, &[bed.id()]);
+            map.unsupplied(&[vessel.id(), junction.id()]);
+            let mut schema = Schema::new(map.finish()?)?;
+            for space in [Space::Plasma, Space::Interstitium, Space::Cells, Space::Lumen] {
+                schema.leave_out(space, "a bench of paid pump reads");
+            }
+            schema.carry::<Energy, CapillaryBed>(Space::Thermal);
+            schema.pool::<Energy>(root.id(), Space::Thermal)?;
+            schema.pool::<Energy>(skin.id(), Space::Thermal)?;
+            if case != Case::Unemitted {
+                schema.pay_pumps()?;
+            }
+            let class = RateClass::new(RateBand::Wave, 1_000_000_000)?;
+            assemble(schema, |mut body| {
+                if case != Case::Unemitted {
+                    let (mut fl, ports) = body.fluids()?.parts();
+                    let pumps = ports.paid_pump_work(&mut fl);
+                    let still = fl.site_kernel(|mut k| {
+                        let zero = k.zero::<Rate<Energy>>();
+                        k.finish(zero, fl.every_mode(), class)
+                    });
+                    pumps.post(&mut fl, still);
+                    if case == Case::FlOwnBed {
+                        let forged = ReadPort::<Fluids, PerSite<CapillaryBed, Rate<Energy>>>::field(field);
+                        let (out, _) = fl
+                            .site_field::<CapillaryBed, Rate<Energy>>("fl forged pump", Admissible::finite());
+                        let value = fl.site_kernel(|mut k| {
+                            let read = k.at_site(&forged);
+                            k.finish(read, fl.every_mode(), class)
+                        });
+                        fl.define_at(&out, value);
+                    }
+                    body.add(fl.finish());
+                }
+                let (mut mt, ports) = body.metabolism(None)?.parts();
+                let conduction = ports.conduction(&mut mt);
+                let still = mt.site_kernel(|mut k| {
+                    let zero = k.zero::<Rate<Energy>>();
+                    k.finish(zero, mt.every_mode(), class)
+                });
+                mt.transfer_at(&conduction, still);
+                let pumps = ports.pump_work();
+                if matches!(case, Case::Granted | Case::Unemitted) {
+                    let (out, _) =
+                        mt.site_field::<CapillaryBed, Rate<Energy>>("mt pump read", Admissible::finite());
+                    let value = mt.site_kernel(|mut k| {
+                        let read = pumps.at_bed(&mut k);
+                        k.finish(read, mt.every_mode(), class)
+                    });
+                    mt.define_at(&out, value);
+                }
+                match case {
+                    Case::MtAtBody => {
+                        let forged = ReadPort::<Metabolism, Rate<Energy>>::field(field);
+                        let row = mt.algebraic::<Rate<Energy>>("mt body pump", Admissible::finite());
+                        let residual = mt.kernel(|mut k| {
+                            let (own, read) = (k.algebraic(&row), k.read(&forged));
+                            let diff = k.subtract(own, read);
+                            k.finish(diff, mt.every_mode(), class)
+                        });
+                        mt.residual(&row, residual);
+                    }
+                    Case::MtAtTissue => {
+                        let forged = ReadPort::<Metabolism, PerSite<TissueSite, Rate<Energy>>>::field(field);
+                        let (out, _) =
+                            mt.site_field::<TissueSite, Rate<Energy>>("mt tissue pump", Admissible::finite());
+                        let value = mt.site_kernel(|mut k| {
+                            let read = k.at_site(&forged);
+                            k.finish(read, mt.every_mode(), class)
+                        });
+                        mt.define_at(&out, value);
+                    }
+                    Case::MtAtJunction => {
+                        let forged = ReadPort::<Metabolism, PerSite<Junction, Rate<Energy>>>::field(field);
+                        let (out, _) = mt.site_field::<CapillaryBed, Rate<Energy>>(
+                            "mt junction pump",
+                            Admissible::finite(),
+                        );
+                        let value = mt.site_kernel(|mut k| {
+                            let read = k.at_junction(&forged);
+                            k.finish(read, mt.every_mode(), class)
+                        });
+                        mt.define_at(&out, value);
+                    }
+                    _ => {}
+                }
+                body.add(mt.finish());
+                if matches!(
+                    case,
+                    Case::CvKept | Case::CvDiscarded | Case::CvUnreadExplicit | Case::CvGuard
+                ) {
+                    let (mut cv, _) = body.cardiovascular()?.parts();
+                    let forged =
+                        ReadPort::<Cardiovascular, PerSite<CapillaryBed, Rate<Energy>>>::field(field);
+                    match case {
+                        Case::CvKept => {
+                            let (out, _) = cv.site_field::<CapillaryBed, Rate<Energy>>(
+                                "cv kept pump",
+                                Admissible::finite(),
+                            );
+                            let value = cv.site_kernel(|mut k| {
+                                let read = k.at_site(&forged);
+                                k.finish(read, cv.every_mode(), class)
+                            });
+                            cv.define_at(&out, value);
+                        }
+                        Case::CvDiscarded => {
+                            let (out, _) = cv.site_field::<CapillaryBed, Rate<Energy>>(
+                                "cv discarded pump",
+                                Admissible::finite(),
+                            );
+                            let value = cv.site_kernel(|mut k| {
+                                let _ = k.at_site(&forged);
+                                let zero = k.zero::<Rate<Energy>>();
+                                k.finish(zero, cv.every_mode(), class)
+                            });
+                            cv.define_at(&out, value);
+                        }
+                        Case::CvUnreadExplicit => {
+                            let (explicit, _) =
+                                cv.explicit_field::<CapillaryBed, Rate<Energy>>("cv explicit pump");
+                            cv.express_at(&explicit, |mut k| {
+                                let read = k.at_site(&forged);
+                                k.finish_term(read)
+                            });
+                        }
+                        Case::CvGuard => {
+                            let forged = ReadPort::<Cardiovascular, Rate<Energy>>::field(field);
+                            let [on, off] = cv.modes("cv switch", ["on", "off"]);
+                            let gap = cv.kernel(|mut k| {
+                                let _ = k.read(&forged);
+                                let zero = k.zero::<Dimensionless>();
+                                k.finish(zero, on.only(), class)
+                            });
+                            cv.event(Guard::new(gap, Crossing::Rising, on.to(&off).expect("two modes")));
+                        }
+                        _ => {}
+                    }
+                    body.add(cv.finish());
+                }
+                body.compile()
+            })
+        };
+
+        let compiled = build(Case::Granted)?;
+        let mt_read = LawName {
+            owner: Metabolism::CARD,
+            local: "mt pump read",
+        };
+        let bound_pump_rows: Vec<RowKind> = compiled
+            .instances()
+            .iter()
+            .filter(|inst| compiled.programs()[inst.program().index()].law == mt_read)
+            .flat_map(|inst| inst.inputs.iter().filter_map(crate::body::Bound::unknown))
+            .map(|u| compiled.rows()[u.index()].kind())
+            .filter(|kind| matches!(kind, RowKind::Algebraic(slot) if slot.law == field))
+            .collect();
+        assert_eq!(bound_pump_rows.len(), 1);
+        assert!(matches!(
+            bound_pump_rows[0],
+            RowKind::Algebraic(Slot {
+                at: Context::Site(site),
+                ..
+            }) if site.key() == "bed"
+        ));
+
+        assert_eq!(
+            build(Case::Unemitted).err(),
+            Some(AdmissionError::Compile(CompileDefect::UnemittedField {
+                law: mt_read,
+                field,
+            }))
+        );
+        let unwired = [
+            (Case::CvKept, "CV", "cv kept pump"),
+            (Case::CvDiscarded, "CV", "cv discarded pump"),
+            (Case::CvUnreadExplicit, "CV", "cv explicit pump"),
+            (Case::CvGuard, "CV", "cv switch"),
+            (Case::FlOwnBed, "FL", "fl forged pump"),
+            (Case::MtAtBody, "MT", "mt body pump"),
+            (Case::MtAtTissue, "MT", "mt tissue pump"),
+            (Case::MtAtJunction, "MT", "mt junction pump"),
+        ];
+        for (case, owner, local) in unwired {
+            assert_eq!(
+                build(case).err(),
+                Some(AdmissionError::Compile(CompileDefect::UnwiredRead {
+                    law: LawName { owner, local },
+                    field,
+                })),
+                "{owner}.{local}"
+            );
+        }
+        Ok(())
     }
 }

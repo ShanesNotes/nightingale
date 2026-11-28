@@ -1,0 +1,102 @@
+[[mutant]]
+name = "paid-pump-work-uses-chemical-energy-receipt"
+path = "crates/ng-contract/src/compile.rs"
+old = '''
+        Family::Heat(HeatRoute::PaidPumps) => {
+            let list: Vec<_> = beds().collect();
+            if list.is_empty() {
+                Vec::new()
+            } else {
+                let core = require_store(Space::Thermal)?;
+                list.into_iter().map(|bed| at(bed, [heat(bed), core])).collect()
+            }
+        }'''
+new = '''
+        Family::Heat(HeatRoute::PaidPumps) => beds()
+            .map(|bed| Reach {
+                context: Context::Site(bed),
+                ends: [Terminal::Exterior("chemical energy"), Terminal::Pool(heat(bed))],
+            })
+            .collect(),'''
+test = "-p ng-contract --test routes paid_pump_work_transfers_each_beds_heat_to_the_core_store_with_no_chemical_energy_receipt"
+
+[[mutant]]
+name = "paid-pump-work-reverses-ends"
+path = "crates/ng-contract/src/compile.rs"
+old = '''
+        Family::Heat(HeatRoute::PaidPumps) => {
+            let list: Vec<_> = beds().collect();
+            if list.is_empty() {
+                Vec::new()
+            } else {
+                let core = require_store(Space::Thermal)?;
+                list.into_iter().map(|bed| at(bed, [heat(bed), core])).collect()
+            }
+        }'''
+new = '''
+        Family::Heat(HeatRoute::PaidPumps) => {
+            let list: Vec<_> = beds().collect();
+            if list.is_empty() {
+                Vec::new()
+            } else {
+                let core = require_store(Space::Thermal)?;
+                list.into_iter().map(|bed| at(bed, [core, heat(bed)])).collect()
+            }
+        }'''
+test = "-p ng-contract --test routes paid_pump_work_transfers_each_beds_heat_to_the_core_store_with_no_chemical_energy_receipt"
+
+[[mutant]]
+name = "paid-pump-work-allows-unpaid-schema"
+path = "crates/ng-contract/src/compile.rs"
+old = '''    if has_paid_pumps && !schema.pumps_paid {'''
+new = '''    if false && has_paid_pumps && !schema.pumps_paid {'''
+test = "-p ng-contract --test routes schema_pay_pumps_refuses_duplicate_single_bed_missing_bed_heat_missing_core_store_and_unpaid_request"
+
+[[mutant]]
+name = "paid-pump-work-skips-bed-heat-check"
+path = "crates/ng-contract/src/compile.rs"
+old = '''        if let Some(&site) = beds.iter().find(|&&bed| !held(bed, Space::Thermal)) {'''
+new = '''        if let Some(&site) = beds.iter().find(|_| false) {'''
+test = "-p ng-contract --test routes schema_pay_pumps_refuses_duplicate_single_bed_missing_bed_heat_missing_core_store_and_unpaid_request"
+
+[[mutant]]
+name = "paid-pump-work-skips-core-store-check"
+path = "crates/ng-contract/src/compile.rs"
+old = '''        if has_paid_pumps && !core_thermal {'''
+new = '''        if false && has_paid_pumps && !core_thermal {'''
+test = "-p ng-contract --test routes schema_pay_pumps_refuses_duplicate_single_bed_missing_bed_heat_missing_core_store_and_unpaid_request"
+
+[[mutant]]
+name = "paid-pump-work-allows-both-routes"
+path = "crates/ng-contract/src/compile.rs"
+old = '''    if has_paid_pumps && has_receipt_pumps {'''
+new = '''    if false && has_paid_pumps && has_receipt_pumps {'''
+test = "-p ng-contract --test routes schema_pay_pumps_refuses_duplicate_single_bed_missing_bed_heat_missing_core_store_and_unpaid_request"
+
+[[mutant]]
+name = "pay-pumps-twice-accepted"
+path = "crates/ng-contract/src/scope.rs"
+old = '''        if self.pumps_paid {'''
+new = '''        if false && self.pumps_paid {'''
+test = "-p ng-contract --test routes schema_pay_pumps_refuses_duplicate_single_bed_missing_bed_heat_missing_core_store_and_unpaid_request"
+
+[[mutant]]
+name = "pay-work-accepts-pumps"
+path = "crates/ng-contract/src/scope.rs"
+old = '''        if work == Work::Pumps {'''
+new = '''        if false && work == Work::Pumps {'''
+test = "-p ng-contract --test routes schema_pay_pumps_refuses_duplicate_single_bed_missing_bed_heat_missing_core_store_and_unpaid_request"
+
+[[mutant]]
+name = "pumps-paid-left-out-of-schema-seal"
+path = "crates/ng-contract/src/scope.rs"
+old = '''            out.number(u64::MAX - 2);'''
+new = '''            let _ = u64::MAX;'''
+test = "-p ng-contract --lib scope::tests::paid_pump_work_seals_under_its_own_tag_without_moving_unpaid_schemas"
+
+[[mutant]]
+name = "paid-pump-work-read-by-another-card"
+path = "crates/ng-contract/src/compile.rs"
+old = '''    if law.owner != crate::Metabolism::CARD || place != Where::Here {'''
+new = '''    if place != Where::Here {'''
+test = "-p ng-contract --lib compile::tests::only_metabolism_at_a_capillary_bed_may_read_paid_pump_work"

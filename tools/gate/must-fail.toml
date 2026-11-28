@@ -335,3 +335,34 @@ mutants = [
 [[row]]
 core = "A body that resets a phase it does not declare a rhythm, under a policy that names that phase as a rhythm's clock"
 mutants = ["edge-clock-takes-any-declared-rhythm", "undeclared-clock-refused-as-coverage"]
+
+[[row]]
+core = "A body that requests paid cellular pump work on an unpaid schema, with both pump routes, with ends reversed, with a chemical-energy receipt, or missing a bed's heat or the core thermal store"
+mutants = [
+  "paid-pump-work-uses-chemical-energy-receipt",
+  "paid-pump-work-reverses-ends",
+  "paid-pump-work-allows-unpaid-schema",
+  "paid-pump-work-skips-bed-heat-check",
+  "paid-pump-work-skips-core-store-check",
+  "paid-pump-work-allows-both-routes",
+  "pay-pumps-twice-accepted",
+  "pay-work-accepts-pumps",
+  "pumps-paid-left-out-of-schema-seal",
+]
+doctests = [
+  { path = "crates/ng-contract/src/scope.rs", code = "E0599", text = "let _ = p.paid_pump_work(mt);" },
+  { path = "crates/ng-contract/src/scope.rs", code = "E0599", text = "let _ = pumps.from_amount::<Energy>();" },
+  { path = "crates/ng-contract/src/scope.rs", code = "E0308", text = "fn wrong_pump_owner<'b>(" },
+  { path = "crates/ng-contract/src/scope.rs", code = "E0308", text = "rate: PureKernel<'b, Fluids, Rate<Energy>, VesselSegment>," },
+  { path = "crates/ng-contract/src/scope.rs", code = "E0308", text = "rate: PureKernel<'b, Fluids, Rate<Potassium>, CapillaryBed>," },
+]
+
+[[row]]
+core = "Paid cellular pump work read by another card or off a capillary bed, kept, discarded, in an explicit field or in a guard"
+mutants = ["paid-pump-work-read-by-another-card"]
+doctests = [
+  { path = "crates/ng-contract/src/scope/metabolism.rs", code = "E0599", text = "fn wrong<'b>(p: &CardiovascularPorts<'b>) -> BedPumpWork<'b> {" },
+  { path = "crates/ng-contract/src/scope/metabolism.rs", code = "E0308", text = "k: &mut Kernel<'b, 'k, Cardiovascular, CapillaryBed>," },
+  { path = "crates/ng-contract/src/scope/metabolism.rs", code = "E0308", text = "k: &mut Kernel<'b, 'k, Metabolism, TissueSite>," },
+  { path = "crates/ng-contract/src/scope/metabolism.rs", code = "E0308", text = "let _ = k.add(oxygen, power);" },
+]

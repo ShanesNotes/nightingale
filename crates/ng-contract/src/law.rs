@@ -190,6 +190,8 @@ pub enum HeatRoute {
     Conduction,
     /// Metabolism's chemical energy into each bed's heat: the work of its cells' pumps.
     Pumps,
+    /// Each bed's own heat into the core store: cellular pump work paid by that bed's fuel with no receipt.
+    PaidPumps,
 }
 impl HeatRoute {
     const fn name(self) -> &'static str {
@@ -198,6 +200,7 @@ impl HeatRoute {
             HeatRoute::CarriedByBlood => "heat carried by blood",
             HeatRoute::Conduction => "conduction",
             HeatRoute::Pumps => "pump work",
+            HeatRoute::PaidPumps => crate::scope::PAID_PUMP_WORK,
         }
     }
 }
@@ -326,7 +329,9 @@ impl Family {
                 | Passage::Secretion,
                 _,
             )
-            | Family::Heat(HeatRoute::FromBeds | HeatRoute::Pumps) => MissingPool::Refuse,
+            | Family::Heat(HeatRoute::FromBeds | HeatRoute::Pumps | HeatRoute::PaidPumps) => {
+                MissingPool::Refuse
+            }
         }
     }
 }
@@ -2888,10 +2893,13 @@ pub(crate) struct FragmentData {
 }
 impl FragmentData {
     pub(crate) fn owe_flow(&mut self, family: Family) {
+        self.owe_defined_route(family, dimension::<Rate<Water>>());
+    }
+    pub(crate) fn owe_defined_route(&mut self, family: Family, dimension: String) {
         self.slots.push(SlotDeclaration {
             name: family.name(),
             kind: SlotKind::Defined,
-            dimension: dimension::<Rate<Water>>(),
+            dimension,
             set: AdmissibleSet::Finite,
             over: Over::Route(family),
         });

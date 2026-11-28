@@ -1,11 +1,11 @@
-use super::{CORE_TEMPERATURE, TISSUE_TEMPERATURE, process_route};
+use super::{CORE_TEMPERATURE, PAID_PUMP_WORK, TISSUE_TEMPERATURE, process_route};
 use crate::catalog::{CoreTemperature, Defines};
 use crate::law::{Brand, Expr, Family, Kernel, Over, StoreHeat, StoreTemperature};
 use crate::{
     Acetylcholine, AdmissionError, Beds, Besides, BoundaryProcess, BoundaryRoute, CapillaryBed, CellFuel,
-    Dimensionless, Energy, FatStore, FragmentBuilder, HeatRoute, LawName, Liver, Metabolism, Output, Owner,
-    PerSite, ReadPort, Respired, SiteRoute, SiteSet, Skin, Species, Temperature, TissueSite, Triglyceride,
-    Wall,
+    Dimensionless, Energy, FatStore, Fluids, FragmentBuilder, HeatRoute, LawName, Liver, Metabolism, Output,
+    Owner, PerSite, Rate, ReadPort, Respired, SiteRoute, SiteSet, Skin, Species, Temperature, TissueSite,
+    Triglyceride, Wall,
 };
 use core::marker::PhantomData;
 
@@ -162,6 +162,60 @@ impl<'b> SkinSweatEffect<'b> {
         laws: &mut Kernel<'b, 'k, Metabolism, Beds<Skin>>,
     ) -> Expr<'b, 'k, Metabolism, Dimensionless> {
         laws.at_junction(&self.effect)
+    }
+}
+
+/// What MT reads of each bed's paid cellular pump work, at that bed's kernel and nowhere else. Compile refuses any
+/// other reader, place or hand-built port.
+pub struct BedPumpWork<'b> {
+    work: ReadPort<'b, Metabolism, PerSite<CapillaryBed, Rate<Energy>>>,
+}
+impl<'b> BedPumpWork<'b> {
+    /// The bed's paid cellular pump work as a rate of energy, in an MT capillary-bed kernel.
+    /// ```
+    /// use ng_contract::*;
+    /// fn read<'b, 'k>(
+    ///     pumps: &BedPumpWork<'b>,
+    ///     k: &mut Kernel<'b, 'k, Metabolism, CapillaryBed>,
+    /// ) -> Expr<'b, 'k, Metabolism, Rate<Energy>> {
+    ///     pumps.at_bed(k)
+    /// }
+    /// ```
+    /// Only MT reads it, at a capillary bed, as a rate of energy.
+    /// ```compile_fail,E0308
+    /// use ng_contract::*;
+    /// fn wrong<'b, 'k>(
+    ///     pumps: &BedPumpWork<'b>,
+    ///     k: &mut Kernel<'b, 'k, Cardiovascular, CapillaryBed>,
+    /// ) {
+    ///     let _ = pumps.at_bed(k);
+    /// }
+    /// ```
+    /// ```compile_fail,E0308
+    /// use ng_contract::*;
+    /// fn wrong<'b, 'k>(
+    ///     pumps: &BedPumpWork<'b>,
+    ///     k: &mut Kernel<'b, 'k, Metabolism, TissueSite>,
+    /// ) {
+    ///     let _ = pumps.at_bed(k);
+    /// }
+    /// ```
+    /// ```compile_fail,E0308
+    /// use ng_contract::*;
+    /// fn wrong<'b, 'k>(
+    ///     pumps: &BedPumpWork<'b>,
+    ///     k: &mut Kernel<'b, 'k, Metabolism, CapillaryBed>,
+    ///     oxygen: Expr<'b, 'k, Metabolism, Rate<Oxygen>>,
+    /// ) {
+    ///     let power = pumps.at_bed(k);
+    ///     let _ = k.add(oxygen, power);
+    /// }
+    /// ```
+    pub fn at_bed<'k>(
+        &self,
+        k: &mut Kernel<'b, 'k, Metabolism, CapillaryBed>,
+    ) -> Expr<'b, 'k, Metabolism, Rate<Energy>> {
+        k.at_site(&self.work)
     }
 }
 
@@ -322,6 +376,27 @@ impl<'b> MetabolismPorts<'b> {
     pub fn sweat_effect(&self) -> SkinSweatEffect<'b> {
         SkinSweatEffect {
             effect: super::effect::<_, _, Acetylcholine>(),
+        }
+    }
+    /// Each bed's paid cellular pump work, FL's rate read by MT at every capillary bed. Only MT's ports issue it.
+    /// ```compile_fail,E0599
+    /// use ng_contract::*;
+    /// fn wrong<'b>(p: &CardiovascularPorts<'b>) -> BedPumpWork<'b> {
+    ///     p.pump_work()
+    /// }
+    /// ```
+    /// ```
+    /// use ng_contract::*;
+    /// fn issued<'b>(p: &MetabolismPorts<'b>) -> BedPumpWork<'b> {
+    ///     p.pump_work()
+    /// }
+    /// ```
+    pub fn pump_work(&self) -> BedPumpWork<'b> {
+        BedPumpWork {
+            work: ReadPort::field(LawName {
+                owner: Fluids::CARD,
+                local: PAID_PUMP_WORK,
+            }),
         }
     }
     pub fn boundary<P: BoundaryProcess<Card = Metabolism>>(
