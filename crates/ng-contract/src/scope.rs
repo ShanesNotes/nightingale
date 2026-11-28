@@ -35,7 +35,7 @@ pub use gastrointestinal::GastrointestinalPorts;
 pub use hematology::HematologyPorts;
 pub use hepatic::HepaticPorts;
 pub use immune::ImmunePorts;
-pub use metabolism::{MetabolismPorts, SkinSweatEffect, StoreTemperatures, TissueTemperatures};
+pub use metabolism::{BedPumpWork, MetabolismPorts, SkinSweatEffect, StoreTemperatures, TissueTemperatures};
 pub use musculoskeletal::MusculoskeletalPorts;
 pub use processes::*;
 pub use respiratory::RespiratoryPorts;
@@ -45,6 +45,7 @@ pub(crate) const CORE_TEMPERATURE: &str = "core_temperature";
 /// Every other tissue heat store's temperature, MT's own row at the store's site.
 pub(crate) const TISSUE_TEMPERATURE: &str = "tissue_temperature";
 pub(crate) const BLOOD_PRESSURE: &str = "blood pressure";
+pub(crate) const PAID_PUMP_WORK: &str = "paid pump work";
 pub(crate) const BINARY64_EXACT: i64 = 1 << 53;
 
 /// The anatomy and the composition data laws never see: which species live in which spaces, where a route crosses
@@ -59,14 +60,16 @@ pub struct Schema {
     pub(crate) left_out: Vec<(Space, &'static str)>,
     pub(crate) energy: Vec<(Species, i64)>,
     pub(crate) payers: Vec<(Work, SiteId)>,
+    pub(crate) pumps_paid: bool,
 }
 
-/// Work into the elastic store that a bed's heat pays once the schema names that bed, and the receipt
-/// `chemical energy` pays otherwise.
+/// Work into an elastic or heat store that a bed's heat pays once the schema names that payment, and the receipt
+/// `chemical energy` pays otherwise for the heart and the walls.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Work {
     Stroke,
     Walls,
+    Pumps,
 }
 #[derive(Clone, Copy)]
 pub(crate) struct RouteBoundary {
@@ -93,12 +96,17 @@ impl Schema {
             left_out: Vec::new(),
             energy: Vec::new(),
             payers: Vec::new(),
+            pumps_paid: false,
         })
     }
 
-    /// Names the capillary bed whose heat pays `work`. Refuses a site the map does not hold, a site that is no bed,
-    /// and a work already paid, by this bed or another.
+    /// Names the capillary bed whose heat pays `work`. Refuses `Work::Pumps` (each bed pays its own pumps through
+    /// `pay_pumps`), a site the map does not hold, a site that is no bed, and a work already paid, by this bed or
+    /// another.
     pub fn pay_work(&mut self, work: Work, bed: SiteId) -> Result<(), AdmissionError> {
+        if work == Work::Pumps {
+            return Err(AdmissionError::PerBedWorkTakesNoBed { work });
+        }
         if !self.anatomy.sites().any(|known| known == bed) {
             return Err(AdmissionError::SiteOffTheMap { site: bed });
         }
@@ -112,6 +120,16 @@ impl Schema {
                 Ok(())
             }
         }
+    }
+
+    /// Declares that each capillary bed's heat pays its own cells' pumps into the core thermal store. Refuses a second
+    /// call.
+    pub fn pay_pumps(&mut self) -> Result<(), AdmissionError> {
+        if self.pumps_paid {
+            return Err(AdmissionError::WorkPaidTwice { work: Work::Pumps });
+        }
+        self.pumps_paid = true;
+        Ok(())
     }
 
     /// `Q` lives in this space of every site of a set, so blood and urine can hold different things in a lumen.
@@ -286,6 +304,7 @@ impl Seal for Schema {
             left_out,
             energy,
             payers,
+            pumps_paid,
         } = self;
         anatomy.digest().seal(out);
         let mut pools: Vec<(SiteId, Space, Species)> = self.pools().collect();
@@ -345,6 +364,11 @@ impl Seal for Schema {
                 out.number(work as u64);
                 bed.seal(out);
             }
+        }
+        // Written only when pumps are bed-paid, after a tag distinct from row counts, energy and payers, so no unpaid
+        // schema's bytes move.
+        if *pumps_paid {
+            out.number(u64::MAX - 2);
         }
     }
 }
@@ -810,6 +834,90 @@ impl<'b> FluidsPorts<'b> {
         laws.request(family);
         SiteRoute::requested(family)
     }
+    /// Each bed's cellular pump work paid by its own bed's heat into the core thermal store, with no `chemical energy`
+    /// receipt. Compile refuses a schema that did not declare `Schema::pay_pumps`. Only FL's ports issue it.
+    /// ```compile_fail,E0599
+    /// use ng_contract::*;
+    /// fn wrong<'b>(p: &MetabolismPorts<'b>, mt: &mut FragmentBuilder<'b, Metabolism>) {
+    ///     let _ = p.paid_pump_work(mt);
+    /// }
+    /// ```
+    /// ```
+    /// use ng_contract::*;
+    /// fn issued<'b>(p: &FluidsPorts<'b>, fl: &mut FragmentBuilder<'b, Fluids>) -> PaidPumpWork<'b> {
+    ///     p.paid_pump_work(fl)
+    /// }
+    /// ```
+    pub fn paid_pump_work(&self, laws: &mut FragmentBuilder<'b, Fluids>) -> PaidPumpWork<'b> {
+        let family = Family::Heat(HeatRoute::PaidPumps);
+        laws.request(family);
+        PaidPumpWork {
+            route: SiteRoute::requested(family),
+        }
+    }
+}
+/// Each bed's cellular pump work paid from its own bed's heat into the core thermal store, with no `chemical energy`
+/// receipt. It posts a rate and reads no amount.
+/// ```compile_fail,E0599
+/// use ng_contract::*;
+/// fn wrong(pumps: &PaidPumpWork<'_>) {
+///     let _ = pumps.from_amount::<Energy>();
+/// }
+/// ```
+pub struct PaidPumpWork<'b> {
+    route: SiteRoute<'b, Fluids, CapillaryBed, Energy>,
+}
+impl<'b> PaidPumpWork<'b> {
+    /// Posts the pump work law: FL's energy rate at each bed, debited from that bed's heat and credited to the core
+    /// thermal store.
+    /// ```
+    /// use ng_contract::*;
+    /// fn post<'b>(
+    ///     pumps: &PaidPumpWork<'b>,
+    ///     fl: &mut FragmentBuilder<'b, Fluids>,
+    ///     rate: PureKernel<'b, Fluids, Rate<Energy>, CapillaryBed>,
+    /// ) {
+    ///     pumps.post(fl, rate);
+    /// }
+    /// ```
+    /// The rate is a bed's, in energy, from FL.
+    /// ```compile_fail,E0308
+    /// use ng_contract::*;
+    /// fn wrong_pump_owner<'b>(
+    ///     pumps: &PaidPumpWork<'b>,
+    ///     fl: &mut FragmentBuilder<'b, Fluids>,
+    ///     rate: PureKernel<'b, Metabolism, Rate<Energy>, CapillaryBed>,
+    /// ) {
+    ///     pumps.post(fl, rate);
+    /// }
+    /// ```
+    /// ```compile_fail,E0308
+    /// use ng_contract::*;
+    /// fn wrong<'b>(
+    ///     pumps: &PaidPumpWork<'b>,
+    ///     fl: &mut FragmentBuilder<'b, Fluids>,
+    ///     rate: PureKernel<'b, Fluids, Rate<Energy>, VesselSegment>,
+    /// ) {
+    ///     pumps.post(fl, rate);
+    /// }
+    /// ```
+    /// ```compile_fail,E0308
+    /// use ng_contract::*;
+    /// fn wrong<'b>(
+    ///     pumps: &PaidPumpWork<'b>,
+    ///     fl: &mut FragmentBuilder<'b, Fluids>,
+    ///     rate: PureKernel<'b, Fluids, Rate<Potassium>, CapillaryBed>,
+    /// ) {
+    ///     pumps.post(fl, rate);
+    /// }
+    /// ```
+    pub fn post(
+        &self,
+        fl: &mut FragmentBuilder<'b, Fluids>,
+        rate: PureKernel<'b, Fluids, Rate<Energy>, CapillaryBed>,
+    ) {
+        fl.transfer_at(&self.route, rate);
+    }
 }
 pub struct NervousPorts<'b> {
     brand: Brand<'b>,
@@ -1135,6 +1243,29 @@ mod tests {
             bed.seal(&mut expected);
         }
         assert_eq!(sealed(&named), expected.into_bytes());
+    }
+
+    #[test]
+    fn paid_pump_work_seals_under_its_own_tag_without_moving_unpaid_schemas() {
+        let (bare, first, _) = schema();
+        let (mut pumps_only, ..) = schema();
+        pumps_only.pay_pumps().expect("once");
+        let mut expected = Canonical::new("schema");
+        bare.seal(&mut expected);
+        expected.number(u64::MAX - 2);
+        assert_eq!(sealed(&pumps_only), expected.into_bytes());
+
+        let (mut payers_only, ..) = schema();
+        payers_only.pay_work(Work::Stroke, first).expect("a bed");
+        let (mut both, ..) = schema();
+        both.pay_work(Work::Stroke, first).expect("a bed");
+        both.pay_pumps().expect("once");
+        let mut expected = Canonical::new("schema");
+        payers_only.seal(&mut expected);
+        expected.number(u64::MAX - 2);
+        assert_eq!(sealed(&both), expected.into_bytes());
+        assert_ne!(sealed(&pumps_only), sealed(&bare));
+        assert_ne!(sealed(&both), sealed(&payers_only));
     }
 
     #[test]

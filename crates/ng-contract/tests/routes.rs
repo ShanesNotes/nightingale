@@ -1608,3 +1608,255 @@ fn route_endpoint_refusal_is_invariant_to_port_declaration_order() {
     assert_eq!(run(true), expected);
     assert_eq!(run(false), expected);
 }
+
+#[test]
+fn paid_pump_work_transfers_each_beds_heat_to_the_core_store_with_no_chemical_energy_receipt()
+-> Result<(), AdmissionError> {
+    let mut schema = Schema::new(whole_body()?)?;
+    watery_spaces_left_out(&mut schema);
+    schema.carry::<Energy, CapillaryBed>(Space::Thermal);
+    schema.pool::<Energy>(site::<TissueSite>("body"), Space::Thermal)?;
+    schema.pay_pumps()?;
+    let class = wave()?;
+    let compiled = assemble(schema, |mut body| {
+        let (mut fl, ports) = body.fluids()?.parts();
+        let pumps = ports.paid_pump_work(&mut fl);
+        let still = fl.site_kernel(|mut k| {
+            let zero = k.zero::<Rate<Energy>>();
+            k.finish(zero, fl.every_mode(), class)
+        });
+        pumps.post(&mut fl, still);
+        body.add(fl.finish());
+        let (mut mt, ports) = body.metabolism(None)?.parts();
+        let read_pumps = ports.pump_work();
+        let (out, _) = mt.site_field::<CapillaryBed, Rate<Energy>>("pump read", Admissible::finite());
+        let value = mt.site_kernel(|mut k| {
+            let work = read_pumps.at_bed(&mut k);
+            k.finish(work, mt.every_mode(), class)
+        });
+        mt.define_at(&out, value);
+        body.add(mt.finish());
+        body.compile()
+    })?;
+    let cols = columns(&compiled, "paid pump work");
+    assert_eq!(cols.len(), BEDS.len());
+    for (context, receipt, ends) in &cols {
+        let Context::Site(bed) = *context else {
+            panic!("paid pump work column stands at a bed");
+        };
+        assert_eq!(*receipt, None);
+        let mut sorted = ends.clone();
+        sorted.sort_unstable();
+        let mut expected = vec![(bed.key(), Space::Thermal, -1), ("body", Space::Thermal, 1)];
+        expected.sort_unstable();
+        assert_eq!(sorted, expected);
+    }
+    assert!(
+        compiled
+            .columns()
+            .iter()
+            .all(|col| col.receipt().is_none_or(|r| r.boundary() != "chemical energy"))
+    );
+    let pump_rows: usize = compiled
+        .rows()
+        .iter()
+        .filter(|row| {
+            matches!(
+                row.kind(),
+                RowKind::Algebraic(Slot {
+                    law: LawName {
+                        owner: "FL",
+                        local: "paid pump work",
+                    },
+                    at: Context::Site(_),
+                })
+            )
+        })
+        .count();
+    assert_eq!(pump_rows, BEDS.len());
+
+    let unnamed = paid_work(&[], false)?;
+    let mut paid_schema = Schema::new(whole_body()?)?;
+    watery_spaces_left_out(&mut paid_schema);
+    paid_schema.carry::<Energy, CapillaryBed>(Space::Thermal);
+    paid_schema.pay_pumps()?;
+    let with_flag = assemble(paid_schema, |mut body| {
+        let (mut fl, ports) = body.fluids()?.parts();
+        let pumps = ports.pump_work(&mut fl);
+        zero_site(&mut fl, &pumps, class);
+        body.add(fl.finish());
+        body.compile()
+    })?;
+    assert_ne!(with_flag.model_hash(), unnamed.model_hash());
+    Ok(())
+}
+
+#[test]
+fn schema_pay_pumps_refuses_duplicate_single_bed_missing_bed_heat_missing_core_store_and_unpaid_request()
+-> Result<(), AdmissionError> {
+    let liver = site::<CapillaryBed>("liver bed");
+    let gut = site::<CapillaryBed>("gut bed");
+    let class = wave()?;
+
+    let mut schema = Schema::new(whole_body()?)?;
+    assert_eq!(
+        schema.pay_work(Work::Pumps, liver),
+        Err(AdmissionError::PerBedWorkTakesNoBed { work: Work::Pumps })
+    );
+    schema.pay_pumps()?;
+    assert_eq!(
+        schema.pay_pumps(),
+        Err(AdmissionError::WorkPaidTwice { work: Work::Pumps })
+    );
+
+    let mut unpaid = Schema::new(whole_body()?)?;
+    watery_spaces_left_out(&mut unpaid);
+    unpaid.carry::<Energy, CapillaryBed>(Space::Thermal);
+    unpaid.pool::<Energy>(site::<TissueSite>("body"), Space::Thermal)?;
+    let res = assemble(unpaid, |mut body| {
+        let (mut fl, ports) = body.fluids()?.parts();
+        let pumps = ports.paid_pump_work(&mut fl);
+        let still = fl.site_kernel(|mut k| {
+            let zero = k.zero::<Rate<Energy>>();
+            k.finish(zero, fl.every_mode(), class)
+        });
+        pumps.post(&mut fl, still);
+        body.add(fl.finish());
+        body.compile()
+    });
+    assert_eq!(
+        res.map(|_| ()),
+        Err(AdmissionError::Compile(CompileDefect::UnpaidWork {
+            work: Work::Pumps
+        }))
+    );
+
+    for missing in [liver, gut] {
+        let mut cold = Schema::new(whole_body()?)?;
+        watery_spaces_left_out(&mut cold);
+        cold.pool::<Energy>(site::<TissueSite>("body"), Space::Thermal)?;
+        for name in BEDS {
+            let bed = site::<CapillaryBed>(name);
+            if bed != missing {
+                cold.pool::<Energy>(bed, Space::Thermal)?;
+            }
+        }
+        cold.pay_pumps()?;
+        let res = assemble(cold, |mut body| {
+            let (mut fl, ports) = body.fluids()?.parts();
+            let pumps = ports.paid_pump_work(&mut fl);
+            let still = fl.site_kernel(|mut k| {
+                let zero = k.zero::<Rate<Energy>>();
+                k.finish(zero, fl.every_mode(), class)
+            });
+            pumps.post(&mut fl, still);
+            body.add(fl.finish());
+            body.compile()
+        });
+        assert_eq!(
+            res.map(|_| ()),
+            Err(AdmissionError::Compile(CompileDefect::PayerHoldsNoHeat {
+                site: missing
+            }))
+        );
+    }
+
+    let mut no_core = Schema::new(whole_body()?)?;
+    watery_spaces_left_out(&mut no_core);
+    no_core.carry::<Energy, CapillaryBed>(Space::Thermal);
+    no_core.pay_pumps()?;
+    let res = assemble(no_core, |mut body| {
+        let (mut fl, ports) = body.fluids()?.parts();
+        let pumps = ports.paid_pump_work(&mut fl);
+        let still = fl.site_kernel(|mut k| {
+            let zero = k.zero::<Rate<Energy>>();
+            k.finish(zero, fl.every_mode(), class)
+        });
+        pumps.post(&mut fl, still);
+        body.add(fl.finish());
+        body.compile()
+    });
+    assert_eq!(
+        res.map(|_| ()),
+        Err(AdmissionError::Compile(CompileDefect::PaidWorkHasNoStore {
+            work: Work::Pumps
+        }))
+    );
+
+    let mut map = AnatomyBuilder::new();
+    let aorta = map.site::<VesselSegment>("aorta", at()?);
+    let bed = map.site::<CapillaryBed>("bed", at()?).id();
+    map.contain(aorta.id(), bed);
+    map.connect(Network::Vascular, aorta.id(), bed);
+    map.connect(Network::Vascular, bed, aorta.id());
+    let mut vessel_root = Schema::new(map.finish()?)?;
+    watery_spaces_left_out(&mut vessel_root);
+    vessel_root.carry::<Energy, CapillaryBed>(Space::Thermal);
+    vessel_root.pay_pumps()?;
+    let res = assemble(vessel_root, |mut body| {
+        let (mut fl, ports) = body.fluids()?.parts();
+        let pumps = ports.paid_pump_work(&mut fl);
+        let still = fl.site_kernel(|mut k| {
+            let zero = k.zero::<Rate<Energy>>();
+            k.finish(zero, fl.every_mode(), class)
+        });
+        pumps.post(&mut fl, still);
+        body.add(fl.finish());
+        body.compile()
+    });
+    assert_eq!(
+        res.map(|_| ()),
+        Err(AdmissionError::Compile(CompileDefect::PaidWorkHasNoStore {
+            work: Work::Pumps
+        }))
+    );
+
+    let mut both = Schema::new(whole_body()?)?;
+    watery_spaces_left_out(&mut both);
+    both.carry::<Energy, CapillaryBed>(Space::Thermal);
+    both.pool::<Energy>(site::<TissueSite>("body"), Space::Thermal)?;
+    both.pay_pumps()?;
+    let res = assemble(both, |mut body| {
+        let (mut fl, ports) = body.fluids()?.parts();
+        let receipt = ports.pump_work(&mut fl);
+        zero_site(&mut fl, &receipt, class);
+        let paid = ports.paid_pump_work(&mut fl);
+        let still = fl.site_kernel(|mut k| {
+            let zero = k.zero::<Rate<Energy>>();
+            k.finish(zero, fl.every_mode(), class)
+        });
+        paid.post(&mut fl, still);
+        body.add(fl.finish());
+        body.compile()
+    });
+    assert_eq!(
+        res.map(|_| ()),
+        Err(AdmissionError::Compile(CompileDefect::PumpWorkTwice))
+    );
+    Ok(())
+}
+
+#[test]
+fn a_dropped_paid_pump_work_still_owes_its_law() -> Result<(), AdmissionError> {
+    let mut schema = Schema::new(whole_body()?)?;
+    watery_spaces_left_out(&mut schema);
+    schema.carry::<Energy, CapillaryBed>(Space::Thermal);
+    schema.pool::<Energy>(site::<TissueSite>("body"), Space::Thermal)?;
+    schema.pay_pumps()?;
+    let res = assemble(schema, |mut body| {
+        let (mut fl, ports) = body.fluids()?.parts();
+        let _dropped = ports.paid_pump_work(&mut fl);
+        body.add(fl.finish());
+        body.compile()
+    });
+    assert_eq!(
+        res.map(|_| ()),
+        Err(AdmissionError::Compile(CompileDefect::OmittedLaw {
+            law: LawName {
+                owner: "FL",
+                local: "paid pump work",
+            }
+        }))
+    );
+    Ok(())
+}
