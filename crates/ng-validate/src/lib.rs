@@ -462,10 +462,10 @@ pub use slice::{
 };
 pub use split::{SplitFailure, draw_split_trace, split_gate};
 pub use trim::{
-    EventLog, FlightRecorderSpan, FlightRecorderTrigger, LinkBackend, LoggedEvent, MemoryLinks, Regenerated,
-    RegenerationError, RegenerationFinding, RegenerationSource, ReplayStore, RollingConfig, RollingError,
-    RollingOutcome, RollingStatus, RollingStore, SavedCheckpoint, ScheduledInput, StepTrace, StoreListing,
-    WitnessEntry, regenerate, run_rolling, run_rolling_with_replay,
+    AfterFailure, EventLog, FlightRecorderSpan, FlightRecorderTrigger, KeepsNothing, LinkBackend,
+    LoggedEvent, MemoryLinks, Regenerated, RegenerationError, RegenerationFinding, RegenerationSource,
+    ReplayStore, RollingConfig, RollingError, RollingOutcome, RollingStatus, RollingStore, SavedCheckpoint,
+    ScheduledInput, StepTrace, StoreListing, WitnessEntry, regenerate, run_rolling, run_rolling_with_replay,
 };
 pub use window::{Compared, SliceWindow, WindowPolicy};
 

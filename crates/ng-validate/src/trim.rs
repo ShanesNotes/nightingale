@@ -658,11 +658,22 @@ pub struct ScheduledInput {
     pub input: AuthorizedInput,
 }
 
+/// What a rolling run does once its certificate's fold first fails.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AfterFailure {
+    /// Steps on to the run's end, keeping every link from the checkpoint before the failing window.
+    #[default]
+    KeepToTheEnd,
+    /// Ends at the failing head: checkpoints it and closes the flight recorder's span there.
+    Stop,
+}
+
 #[derive(Clone)]
 pub struct RollingConfig {
     pub build_id: String,
     pub checkpoint_every_ns: NonZeroU64,
     pub late_inputs: Vec<ScheduledInput>,
+    pub after_failure: AfterFailure,
 }
 impl Default for RollingConfig {
     fn default() -> Self {
@@ -670,6 +681,7 @@ impl Default for RollingConfig {
             build_id: String::from("nightingale"),
             checkpoint_every_ns: NonZeroU64::new(MINUTE_NS).expect("positive minute"),
             late_inputs: Vec::new(),
+            after_failure: AfterFailure::KeepToTheEnd,
         }
     }
 }
@@ -718,6 +730,14 @@ impl EventLog {
 pub enum RollingStatus<'m> {
     Completed(Session<'m, Running>),
     Faulted(FaultReport),
+    /// Ended at the certificate's first failure under `AfterFailure::Stop`. It hands back the head's checkpoint,
+    /// which the store keeps too, and no session, since one bound to the store would extend the kept span with
+    /// each step. A caller carries the run on by resuming `head` through `ReplayStore::from_rolling` and enqueuing
+    /// `unsent` at their revisions.
+    Stopped {
+        head: SavedCheckpoint,
+        unsent: Vec<ScheduledInput>,
+    },
 }
 
 pub struct RollingOutcome<'m> {
@@ -745,7 +765,8 @@ pub enum RollingError {
 
 /// Runs `session` until `end` while folding `policy`, saving periodic checkpoints with their head links,
 /// trimming links outside the open window, latching the flight recorder on the first failure, flushing any
-/// pending links, and finishing the store at the end of the run.
+/// pending links, and finishing the store at the end of the run, or at the certificate's first failure under
+/// `AfterFailure::Stop`.
 pub fn run_rolling<'m>(
     session: Session<'m, Running>,
     end: SimTime,
@@ -960,6 +981,35 @@ fn run_rolling_inner<'m>(
                     needed_at: needed.or_else(|| fold.oldest_open_window_start()).unwrap_or(time),
                 });
             }
+            if config.after_failure == AfterFailure::Stop {
+                let head = match session.flush_store().and_then(|()| session.checkpoint()) {
+                    Ok(checkpoint) => SavedCheckpoint {
+                        revision: rev,
+                        time,
+                        seal,
+                        checkpoint,
+                    },
+                    Err(error) => {
+                        store.finish();
+                        return Err(RollingError::Checkpoint(error));
+                    }
+                };
+                let kept = head.clone();
+                store.record_exported_checkpoint(kept.revision, kept.time, kept.seal, kept.checkpoint);
+                store.finish();
+                return Ok(RollingOutcome {
+                    build_id: config.build_id,
+                    status: RollingStatus::Stopped {
+                        head,
+                        unsent: scheduled.split_off(next_input),
+                    },
+                    certificate: Err(failure),
+                    drift_tally: fold.drift_tally(),
+                    listing: store.listing(),
+                    event_log,
+                    step_trace,
+                });
+            }
         }
         if let Some(deadline) = next_checkpoint
             && time >= deadline
@@ -1067,6 +1117,17 @@ pub struct Regenerated<'m> {
     pub build: String,
     pub session: Session<'m, Running>,
     pub steps_verified: u64,
+}
+
+/// A history store that keeps no link and no witness.
+pub struct KeepsNothing;
+impl HistoryStore for KeepsNothing {
+    fn resolve(&self, _: &Digest) -> Option<Vec<u8>> {
+        None
+    }
+    fn keep(&self, _: Digest, _: &[u8]) -> Result<(), CheckpointError> {
+        Ok(())
+    }
 }
 
 /// The store a regeneration steps on: it reads ancestors' witnesses, links and recorded originating build id

@@ -1,12 +1,14 @@
 use crate::run::advance;
-use crate::{Compared, MemoryStore, Oscillation, ReplayCase, SliceWindow, TwoReservoirs, WindowPolicy};
+use crate::{
+    Compared, KeepsNothing, MemoryStore, Oscillation, ReplayCase, SliceWindow, TwoReservoirs, WindowPolicy,
+};
 use core::cell::RefCell;
 use ng_contract::{
     AcceptedStateView, AdmissionError, Attempt, BoundParameters, ColumnId, Compensated, CoupledProblem,
     CoupledSolver, DeclaredResolution, Digest, Dimensionless, EngineFault, InitializationFailure, Interval,
     Measure, NumericalRefusal, RunIdentity, SimTime, StepProposal, StepTicket, TrialFailure, Water,
 };
-use ng_record::{CheckpointError, Curve, Faulted, HistorySegment, HistoryStore, PatientRecord, Session};
+use ng_record::{Curve, Faulted, HistorySegment, PatientRecord, Session};
 
 const SECOND: u64 = 1_000_000_000;
 
@@ -386,16 +388,6 @@ pub fn accuracy(
 
 pub(crate) fn faulted(stopped: Session<'_, Faulted>) -> AccuracyFailure {
     AccuracyFailure::Faulted(*stopped.fault())
-}
-
-struct KeepsNothing;
-impl HistoryStore for KeepsNothing {
-    fn resolve(&self, _: &Digest) -> Option<Vec<u8>> {
-        None
-    }
-    fn keep(&self, _: Digest, _: &[u8]) -> Result<(), CheckpointError> {
-        Ok(())
-    }
 }
 
 fn oscillation_amplitude(

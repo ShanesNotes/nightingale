@@ -1,0 +1,25 @@
+[[mutant]]
+name = "the-stop-latches-no-span"
+path = "crates/ng-validate/src/trim.rs"
+old = '''            let needed = failure.window().map(|window| window.start());
+            if store
+                .latch_flight_recorder('''
+new = '''            let needed = failure.window().map(|window| window.start());
+            if config.after_failure == AfterFailure::KeepToTheEnd
+                && store
+                .latch_flight_recorder('''
+test = "-p ng-validate --test history_trim a_stopped_run_ends_at_the_folds_first_failure_and_keeps_the_flight_recorders_span_to_that_head"
+
+[[mutant]]
+name = "the-stop-runs-on-past-the-failure-to-the-next-checkpoint"
+path = "crates/ng-validate/src/trim.rs"
+old = '''            if config.after_failure == AfterFailure::Stop {'''
+new = '''            if config.after_failure == AfterFailure::Stop && next_checkpoint.is_some_and(|deadline| time >= deadline) {'''
+test = "-p ng-validate --test history_trim a_stopped_run_ends_at_the_folds_first_failure_and_keeps_the_flight_recorders_span_to_that_head"
+
+[[mutant]]
+name = "the-stop-hands-back-the-coverage-failure"
+path = "crates/ng-validate/src/trim.rs"
+old = '''                    certificate: Err(failure),'''
+new = '''                    certificate: fold.certificate(),'''
+test = "-p ng-validate --test history_trim a_run_stopped_before_its_coverage_span_hands_back_the_folds_own_failure_with_its_quantity_and_window"
