@@ -194,11 +194,6 @@ field = "key"
 reason = "key_word of the name, which the seal covers"
 
 [[crate.seal_skip]]
-item = "compile::bind"
-field = "key"
-reason = "a declaration found by this key, copied into its slot; the digest in this function orders guards and reads no declaration"
-
-[[crate.seal_skip]]
 item = "image::ImageParts::canonical"
 field = "owed"
 reason = "empty in every image: admission takes it, and parse writes the empty one"

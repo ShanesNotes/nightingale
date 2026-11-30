@@ -487,3 +487,77 @@ fn a_closed_row_and_a_plain_residual_are_two_models() -> Result<(), AdmissionErr
     assert_ne!(closed.model_hash(), plain.model_hash());
     Ok(())
 }
+
+fn landmark_on_set(skin_only: bool) -> Result<CompiledBody, AdmissionError> {
+    let mut map = AnatomyBuilder::new();
+    let root = map.site::<TissueSite>("body", position(0.0)?);
+    let artery = map.site::<VesselSegment>("artery", position(0.0)?);
+    let bed = map.site::<CapillaryBed>("skin bed", position(0.0)?);
+    map.contain(root.id(), artery.id());
+    map.contain(root.id(), bed.id());
+    map.connect(Network::Vascular, artery.id(), bed.id());
+    map.connect(Network::Vascular, bed.id(), artery.id());
+    map.serves(&bed, Tissue::Skin);
+    map.landmark(Landmark::CarotidSinus, bed.id(), bed.id());
+    let mut schema = Schema::new(map.finish()?)?;
+    schema.partial_volume(Measure::new(1.0)?)?;
+    schema.leave_out(Space::Interstitium, "a bench with no tissue");
+    schema.leave_out(Space::Cells, "a bench with no tissue");
+    assemble(schema, |mut assembly| {
+        let (mut cv, ports) = assembly.cardiovascular()?.parts();
+        let class = RateClass::new(RateBand::Reflex, 1_000_000_000)?;
+        let route = ports.circulation(&mut cv);
+        let flow = cv.edge_kernel(|mut k| {
+            let zero = k.zero::<Rate<Water>>();
+            k.finish(zero, cv.every_mode(), class)
+        });
+        cv.transfer_along(&route, flow);
+        let val = cv.parameter::<Dimensionless>(ParameterKey::new("cv.val"), Admissible::finite());
+        let at_mark = cv.algebraic::<Dimensionless>("at_mark", Admissible::finite());
+        if skin_only {
+            let (out, field) = cv.site_field::<Beds<Skin>, Dimensionless>("probe", Admissible::finite());
+            let site_law = cv.site_kernel::<Beds<Skin>, _, _>(|mut k| {
+                let v = k.parameter(&val);
+                k.finish(v, cv.every_mode(), class)
+            });
+            cv.define_at(&out, site_law);
+            let body_law = cv.kernel(|mut k| {
+                let own = k.algebraic(&at_mark);
+                let v = k.at_landmark(Landmark::CarotidSinus, &field);
+                let gap = k.subtract(own, v);
+                k.finish(gap, cv.every_mode(), class)
+            });
+            cv.residual(&at_mark, body_law);
+        } else {
+            let (out, field) = cv.site_field::<CapillaryBed, Dimensionless>("probe", Admissible::finite());
+            let site_law = cv.site_kernel::<CapillaryBed, _, _>(|mut k| {
+                let v = k.parameter(&val);
+                k.finish(v, cv.every_mode(), class)
+            });
+            cv.define_at(&out, site_law);
+            let body_law = cv.kernel(|mut k| {
+                let own = k.algebraic(&at_mark);
+                let v = k.at_landmark(Landmark::CarotidSinus, &field);
+                let gap = k.subtract(own, v);
+                k.finish(gap, cv.every_mode(), class)
+            });
+            cv.residual(&at_mark, body_law);
+        }
+        assembly.add(cv.finish());
+        assembly.compile()
+    })
+}
+
+#[test]
+fn a_landmark_reads_set_changes_the_model_hash_when_the_body_is_otherwise_identical()
+-> Result<(), AdmissionError> {
+    let (beds, skin) = (landmark_on_set(false)?, landmark_on_set(true)?);
+    assert_eq!(beds.rows(), skin.rows());
+    assert_eq!(beds.columns(), skin.columns());
+    assert_eq!(beds.instances(), skin.instances());
+    assert_eq!(beds.sparsity(), skin.sparsity());
+    assert_eq!(beds.conserved_basis().digest(), skin.conserved_basis().digest());
+    assert_ne!(beds.programs(), skin.programs());
+    assert_ne!(beds.model_hash(), skin.model_hash());
+    Ok(())
+}

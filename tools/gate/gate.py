@@ -807,15 +807,15 @@ class Rule:
     code: str
     phase: Phase
     check: Callable[[Workspace], list[Violation]]
-    probe: Mutation
+    probes: tuple[Mutation, ...]
 
 
 RULES: list[Rule] = []
 
 
-def rule(code: str, phase: Phase, probe: Mutation):
+def rule(code: str, phase: Phase, *probes: Mutation):
     def register(check: Callable[[Workspace], list[Violation]]):
-        RULES.append(Rule(code, phase, check, probe))
+        RULES.append(Rule(code, phase, check, probes))
         return check
 
     return register
@@ -1257,6 +1257,35 @@ def _signature_end(code: tuple[Token, ...], start: int) -> int:
     return len(code)
 
 
+def _is_test_fn(code: tuple[Token, ...], start: int) -> bool:
+    k = start - 1
+    while k >= 0:
+        v = code[k].value
+        if v in ("pub", "const", "async", "unsafe", "extern") or code[k].kind == "literal":
+            k -= 1
+        elif v == ")":
+            depth = 1
+            k -= 1
+            while k >= 0 and depth > 0:
+                depth += (code[k].value == ")") - (code[k].value == "(")
+                k -= 1
+        else:
+            break
+    while k >= 0 and code[k].value == "]":
+        depth, close = 1, k
+        k -= 1
+        while k >= 0 and depth > 0:
+            depth += (code[k].value == "]") - (code[k].value == "[")
+            k -= 1
+        if k < 0 or code[k].value != "#":
+            break
+        inner = [t.value for t in code[k + 2 : close]]
+        if inner == ["test"] or inner[-2:] == ["::", "test"]:
+            return True
+        k -= 1
+    return False
+
+
 def seal_scopes(src: Source) -> list[tuple[str, tuple[Token, ...]]]:
     code, stem = src.code, pathlib.PurePosixPath(src.path).stem
     items: list[tuple[int, int, int, str, bool, bool]] = []
@@ -1276,7 +1305,7 @@ def seal_scopes(src: Source) -> list[tuple[str, tuple[Token, ...]]]:
             items.append((i, j, _closing(code, j), code[i + 1].value, False, False))
     out = []
     for start, opening, close, name, _, is_impl in items:
-        if is_impl:
+        if is_impl or _is_test_fn(code, start):
             continue
         around = [item for item in items if item[1] < start <= item[2]]
         owner = max(around, key=lambda item: item[1], default=None)
@@ -1290,15 +1319,60 @@ def seal_scopes(src: Source) -> list[tuple[str, tuple[Token, ...]]]:
     return out
 
 
+def _split_top(tokens: tuple[Token, ...] | list[Token], sep: str) -> list[list[Token]]:
+    parts, cur, depth = [], [], 0
+    for tok in tokens:
+        if tok.value in ("(", "[", "{"):
+            depth += 1
+            cur.append(tok)
+        elif tok.value in (")", "]", "}"):
+            depth -= 1
+            cur.append(tok)
+        elif depth == 0 and tok.value == sep:
+            parts.append(cur)
+            cur = []
+        else:
+            cur.append(tok)
+    if cur:
+        parts.append(cur)
+    return parts
+
+
 def seal_holes(body: tuple[Token, ...]) -> list[tuple[int, str]]:
     out = []
-    for k in range(len(body) - 2):
+    n = len(body)
+    for k in range(n - 2):
         a, b, c = body[k], body[k + 1], body[k + 2]
         if a.value == "." and b.value == "." and c.value == "}":
             out.append((a.line, ".."))
-        elif a.kind == "ident" and b.value == ":" and c.value == "_" and k + 3 < len(body):
+        elif a.kind == "ident" and b.value == ":" and c.value == "_" and k + 3 < n:
             if body[k + 3].value in (",", "}"):
                 out.append((a.line, a.value))
+        elif a.kind == "ident" and a.value[:1].isupper() and b.value == "(":
+            if k > 0 and body[k - 1].value in (".", "fn", "struct", "enum", "trait", "type"):
+                continue
+            depth, end = 0, None
+            for j in range(k + 1, n):
+                v = body[j].value
+                if v in ("(", "[", "{"):
+                    depth += 1
+                elif v in (")", "]", "}"):
+                    depth -= 1
+                    if depth == 0:
+                        end = j
+                        break
+            if end is None:
+                continue
+            for idx, arg in enumerate(_split_top(body[k + 2 : end], ",")):
+                for branch in _split_top(arg, "|"):
+                    i = 0
+                    while i < len(branch) and branch[i].value in ("&", "mut", "ref"):
+                        i += 1
+                    core = branch[i:]
+                    if len(core) == 1 and core[0].value == "_":
+                        out.append((core[0].line, f"{a.value}.{idx}"))
+                    elif len(core) == 2 and core[0].value == "." and core[1].value == ".":
+                        out.append((core[0].line, ".."))
     return out
 
 
@@ -1306,9 +1380,14 @@ def seal_holes(body: tuple[Token, ...]) -> list[tuple[int, str]]:
     "seam.seal",
     "seam",
     edit("crates/ng-contract/src/body.rs", r"^            judged,$", "            judged: _,"),
+    edit(
+        "crates/ng-contract/src/law.rs",
+        r"^            Where::MarkOn\(sites, landmark\) => \{\n                out\.number\(8\);\n                sites\.seal\(out\);",
+        "            Where::MarkOn(_, landmark) => {\n                out.number(8);",
+    ),
 )
 def seals_name_every_field(ws: Workspace) -> list[Violation]:
-    """A destructure makes a new field E0027 until a seal names it, and `name: _` names it without sealing it."""
+    """A destructure makes a new field E0027 until a seal names it, and `_` in a struct or tuple pattern drops it."""
     code, out = "seam.seal", []
     for m in sorted(ws.members.values(), key=lambda m: m.name):
         row = ws.registry.row(m.name)
@@ -1326,11 +1405,12 @@ def seals_name_every_field(ws: Workspace) -> list[Violation]:
                         continue
                     seen.add((item, hole))
                     if (item, hole) not in listed:
+                        dropped = f"`{hole}`" if "." in hole else f"`{hole}: _`"
                         out.append(
                             Violation(
                                 code,
                                 f"{src.path}:{line}",
-                                f"`{hole}: _` leaves a field out of {item}; seal it, move it out of what is sealed, "
+                                f"{dropped} leaves a field out of {item}; seal it, move it out of what is sealed, "
                                 f"or list it as a seal_skip of {m.name} in {PATHS} with its reason",
                             )
                         )
@@ -1557,18 +1637,19 @@ def run_probes(ws: Workspace, tree_passes: bool) -> tuple[list[Violation], int]:
                 for v in check(copy_ws, "registration") + check(copy_ws, "seam")
             ]
         for r in RULES:
-            root = pathlib.Path(tmp) / r.code / "ws"
-            _copy(ws, root)
-            try:
-                r.probe.apply(root)
-                fired = any(v.code == r.code for v in r.check(load(root)))
-            except GateError as e:
-                out.append(Violation("probe", r.code, f"{r.probe.describe}: the mutated copy does not load: {e}"))
-                continue
-            if fired:
-                bites += 1
-            else:
-                out.append(Violation("probe", r.code, f"{r.probe.describe}: the rule does not fire on it"))
+            for idx, probe in enumerate(r.probes):
+                root = pathlib.Path(tmp) / f"{r.code}-{idx}" / "ws"
+                _copy(ws, root)
+                try:
+                    probe.apply(root)
+                    fired = any(v.code == r.code for v in r.check(load(root)))
+                except GateError as e:
+                    out.append(Violation("probe", r.code, f"{probe.describe}: the mutated copy does not load: {e}"))
+                    continue
+                if fired:
+                    bites += 1
+                else:
+                    out.append(Violation("probe", r.code, f"{probe.describe}: the rule does not fire on it"))
     return out, bites
 
 
@@ -1960,6 +2041,42 @@ SEAL_CASES: tuple[tuple[str, frozenset[str]], ...] = (
     (
         "fn outer() -> u8 { fn inner(d: D) -> Digest { let D { k: _, v } = d; Digest::of_canonical(&v) } 0 }",
         frozenset({"case::inner k"}),
+    ),
+    (
+        "impl Seal for Where { fn seal(&self, out: &mut Canonical) { match *self { "
+        "Where::Mark(landmark) | Where::MarkOn(_, landmark) => out.number(landmark as u64) } } }",
+        frozenset({"case::Where::seal MarkOn.0"}),
+    ),
+    (
+        "impl Seal for Where { fn seal(&self, out: &mut Canonical) { match *self { "
+        "Where::MarkOn(set, _) => set.seal(out) } } }",
+        frozenset({"case::Where::seal MarkOn.1"}),
+    ),
+    (
+        "impl Seal for Where { fn seal(&self, out: &mut Canonical) { match *self { "
+        "Where::MarkOn(..) => out.number(8) } } }",
+        frozenset({"case::Where::seal .."}),
+    ),
+    (
+        "impl Seal for Where { fn seal(&self, out: &mut Canonical) { match *self { "
+        "Where::DownIn(_) => out.number(7) } } }",
+        frozenset({"case::Where::seal DownIn.0"}),
+    ),
+    (
+        "impl Seal for Pair { fn seal(&self, out: &mut Canonical) { let Self(a, _) = self; a.seal(out); } }",
+        frozenset({"case::Pair::seal Self.1"}),
+    ),
+    (
+        "impl Seal for T { fn seal(&self, out: &mut Canonical) { if let Op::Input(Input::Read(_, Where::DownIn(set))) = self { set.seal(out); } } }",
+        frozenset({"case::T::seal Read.0"}),
+    ),
+    (
+        "#[test]\nfn check() { let mut o = Canonical::new(\"t\"); if let Op::Input(Input::Read(_, x)) = op { x.seal(&mut o); } }",
+        frozenset(),
+    ),
+    (
+        "impl Seal for T { fn seal(&self, out: &mut Canonical) { let _ = (a, b); match x { Some((u, _)) => u.seal(out), _ => {} } } }",
+        frozenset(),
     ),
 )
 

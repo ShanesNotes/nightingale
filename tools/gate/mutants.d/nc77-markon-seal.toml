@@ -1,0 +1,25 @@
+[[mutant]]
+name = "markon-seal-drops-its-set"
+path = "crates/ng-contract/src/law.rs"
+old = '''            Where::MarkOn(sites, landmark) => {
+                out.number(8);
+                sites.seal(out);
+                out.number(landmark as u64);
+            }'''
+new = '''            Where::MarkOn(sites, landmark) => {
+                let _ = sites;
+                out.number(8);
+                out.number(landmark as u64);
+            }'''
+test = "-p ng-contract --test model_hash a_landmark_reads_set_changes_the_model_hash_when_the_body_is_otherwise_identical"
+
+[[mutant]]
+name = "markon-seal-shares-bare-mark-tag"
+path = "crates/ng-contract/src/law.rs"
+old = '''            Where::MarkOn(sites, landmark) => {
+                out.number(8);
+                sites.seal(out);'''
+new = '''            Where::MarkOn(sites, landmark) => {
+                out.number(5);
+                sites.seal(out);'''
+test = "-p ng-contract --lib edge_read::a_landmark_reads_seal_names_its_set_and_separates_it_from_a_bare_mark"

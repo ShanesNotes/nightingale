@@ -210,6 +210,25 @@ fn a_downstream_reads_set_is_in_its_program_seal() {
 }
 
 #[test]
+fn a_landmark_reads_seal_names_its_set_and_separates_it_from_a_bare_mark() {
+    use crate::identity::{Canonical, Seal};
+    use crate::law::Where;
+
+    let prefix = Canonical::new("where").into_bytes().len();
+    let encoded = |place: Where| {
+        let mut out = Canonical::new("where");
+        place.seal(&mut out);
+        out.into_bytes()
+    };
+    let mark = encoded(Where::Mark(Landmark::CarotidSinus));
+    let beds = encoded(Where::MarkOn(CapillaryBed::SET, Landmark::CarotidSinus));
+    let skin = encoded(Where::MarkOn(Beds::<Skin>::SET, Landmark::CarotidSinus));
+    assert_ne!(beds, skin);
+    assert_ne!(mark, beds);
+    assert_ne!(mark[prefix..prefix + 8], beds[prefix..prefix + 8]);
+}
+
+#[test]
 fn a_law_none_of_whose_edges_ends_in_the_set_is_refused_by_name() {
     let refused = compiled(false).map(|_| ()).err();
     let law = cv("circulation");

@@ -3481,12 +3481,14 @@ fn bind(
             layout
         })
         .collect();
-    guards.sort_by_cached_key(|guard| {
-        let mut out = Canonical::new("guard");
-        guard.seal(&mut out);
-        out.digest()
-    });
+    guards.sort_by_cached_key(guard_digest);
     (parameters, instances, guards)
+}
+
+fn guard_digest(guard: &GuardLayout) -> crate::Digest {
+    let mut out = Canonical::new("guard");
+    guard.seal(&mut out);
+    out.digest()
 }
 
 fn closed_rows(fragments: &[FragmentData], rows: &Rows) -> Vec<usize> {
