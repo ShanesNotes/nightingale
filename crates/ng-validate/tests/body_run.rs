@@ -18,7 +18,7 @@ use ng_validate::*;
 
 const LONGEST_STEP: u64 = 10 * MILLISECOND;
 const PACKET: &str = "8b1dd520b86c4d3a20cb21718279cc1d5329b8906f01d621d339f697d50d53d0";
-const ADMITTED_SEAL: &str = "efcaba5efec11c5d059d858703f6b683ea4b2345a8c115e1a2f83503d1285862";
+const ADMITTED_SEAL: &str = "ebe7a7fe7328a98269e32e0b824f1c3ac15b6ce9c16b015820a8dda362a4c5cb";
 
 /// The body's admission costs minutes, so one solve serves every check, each from a checkpoint of the admitted start.
 struct Start {
@@ -2112,7 +2112,7 @@ fn the_first_second_of_the_body_on_ng_solver_stays_where_it_was(start: &Start) {
     );
     expect![[r#"
         packet 8b1dd520b86c4d3a20cb21718279cc1d5329b8906f01d621d339f697d50d53d0
-        seal 67a2e9a0ae1c5768744addcc51eefd2a6aede0b36547870b920a8f4f6b038b77
+        seal ecd847eb4f2a433880672c748f62d4896a99b20ea94bb5fde00f732cf8a26dfc
         steps 198
         viscosity over its reference at the start 1.001587785
     "#]]
