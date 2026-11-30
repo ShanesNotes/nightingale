@@ -16,10 +16,35 @@ const SET_POINT_SPEED: f64 = 1e-4;
 const SET_POINT_OFFSETS: [f64; 2] = [1.0, -1.0];
 const SET_POINT_NOTE: &str = "set point fixture: synthetic";
 
-const SHIVER_COMMANDS: [f64; 11] = [0.0, 1e-3, 0.05, 0.3, 1.0, 1.7, 2.0, 5.0, 1e3, 1e6, 1e7];
-/// The largest tested command the drive is held under one at. At exactly 1e7 it is one, and past that binary64's
-/// spacing at the command enters the smooth minimum.
+/// Past 1e7 come the commands at which the cap written as a smooth minimum passed one (just under 2^49, then just over
+/// 1e16) or gave the resting drive.
+const SHIVER_COMMANDS: [f64; 16] = [
+    0.0,
+    1e-3,
+    0.05,
+    0.3,
+    1.0,
+    1.7,
+    2.0,
+    5.0,
+    1e3,
+    1e6,
+    1e7,
+    562_949_953_421_311.94,
+    10_000_000_000_000_002.0,
+    1e20,
+    1e100,
+    1e150,
+];
+/// The largest listed command the drive is held under one and rising at. At 1e7 it is one.
 const SHIVER_UNDER_ONE: f64 = 1e6;
+/// The sweep's binades are 2^-20 to 2^511, by their biased binary64 exponents: past 2^512 a command's square is not
+/// finite.
+const BIAS: u64 = 1023;
+const SWEPT_FROM: u64 = BIAS - 20;
+const SWEPT_TO: u64 = BIAS + 511;
+/// Four commands a binade: its power, the power's neighbours below and above, and one and a half times the power.
+const SWEPT: usize = 2_128;
 const SHIVER_WIDTH: f64 = 0.1;
 const SHIVER_NOTE: &str = "shiver drive fixture: synthetic";
 
@@ -62,14 +87,23 @@ fn shiver_fixture() -> Result<CompiledBody, AdmissionError> {
     })
 }
 
-fn stated_shiver_drives() -> Result<[f64; 11], InitializationFailure> {
+fn swept_commands() -> Vec<f64> {
+    let mut commands = Vec::with_capacity(SWEPT);
+    for exponent in SWEPT_FROM..=SWEPT_TO {
+        let power = exponent << 52;
+        commands.extend([power - 1, power, power + 1, power | 1 << 51].map(f64::from_bits));
+    }
+    commands
+}
+
+fn stated_shiver_drives(commands: &[f64]) -> Result<Vec<f64>, InitializationFailure> {
     let body = shiver_fixture()?;
     let drive = (body.rows().iter())
         .find(|row| matches!(row.kind(), RowKind::Algebraic(slot) if slot.law.local == "shiver_drive"))
         .expect("the shiver drive's row")
         .id();
-    let mut drives = [0.0; 11];
-    for (at, command) in SHIVER_COMMANDS.into_iter().enumerate() {
+    let mut drives = Vec::with_capacity(commands.len());
+    for &command in commands {
         let mut packet = ParameterPacket::new();
         for (key, value) in [
             ("fixture.shiver-command", command),
@@ -86,7 +120,7 @@ fn stated_shiver_drives() -> Result<[f64; 11], InitializationFailure> {
         let lens = body.lens(Vec::new(), NonZeroU64::MIN.saturating_add(SECOND - 1))?;
         let port = BoundaryPort::new(Vec::new())?;
         let session = admit_solved(&body, packet, port, &core, &lens, &store)?.session;
-        drives[at] = lead(session.record().accepted().value(drive));
+        drives.push(lead(session.record().accepted().value(drive)));
     }
     Ok(drives)
 }
@@ -419,35 +453,44 @@ fn the_thermostats_set_point_moves_toward_its_target_at_its_speed_from_above_and
 }
 
 /// Ticket 12's ruling on the shiver drive, a model default that departs from research 12's `smooth_min(u, 1, w)`:
-/// `(smooth_min(u, 1, w) - s_0) / (1 - s_0)` with `s_0 = smooth_min(0, 1, w)`.
+/// `(m(u) - m(0)) / (1 - m(0))` with `m(u) = 1 - smooth_max(1 - u, 0, w)`. The listed commands hold its zero, its
+/// bound and its rise to 1e6; the sweep holds only its bound.
 #[test]
-fn the_shiver_drive_rises_from_zero_under_one_to_1e6_and_at_most_one_at_1e7()
+fn the_shiver_drive_is_zero_at_a_zero_command_rises_under_one_to_1e6_and_stays_within_zero_and_one_to_1e154()
 -> Result<(), InitializationFailure> {
-    let drives = stated_shiver_drives()?;
-    for (command, drive) in SHIVER_COMMANDS.into_iter().zip(drives) {
-        let (holds, top) = if command <= SHIVER_UNDER_ONE {
-            (drive < 1.0, "under one")
-        } else {
-            (drive <= 1.0, "at most one")
-        };
+    const ZERO: &str = "zero at a zero command";
+    const BOUND: &str = "from zero to at most one for every command whose square is finite";
+    const RISE: &str = "it rises under one to a command of 1e6";
+    let drives = stated_shiver_drives(&SHIVER_COMMANDS)?;
+    assert!(
+        drives[0] == 0.0,
+        "shiver_drive's doc comment: \"{ZERO}\", but the drive is {:e}",
+        drives[0]
+    );
+    for (command, &drive) in SHIVER_COMMANDS.into_iter().zip(&drives) {
         assert!(
-            drive >= 0.0 && holds,
-            "at a command of {command} the shiver drive is {drive:e}, outside zero to {top}"
+            (0.0..=1.0).contains(&drive),
+            "shiver_drive's doc comment: \"{BOUND}\", but at a command of {command:e} the drive is {drive:e}"
         );
     }
-    for (at, pair) in drives.windows(2).enumerate() {
-        let rises = if SHIVER_COMMANDS[at + 1] <= SHIVER_UNDER_ONE {
-            pair[1] > pair[0]
-        } else {
-            pair[1] >= pair[0]
-        };
+    let rising = SHIVER_COMMANDS
+        .into_iter()
+        .filter(|&command| command <= SHIVER_UNDER_ONE);
+    for ((below, above), pair) in rising.clone().zip(rising.skip(1)).zip(drives.windows(2)) {
         assert!(
-            rises,
-            "the shiver drive does not rise from {:e} to {:e} as its command rises from {} to {}",
+            pair[1] > pair[0] && pair[1] < 1.0,
+            "shiver_drive's doc comment: \"{RISE}\", but from a command of {below:e} to {above:e} the drive goes \
+             from {:e} to {:e}",
             pair[0],
-            pair[1],
-            SHIVER_COMMANDS[at],
-            SHIVER_COMMANDS[at + 1]
+            pair[1]
+        );
+    }
+    let swept = swept_commands();
+    assert_eq!(swept.len(), SWEPT, "four commands a binade from 2^-20 to 2^511");
+    for (command, drive) in swept.iter().zip(stated_shiver_drives(&swept)?) {
+        assert!(
+            (0.0..=1.0).contains(&drive),
+            "shiver_drive's doc comment: \"{BOUND}\", but at a command of {command:e} the drive is {drive:e}"
         );
     }
     Ok(())

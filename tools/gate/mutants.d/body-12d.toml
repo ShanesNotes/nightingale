@@ -1,0 +1,13 @@
+[[mutant]]
+name = "the-shiver-drive-caps-its-command-with-the-smooth-minimum-again"
+path = "crates/ng-nervous/src/thermostat.rs"
+old = '''        let zero = k.zero();
+        let gap = k.subtract(cap, command);
+        let over = k.smooth_max(gap, zero, width);
+        let capped = k.subtract(cap, over);
+        let over_at_zero = k.smooth_max(cap, zero, width);
+        let at_zero = k.subtract(cap, over_at_zero);'''
+new = '''        let capped = k.smooth_min(command, cap, width);
+        let zero = k.zero();
+        let at_zero = k.smooth_min(zero, cap, width);'''
+test = "-p ng-validate --test body_policy the_shiver_drive_is_zero_at_a_zero_command_rises_under_one_to_1e6_and_stays_within_zero_and_one_to_1e154"

@@ -542,7 +542,7 @@ The thermostat's warm command: it rises as its weighted sum passes its threshold
 The thermostat's cold command for the skin's vessels: it rises as its weighted sum falls below its threshold. It reaches the skin only as norepinephrine released at the skin junction in that junction's constrictor share, beside the sympathetic traffic.
 
 **Shiver command**:
-The thermostat's cold command for shivering, with its own weights and threshold. Arrow 87's shiver drive is the command smoothly capped at one, shifted so that a zero command gives a zero drive and scaled so that the drive nears one from below as the command grows.
+The thermostat's cold command for shivering, with its own weights and threshold. Arrow 87's shiver drive is the command smoothly capped at one, then shifted and scaled so that the drive is zero at a zero command and, at the packet's width, from zero to at most one for a command up to about 1e154.
 
 **Skin reference**:
 The fixed skin temperature, a parameter of the body, that the thermostat compares the skin thermoreceptor's store with. Unlike the core's set point, it never moves. CV's skin arteriole exponent reads it too, against the skin store's temperature, and so does MT's sweat rate, against the temperature of the store the skin bed sits in.

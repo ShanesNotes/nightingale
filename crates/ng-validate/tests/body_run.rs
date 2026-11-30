@@ -4427,8 +4427,9 @@ fn the_shiver_drive_meets_its_form_at_the_admitted_start(start: &Start) {
         lead(view.value(named(start, "NS", "shiver command"))),
         lead(view.value(named(start, "NS", "shiver_drive"))),
     );
-    let at_zero = smooth_min(0.0, cap, width);
-    let form = (smooth_min(command, cap, width) - at_zero) / (cap - at_zero);
+    let capped = |command: f64| cap - smooth_max(cap - command, 0.0, width);
+    let at_zero = capped(0.0);
+    let form = (capped(command) - at_zero) / (cap - at_zero);
     assert!(
         drive >= 0.0 && (drive - form).abs() <= error_scale(form),
         "the shiver drive admits at {drive:e} on a shiver command of {command:e}, its form {form:e}"
