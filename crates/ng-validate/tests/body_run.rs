@@ -62,7 +62,7 @@ impl Start {
         let links = MemoryStore::default();
         let (workspace, saved, identity, provenance) = {
             let (packet, lens) = (packet(&body), body_lens(&body).expect("a lens"));
-            let events = [body_awake(anchor_moment()), body_room(anchor_moment())]
+            let events = WholeBody::anchored(anchor_moment())
                 .into_iter()
                 .chain(anchored)
                 .collect();
@@ -3318,6 +3318,9 @@ const WINDY: Weather = Weather {
     clothing: 1.0,
 };
 const HEAT_WINDOW: u64 = MILLISECOND;
+/// The clock's cosine and sine at the anchor, 06:55, minute 415 of the day's 1,440, written out because the host's
+/// sine and cosine are banned.
+const ANCHOR_CLOCK: (f64, f64) = (-0.237685892326173, 0.9713420698132614);
 
 /// A room from `at` on, its input named by its air and its instant, so one room stated at two instants is two inputs and
 /// each cuts the step at its instant.
@@ -4271,7 +4274,8 @@ struct Thermostat {
     commands: [Command; 3],
     reference: f64,
     width: f64,
-    target: f64,
+    mean: f64,
+    terms: [f64; 5],
     speed: f64,
 }
 
@@ -4328,9 +4332,23 @@ impl Thermostat {
             ],
             reference: value("ns.skin-reference"),
             width: value("ns.command-width"),
-            target: value("ns.thermostat-target"),
+            mean: value("ns.thermostat-target"),
+            terms: [
+                "ns.target-day-cosine",
+                "ns.target-day-sine",
+                "ns.target-half-day-cosine",
+                "ns.target-half-day-sine",
+                "ns.target-sleep-step",
+            ]
+            .map(value),
             speed: value("ns.thermostat-speed"),
         }
+    }
+    /// Research 12's set point's target at a clock reading and sleep state,
+    /// `M + a_1 C + b_1 S + a_2 (C C - S S) + b_2 S C + d s`.
+    fn target(&self, (cosine, sine): (f64, f64), asleep: f64) -> f64 {
+        let factors = [cosine, sine, cosine * cosine - sine * sine, sine * cosine, asleep];
+        (self.terms.iter().zip(factors)).fold(self.mean, |sum, (term, factor)| sum + term * factor)
     }
     /// Research 12's warm or cold form at the accepted state: the core against the set point over `D_c` and the skin
     /// thermoreceptor's store against the skin reference over `D_s`, against `theta`, smoothed at zero.
@@ -4349,14 +4367,22 @@ impl Thermostat {
 
 /// Ticket 12's PR 12b, the thermostat on the body, at the admitted start and a second on: each command against
 /// research 12's warm or cold form from the packet and the accepted state, within `error_scale`'s stated tolerance,
-/// and the set point's change over a millisecond against its rate toward the target's mean, `k_set (M - T_set)`, at
-/// the window's two ends, which the speed times that tolerance at the target bounds.
+/// and the set point's change over a millisecond against its rate toward the set point's target at the clock's minute
+/// awake, `k_set (T_target - T_set)`, at the window's two ends, which the speed times that tolerance at the set point's
+/// target bounds.
 fn the_thermostats_set_point_and_each_command_meet_their_forms_at_the_admitted_start_and_a_second_on(
     start: &Start,
 ) {
     let thermostat = Thermostat::of(start);
     let zero = lead(parameter(start, "mt.thermal-zero"));
+    let target = thermostat.target(ANCHOR_CLOCK, 0.0);
     let mut report = String::new();
+    writeln!(
+        report,
+        "the set point's target at 06:55: {:.6} degrees above the thermal zero",
+        target - zero
+    )
+    .expect("a string takes it");
     let links = MemoryStore::default();
     let mut session = start.session_in(&links);
     for at in [0, SECOND] {
@@ -4390,13 +4416,13 @@ fn the_thermostats_set_point_and_each_command_meet_their_forms_at_the_admitted_s
         session = until(session, at + HEAT_WINDOW);
         let to = session.record().accepted().value(thermostat.set_point);
         let moved = lead(to.minus(from)) / (HEAT_WINDOW as f64 / SECOND as f64);
-        let [first, last] = [from, to].map(|value| thermostat.speed * (thermostat.target - lead(value)));
+        let [first, last] = [from, to].map(|value| thermostat.speed * (target - lead(value)));
         let (low, high) = if first < last {
             (first, last)
         } else {
             (last, first)
         };
-        let slack = thermostat.speed * error_scale(thermostat.target);
+        let slack = thermostat.speed * error_scale(target);
         assert!(
             low - slack <= moved && moved <= high + slack,
             "the set point moves {moved:e} a second from {at} ns, its form {first:e} to {last:e}"

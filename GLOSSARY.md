@@ -533,7 +533,7 @@ What sleep takes from the drive scale's rest, a parameter of the nervous card. A
 The share of each chemoreflex gain that sleep removes, a parameter of the nervous card between zero and one. Asleep, each arm's gain is one less the gain's fall of its awake value, so the drive scale answers each sensor less.
 
 **Thermostat**:
-The nervous card's control of the body's heat: the core's set point and three commands, the sudomotor, constrictor and shiver commands. Each command is a weighted sum of how far the core stands from the set point and how far the skin thermoreceptor's store stands from the skin reference, each over a width of its own, taken against a threshold of its own and smoothed at zero. The set point follows a fixed mean at a declared speed until the clock and sleep move it. No law of the thermostat writes a temperature.
+The nervous card's control of the body's heat: the core's set point and three commands, the sudomotor, constrictor and shiver commands. Each command is a weighted sum of how far the core stands from the set point and how far the skin thermoreceptor's store stands from the skin reference, each over a width of its own, taken against a threshold of its own and smoothed at zero. The set point follows its target, a mean that the clock's two harmonics move through the day and that sleep steps down, at a declared speed. No law of the thermostat writes a temperature.
 
 **Sudomotor command**:
 The thermostat's warm command: it rises as its weighted sum passes its threshold. It reaches the skin only as acetylcholine released at the skin junction in that junction's sudomotor share.

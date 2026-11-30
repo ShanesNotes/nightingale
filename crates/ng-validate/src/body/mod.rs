@@ -30,7 +30,7 @@ impl CaseAssembly for WholeBody {
         body_lens(body)
     }
     fn anchored(at: SimTime) -> Vec<BoundaryEvent> {
-        vec![body_awake(at), body_room(at)]
+        vec![body_awake(at), body_room(at), body_clock(at)]
     }
 }
 pub type BodyCase = AssemblyCase<WholeBody>;
@@ -56,6 +56,15 @@ pub fn body_room(at: SimTime) -> BoundaryEvent {
         clothing: measure(0.6),
     };
     BoundaryEvent::new(id, at, BoundaryInput::Room(room))
+}
+
+/// The set point's target reads the clock, so every admission of the body states the time of day at the anchor. The
+/// run's clock counts from midnight, so the time of day is the anchor's time within its day.
+pub fn body_clock(at: SimTime) -> BoundaryEvent {
+    const DAY: u64 = 24 * 3_600 * 1_000_000_000;
+    let id = InputId::new(Digest::of_canonical(b"the clock at the anchor"));
+    let since_midnight_ns = at.nanoseconds() % DAY;
+    BoundaryEvent::new(id, at, BoundaryInput::Clock(Clock { since_midnight_ns }))
 }
 
 fn measure<U>(value: f64) -> Measure<U> {

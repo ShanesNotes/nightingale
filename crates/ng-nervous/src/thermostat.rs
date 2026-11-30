@@ -77,16 +77,45 @@ pub(crate) fn declare<'b>(
     }
 }
 
+/// The set point follows the set point's target, `dT_set/dt = k_set deviation(T_target, T_set)`, with
+/// `T_target = M + a_1 C + b_1 S + a_2 (C C - S S) + b_2 S C + d s`: `C` and `S` the cosine and sine of the clock's
+/// phase, so `C C - S S` is the cosine of twice the phase and `S C` half its sine, and `s` the sleep state (research
+/// 12, the row 'The set point'). The clock and sleep move the set point's target and nothing else.
 pub(crate) fn set_point_rate<'b>(
     ns: &mut FragmentBuilder<'b, Nervous>,
     set_point: &StateSlot<'b, Nervous, Reference<Temperature>>,
     slow: RateClass,
 ) {
     let key = ParameterKey::new;
-    let target = ns.parameter::<Temperature>(key("ns.thermostat-target"), Admissible::finite());
+    let [mean, a_1, b_1, a_2, b_2, d] = [
+        "ns.thermostat-target",
+        "ns.target-day-cosine",
+        "ns.target-day-sine",
+        "ns.target-half-day-cosine",
+        "ns.target-half-day-sine",
+        "ns.target-sleep-step",
+    ]
+    .map(|name| ns.parameter::<Temperature>(key(name), Admissible::finite()));
     let speed = ns.parameter::<Rate<Dimensionless>>(key("ns.thermostat-speed"), Admissible::positive());
     let following = ns.kernel(|mut k| {
-        let (target, current) = (k.parameter(&target), k.state(set_point));
+        let (cosine, sine) = k.clock();
+        let (cosine_squared, sine_squared) = (k.scale(cosine, cosine), k.scale(sine, sine));
+        let half_day_cosine = k.subtract(cosine_squared, sine_squared);
+        let half_day_sine = k.scale(sine, cosine);
+        let asleep = k.asleep();
+        let mut target = k.parameter(&mean);
+        for (amplitude, by) in [
+            (&a_1, cosine),
+            (&b_1, sine),
+            (&a_2, half_day_cosine),
+            (&b_2, half_day_sine),
+            (&d, asleep),
+        ] {
+            let amplitude = k.parameter(amplitude);
+            let term = k.scale(amplitude, by);
+            target = k.add(target, term);
+        }
+        let current = k.state(set_point);
         let off = k.deviation(target, current);
         let speed = k.parameter(&speed);
         let product = k.multiply(off, speed);

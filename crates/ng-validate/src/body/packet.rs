@@ -1183,15 +1183,26 @@ fn twins(packet: &mut ParameterPacket<SyntheticFixture>) -> Result<(), Admission
 }
 
 /// The thermostat's packet, every value synthetic. Each key maps to research 16: the skin reference `T_s_ref` (NS-046),
-/// the target's mean `M` (NS-047, with the sudomotor command's threshold fixed by convention) and the set point's speed
-/// `k_set` (NS-053), each command's core width `D_c`, skin width `D_s` and threshold `theta` (sudomotor NS-037 to
-/// NS-039, constrictor NS-040 to NS-042, shiver NS-043 to NS-045), the commands' smoothing width (NS-055) and the shiver
-/// drive's (NS-056). Model defaults with no row: the shiver drive's cap of one, and each junction's sudomotor,
-/// sympathetic and constrictor shares, set with the junctions'.
+/// the mean `M` of the set point's target (NS-047, with the sudomotor command's threshold fixed by convention), the
+/// rhythm's terms `a_1` (NS-048), `b_1` (NS-049), `a_2` (NS-050) and `b_2` (NS-051), sleep's step `d` (NS-052) and the
+/// set point's speed `k_set` (NS-053), each command's core width `D_c`, skin width `D_s` and threshold `theta`
+/// (sudomotor NS-037 to NS-039, constrictor NS-040 to NS-042, shiver NS-043 to NS-045), the commands' smoothing width
+/// (NS-055) and the shiver drive's (NS-056). `ns.thermostat-target` stays the mean while the clock and sleep move the
+/// set point's target about it. Model defaults with no row: the shiver drive's cap of one, and each junction's
+/// sudomotor, sympathetic and constrictor shares, set with the junctions'.
 fn thermostat(packet: &mut ParameterPacket<SyntheticFixture>) -> Result<(), AdmissionError> {
     let body = Binding::Body;
     set::<Reference<Temperature>>(packet, "ns.skin-reference", body, SKIN_REFERENCE)?;
     set::<Temperature>(packet, "ns.thermostat-target", body, CORE_REFERENCE)?;
+    for (key, value) in [
+        ("ns.target-day-cosine", -0.3),
+        ("ns.target-day-sine", -0.4),
+        ("ns.target-half-day-cosine", 0.05),
+        ("ns.target-half-day-sine", 0.02),
+        ("ns.target-sleep-step", -0.5),
+    ] {
+        set::<Temperature>(packet, key, body, value)?;
+    }
     set::<Rate<Dimensionless>>(packet, "ns.thermostat-speed", body, 1e-4)?;
     for ((core_key, core), (skin_key, skin), (threshold_key, threshold)) in [
         (

@@ -121,7 +121,7 @@ fn arena(arguments: &[String]) {
         (
             body_packet(&body),
             body_lens(&body),
-            vec![body_awake(origin), body_room(origin)],
+            WholeBody::anchored(origin),
         )
     } else {
         (arena_packet(&body), arena_lens(&body), Vec::new())
@@ -369,7 +369,7 @@ fn cost(arguments: &[String]) {
         (
             body_packet(&body),
             body_lens(&body),
-            vec![body_awake(anchor_moment()), body_room(anchor_moment())],
+            WholeBody::anchored(anchor_moment()),
         )
     } else {
         (arena_packet(&body), arena_lens(&body), Vec::new())

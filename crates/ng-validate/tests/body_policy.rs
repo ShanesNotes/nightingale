@@ -6,15 +6,33 @@ use body_common::{
     CEILINGS, Counted, Counts, MILLISECOND, QUARTER, RULE, SECOND, WIDEST, burned, burns, count, error_scale,
     every_column, finite, holds, lead, over_ceilings, pays_work, structural_counts,
 };
+use core::f64::consts::FRAC_1_SQRT_2;
 use core::fmt::Write;
 use core::num::NonZeroU64;
 use ng_contract::*;
 use ng_validate::*;
 
-const SET_POINT_TARGET: f64 = 310.15;
+const SET_POINT_MEAN: f64 = 310.15;
 const SET_POINT_SPEED: f64 = 1e-4;
 const SET_POINT_OFFSETS: [f64; 2] = [1.0, -1.0];
 const SET_POINT_NOTE: &str = "set point fixture: synthetic";
+/// `a_1`, `b_1`, `a_2`, `b_2` and `d` of the set point's target, distinct and none the packet's, so a swapped, dropped
+/// or sign-turned term moves the rate far past its tolerance.
+const SET_POINT_TERMS: [(&str, f64); 5] = [
+    ("ns.target-day-cosine", 0.7),
+    ("ns.target-day-sine", -0.6),
+    ("ns.target-half-day-cosine", 0.25),
+    ("ns.target-half-day-sine", -0.35),
+    ("ns.target-sleep-step", -0.9),
+];
+/// The hours the fixture states the clock at, its sleep state, and the factor on each of `SET_POINT_TERMS` there: `C`,
+/// `S`, `C C - S S`, `S C` and `s`, written out because the host's sine and cosine are banned.
+const SET_POINT_TIMES: [(u64, Sleep, [f64; 5]); 4] = [
+    (0, Sleep::Awake, [1.0, 0.0, 1.0, 0.0, 0.0]),
+    (3, Sleep::Awake, [FRAC_1_SQRT_2, FRAC_1_SQRT_2, 0.0, 0.5, 0.0]),
+    (6, Sleep::Awake, [0.0, 1.0, -1.0, 0.0, 0.0]),
+    (3, Sleep::Nrem, [FRAC_1_SQRT_2, FRAC_1_SQRT_2, 0.0, 0.5, 1.0]),
+];
 
 const SHIVER_COMMANDS: [f64; 11] = [0.0, 1e-3, 0.05, 0.3, 1.0, 1.7, 2.0, 5.0, 1e3, 1e6, 1e7];
 /// The largest tested command the drive is held under one at. At exactly 1e7 it is one, and past that binary64's
@@ -35,6 +53,53 @@ fn set_point_fixture() -> Result<CompiledBody, AdmissionError> {
         body.add(ns.finish());
         body.compile()
     })
+}
+
+fn set_point_packet(
+    body: &CompiledBody,
+    start: f64,
+) -> Result<ParameterPacket<SyntheticFixture>, InitializationFailure> {
+    let mut packet = ParameterPacket::new();
+    for (key, value) in [("ns.thermostat-target", SET_POINT_MEAN)]
+        .into_iter()
+        .chain(SET_POINT_TERMS)
+    {
+        let value = Measure::<Temperature>::new(value)?;
+        packet.synthetic(ParameterKey::new(key), Binding::Body, value, SET_POINT_NOTE)?;
+    }
+    let speed = Measure::<Rate<Dimensionless>>::new(SET_POINT_SPEED)?;
+    packet.synthetic(
+        ParameterKey::new("ns.thermostat-speed"),
+        Binding::Body,
+        speed,
+        SET_POINT_NOTE,
+    )?;
+    packet.start_rest(
+        body,
+        |kind| match kind {
+            RowKind::Memory(_) => start,
+            _ => SET_POINT_MEAN,
+        },
+        SET_POINT_NOTE,
+    )?;
+    packet.within(ErrorScales::uniform(Measure::new(1e-12)?, Measure::new(1e-13)?)?);
+    Ok(packet)
+}
+
+/// The set point's law reads the clock and sleep, so its fixture states both at its origin.
+fn set_point_port(hour: u64, sleep: Sleep) -> Result<BoundaryPort, AdmissionError> {
+    let (origin, id) = (SimTime::from_ns(0), |name: &[u8]| {
+        InputId::new(Digest::of_canonical(name))
+    });
+    let since_midnight_ns = hour * 3_600 * SECOND;
+    BoundaryPort::new(vec![
+        BoundaryEvent::new(
+            id(b"the fixture's clock"),
+            origin,
+            BoundaryInput::Clock(Clock { since_midnight_ns }),
+        ),
+        BoundaryEvent::new(id(b"the fixture's sleep"), origin, BoundaryInput::Sleep(sleep)),
+    ])
 }
 
 fn shiver_fixture() -> Result<CompiledBody, AdmissionError> {
@@ -232,32 +297,11 @@ fn a_count_over_its_ceiling_fails_and_names_that_count() {
 fn counted_core_counts_solves_and_structural_counts_read_jacobian_nonzeros()
 -> Result<(), InitializationFailure> {
     let fixture = set_point_fixture()?;
-    let mut packet = ParameterPacket::new();
-    packet.synthetic(
-        ParameterKey::new("ns.thermostat-target"),
-        Binding::Body,
-        Measure::<Temperature>::new(SET_POINT_TARGET)?,
-        SET_POINT_NOTE,
-    )?;
-    packet.synthetic(
-        ParameterKey::new("ns.thermostat-speed"),
-        Binding::Body,
-        Measure::<Rate<Dimensionless>>::new(SET_POINT_SPEED)?,
-        SET_POINT_NOTE,
-    )?;
-    packet.start_rest(
-        &fixture,
-        |kind| match kind {
-            RowKind::Memory(_) => SET_POINT_TARGET + 1.0,
-            _ => SET_POINT_TARGET,
-        },
-        SET_POINT_NOTE,
-    )?;
-    packet.within(ErrorScales::uniform(Measure::new(1e-12)?, Measure::new(1e-13)?)?);
+    let packet = set_point_packet(&fixture, SET_POINT_MEAN + 1.0)?;
     let core = Counted::new(SECOND / 1_000);
     let store = MemoryStore::default();
     let lens = fixture.lens(Vec::new(), NonZeroU64::MIN.saturating_add(SECOND - 1))?;
-    let port = BoundaryPort::new(Vec::new())?;
+    let port = set_point_port(0, Sleep::Awake)?;
     let session = admit_solved(&fixture, packet, port, &core, &lens, &store)?.session;
     if let Err(stopped) = run_until(session, SimTime::from_ns(10 * MILLISECOND)) {
         panic!("{:?}", stopped.fault());
@@ -342,8 +386,10 @@ fn the_heat_report_credits_each_column_only_what_it_puts_in_the_core() {
     );
 }
 
-/// Research 12's set point row, `dT_set/dt = k_set (M - T_set)`, on a fixture that starts the set point a stated offset
-/// above and below its target: the whole body admits its set point on the target, where the rate is zero.
+/// Research 12's set point row, `dT_set/dt = k_set deviation(T_target, T_set)` with
+/// `T_target = M + a_1 C + b_1 S + a_2 (C C - S S) + b_2 S C + d s`, on a fixture that starts the set point a stated
+/// offset above and below the set point's target at three clock times awake and at one of them asleep: the whole body
+/// admits its set point on the set point's target, where the rate is zero.
 #[test]
 fn the_thermostats_set_point_moves_toward_its_target_at_its_speed_from_above_and_below()
 -> Result<(), InitializationFailure> {
@@ -353,66 +399,54 @@ fn the_thermostats_set_point_moves_toward_its_target_at_its_speed_from_above_and
         .expect("the set point's row")
         .id();
     let mut report = String::new();
-    for offset in SET_POINT_OFFSETS {
-        let mut packet = ParameterPacket::new();
-        let target = Measure::<Temperature>::new(SET_POINT_TARGET)?;
-        packet.synthetic(
-            ParameterKey::new("ns.thermostat-target"),
-            Binding::Body,
-            target,
-            SET_POINT_NOTE,
-        )?;
-        let speed = Measure::<Rate<Dimensionless>>::new(SET_POINT_SPEED)?;
-        packet.synthetic(
-            ParameterKey::new("ns.thermostat-speed"),
-            Binding::Body,
-            speed,
-            SET_POINT_NOTE,
-        )?;
-        let start = SET_POINT_TARGET + offset;
-        packet.start_rest(
-            &body,
-            |kind| match kind {
-                RowKind::Memory(_) => start,
-                _ => SET_POINT_TARGET,
-            },
-            SET_POINT_NOTE,
-        )?;
-        packet.within(ErrorScales::uniform(Measure::new(1e-12)?, Measure::new(1e-13)?)?);
-        let core = ng_solver::Core::new(SECOND / 1_000);
-        let store = MemoryStore::default();
-        let lens = body.lens(Vec::new(), NonZeroU64::MIN.saturating_add(SECOND - 1))?;
-        let port = BoundaryPort::new(Vec::new())?;
-        let session = admit_solved(&body, packet, port, &core, &lens, &store)?.session;
-        let from = session.record().accepted().value(row);
-        let session = match run_until(session, SimTime::from_ns(SECOND)) {
-            Ok(reached) => reached,
-            Err(stopped) => panic!("{:?}", stopped.fault()),
-        };
-        let view = session.record().accepted();
-        let (to, over) = (view.value(row), view.time().nanoseconds() as f64 / SECOND as f64);
-        let moved = lead(to.minus(from)) / over;
-        let [first, last] = [from, to].map(|value| SET_POINT_SPEED * (SET_POINT_TARGET - lead(value)));
-        let (low, high) = if first < last {
-            (first, last)
-        } else {
-            (last, first)
-        };
-        let slack = SET_POINT_SPEED * error_scale(SET_POINT_TARGET);
-        assert!(
-            low - slack <= moved && moved <= high + slack,
-            "started {offset} K from its target, the set point moves {moved:e} a second, its form {first:e} to {last:e}"
-        );
-        writeln!(
-            report,
-            "started {offset:+.1} K from its target at {:.6}: moves {moved:.9e} a second over the first second",
-            lead(from)
-        )
-        .expect("a string takes it");
+    for (hour, sleep, factors) in SET_POINT_TIMES {
+        let target = (SET_POINT_TERMS.iter().zip(factors))
+            .fold(SET_POINT_MEAN, |sum, (&(_, term), factor)| sum + term * factor);
+        for offset in SET_POINT_OFFSETS {
+            let packet = set_point_packet(&body, target + offset)?;
+            let core = ng_solver::Core::new(SECOND / 1_000);
+            let store = MemoryStore::default();
+            let lens = body.lens(Vec::new(), NonZeroU64::MIN.saturating_add(SECOND - 1))?;
+            let port = set_point_port(hour, sleep)?;
+            let session = admit_solved(&body, packet, port, &core, &lens, &store)?.session;
+            let from = session.record().accepted().value(row);
+            let session = match run_until(session, SimTime::from_ns(SECOND)) {
+                Ok(reached) => reached,
+                Err(stopped) => panic!("{:?}", stopped.fault()),
+            };
+            let view = session.record().accepted();
+            let (to, over) = (view.value(row), view.time().nanoseconds() as f64 / SECOND as f64);
+            let moved = lead(to.minus(from)) / over;
+            let [first, last] = [from, to].map(|value| SET_POINT_SPEED * (target - lead(value)));
+            let (low, high) = if first < last {
+                (first, last)
+            } else {
+                (last, first)
+            };
+            let slack = SET_POINT_SPEED * error_scale(target);
+            assert!(
+                low - slack <= moved && moved <= high + slack,
+                "at {hour:02}:00 {sleep:?}, started {offset} K from the set point's target, the set point moves \
+                 {moved:e} a second, its form {first:e} to {last:e}"
+            );
+            writeln!(
+                report,
+                "at {hour:02}:00 {sleep:?}, started {offset:+.1} K from the set point's target {target:.6} at {:.6}: \
+                 moves {moved:.9e} a second over the first second",
+                lead(from)
+            )
+            .expect("a string takes it");
+        }
     }
     expect_test::expect![[r#"
-        started +1.0 K from its target at 311.150000: moves -9.999499764e-5 a second over the first second
-        started -1.0 K from its target at 309.150000: moves 9.999499764e-5 a second over the first second
+        at 00:00 Awake, started +1.0 K from the set point's target 311.100000 at 312.100000: moves -9.999499764e-5 a second over the first second
+        at 00:00 Awake, started -1.0 K from the set point's target 311.100000 at 310.100000: moves 9.999499764e-5 a second over the first second
+        at 03:00 Awake, started +1.0 K from the set point's target 310.045711 at 311.045711: moves -9.999499764e-5 a second over the first second
+        at 03:00 Awake, started -1.0 K from the set point's target 310.045711 at 309.045711: moves 9.999499764e-5 a second over the first second
+        at 06:00 Awake, started +1.0 K from the set point's target 309.300000 at 310.300000: moves -9.999499764e-5 a second over the first second
+        at 06:00 Awake, started -1.0 K from the set point's target 309.300000 at 308.300000: moves 9.999499764e-5 a second over the first second
+        at 03:00 Nrem, started +1.0 K from the set point's target 309.145711 at 310.145711: moves -9.999499764e-5 a second over the first second
+        at 03:00 Nrem, started -1.0 K from the set point's target 309.145711 at 308.145711: moves 9.999499764e-5 a second over the first second
     "#]]
     .assert_eq(&report);
     Ok(())

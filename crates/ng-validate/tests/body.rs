@@ -978,16 +978,16 @@ fn the_whole_body_holds_its_rows_columns_and_digests() -> Result<(), AdmissionEr
         hex(stated),
     );
     expect![[r#"
-        rows 1479 {"algebraic": 206, "amount": 1254, "memory": 19}, columns 1467, jacobian nonzeros 10238, blocks 417, largest block 682, parameter slots 814, conserved combinations 397, held pools 318, held route columns 80
-        model hash 0e1f7e2f8ec4dc5707065538c02397f1dadc8d00d14fa2ff5ac5dbe9b75ddc0a
+        rows 1479 {"algebraic": 206, "amount": 1254, "memory": 19}, columns 1467, jacobian nonzeros 10238, blocks 417, largest block 682, parameter slots 819, conserved combinations 397, held pools 318, held route columns 80
+        model hash 8bdfe4d99327d3149d7fb54b7b6d6c747eab66deb8004a82301f691b8bb94b7c
         conserved basis 02e124038ff982ed095bbd65e46b53b21d6c198aa27e828b1efeb328bedb666f
-        stated packet d280289bfa0b20873d80a9f0c169ffefb3d657a78c6cd3aa73e143039178ac26
+        stated packet c48c62a7569798a4905e73e6dafee57e40fbd2209830665f706744f2fa2de5f7
     "#]].assert_eq(&pin);
     Ok(())
 }
 
 #[test]
-fn admission_refuses_the_body_before_any_solve_unless_its_port_states_sleep_and_the_room_at_the_anchor()
+fn admission_refuses_the_body_before_any_solve_unless_its_port_states_sleep_the_room_and_the_clock()
 -> Result<(), AdmissionError> {
     let body = whole_body()?;
     let lens = body_lens(&body)?;
@@ -997,10 +997,18 @@ fn admission_refuses_the_body_before_any_solve_unless_its_port_states_sleep_and_
         Ok(body.initialization(parameters, port, request).err())
     };
     let unstated = |input| Some(AdmissionError::InputUnstated { input });
-    let (awake, room) = (|| body_awake(anchor_moment()), || body_room(anchor_moment()));
-    assert_eq!(refused(vec![room()])?, unstated(Lasting::Sleep));
-    assert_eq!(refused(vec![awake()])?, unstated(Lasting::AirTemperature));
-    assert_eq!(refused(vec![awake(), room()])?, None);
+    let (awake, room, clock) = (
+        || body_awake(anchor_moment()),
+        || body_room(anchor_moment()),
+        || body_clock(anchor_moment()),
+    );
+    assert_eq!(refused(vec![room(), clock()])?, unstated(Lasting::Sleep));
+    assert_eq!(
+        refused(vec![awake(), clock()])?,
+        unstated(Lasting::AirTemperature)
+    );
+    assert_eq!(refused(vec![awake(), room()])?, unstated(Lasting::ClockCosine));
+    assert_eq!(refused(vec![awake(), room(), clock()])?, None);
     Ok(())
 }
 

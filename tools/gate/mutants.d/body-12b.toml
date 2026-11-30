@@ -19,9 +19,9 @@ budget = 1000
 [[mutant]]
 name = "the-thermostats-set-point-follows-twice-its-target"
 path = "crates/ng-nervous/src/thermostat.rs"
-old = '''        let (target, current) = (k.parameter(&target), k.state(set_point));'''
-new = '''        let (target, current) = (k.parameter(&target), k.state(set_point));
-        let target = k.add(target, target);'''
+old = '''        let current = k.state(set_point);'''
+new = '''        let target = k.add(target, target);
+        let current = k.state(set_point);'''
 test = "-p ng-validate --test body_policy the_thermostats_set_point_moves_toward_its_target_at_its_speed_from_above_and_below"
 
 [[mutant]]

@@ -1,0 +1,30 @@
+[[mutant]]
+name = "the-set-points-target-reads-the-clocks-sine-for-its-cosine"
+path = "crates/ng-nervous/src/thermostat.rs"
+old = '''        let (cosine, sine) = k.clock();'''
+new = '''        let (sine, cosine) = k.clock();'''
+test = "-p ng-validate --test body_policy the_thermostats_set_point_moves_toward_its_target_at_its_speed_from_above_and_below"
+
+[[mutant]]
+name = "the-half-day-sine-term-reads-the-cosine"
+path = "crates/ng-nervous/src/thermostat.rs"
+old = '''            (&b_2, half_day_sine),'''
+new = '''            (&b_2, half_day_cosine),'''
+test = "-p ng-validate --test body_policy the_thermostats_set_point_moves_toward_its_target_at_its_speed_from_above_and_below"
+
+[[mutant]]
+name = "the-set-points-target-ignores-sleep"
+path = "crates/ng-nervous/src/thermostat.rs"
+old = '''        let asleep = k.asleep();'''
+new = '''        let asleep = k.asleep();
+        let asleep = k.subtract(asleep, asleep);'''
+test = "-p ng-validate --test body_policy the_thermostats_set_point_moves_toward_its_target_at_its_speed_from_above_and_below"
+
+[[mutant]]
+name = "sleep-steps-the-set-points-target-up"
+path = "crates/ng-nervous/src/thermostat.rs"
+old = '''        let asleep = k.asleep();'''
+new = '''        let asleep = k.asleep();
+        let awake = k.subtract(asleep, asleep);
+        let asleep = k.subtract(awake, asleep);'''
+test = "-p ng-validate --test body_policy the_thermostats_set_point_moves_toward_its_target_at_its_speed_from_above_and_below"
