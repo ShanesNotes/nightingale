@@ -1,0 +1,454 @@
+extern crate alloc;
+
+mod body_common;
+
+use body_common::{
+    CEILINGS, Counted, Counts, MILLISECOND, QUARTER, RULE, SECOND, WIDEST, burned, burns, count, error_scale,
+    every_column, finite, holds, lead, over_ceilings, pays_work, structural_counts,
+};
+use core::fmt::Write;
+use core::num::NonZeroU64;
+use ng_contract::*;
+use ng_validate::*;
+
+const SET_POINT_TARGET: f64 = 310.15;
+const SET_POINT_SPEED: f64 = 1e-4;
+const SET_POINT_OFFSETS: [f64; 2] = [1.0, -1.0];
+const SET_POINT_NOTE: &str = "set point fixture: synthetic";
+
+const SHIVER_COMMANDS: [f64; 11] = [0.0, 1e-3, 0.05, 0.3, 1.0, 1.7, 2.0, 5.0, 1e3, 1e6, 1e7];
+/// The largest tested command the drive is held under one at. At exactly 1e7 it is one, and past that binary64's
+/// spacing at the command enters the smooth minimum.
+const SHIVER_UNDER_ONE: f64 = 1e6;
+const SHIVER_WIDTH: f64 = 0.1;
+const SHIVER_NOTE: &str = "shiver drive fixture: synthetic";
+
+fn set_point_fixture() -> Result<CompiledBody, AdmissionError> {
+    let origin = Position::new(Measure::new(0.0)?, Measure::new(0.0)?, Measure::new(0.0)?);
+    let mut map = AnatomyBuilder::new();
+    map.site::<TissueSite>("body", origin);
+    let schema = Schema::new(map.finish()?)?;
+    assemble(schema, |mut body| {
+        let (mut ns, _) = body.nervous()?.parts();
+        let set_point = ns.set_point::<Temperature>("thermostat set point", Admissible::finite());
+        ng_nervous::thermostat_set_point(&mut ns, &set_point)?;
+        body.add(ns.finish());
+        body.compile()
+    })
+}
+
+fn shiver_fixture() -> Result<CompiledBody, AdmissionError> {
+    let origin = Position::new(Measure::new(0.0)?, Measure::new(0.0)?, Measure::new(0.0)?);
+    let mut map = AnatomyBuilder::new();
+    map.site::<TissueSite>("body", origin);
+    let schema = Schema::new(map.finish()?)?;
+    assemble(schema, |mut body| {
+        let (mut ns, _) = body.nervous()?.parts();
+        let class = RateClass::new(RateBand::Reflex, SECOND)?;
+        let command = ns.algebraic::<Dimensionless>("shiver command", Admissible::nonnegative());
+        let stated = ns.parameter::<Dimensionless>(
+            ParameterKey::new("fixture.shiver-command"),
+            Admissible::nonnegative(),
+        );
+        let residual = ns.kernel(|mut k| {
+            let (held, value) = (k.algebraic(&command), k.parameter(&stated));
+            let residual = k.subtract(held, value);
+            k.finish(residual, ns.every_mode(), class)
+        });
+        ns.residual(&command, residual);
+        ng_nervous::shiver_drive(&mut ns, &command)?;
+        body.add(ns.finish());
+        body.compile()
+    })
+}
+
+fn stated_shiver_drives() -> Result<[f64; 11], InitializationFailure> {
+    let body = shiver_fixture()?;
+    let drive = (body.rows().iter())
+        .find(|row| matches!(row.kind(), RowKind::Algebraic(slot) if slot.law.local == "shiver_drive"))
+        .expect("the shiver drive's row")
+        .id();
+    let mut drives = [0.0; 11];
+    for (at, command) in SHIVER_COMMANDS.into_iter().enumerate() {
+        let mut packet = ParameterPacket::new();
+        for (key, value) in [
+            ("fixture.shiver-command", command),
+            ("ns.shiver-cap", 1.0),
+            ("ns.shiver-cap-width", SHIVER_WIDTH),
+        ] {
+            let value = Measure::<Dimensionless>::new(value)?;
+            packet.synthetic(ParameterKey::new(key), Binding::Body, value, SHIVER_NOTE)?;
+        }
+        packet.start_rest(&body, |_| 0.0, SHIVER_NOTE)?;
+        packet.within(ErrorScales::uniform(Measure::new(1e-12)?, Measure::new(1e-13)?)?);
+        let core = ng_solver::Core::new(SECOND / 1_000);
+        let store = MemoryStore::default();
+        let lens = body.lens(Vec::new(), NonZeroU64::MIN.saturating_add(SECOND - 1))?;
+        let port = BoundaryPort::new(Vec::new())?;
+        let session = admit_solved(&body, packet, port, &core, &lens, &store)?.session;
+        drives[at] = lead(session.record().accepted().value(drive));
+    }
+    Ok(drives)
+}
+
+fn exactly(figure: f64) -> [u64; 2] {
+    Compensated::of(&Measure::<Dimensionless>::new(figure).expect("finite")).bits()
+}
+
+fn assert_body_rule(body: &CompiledBody, policy: &CertificatePolicy) {
+    let (windows, rates) = policy.edges().expect("windows between breath edges");
+    assert_eq!(windows.widest_ns() as f64, WIDEST.1 * SECOND as f64);
+    assert_eq!(
+        (windows.settling_ns(), windows.length_ns().get()),
+        (20 * SECOND, 10 * SECOND),
+        "the settling time and the window's length"
+    );
+    let mut held = [0; RULE.len()];
+    for quantity in body.conserved_basis().ids() {
+        let rate = rates.iter().find(|rate| rate.quantity() == quantity);
+        let row = (RULE.iter().enumerate())
+            .find(|(_, (book, at_payer, _))| holds(body, (*book, *at_payer), quantity));
+        let Some((index, &(book, _, [(_, drift), (_, settled), (_, settling)]))) = row else {
+            assert!(
+                rate.is_none(),
+                "{quantity:?} is rated and no row of RULE holds it"
+            );
+            continue;
+        };
+        held[index] += 1;
+        let rate = rate.unwrap_or_else(|| panic!("{quantity:?} of {book:?} is not rated"));
+        assert_eq!(
+            (
+                policy.drift(quantity).map(|bound| bound.bits()),
+                rate.settled().bits(),
+                rate.settling().map(|bound| bound.bits())
+            ),
+            (Some(exactly(drift)), exactly(settled), Some(exactly(settling))),
+            "{quantity:?} of {book:?}"
+        );
+    }
+    let payers = RULE
+        .iter()
+        .position(|&(_, at_payer, _)| at_payer)
+        .expect("the payers' row");
+    assert_eq!(
+        held[payers], 2,
+        "the coronary bed's hydrogen and the muscle bed's"
+    );
+    assert!(held.iter().all(|&count| count > 0), "{held:?}");
+}
+
+fn the_bodys_policy_with_its_times_moved(late_ns: u64, longer_ns: u64) -> (CompiledBody, CertificatePolicy) {
+    struct Fixed;
+    fn bound(book: Book, payer: bool) -> Option<f64> {
+        let (_, _, [(_, fixed), ..]) = RULE.iter().find(|(of, at, _)| (*of, *at) == (book, payer))?;
+        Some(*fixed)
+    }
+    fn species_book(species: Species) -> Book {
+        if species == Species::Energy {
+            Book::Energy
+        } else {
+            Book::Of(species)
+        }
+    }
+    impl DriftTable for Fixed {
+        fn names(&self, species: Species) -> bool {
+            bound(species_book(species), false).is_some()
+        }
+        fn drift<Q: Substance>(&self) -> Result<Measure<Q>, AdmissionError> {
+            Measure::new(bound(species_book(Q::SPECIES), false).expect("a named row"))
+        }
+        fn element(
+            &self,
+            element: Element,
+            sites: &[SiteId],
+        ) -> Result<Option<Measure<Atoms>>, AdmissionError> {
+            let payer = element == Element::Hydrogen
+                && sites
+                    .iter()
+                    .all(|site| matches!(site.key(), "coronary bed" | "muscle bed"));
+            bound(Book::Element(element), payer).map(Measure::new).transpose()
+        }
+    }
+
+    let body = whole_body().expect("compiled");
+    let window = NonZeroU64::new(10 * SECOND).expect("a window");
+    let sliding = SlidingWindows::new(window, 60 * SECOND).expect("windows");
+    let stated = body_certificate(&body, sliding).expect("a policy");
+    let (edges, rates) = stated.edges().expect("windows between breath edges");
+    let build = |settling, length| {
+        let times = EdgeWindows::new(edges.clock(), settling, length, edges.widest_ns());
+        certificate_with(&body, sliding, &Fixed)
+            .expect("the fixed bounds")
+            .between_edges(times, rates.to_vec())
+            .expect("the body's rated rows")
+    };
+    let (settling, length) = (edges.settling_ns(), edges.length_ns());
+    assert_eq!(build(settling, length).digest(), stated.digest());
+    let moved = build(settling + late_ns, length.saturating_add(longer_ns));
+    assert_ne!(moved.digest(), stated.digest());
+    (body, moved)
+}
+
+#[test]
+fn a_count_over_its_ceiling_fails_and_names_that_count() {
+    let ceilings = Counts {
+        rows: 10,
+        jacobian_nonzeros: 20,
+        steps: 30,
+        solves: 40,
+    };
+    assert_eq!(over_ceilings(ceilings, ceilings), Vec::<&str>::new());
+    let cases = [
+        ("rows", Counts { rows: 11, ..ceilings }),
+        (
+            "jacobian_nonzeros",
+            Counts {
+                jacobian_nonzeros: 21,
+                ..ceilings
+            },
+        ),
+        (
+            "steps",
+            Counts {
+                steps: 31,
+                ..ceilings
+            },
+        ),
+        (
+            "solves",
+            Counts {
+                solves: 41,
+                ..ceilings
+            },
+        ),
+    ];
+    for (name, counts) in cases {
+        assert_eq!(over_ceilings(counts, ceilings), [name]);
+    }
+}
+
+#[test]
+fn counted_core_counts_solves_and_structural_counts_read_jacobian_nonzeros()
+-> Result<(), InitializationFailure> {
+    let fixture = set_point_fixture()?;
+    let mut packet = ParameterPacket::new();
+    packet.synthetic(
+        ParameterKey::new("ns.thermostat-target"),
+        Binding::Body,
+        Measure::<Temperature>::new(SET_POINT_TARGET)?,
+        SET_POINT_NOTE,
+    )?;
+    packet.synthetic(
+        ParameterKey::new("ns.thermostat-speed"),
+        Binding::Body,
+        Measure::<Rate<Dimensionless>>::new(SET_POINT_SPEED)?,
+        SET_POINT_NOTE,
+    )?;
+    packet.start_rest(
+        &fixture,
+        |kind| match kind {
+            RowKind::Memory(_) => SET_POINT_TARGET + 1.0,
+            _ => SET_POINT_TARGET,
+        },
+        SET_POINT_NOTE,
+    )?;
+    packet.within(ErrorScales::uniform(Measure::new(1e-12)?, Measure::new(1e-13)?)?);
+    let core = Counted::new(SECOND / 1_000);
+    let store = MemoryStore::default();
+    let lens = fixture.lens(Vec::new(), NonZeroU64::MIN.saturating_add(SECOND - 1))?;
+    let port = BoundaryPort::new(Vec::new())?;
+    let session = admit_solved(&fixture, packet, port, &core, &lens, &store)?.session;
+    if let Err(stopped) = run_until(session, SimTime::from_ns(10 * MILLISECOND)) {
+        panic!("{:?}", stopped.fault());
+    }
+    assert!(core.solves.get() > 0, "the counted core recorded no solve");
+
+    let body = whole_body()?;
+    let (rows, nonzeros) = structural_counts(&body);
+    assert_eq!(rows, body.rows().len());
+    assert_eq!(nonzeros, body.sparsity().unknowns().len());
+    assert!(nonzeros > rows);
+    assert!(rows < CEILINGS.rows && nonzeros < CEILINGS.jacobian_nonzeros);
+    Ok(())
+}
+
+#[test]
+fn each_figure_of_rule_is_the_bodys_policy_bit_for_bit() {
+    let body = whole_body().expect("compiled");
+    let window = NonZeroU64::new(10 * SECOND).expect("a window");
+    let policy = body_certificate(&body, SlidingWindows::new(window, 60 * SECOND).expect("windows"))
+        .expect("a policy");
+    assert_body_rule(&body, &policy);
+}
+
+#[test]
+#[should_panic(expected = "the settling time and the window's length")]
+fn rule_refuses_the_bodys_policy_with_a_settling_time_one_nanosecond_late() {
+    let (body, policy) = the_bodys_policy_with_its_times_moved(1, 0);
+    assert_body_rule(&body, &policy);
+}
+
+#[test]
+#[should_panic(expected = "the settling time and the window's length")]
+fn rule_refuses_the_bodys_policy_with_windows_one_nanosecond_longer() {
+    let (body, policy) = the_bodys_policy_with_its_times_moved(0, 1);
+    assert_body_rule(&body, &policy);
+}
+
+#[test]
+fn the_held_packet_moves_with_the_breath_rate_it_is_given() {
+    let body = whole_body().expect("compiled");
+    let held = |rate: Measure<Rate<Dimensionless>>| {
+        let packet = body_packet_with_the_drive_scale_held(&body, rate).expect("a packet");
+        body.bind(packet).expect("bound").packet_hash().digest()
+    };
+    let rhythm = body_breath().expect("the breath").rate;
+    assert_ne!(held(finite(QUARTER)), held(rhythm));
+}
+
+#[test]
+fn the_heat_report_credits_each_column_only_what_it_puts_in_the_core() {
+    let body = whole_body().expect("compiles");
+    let columns = every_column(&body);
+    let core = body_common::site::<TissueSite>("body");
+    let (mut works, mut transfers) = (0, 0);
+    for column in &columns {
+        let from = vec![0.0; columns.len()];
+        let mut to = from.clone();
+        to[column.index()] = 1.0;
+        let credited = burned(&body, &columns, &from, &to).to_core;
+        let into_core = count(&body, *column, |site, species, space| {
+            site == core && species == Species::Energy && space == Space::Thermal
+        });
+        let from_beds = count(&body, *column, |site, species, space| {
+            site.key().ends_with(" bed") && species == Species::Energy && space == Space::Thermal
+        });
+        if pays_work(&body, *column) {
+            assert_eq!(credited, 0.0, "a work column is credited {credited} at the core");
+            works += 1;
+        } else if !burns(&body, *column) && from_beds < 0.0 {
+            assert_eq!(
+                credited, into_core,
+                "a bed's heat column is credited {credited} for {into_core}"
+            );
+            transfers += 1;
+        }
+    }
+    assert_eq!(works, 22);
+    assert!(
+        transfers >= 11,
+        "{transfers} columns move a bed's heat to the core"
+    );
+}
+
+/// Research 12's set point row, `dT_set/dt = k_set (M - T_set)`, on a fixture that starts the set point a stated offset
+/// above and below its target: the whole body admits its set point on the target, where the rate is zero.
+#[test]
+fn the_thermostats_set_point_moves_toward_its_target_at_its_speed_from_above_and_below()
+-> Result<(), InitializationFailure> {
+    let body = set_point_fixture()?;
+    let row = (body.rows().iter())
+        .find(|row| matches!(row.kind(), RowKind::Memory(slot) if slot.law.local == "thermostat set point"))
+        .expect("the set point's row")
+        .id();
+    let mut report = String::new();
+    for offset in SET_POINT_OFFSETS {
+        let mut packet = ParameterPacket::new();
+        let target = Measure::<Temperature>::new(SET_POINT_TARGET)?;
+        packet.synthetic(
+            ParameterKey::new("ns.thermostat-target"),
+            Binding::Body,
+            target,
+            SET_POINT_NOTE,
+        )?;
+        let speed = Measure::<Rate<Dimensionless>>::new(SET_POINT_SPEED)?;
+        packet.synthetic(
+            ParameterKey::new("ns.thermostat-speed"),
+            Binding::Body,
+            speed,
+            SET_POINT_NOTE,
+        )?;
+        let start = SET_POINT_TARGET + offset;
+        packet.start_rest(
+            &body,
+            |kind| match kind {
+                RowKind::Memory(_) => start,
+                _ => SET_POINT_TARGET,
+            },
+            SET_POINT_NOTE,
+        )?;
+        packet.within(ErrorScales::uniform(Measure::new(1e-12)?, Measure::new(1e-13)?)?);
+        let core = ng_solver::Core::new(SECOND / 1_000);
+        let store = MemoryStore::default();
+        let lens = body.lens(Vec::new(), NonZeroU64::MIN.saturating_add(SECOND - 1))?;
+        let port = BoundaryPort::new(Vec::new())?;
+        let session = admit_solved(&body, packet, port, &core, &lens, &store)?.session;
+        let from = session.record().accepted().value(row);
+        let session = match run_until(session, SimTime::from_ns(SECOND)) {
+            Ok(reached) => reached,
+            Err(stopped) => panic!("{:?}", stopped.fault()),
+        };
+        let view = session.record().accepted();
+        let (to, over) = (view.value(row), view.time().nanoseconds() as f64 / SECOND as f64);
+        let moved = lead(to.minus(from)) / over;
+        let [first, last] = [from, to].map(|value| SET_POINT_SPEED * (SET_POINT_TARGET - lead(value)));
+        let (low, high) = if first < last {
+            (first, last)
+        } else {
+            (last, first)
+        };
+        let slack = SET_POINT_SPEED * error_scale(SET_POINT_TARGET);
+        assert!(
+            low - slack <= moved && moved <= high + slack,
+            "started {offset} K from its target, the set point moves {moved:e} a second, its form {first:e} to {last:e}"
+        );
+        writeln!(
+            report,
+            "started {offset:+.1} K from its target at {:.6}: moves {moved:.9e} a second over the first second",
+            lead(from)
+        )
+        .expect("a string takes it");
+    }
+    expect_test::expect![[r#"
+        started +1.0 K from its target at 311.150000: moves -9.999499764e-5 a second over the first second
+        started -1.0 K from its target at 309.150000: moves 9.999499764e-5 a second over the first second
+    "#]]
+    .assert_eq(&report);
+    Ok(())
+}
+
+/// Ticket 12's ruling on the shiver drive, a model default that departs from research 12's `smooth_min(u, 1, w)`:
+/// `(smooth_min(u, 1, w) - s_0) / (1 - s_0)` with `s_0 = smooth_min(0, 1, w)`.
+#[test]
+fn the_shiver_drive_rises_from_zero_under_one_to_1e6_and_at_most_one_at_1e7()
+-> Result<(), InitializationFailure> {
+    let drives = stated_shiver_drives()?;
+    for (command, drive) in SHIVER_COMMANDS.into_iter().zip(drives) {
+        let (holds, top) = if command <= SHIVER_UNDER_ONE {
+            (drive < 1.0, "under one")
+        } else {
+            (drive <= 1.0, "at most one")
+        };
+        assert!(
+            drive >= 0.0 && holds,
+            "at a command of {command} the shiver drive is {drive:e}, outside zero to {top}"
+        );
+    }
+    for (at, pair) in drives.windows(2).enumerate() {
+        let rises = if SHIVER_COMMANDS[at + 1] <= SHIVER_UNDER_ONE {
+            pair[1] > pair[0]
+        } else {
+            pair[1] >= pair[0]
+        };
+        assert!(
+            rises,
+            "the shiver drive does not rise from {:e} to {:e} as its command rises from {} to {}",
+            pair[0],
+            pair[1],
+            SHIVER_COMMANDS[at],
+            SHIVER_COMMANDS[at + 1]
+        );
+    }
+    Ok(())
+}
