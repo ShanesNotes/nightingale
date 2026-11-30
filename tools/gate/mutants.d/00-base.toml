@@ -3465,10 +3465,10 @@ test = "-p ng-validate --test veins below_its_unstressed_volume_a_marked_vein_fo
 
 [[mutant]]
 name = "cost-ceiling-lets-one-solve-over"
-path = "crates/ng-validate/tests/body_run.rs"
+path = "crates/ng-validate/tests/body_common/mod.rs"
 old = '''("solves", counts.solves > ceilings.solves),'''
 new = '''("solves", counts.solves > ceilings.solves + 1),'''
-test = "-p ng-validate --test body_run a_count_over_its_ceiling_fails_and_names_that_count"
+test = "-p ng-validate --test body_policy a_count_over_its_ceiling_fails_and_names_that_count"
 
 [[mutant]]
 name = "viscosity-arrow-114-disconnected"
@@ -4822,7 +4822,7 @@ test = "-p ng-validate --test viscosity admission_refuses_a_negative_contractile
 
 [[mutant]]
 name = "heat-report-credits-work-to-the-core"
-path = "crates/ng-validate/tests/body_run.rs"
+path = "crates/ng-validate/tests/body_common/mod.rs"
 old = '''        } else if pays_work(body, *column) {
             burned.work -= count(body, *column, bed_thermal) * moved;
         } else if count(body, *column, bed_thermal) < 0.0 {
@@ -4831,7 +4831,7 @@ old = '''        } else if pays_work(body, *column) {
 new = '''        } else {
             burned.to_core -= count(body, *column, bed_thermal) * moved;
         }'''
-test = "-p ng-validate --test body_run the_heat_report_credits_each_column_only_what_it_puts_in_the_core"
+test = "-p ng-validate --test body_policy the_heat_report_credits_each_column_only_what_it_puts_in_the_core"
 
 [[mutant]]
 name = "exchange-reads-the-wrong-gas"
@@ -4946,7 +4946,7 @@ name = "breath-never-starts"
 path = "crates/ng-validate/src/body/packet.rs"
 old = '''        ("ns.breath-start", 1_000.0),'''
 new = '''        ("ns.breath-start", 0.0),'''
-test = "-p ng-validate --test body_run the_whole_body_breathes_from_its_rest_and_its_beat_heat_report_counts_what_the_core_receives"
+test = "-p ng-validate --test body_run the_admitted_body_holds_its_breath_heat_and_thermostat_forms"
 budget = 1000
 
 [[mutant]]
@@ -5103,21 +5103,21 @@ name = "body-edge-rate-apart-from-rule"
 path = "crates/ng-validate/src/body/packet.rs"
 old = '''    (Species::Energy, 3e6, 2e5, 8e4),'''
 new = '''    (Species::Energy, 3e6, 4e5, 8e4),'''
-test = "-p ng-validate --test body_run each_figure_of_rule_is_the_bodys_policy_bit_for_bit"
+test = "-p ng-validate --test body_policy each_figure_of_rule_is_the_bodys_policy_bit_for_bit"
 
 [[mutant]]
 name = "body-settling-time-apart-from-rule"
 path = "crates/ng-validate/src/body/packet.rs"
 old = '''const SETTLING_TIME: u64 = 20 * SECOND;'''
 new = '''const SETTLING_TIME: u64 = 20 * SECOND + 1;'''
-test = "-p ng-validate --test body_run each_figure_of_rule_is_the_bodys_policy_bit_for_bit"
+test = "-p ng-validate --test body_policy each_figure_of_rule_is_the_bodys_policy_bit_for_bit"
 
 [[mutant]]
 name = "edge-rates-read-no-sites"
 path = "crates/ng-validate/src/slice.rs"
 old = '''            Book::Element(element) => (drifts.element_rate(element, &sites(combination))?)'''
 new = '''            Book::Element(element) => (drifts.element_rate(element, &[])?)'''
-test = "-p ng-validate --test body_run each_figure_of_rule_is_the_bodys_policy_bit_for_bit"
+test = "-p ng-validate --test body_policy each_figure_of_rule_is_the_bodys_policy_bit_for_bit"
 
 [[mutant]]
 name = "edge-drift-allowance-is-the-change"
@@ -5131,7 +5131,7 @@ name = "held-packet-keeps-the-rhythms-breath-rate"
 path = "crates/ng-validate/src/body/packet.rs"
 old = '''        ("ns.breath-rate", breath_rate),'''
 new = '''        ("ns.breath-rate", BODY_RHYTHM.rate + 0.0 * breath_rate),'''
-test = "-p ng-validate --test body_run the_held_packet_moves_with_the_breath_rate_it_is_given"
+test = "-p ng-validate --test body_policy the_held_packet_moves_with_the_breath_rate_it_is_given"
 
 [[mutant]]
 name = "leak-gate-left-open"
@@ -5140,7 +5140,7 @@ old = '''        let value = k.scale(rate, open);'''
 new = '''        let shut = k.scale(rate, open);
         let nothing = k.subtract(shut, shut);
         let value = k.add(rate, nothing);'''
-test = "-p ng-validate --test body_run at_a_quarter_the_body_passes_its_policy_and_its_certificate_refuses_each_leak_between_edges"
+test = "-p ng-validate --test body_run at_a_quarter_each_leak_is_refused_between_edges_against_its_drift"
 budget = 1000
 
 [[mutant]]
@@ -5150,7 +5150,7 @@ old = '''pub(super) fn leaks(schema: &mut Schema) -> Result<(), AdmissionError> 
     let into = BoundaryDirection::IntoBody;'''
 new = '''pub(super) fn leaks(schema: &mut Schema) -> Result<(), AdmissionError> {
     let into = BoundaryDirection::OutOfBody;'''
-test = "-p ng-validate --test body_run at_a_quarter_the_body_passes_its_policy_and_its_certificate_refuses_each_leak_between_edges"
+test = "-p ng-validate --test body_run at_a_quarter_each_leak_is_refused_between_edges_against_its_drift"
 budget = 1000
 
 [[mutant]]
@@ -5160,7 +5160,7 @@ old = '''    let lung = site::<CapillaryBed>("pulmonary bed")?;
     schema.boundary::<NitrogenGas>(NITROGEN_LEAK, into, lung, Space::Gas)?;'''
 new = '''    let lung = site::<TissueSite>("conducting airway")?;
     schema.boundary::<NitrogenGas>(NITROGEN_LEAK, into, lung, Space::Gas)?;'''
-test = "-p ng-validate --test body_run at_a_quarter_the_body_passes_its_policy_and_its_certificate_refuses_each_leak_between_edges"
+test = "-p ng-validate --test body_run at_a_quarter_each_leak_is_refused_between_edges_against_its_drift"
 budget = 1000
 
 [[mutant]]

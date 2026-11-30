@@ -1,6 +1,13 @@
 extern crate alloc;
 
+mod body_common;
+
 use alloc::collections::BTreeMap;
+use body_common::{
+    CEILINGS, Counted, Counts, Figure, MILLISECOND, QUARTER, RULE, SECOND, WIDEST, at_bed, burned, burns,
+    count, error_scale, every_column, finite, holds, lead, over_ceilings, paid_by_a_works_payer, pays_work,
+    site, structural_counts,
+};
 use core::cell::Cell;
 use core::fmt::Write;
 use core::num::NonZeroU64;
@@ -9,102 +16,15 @@ use ng_contract::*;
 use ng_record::{AuthorizedInput, Checkpoint, Curve, Running, Session, Step};
 use ng_validate::*;
 
-const MILLISECOND: u64 = 1_000_000;
-const SECOND: u64 = 1_000 * MILLISECOND;
 const LONGEST_STEP: u64 = 10 * MILLISECOND;
 const PACKET: &str = "8b1dd520b86c4d3a20cb21718279cc1d5329b8906f01d621d339f697d50d53d0";
 const ADMITTED_SEAL: &str = "efcaba5efec11c5d059d858703f6b683ea4b2345a8c115e1a2f83503d1285862";
-
-struct Counted {
-    core: ng_solver::Core,
-    solves: Cell<u64>,
-}
-impl CoupledSolver for Counted {
-    fn resolution(&self) -> DeclaredResolution {
-        self.core.resolution()
-    }
-    fn next_step(&self, accepted: AcceptedStateView<'_>) -> u64 {
-        self.core.next_step(accepted)
-    }
-    fn solve(&self, problem: &CoupledProblem<'_>, ticket: &StepTicket) -> Result<StepProposal, TrialFailure> {
-        self.solves.set(self.solves.get() + 1);
-        self.core.solve(problem, ticket)
-    }
-}
-
-/// The body's first minute against body 26's ceilings, twice today's counts but for steps, which the heart sets.
-#[derive(Clone, Copy, Debug)]
-struct Counts {
-    rows: usize,
-    jacobian_nonzeros: usize,
-    steps: u64,
-    solves: u64,
-}
-const CEILINGS: Counts = Counts {
-    rows: 2_744,
-    jacobian_nonzeros: 17_784,
-    steps: 14_000,
-    solves: 29_000,
-};
-
-fn over_ceilings(counts: Counts, ceilings: Counts) -> Vec<&'static str> {
-    let over = [
-        ("rows", counts.rows > ceilings.rows),
-        (
-            "jacobian_nonzeros",
-            counts.jacobian_nonzeros > ceilings.jacobian_nonzeros,
-        ),
-        ("steps", counts.steps > ceilings.steps),
-        ("solves", counts.solves > ceilings.solves),
-    ];
-    over.into_iter()
-        .filter(|(_, over)| *over)
-        .map(|(name, _)| name)
-        .collect()
-}
-
-#[test]
-fn a_count_over_its_ceiling_fails_and_names_that_count() {
-    let ceilings = Counts {
-        rows: 10,
-        jacobian_nonzeros: 20,
-        steps: 30,
-        solves: 40,
-    };
-    assert_eq!(over_ceilings(ceilings, ceilings), Vec::<&str>::new());
-    let cases = [
-        ("rows", Counts { rows: 11, ..ceilings }),
-        (
-            "jacobian_nonzeros",
-            Counts {
-                jacobian_nonzeros: 21,
-                ..ceilings
-            },
-        ),
-        (
-            "steps",
-            Counts {
-                steps: 31,
-                ..ceilings
-            },
-        ),
-        (
-            "solves",
-            Counts {
-                solves: 41,
-                ..ceilings
-            },
-        ),
-    ];
-    for (name, counts) in cases {
-        assert_eq!(over_ceilings(counts, ceilings), [name]);
-    }
-}
 
 /// The body's admission costs minutes, so one solve serves every check, each from a checkpoint of the admitted start.
 struct Start {
     body: CompiledBody,
     core: Counted,
+    workspace: AdmissionWorkspace,
     saved: Checkpoint,
     identity: RunIdentity,
     links: MemoryStore,
@@ -138,30 +58,40 @@ impl Start {
         packet: impl FnOnce(&CompiledBody) -> ParameterPacket<SyntheticFixture>,
         anchored: Vec<BoundaryEvent>,
     ) -> Self {
-        let core = Counted {
-            core: ng_solver::Core::new(LONGEST_STEP),
-            solves: Cell::new(0),
-        };
+        let core = Counted::new(LONGEST_STEP);
         let links = MemoryStore::default();
-        let (saved, identity, provenance) = {
+        let (workspace, saved, identity, provenance) = {
             let (packet, lens) = (packet(&body), body_lens(&body).expect("a lens"));
             let events = [body_awake(anchor_moment()), body_room(anchor_moment())]
                 .into_iter()
                 .chain(anchored)
                 .collect();
             let port = BoundaryPort::new(events).expect("awake");
-            let admitted = admit_at(&body, packet, port, &core, &lens, anchor_moment(), &links);
-            let Admitted { session, provenance } =
-                admitted.unwrap_or_else(|refused| panic!("admission refused: {refused:?}"));
+            let (system, workspace) = solve_fixture(&body, packet, port, &lens, anchor_moment())
+                .unwrap_or_else(|refused| panic!("admission refused: {refused:?}"));
+            let history = MethodHistory::new(core.resolution().policy(), anchor_moment(), Vec::new());
+            let initial = system
+                .admit(workspace.clone(), history)
+                .unwrap_or_else(|refused| panic!("admission refused: {refused:?}"));
+            let provenance = initial.provenance().clone();
+            let identity = RunIdentity::new(
+                body.model_hash(),
+                initial.packet_hash(),
+                arena_seed(),
+                core.resolution(),
+            );
+            let session = Session::admit(&body, &core, initial, identity.clone(), &links).expect("admitted");
             (
+                workspace,
                 session.checkpoint().expect("a checkpoint"),
-                session.record().identity().clone(),
+                identity,
                 provenance,
             )
         };
         Self {
             body,
             core,
+            workspace,
             saved,
             identity,
             links,
@@ -169,12 +99,14 @@ impl Start {
         }
     }
     fn session(&self) -> Session<'_, Running> {
+        self.session_in(&self.links)
+    }
+    fn session_in<'a>(&'a self, links: &'a MemoryStore) -> Session<'a, Running> {
         let Self {
             body,
             core,
             saved,
             identity,
-            links,
             ..
         } = self;
         Session::resume(saved, identity, body, core, links).expect("resumed")
@@ -213,23 +145,12 @@ fn until<'s>(session: Session<'s, Running>, after: u64) -> Session<'s, Running> 
     }
 }
 
-fn lead(value: Compensated) -> f64 {
-    f64::from_bits(value.bits()[0])
-}
-
 fn hex(digest: Digest) -> String {
     digest
         .as_bytes()
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect()
-}
-
-fn site<C: SiteClass>(key: &'static str) -> SiteId {
-    let origin = || Measure::new(0.0).expect("finite");
-    AnatomyBuilder::new()
-        .site::<C>(key, Position::new(origin(), origin(), origin()))
-        .id()
 }
 
 fn field(owner: &'static str, local: &'static str, at: Context) -> RowKind {
@@ -545,12 +466,6 @@ fn larger(a: f64, b: f64) -> f64 {
 
 fn widen((low, high): (f64, f64), x: f64) -> (f64, f64) {
     (if x < low { x } else { low }, if x > high { x } else { high })
-}
-
-fn paid_by_a_works_payer(body: &CompiledBody, terms: &[(RowId, i64)]) -> bool {
-    terms.iter().all(|(row, _)| {
-        matches!(body.rows()[row.index()].kind(), RowKind::Amount { site, .. } if matches!(site.key(), "coronary bed" | "muscle bed"))
-    })
 }
 
 #[derive(Clone)]
@@ -986,207 +901,6 @@ fn the_certificate_passes_on_ten_second_windows_over_the_first_minute_with_its_h
         }
     }
     report
-}
-
-type Figure = (f64, f64);
-
-const RULE: [(Book, bool, [Figure; 3]); 11] = [
-    (Book::Energy, false, [(2e6, 3e6), (1e5, 2e5), (7e4, 8e4)]),
-    (
-        Book::Element(Element::Carbon),
-        false,
-        [(6e2, 7e2), (2e1, 3e1), (9.0, 1e1)],
-    ),
-    (
-        Book::Element(Element::Oxygen),
-        false,
-        [(9e3, 1e4), (3e1, 4e1), (6.0, 7.0)],
-    ),
-    (
-        Book::Element(Element::Hydrogen),
-        false,
-        [(1e-4, 2e-4), (1e-5, 2e-5), (1e-6, 2e-6)],
-    ),
-    (
-        Book::Element(Element::Hydrogen),
-        true,
-        [(0.3, 0.4), (3e-2, 4e-2), (1e-2, 2e-2)],
-    ),
-    (
-        Book::Of(Species::NitrogenGas),
-        false,
-        [(1e4, 2e4), (1e1, 2e1), (7.0, 8.0)],
-    ),
-    (
-        Book::Of(Species::Water),
-        false,
-        [(1e-1, 2e-1), (6e-3, 7e-3), (3e-3, 4e-3)],
-    ),
-    (
-        Book::Of(Species::Sodium),
-        false,
-        [(8e-3, 9e-3), (8e-4, 9e-4), (3e-5, 4e-5)],
-    ),
-    (
-        Book::Of(Species::Chloride),
-        false,
-        [(8e-3, 9e-3), (8e-4, 9e-4), (3e-5, 4e-5)],
-    ),
-    (
-        Book::Of(Species::Potassium),
-        false,
-        [(2e-4, 3e-4), (2e-5, 3e-5), (4e-7, 5e-7)],
-    ),
-    (
-        Book::Of(Species::Vasopressin),
-        false,
-        [(5e-2, 6e-2), (4e-3, 5e-3), (3e-4, 4e-4)],
-    ),
-];
-const WIDEST: Figure = (1e1, 2e1);
-
-fn holds(body: &CompiledBody, (book, at_payer): (Book, bool), quantity: QuantityId) -> bool {
-    let combination = &body.conserved_basis().combinations()[quantity.index()];
-    match (book, combination.book()) {
-        (Book::Energy, Book::Of(Species::Energy)) => true,
-        (Book::Element(Element::Hydrogen), Book::Element(Element::Hydrogen)) => {
-            paid_by_a_works_payer(body, combination.terms()) == at_payer
-        }
-        (row, of) => row == of,
-    }
-}
-
-fn exactly(figure: f64) -> [u64; 2] {
-    Compensated::of(&Measure::<Dimensionless>::new(figure).expect("finite")).bits()
-}
-
-#[test]
-fn each_figure_of_rule_is_the_bodys_policy_bit_for_bit() {
-    let body = whole_body().expect("compiled");
-    let window = NonZeroU64::new(10 * SECOND).expect("a window");
-    let policy = body_certificate(&body, SlidingWindows::new(window, 60 * SECOND).expect("windows"))
-        .expect("a policy");
-    assert_body_rule(&body, &policy);
-}
-
-fn assert_body_rule(body: &CompiledBody, policy: &CertificatePolicy) {
-    let (windows, rates) = policy.edges().expect("windows between breath edges");
-    assert_eq!(windows.widest_ns() as f64, WIDEST.1 * SECOND as f64);
-    assert_eq!(
-        (windows.settling_ns(), windows.length_ns().get()),
-        (20 * SECOND, 10 * SECOND),
-        "the settling time and the window's length"
-    );
-    let mut held = [0; RULE.len()];
-    for quantity in body.conserved_basis().ids() {
-        let rate = rates.iter().find(|rate| rate.quantity() == quantity);
-        let row = (RULE.iter().enumerate())
-            .find(|(_, (book, at_payer, _))| holds(body, (*book, *at_payer), quantity));
-        let Some((index, &(book, _, [(_, drift), (_, settled), (_, settling)]))) = row else {
-            assert!(
-                rate.is_none(),
-                "{quantity:?} is rated and no row of RULE holds it"
-            );
-            continue;
-        };
-        held[index] += 1;
-        let rate = rate.unwrap_or_else(|| panic!("{quantity:?} of {book:?} is not rated"));
-        assert_eq!(
-            (
-                policy.drift(quantity).map(|bound| bound.bits()),
-                rate.settled().bits(),
-                rate.settling().map(|bound| bound.bits())
-            ),
-            (Some(exactly(drift)), exactly(settled), Some(exactly(settling))),
-            "{quantity:?} of {book:?}"
-        );
-    }
-    let payers = RULE
-        .iter()
-        .position(|&(_, at_payer, _)| at_payer)
-        .expect("the payers' row");
-    assert_eq!(
-        held[payers], 2,
-        "the coronary bed's hydrogen and the muscle bed's"
-    );
-    assert!(held.iter().all(|&count| count > 0), "{held:?}");
-}
-
-fn the_bodys_policy_with_its_times_moved(late_ns: u64, longer_ns: u64) -> (CompiledBody, CertificatePolicy) {
-    struct Fixed;
-    fn bound(book: Book, payer: bool) -> Option<f64> {
-        let (_, _, [(_, fixed), ..]) = RULE.iter().find(|(of, at, _)| (*of, *at) == (book, payer))?;
-        Some(*fixed)
-    }
-    fn species_book(species: Species) -> Book {
-        if species == Species::Energy {
-            Book::Energy
-        } else {
-            Book::Of(species)
-        }
-    }
-    impl DriftTable for Fixed {
-        fn names(&self, species: Species) -> bool {
-            bound(species_book(species), false).is_some()
-        }
-        fn drift<Q: Substance>(&self) -> Result<Measure<Q>, AdmissionError> {
-            Measure::new(bound(species_book(Q::SPECIES), false).expect("a named row"))
-        }
-        fn element(
-            &self,
-            element: Element,
-            sites: &[SiteId],
-        ) -> Result<Option<Measure<Atoms>>, AdmissionError> {
-            let payer = element == Element::Hydrogen
-                && sites
-                    .iter()
-                    .all(|site| matches!(site.key(), "coronary bed" | "muscle bed"));
-            bound(Book::Element(element), payer).map(Measure::new).transpose()
-        }
-    }
-
-    let body = whole_body().expect("compiled");
-    let window = NonZeroU64::new(10 * SECOND).expect("a window");
-    let sliding = SlidingWindows::new(window, 60 * SECOND).expect("windows");
-    let stated = body_certificate(&body, sliding).expect("a policy");
-    let (edges, rates) = stated.edges().expect("windows between breath edges");
-    let build = |settling, length| {
-        let times = EdgeWindows::new(edges.clock(), settling, length, edges.widest_ns());
-        certificate_with(&body, sliding, &Fixed)
-            .expect("the fixed bounds")
-            .between_edges(times, rates.to_vec())
-            .expect("the body's rated rows")
-    };
-    let (settling, length) = (edges.settling_ns(), edges.length_ns());
-    assert_eq!(build(settling, length).digest(), stated.digest());
-    let moved = build(settling + late_ns, length.saturating_add(longer_ns));
-    assert_ne!(moved.digest(), stated.digest());
-    (body, moved)
-}
-
-#[test]
-#[should_panic(expected = "the settling time and the window's length")]
-fn rule_refuses_the_bodys_policy_with_a_settling_time_one_nanosecond_late() {
-    let (body, policy) = the_bodys_policy_with_its_times_moved(1, 0);
-    assert_body_rule(&body, &policy);
-}
-
-#[test]
-#[should_panic(expected = "the settling time and the window's length")]
-fn rule_refuses_the_bodys_policy_with_windows_one_nanosecond_longer() {
-    let (body, policy) = the_bodys_policy_with_its_times_moved(0, 1);
-    assert_body_rule(&body, &policy);
-}
-
-#[test]
-fn the_held_packet_moves_with_the_breath_rate_it_is_given() {
-    let body = whole_body().expect("compiled");
-    let held = |rate: Measure<Rate<Dimensionless>>| {
-        let packet = body_packet_with_the_drive_scale_held(&body, rate).expect("a packet");
-        body.bind(packet).expect("bound").packet_hash().digest()
-    };
-    let rhythm = body_breath().expect("the breath").rate;
-    assert_ne!(held(finite(QUARTER)), held(rhythm));
 }
 
 fn certified(start: &Start, minute: &Session<'_, Running>) -> Certificate {
@@ -1887,7 +1601,6 @@ fn the_held_runs_breathing_books(held: &Start, minute: &Session<'_, Running>, wa
     report
 }
 
-const QUARTER: f64 = 0.25;
 const QUARTER_ENDS: u64 = 60;
 const LEAK_ENDS: u64 = 40;
 const LOOSE: f64 = 1e30;
@@ -1975,10 +1688,6 @@ impl DriftTable for Loose {
     fn element(&self, _: Element, _: &[SiteId]) -> Result<Option<Measure<Atoms>>, AdmissionError> {
         Measure::new(LOOSE).map(Some)
     }
-}
-
-fn finite<U>(value: f64) -> Measure<U> {
-    Measure::new(value).expect("finite")
 }
 
 fn gate(at: u64, gate: Gate) -> BoundaryEvent {
@@ -2094,7 +1803,8 @@ fn nets(
     (window, [open, close], nets)
 }
 
-fn at_a_quarter_each_leak_is_refused_between_edges_against_its_drift() -> String {
+#[test]
+fn at_a_quarter_each_leak_is_refused_between_edges_against_its_drift() {
     let start = Start::leaking(QUARTER);
     assert_eq!(lead(parameter(&start, "ns.breath-rate")), QUARTER);
     let quantities = Leak::ALL.map(|leak| leak.quantity(&start.body));
@@ -2185,24 +1895,6 @@ fn at_a_quarter_each_leak_is_refused_between_edges_against_its_drift() -> String
         )
         .expect("a string takes it");
     }
-    report
-}
-
-fn at_a_quarter_the_run_with_no_leak_passes_the_bodys_policy() -> String {
-    let start = Start::held_at(finite(QUARTER));
-    assert_eq!(lead(parameter(&start, "ns.breath-rate")), QUARTER);
-    let run = until(start.session(), QUARTER_ENDS * SECOND);
-    let certificate = certified(&start, &run);
-    let judged = certificate.rhythm().expect("windows between edges").judged();
-    format!(
-        "held run at {QUARTER} a second: passes the body's policy over {QUARTER_ENDS} s, {judged} windows between edges\n"
-    )
-}
-
-#[test]
-fn at_a_quarter_the_body_passes_its_policy_and_its_certificate_refuses_each_leak_between_edges() {
-    let mut report = at_a_quarter_each_leak_is_refused_between_edges_against_its_drift();
-    report += &at_a_quarter_the_run_with_no_leak_passes_the_bodys_policy();
     expect![[r#"
         leaking body at 0.25 a second: with its gate shut it passes each leak's own policy over 40 s; its rows' mean change from 20.001 s to 36.001 s
         Element(Oxygen) moves -4.3423e0 a second; its leak, +5.82e0 a second of oxygen gas into the arteries' blood, nets +5.9993e1 from 20.001 s to 32.001 s against its size +6e1
@@ -2213,8 +1905,24 @@ fn at_a_quarter_the_body_passes_its_policy_and_its_certificate_refuses_each_leak
         Element(Carbon) refused between edges from 20.001 s to 32.001 s: changed +5.5721e2 against 3.6001e2
         Of(NitrogenGas) refused between edges from 20.001 s to 32.001 s: changed +3.5085e2 against 2.4000e2
         Of(Vasopressin) refused between edges from 20.001 s to 32.001 s: changed -8.2196e-2 against 6.0001e-2
+    "#]]
+    .assert_eq(&report);
+}
+
+#[test]
+fn at_a_quarter_the_run_with_no_leak_passes_the_bodys_policy() {
+    let start = Start::held_at(finite(QUARTER));
+    assert_eq!(lead(parameter(&start, "ns.breath-rate")), QUARTER);
+    let run = until(start.session(), QUARTER_ENDS * SECOND);
+    let certificate = certified(&start, &run);
+    let judged = certificate.rhythm().expect("windows between edges").judged();
+    let report = format!(
+        "held run at {QUARTER} a second: passes the body's policy over {QUARTER_ENDS} s, {judged} windows between edges\n"
+    );
+    expect![[r#"
         held run at 0.25 a second: passes the body's policy over 60 s, 11 windows between edges
-    "#]].assert_eq(&report);
+    "#]]
+    .assert_eq(&report);
 }
 
 fn to_the_breaths_end<'s>(start: &Start, mut session: Session<'s, Running>) -> Session<'s, Running> {
@@ -2592,19 +2300,6 @@ fn a_water_bolus_dilutes_the_blood_and_leaves_its_gases_where_they_were(start: &
 
 const QUOTIENT: f64 = 0.75;
 
-fn every_column(body: &CompiledBody) -> Vec<ColumnId> {
-    let mut columns: Vec<ColumnId> = (body.instances().iter())
-        .filter_map(|instance| match instance.target() {
-            Target::Column(column) => Some(column),
-            Target::Row(_) => None,
-        })
-        .collect();
-    columns.sort();
-    columns.dedup();
-    assert_eq!(columns.len(), body.columns().len(), "a column no law moves");
-    columns
-}
-
 fn extents(session: &Session<'_, Running>, columns: &[ColumnId], at: u64) -> Vec<f64> {
     for segment in session.conservation().newest_first() {
         let segment = segment.expect("a segment");
@@ -2621,26 +2316,6 @@ fn extents(session: &Session<'_, Running>, columns: &[ColumnId], at: u64) -> Vec
         }
     }
     panic!("no segment holds {at}")
-}
-
-fn count(body: &CompiledBody, column: ColumnId, on: impl Fn(SiteId, Species, Space) -> bool) -> f64 {
-    (body.columns()[column.index()].terms().iter())
-        .filter(|(row, _)| match body.rows()[row.index()].kind() {
-            RowKind::Amount { site, species, space } => on(site, species, space),
-            RowKind::Memory(_) | RowKind::Algebraic(_) => false,
-        })
-        .map(|&(_, count)| count as f64)
-        .sum()
-}
-
-fn burns(body: &CompiledBody, column: ColumnId) -> bool {
-    let origin = body.columns()[column.index()].origin();
-    origin.owner == "MT"
-        && ["glucose burn", "fatty acid burn", "glycolysis", "lactate burn"].contains(&origin.local)
-}
-
-fn at_bed(body: &CompiledBody, column: ColumnId, bed: SiteId) -> bool {
-    body.columns()[column.index()].context() == Context::Site(bed)
 }
 
 fn held_at(start: &Start, session: &Session<'_, Running>, bed: SiteId, gas: Species) -> f64 {
@@ -2666,101 +2341,12 @@ fn bed_heat(start: &Start, session: &Session<'_, Running>) -> f64 {
         .sum()
 }
 
-#[derive(Debug)]
-struct Burned {
-    oxygen: f64,
-    lung_bed_oxygen: f64,
-    carbon_dioxide: f64,
-    lung_bed_carbon_dioxide: f64,
-    energy: f64,
-    to_core: f64,
-    work: f64,
-}
-
-fn burned(body: &CompiledBody, columns: &[ColumnId], from: &[f64], to: &[f64]) -> Burned {
-    let lung = site::<CapillaryBed>("pulmonary bed");
-    let bed_thermal = |site: SiteId, species, space| {
-        species == Species::Energy && space == Space::Thermal && site.key().ends_with(" bed")
-    };
-    let core = site::<TissueSite>("body");
-    let core_thermal = |site: SiteId, species: Species, space: Space| {
-        site == core && species == Species::Energy && space == Space::Thermal
-    };
-    let mut burned = Burned {
-        oxygen: 0.0,
-        lung_bed_oxygen: 0.0,
-        carbon_dioxide: 0.0,
-        lung_bed_carbon_dioxide: 0.0,
-        energy: 0.0,
-        to_core: 0.0,
-        work: 0.0,
-    };
-    for column in columns {
-        let moved = to[column.index()] - from[column.index()];
-        let of = |gas: Species| count(body, *column, |_, species, _| species == gas);
-        if burns(body, *column) {
-            let (oxygen, made) = (-of(Species::Oxygen) * moved, of(Species::CarbonDioxide) * moved);
-            burned.oxygen += oxygen;
-            burned.carbon_dioxide += made;
-            burned.energy += of(Species::Energy) * moved;
-            if at_bed(body, *column, lung) {
-                burned.lung_bed_oxygen += oxygen;
-                burned.lung_bed_carbon_dioxide += made;
-            }
-        } else if pays_work(body, *column) {
-            burned.work -= count(body, *column, bed_thermal) * moved;
-        } else if count(body, *column, bed_thermal) < 0.0 {
-            burned.to_core += count(body, *column, core_thermal) * moved;
-        }
-    }
-    burned
-}
-
-fn pays_work(body: &CompiledBody, column: ColumnId) -> bool {
-    ["stroke work", "wall work"].contains(&body.columns()[column.index()].origin().local)
-}
-
-#[test]
-fn the_heat_report_credits_each_column_only_what_it_puts_in_the_core() {
-    let body = whole_body().expect("compiles");
-    let columns = every_column(&body);
-    let core = site::<TissueSite>("body");
-    let (mut works, mut transfers) = (0, 0);
-    for column in &columns {
-        let from = vec![0.0; columns.len()];
-        let mut to = from.clone();
-        to[column.index()] = 1.0;
-        let credited = burned(&body, &columns, &from, &to).to_core;
-        let into_core = count(&body, *column, |site, species, space| {
-            site == core && species == Species::Energy && space == Space::Thermal
-        });
-        let from_beds = count(&body, *column, |site, species, space| {
-            site.key().ends_with(" bed") && species == Species::Energy && space == Space::Thermal
-        });
-        if pays_work(&body, *column) {
-            assert_eq!(credited, 0.0, "a work column is credited {credited} at the core");
-            works += 1;
-        } else if !burns(&body, *column) && from_beds < 0.0 {
-            assert_eq!(
-                credited, into_core,
-                "a bed's heat column is credited {credited} for {into_core}"
-            );
-            transfers += 1;
-        }
-    }
-    assert_eq!(works, 22);
-    assert!(
-        transfers >= 11,
-        "{transfers} columns move a bed's heat to the core"
-    );
-}
-
-/// One admission serves both: the first breaths, read over the first eleven seconds, and one whole beat's heat.
-#[test]
-fn the_whole_body_breathes_from_its_rest_and_its_beat_heat_report_counts_what_the_core_receives() {
-    let start = Start::admitted();
-    let mut watch = Watch::new(&start);
-    let mut session = start.session();
+fn the_whole_body_breathes_from_its_rest_and_its_beat_heat_report_counts_what_the_core_receives(
+    start: &Start,
+) {
+    let links = MemoryStore::default();
+    let mut watch = Watch::new(start);
+    let mut session = start.session_in(&links);
     watch.see(&session);
     while session.record().accepted().time().nanoseconds() < anchor_moment().nanoseconds() + 11 * SECOND {
         let at = session.record().accepted().time().nanoseconds() - anchor_moment().nanoseconds();
@@ -2775,7 +2361,9 @@ fn the_whole_body_breathes_from_its_rest_and_its_beat_heat_report_counts_what_th
         }
     }
     each_breath_swings_the_alveolar_gases_and_venous_return(&watch);
-    the_whole_beat_heat_report_counts_what_the_core_receives_from_the_beds(&start);
+    drop(session);
+    drop(links);
+    the_whole_beat_heat_report_counts_what_the_core_receives_from_the_beds(start);
 }
 
 /// Research 11's airway water, `V' (rho_sat - rho_insp)` with the expired gas at its vapour limit, at the packet's
@@ -2882,7 +2470,8 @@ fn the_lungs_interstitial_water_and_lymph_keep_their_admitted_rates_over_the_awa
 
 fn the_whole_beat_heat_report_counts_what_the_core_receives_from_the_beds(start: &Start) {
     let mut openings = Vec::new();
-    let session = beats(start, start.session(), 3 * SECOND, |session, opened| {
+    let links = MemoryStore::default();
+    let session = beats(start, start.session_in(&links), 3 * SECOND, |session, opened| {
         if let Some(closed) = opened {
             openings.push((session.record().accepted().time().nanoseconds(), closed));
         }
@@ -3529,14 +3118,17 @@ fn the_whole_body_passes_every_replay_gate() {
 #[test]
 fn the_whole_body_admits_runs_its_first_minute_and_holds_its_pins() {
     let start = Start::admitted();
+    the_body_admits_at_06_55(&start);
     let before = start.core.solves.get();
-    let (minute, counted, watch, branch) = the_first_minute_moves_no_held_pool_and_saves_a_branch(&start);
+    let (minute, counted, watch, _branch) = the_first_minute_moves_no_held_pool_and_saves_a_branch(&start);
+    let (rows, jacobian_nonzeros) = structural_counts(&start.body);
     let counts = Counts {
-        rows: start.body.rows().len(),
-        jacobian_nonzeros: start.body.sparsity().unknowns().len(),
+        rows,
+        jacobian_nonzeros,
         steps: minute.record().revision(),
         solves: start.core.solves.get() - before,
     };
+    assert_eq!(over_ceilings(counts, CEILINGS), Vec::<&str>::new(), "{counts:?}");
     let mut report =
         the_lungs_interstitial_water_and_lymph_keep_their_admitted_rates_over_the_awake_minutes_breaths(
             &start, &minute, &watch,
@@ -3547,37 +3139,11 @@ fn the_whole_body_admits_runs_its_first_minute_and_holds_its_pins() {
     report += &the_pulmonary_plasma_stays_under_capacity_at_the_highest_alveolar_oxygen(&watch);
     report += &the_work_of_breathing_follows_the_pump_from_the_stated_mean(&watch);
     report += &the_alveolar_water_share_over_whole_breaths(&watch);
-    the_body_admits_at_06_55(&start);
     report += &the_drive_scale_at_admission_and_over_the_first_beat(&start);
     the_first_second_of_the_body_on_ng_solver_stays_where_it_was(&start);
     report += &the_certificate_passes_on_ten_second_windows_over_the_first_minute_with_its_held_support(
         &start, &minute, &watch,
     );
-    {
-        // The held run's own admission and store go once its tests are done, before the sleeping branch runs on.
-        let held = Start::held();
-        report += &the_held_body_admits_where_the_controlled_body_does(&start, &held);
-        let (held_minute, held_watch) = the_held_minute(&held);
-        report += &the_held_runs_drive_scale_is_its_rest_at_every_step(&held, &held_watch);
-        report += &the_held_runs_breathing_books(&held, &held_minute, &held_watch);
-        report += &every_link_moves_its_reader_the_way_the_loop_needs(&start, &watch, &held_watch);
-    }
-    let core = ng_solver::Core::new(LONGEST_STEP);
-    let (asleep, mut asleep_watch, head) = the_sleeping_branch(&start, &branch, &core, &watch);
-    report += &sleep_lowers_ventilation_and_raises_arterial_carbon_dioxide(&asleep_watch, &watch, head);
-    report += &the_sleeping_branchs_breathing_books(&start, &asleep, &asleep_watch);
-    let (reference, woken) = the_sleeping_branch_wakes_and_runs_on(&start, asleep, &mut asleep_watch, &watch);
-    report += &woken;
-    report += &the_reference_run_passes_the_bodys_policy_and_rule_holds_each_figure_to_it(
-        &start,
-        &reference,
-        &asleep_watch,
-    );
-    report += &the_reference_run_loses_the_heat_it_makes_over_whole_breaths(&start, &reference);
-    report += &the_salts_into_the_body_over_the_first_minute_and_a_period_of_evaporations_forcing(
-        &start, &minute, &reference,
-    );
-    drop(reference);
     the_lining_moves_research_11s_form_over_the_first_minute(&start, &minute);
     report += &each_gas_closes_on_the_airway_the_room_and_the_membrane_over_two_whole_breaths(&start, minute);
     expect![[r#"
@@ -3605,6 +3171,48 @@ fn the_whole_body_admits_runs_its_first_minute_and_holds_its_pins() {
         Of(NitrogenGas): worst 3.4952e3, from admission 3.4596e3, steady 2.0754e3, inside a breath 8.6197e3
         Of(Water): worst 2.8232e-2, from admission 2.3268e-2, steady 2.8401e-2, inside a breath 2.3094e-2
         Of(Vasopressin): worst 3.6191e-3, from admission 3.8551e-4, steady 2.6442e-3, inside a breath 2.1374e-2
+        two breaths from 64.298 s to 74.023 s
+        Oxygen: in 4559.6173, out 3636.7414, across 899.3093, along 922.0110, gained 2.3567e1
+        CarbonDioxide: in 8.6850, out 679.6638, across -667.7520, along -671.3049, gained -3.2268e0
+        NitrogenGas: in 17144.1611, out 17137.7816, across 0.0000, along 0.0703, gained 6.3795e0
+        Water: in 0.0000, out 0.0389, across -0.0392, along -0.0389, gained 3.0044e-4
+    "#]]
+    .assert_eq(&report);
+    let mut minute = format!(
+        "steps {}, solves {}: ordinary {}, landing {}\n",
+        counts.steps,
+        counts.solves,
+        counted.attempts,
+        counts.solves - counted.attempts
+    );
+    for (reason, refusals) in &counted.refused {
+        writeln!(minute, "refused {refusals} {reason}").expect("a string takes it");
+    }
+    expect![[r#"
+        steps 11677, solves 14427: ordinary 12357, landing 2070
+        refused 74 Accuracy Algebraic(Slot { law: LawName { owner: "CV", local: "blood pressure" }, at: Site(SiteId { key: "left ventricle", class: VesselSegment }) })
+        refused 242 Accuracy Memory(Slot { law: LawName { owner: "CV", local: "valves" }, at: Edge { from: SiteId { key: "left atrium", class: VesselSegment }, to: SiteId { key: "left ventricle", class: VesselSegment } } })
+        refused 303 Accuracy Memory(Slot { law: LawName { owner: "CV", local: "valves" }, at: Edge { from: SiteId { key: "left ventricle", class: VesselSegment }, to: SiteId { key: "systemic arteries", class: VesselSegment } } })
+        refused 61 IterationLimit
+    "#]]
+    .assert_eq(&minute);
+}
+
+#[test]
+fn the_held_body_matches_admission_and_the_awake_loop_drives_ventilation() {
+    let start = Start::admitted();
+    let (minute, _, watch, _) = the_first_minute_moves_no_held_pool_and_saves_a_branch(&start);
+    drop(minute);
+    let mut report = String::new();
+    {
+        let held = Start::held();
+        report += &the_held_body_admits_where_the_controlled_body_does(&start, &held);
+        let (held_minute, held_watch) = the_held_minute(&held);
+        report += &the_held_runs_drive_scale_is_its_rest_at_every_step(&held, &held_watch);
+        report += &the_held_runs_breathing_books(&held, &held_minute, &held_watch);
+        report += &every_link_moves_its_reader_the_way_the_loop_needs(&start, &watch, &held_watch);
+    }
+    expect![[r#"
         controlled admission: aortic valve shuts 0.285427992 s into the beat, leg veins 0.284798438 s
         held admission: aortic valve shuts 0.285427992 s into the beat, leg veins 0.284798438 s
         largest difference over every row but the drive scale 6.128e-9, 4.547e-3 of admission's tolerance, at Some(Amount { site: SiteId { key: "muscle bed", class: CapillaryBed }, space: Interstitium, species: Potassium }); over the 3 calibrated parameters 3.013e-12, 1.100e-14 of its value and 1.061e-4 of admission's tolerance, at Some(Parameter { key: ParameterKey { key: "rn.sodium-capacity" }, binding: Edge { from: SiteId { key: "renal tubule", class: VesselSegment }, to: SiteId { key: "peritubular bed", class: CapillaryBed } } })
@@ -3624,6 +3232,33 @@ fn the_whole_body_admits_runs_its_first_minute_and_holds_its_pins() {
         the breath to ventilation: 2234.90 a second against held 2201.43
         ventilation to alveolar carbon dioxide: 28.9296 against held 28.9671; alveolar oxygen 99.4215 against held 99.3667
         alveolar to arterial carbon dioxide: over the clock from 30 s to 60 s, 29.9998 s and 29.9997 s, 30.0066 against held 30.0157, by -9.125e-3 where the cut breaths reach 2.662e-3; from 25 s by -6.977e-3, from 35 s by -1.186e-2; arterial oxygen pressure 90.1305 against held 90.1132, saturation 0.958906 against held 0.958869
+    "#]]
+    .assert_eq(&report);
+    a_water_bolus_dilutes_the_blood_and_leaves_its_gases_where_they_were(&start);
+    the_flow_times_the_oxygen_content_difference_meets_the_oxygen_the_beds_burned_over_whole_beats(&start);
+}
+
+#[test]
+fn the_sleeping_branch_wakes_and_holds_the_reference_runs_pins() {
+    let start = Start::admitted();
+    let (minute, _, watch, branch) = the_first_minute_moves_no_held_pool_and_saves_a_branch(&start);
+    let core = ng_solver::Core::new(LONGEST_STEP);
+    let (asleep, mut asleep_watch, head) = the_sleeping_branch(&start, &branch, &core, &watch);
+    let mut report = sleep_lowers_ventilation_and_raises_arterial_carbon_dioxide(&asleep_watch, &watch, head);
+    report += &the_sleeping_branchs_breathing_books(&start, &asleep, &asleep_watch);
+    let (reference, woken) = the_sleeping_branch_wakes_and_runs_on(&start, asleep, &mut asleep_watch, &watch);
+    report += &woken;
+    report += &the_reference_run_passes_the_bodys_policy_and_rule_holds_each_figure_to_it(
+        &start,
+        &reference,
+        &asleep_watch,
+    );
+    report += &the_reference_run_loses_the_heat_it_makes_over_whole_breaths(&start, &reference);
+    report += &the_salts_into_the_body_over_the_first_minute_and_a_period_of_evaporations_forcing(
+        &start, &minute, &reference,
+    );
+    drop(reference);
+    expect![[r#"
         asleep from 30 s, branched at 29.990533 s; over whole breaths from 40 s to 60 s, 3 breaths asleep and 3 awake
         asleep the drive scale 0.874224 and the breath 5.7193 s, awake 1.024349 and 4.8811 s
         ventilation 1983.11 a second asleep against 2240.77 awake, by -2.577e2 where the cut pieces reach 5.774e0; from 35 s by -2.630e2, from 45 s by -2.538e2
@@ -3655,33 +3290,8 @@ fn the_whole_body_admits_runs_its_first_minute_and_holds_its_pins() {
         Chloride over the first minute from 0 s to 60 s: gut +1.050000e0, urine -1.041479e0, sweat -8.494202e-3, gut less urine less sweat +2.6521e-5 a second
         Sodium over the reference run from 0 s to 300 s: gut +1.000000e0, urine -9.913924e-1, sweat -8.411633e-3, gut less urine less sweat +1.9597e-4 a second
         Chloride over the reference run from 0 s to 300 s: gut +1.050000e0, urine -1.041388e0, sweat -8.411633e-3, gut less urine less sweat +2.0079e-4 a second
-        two breaths from 64.298 s to 74.023 s
-        Oxygen: in 4559.6173, out 3636.7414, across 899.3093, along 922.0110, gained 2.3567e1
-        CarbonDioxide: in 8.6850, out 679.6638, across -667.7520, along -671.3049, gained -3.2268e0
-        NitrogenGas: in 17144.1611, out 17137.7816, across 0.0000, along 0.0703, gained 6.3795e0
-        Water: in 0.0000, out 0.0389, across -0.0392, along -0.0389, gained 3.0044e-4
-    "#]].assert_eq(&report);
-    let mut minute = format!(
-        "steps {}, solves {}: ordinary {}, landing {}\n",
-        counts.steps,
-        counts.solves,
-        counted.attempts,
-        counts.solves - counted.attempts
-    );
-    for (reason, refusals) in &counted.refused {
-        writeln!(minute, "refused {refusals} {reason}").expect("a string takes it");
-    }
-    expect![[r#"
-        steps 11677, solves 14427: ordinary 12357, landing 2070
-        refused 74 Accuracy Algebraic(Slot { law: LawName { owner: "CV", local: "blood pressure" }, at: Site(SiteId { key: "left ventricle", class: VesselSegment }) })
-        refused 242 Accuracy Memory(Slot { law: LawName { owner: "CV", local: "valves" }, at: Edge { from: SiteId { key: "left atrium", class: VesselSegment }, to: SiteId { key: "left ventricle", class: VesselSegment } } })
-        refused 303 Accuracy Memory(Slot { law: LawName { owner: "CV", local: "valves" }, at: Edge { from: SiteId { key: "left ventricle", class: VesselSegment }, to: SiteId { key: "systemic arteries", class: VesselSegment } } })
-        refused 61 IterationLimit
     "#]]
-    .assert_eq(&minute);
-    assert_eq!(over_ceilings(counts, CEILINGS), Vec::<&str>::new(), "{counts:?}");
-    a_water_bolus_dilutes_the_blood_and_leaves_its_gases_where_they_were(&start);
-    the_flow_times_the_oxygen_content_difference_meets_the_oxygen_the_beds_burned_over_whole_beats(&start);
+    .assert_eq(&report);
 }
 
 /// A room the skin's losses read: absolute temperatures, a share, air speed as its ratio to 0.1 m/s, and clo.
@@ -3949,7 +3559,8 @@ fn humid_room(start: &Start, held: &Held) -> Weather {
 /// millisecond, so each law's mean is held between its form's values at the two ends rather than to either.
 fn tissue_heat_forms_in_three_rooms(start: &Start, factors: [f64; 4]) -> String {
     let latent = lead(parameter(start, "mt.latent-heat"));
-    let mut session = start.session();
+    let links = MemoryStore::default();
+    let mut session = start.session_in(&links);
     let humid = humid_room(start, &held(start, &session));
     let rooms = [&RESTING, &WINDY, &humid];
     for (index, room) in rooms.into_iter().chain([&humid]).enumerate() {
@@ -4209,11 +3820,11 @@ fn evaporation_factors(start: &Start, at: [u64; 4]) -> [f64; 4] {
 /// differs from one, and in the hot, humid room the secreted sweat the skin takes outweighs the diffusion term, so each
 /// tissue heat law's form, with the factor on the diffusion term alone, holds evaporation where a factor on the sweat
 /// term would show.
-#[test]
-fn evaporation_bears_its_forcing_on_the_diffusion_term_alone_where_the_sweat_term_outweighs_it() {
-    let start = Start::admitted();
+fn evaporation_bears_its_forcing_on_the_diffusion_term_alone_where_the_sweat_term_outweighs_it(
+    start: &Start,
+) {
     let ends = [0, 1, 2, 3].map(|index| SECOND + index * HEAT_WINDOW);
-    let factors = evaporation_factors(&start, ends);
+    let factors = evaporation_factors(start, ends);
     let mut report = String::new();
     for (at, factor) in ends.into_iter().zip(factors) {
         assert!(
@@ -4227,7 +3838,7 @@ fn evaporation_bears_its_forcing_on_the_diffusion_term_alone_where_the_sweat_ter
         )
         .expect("a string takes it");
     }
-    report.push_str(&tissue_heat_forms_in_three_rooms(&start, factors));
+    report.push_str(&tissue_heat_forms_in_three_rooms(start, factors));
     expect![[r#"
         the forcing's factor at 1.000 s: 1.187017372
         the forcing's factor at 1.001 s: 1.187018616
@@ -4266,13 +3877,11 @@ fn evaporation_bears_its_forcing_on_the_diffusion_term_alone_where_the_sweat_ter
 /// thermal zero plus the store's heat over its own capacity, at the admitted start and a second on, within
 /// `error_scale`'s stated tolerance. The skin's and the airway's capacities differ, so a temperature published on
 /// another store's capacity shows here.
-#[test]
-fn each_tissue_heat_store_publishes_the_thermal_zero_plus_its_heat_over_its_own_capacity() {
-    let start = Start::admitted();
-    let value = |name| lead(parameter(&start, name));
+fn each_tissue_heat_store_publishes_the_thermal_zero_plus_its_heat_over_its_own_capacity(start: &Start) {
+    let value = |name| lead(parameter(start, name));
     let own = |store| {
         lead(site_parameter(
-            &start,
+            start,
             "mt.tissue-capacity",
             site::<TissueSite>(store),
         ))
@@ -4301,7 +3910,7 @@ fn each_tissue_heat_store_publishes_the_thermal_zero_plus_its_heat_over_its_own_
     let zero = value("mt.thermal-zero");
     let holds = |session: &Session<'_, Running>| {
         let view = session.record().accepted();
-        let held = stores(&start, session);
+        let held = stores(start, session);
         let each = ["core", "skin", "airway"]
             .into_iter()
             .zip(rows)
@@ -4316,7 +3925,8 @@ fn each_tissue_heat_store_publishes_the_thermal_zero_plus_its_heat_over_its_own_
             );
         }
     };
-    let session = start.session();
+    let links = MemoryStore::default();
+    let session = start.session_in(&links);
     holds(&session);
     holds(&until(session, SECOND));
 }
@@ -4397,20 +4007,21 @@ fn airway_rates(start: &Start, session: &Session<'_, Running>, at: u64) -> [f64;
 /// Ticket 12's first box for the airway. The heat is held against its own magnitude, since the net water may change
 /// sign within a breath. The lining reads no state, so its mean is its form; the airway's heat reads the dead space's
 /// gas, so its mean is held between its form's values at the window's two ends.
-#[test]
-fn the_airway_loses_the_latent_heat_of_its_net_water_and_the_lining_reads_the_room_in_two_rooms() {
-    let start = Start::admitted();
+fn the_airway_loses_the_latent_heat_of_its_net_water_and_the_lining_reads_the_room_in_two_rooms(
+    start: &Start,
+) {
     for (own, twin) in TWINS {
-        let (mine, theirs) = (lead(parameter(&start, own)), lead(parameter(&start, twin)));
+        let (mine, theirs) = (lead(parameter(start, own)), lead(parameter(start, twin)));
         assert_eq!(
             mine.to_bits(),
             theirs.to_bits(),
             "{own} is {mine:e}, its twin {twin} {theirs:e}"
         );
     }
-    let latent = lead(parameter(&start, "rs.latent-heat"));
+    let latent = lead(parameter(start, "rs.latent-heat"));
     let mut report = String::new();
-    let mut session = start.session();
+    let links = MemoryStore::default();
+    let mut session = start.session_in(&links);
     let windy = AuthorizedInput::from_command_receipt(
         Digest::of_canonical(b"a windy room"),
         weather(SECOND + HEAT_WINDOW, &WINDY),
@@ -4418,16 +4029,16 @@ fn the_airway_loses_the_latent_heat_of_its_net_water_and_the_lining_reads_the_ro
     session.enqueue(windy).expect("enqueued");
     session = until(session, SECOND);
     for (from, room) in [(SECOND, &RESTING), (SECOND + HEAT_WINDOW, &WINDY)] {
-        let first = airway_heat_form(&start, &session, room);
+        let first = airway_heat_form(start, &session, room);
         session = until(session, from + HEAT_WINDOW);
-        let last = airway_heat_form(&start, &session, room);
-        let [lining, water, heat] = airway_rates(&start, &session, from);
+        let last = airway_heat_form(start, &session, room);
+        let [lining, water, heat] = airway_rates(start, &session, from);
         let at = seconds(anchor_moment().nanoseconds() + from);
         assert!(
             (water * latent - heat).abs() <= 1e-12 * heat.abs(),
             "at {at} s the expired water {water:e} a second against the airway's heat {heat:e} over the latent heat {latent:e}"
         );
-        let form = lining_form(&start, room);
+        let form = lining_form(start, room);
         assert!(
             (lining - form).abs() <= 1e-9 * form.abs(),
             "at {at} s the lining moves {lining:e} a second, its form {form:e}"
@@ -4473,14 +4084,16 @@ fn joules(value: f64) -> Compensated {
 /// leg with both stages at one stage's state and each store's origin there too, a store's end residual is `-h f` at
 /// that state. The weighted sum of those over every leg is the store's net. The stores close the cycle, so the net is
 /// also minus the sum of the end stages' residuals on the solve itself, and the two agree.
-#[test]
-fn over_admissions_cycle_each_tissue_heat_stores_transfers_net_within_its_tolerance()
--> Result<(), InitializationFailure> {
-    let body = whole_body()?;
-    let lens = body_lens(&body)?;
+fn over_admissions_cycle_each_tissue_heat_stores_transfers_net_within_its_tolerance(
+    start: &Start,
+) -> Result<(), InitializationFailure> {
+    let body = &start.body;
+    let lens = body_lens(body)?;
     let at = anchor_moment();
     let port = BoundaryPort::new(WholeBody::anchored(at))?;
-    let (system, mut solved) = solve_fixture(&body, body_packet(&body)?, port, &lens, at)?;
+    let parameters = body.bind(body_packet(body)?)?;
+    let system = body.initialization(parameters, port, InitializationRequest::at(at).reading(&lens))?;
+    let mut solved = start.workspace.clone();
     let rows = CYCLE_NETS.map(|(store, _)| {
         (body.rows().iter())
             .position(|row| {
@@ -4642,11 +4255,6 @@ fn smooth_min(a: f64, b: f64, width: f64) -> f64 {
     0.5 * (a + b - ((a - b) * (a - b) + width * width).sqrt())
 }
 
-/// A stated tolerance at a value: the packet's figures, written in the test and not read from the packet.
-fn error_scale(value: f64) -> f64 {
-    1e-9 + 1e-10 * value.abs()
-}
-
 struct Command {
     name: &'static str,
     row: RowId,
@@ -4743,13 +4351,14 @@ impl Thermostat {
 /// research 12's warm or cold form from the packet and the accepted state, within `error_scale`'s stated tolerance,
 /// and the set point's change over a millisecond against its rate toward the target's mean, `k_set (M - T_set)`, at
 /// the window's two ends, which the speed times that tolerance at the target bounds.
-#[test]
-fn the_thermostats_set_point_and_each_command_meet_their_forms_at_the_admitted_start_and_a_second_on() {
-    let start = Start::admitted();
-    let thermostat = Thermostat::of(&start);
-    let zero = lead(parameter(&start, "mt.thermal-zero"));
+fn the_thermostats_set_point_and_each_command_meet_their_forms_at_the_admitted_start_and_a_second_on(
+    start: &Start,
+) {
+    let thermostat = Thermostat::of(start);
+    let zero = lead(parameter(start, "mt.thermal-zero"));
     let mut report = String::new();
-    let mut session = start.session();
+    let links = MemoryStore::default();
+    let mut session = start.session_in(&links);
     for at in [0, SECOND] {
         if at > 0 {
             session = until(session, at);
@@ -4806,204 +4415,17 @@ fn the_thermostats_set_point_and_each_command_meet_their_forms_at_the_admitted_s
     .assert_eq(&report);
 }
 
-const SET_POINT_TARGET: f64 = 310.15;
-const SET_POINT_SPEED: f64 = 1e-4;
-const SET_POINT_OFFSETS: [f64; 2] = [1.0, -1.0];
-const SET_POINT_NOTE: &str = "set point fixture: synthetic";
-
-fn set_point_fixture() -> Result<CompiledBody, AdmissionError> {
-    let origin = Position::new(Measure::new(0.0)?, Measure::new(0.0)?, Measure::new(0.0)?);
-    let mut map = AnatomyBuilder::new();
-    map.site::<TissueSite>("body", origin);
-    let schema = Schema::new(map.finish()?)?;
-    assemble(schema, |mut body| {
-        let (mut ns, _) = body.nervous()?.parts();
-        let set_point = ns.set_point::<Temperature>("thermostat set point", Admissible::finite());
-        ng_nervous::thermostat_set_point(&mut ns, &set_point)?;
-        body.add(ns.finish());
-        body.compile()
-    })
-}
-
-/// Research 12's set point row, `dT_set/dt = k_set (M - T_set)`, on a fixture that starts the set point a stated offset
-/// above and below its target: the whole body admits its set point on the target, where the rate is zero.
-#[test]
-fn the_thermostats_set_point_moves_toward_its_target_at_its_speed_from_above_and_below()
--> Result<(), InitializationFailure> {
-    let body = set_point_fixture()?;
-    let row = (body.rows().iter())
-        .find(|row| matches!(row.kind(), RowKind::Memory(slot) if slot.law.local == "thermostat set point"))
-        .expect("the set point's row")
-        .id();
-    let mut report = String::new();
-    for offset in SET_POINT_OFFSETS {
-        let mut packet = ParameterPacket::new();
-        let target = Measure::<Temperature>::new(SET_POINT_TARGET)?;
-        packet.synthetic(
-            ParameterKey::new("ns.thermostat-target"),
-            Binding::Body,
-            target,
-            SET_POINT_NOTE,
-        )?;
-        let speed = Measure::<Rate<Dimensionless>>::new(SET_POINT_SPEED)?;
-        packet.synthetic(
-            ParameterKey::new("ns.thermostat-speed"),
-            Binding::Body,
-            speed,
-            SET_POINT_NOTE,
-        )?;
-        let start = SET_POINT_TARGET + offset;
-        packet.start_rest(
-            &body,
-            |kind| match kind {
-                RowKind::Memory(_) => start,
-                _ => SET_POINT_TARGET,
-            },
-            SET_POINT_NOTE,
-        )?;
-        packet.within(ErrorScales::uniform(Measure::new(1e-12)?, Measure::new(1e-13)?)?);
-        let core = ng_solver::Core::new(SECOND / 1_000);
-        let store = MemoryStore::default();
-        let lens = body.lens(Vec::new(), NonZeroU64::MIN.saturating_add(SECOND - 1))?;
-        let port = BoundaryPort::new(Vec::new())?;
-        let session = admit_solved(&body, packet, port, &core, &lens, &store)?.session;
-        let from = session.record().accepted().value(row);
-        let session = match run_until(session, SimTime::from_ns(SECOND)) {
-            Ok(reached) => reached,
-            Err(stopped) => panic!("{:?}", stopped.fault()),
-        };
-        let view = session.record().accepted();
-        let (to, over) = (view.value(row), view.time().nanoseconds() as f64 / SECOND as f64);
-        let moved = lead(to.minus(from)) / over;
-        let [first, last] = [from, to].map(|value| SET_POINT_SPEED * (SET_POINT_TARGET - lead(value)));
-        let (low, high) = if first < last {
-            (first, last)
-        } else {
-            (last, first)
-        };
-        let slack = SET_POINT_SPEED * error_scale(SET_POINT_TARGET);
-        assert!(
-            low - slack <= moved && moved <= high + slack,
-            "started {offset} K from its target, the set point moves {moved:e} a second, its form {first:e} to {last:e}"
-        );
-        writeln!(
-            report,
-            "started {offset:+.1} K from its target at {:.6}: moves {moved:.9e} a second over the first second",
-            lead(from)
-        )
-        .expect("a string takes it");
-    }
-    expect![[r#"
-        started +1.0 K from its target at 311.150000: moves -9.999499764e-5 a second over the first second
-        started -1.0 K from its target at 309.150000: moves 9.999499764e-5 a second over the first second
-    "#]]
-    .assert_eq(&report);
-    Ok(())
-}
-
-const SHIVER_COMMANDS: [f64; 11] = [0.0, 1e-3, 0.05, 0.3, 1.0, 1.7, 2.0, 5.0, 1e3, 1e6, 1e7];
-/// The largest tested command the drive is held under one at. At exactly 1e7 it is one, and past that binary64's
-/// spacing at the command enters the smooth minimum.
-const SHIVER_UNDER_ONE: f64 = 1e6;
-const SHIVER_WIDTH: f64 = 0.1;
-const SHIVER_NOTE: &str = "shiver drive fixture: synthetic";
-
-fn shiver_fixture() -> Result<CompiledBody, AdmissionError> {
-    let origin = Position::new(Measure::new(0.0)?, Measure::new(0.0)?, Measure::new(0.0)?);
-    let mut map = AnatomyBuilder::new();
-    map.site::<TissueSite>("body", origin);
-    let schema = Schema::new(map.finish()?)?;
-    assemble(schema, |mut body| {
-        let (mut ns, _) = body.nervous()?.parts();
-        let class = RateClass::new(RateBand::Reflex, SECOND)?;
-        let command = ns.algebraic::<Dimensionless>("shiver command", Admissible::nonnegative());
-        let stated = ns.parameter::<Dimensionless>(
-            ParameterKey::new("fixture.shiver-command"),
-            Admissible::nonnegative(),
-        );
-        let residual = ns.kernel(|mut k| {
-            let (held, value) = (k.algebraic(&command), k.parameter(&stated));
-            let residual = k.subtract(held, value);
-            k.finish(residual, ns.every_mode(), class)
-        });
-        ns.residual(&command, residual);
-        ng_nervous::shiver_drive(&mut ns, &command)?;
-        body.add(ns.finish());
-        body.compile()
-    })
-}
-
-fn stated_shiver_drives() -> Result<[f64; 11], InitializationFailure> {
-    let body = shiver_fixture()?;
-    let drive = (body.rows().iter())
-        .find(|row| matches!(row.kind(), RowKind::Algebraic(slot) if slot.law.local == "shiver_drive"))
-        .expect("the shiver drive's row")
-        .id();
-    let mut drives = [0.0; 11];
-    for (at, command) in SHIVER_COMMANDS.into_iter().enumerate() {
-        let mut packet = ParameterPacket::new();
-        for (key, value) in [
-            ("fixture.shiver-command", command),
-            ("ns.shiver-cap", 1.0),
-            ("ns.shiver-cap-width", SHIVER_WIDTH),
-        ] {
-            let value = Measure::<Dimensionless>::new(value)?;
-            packet.synthetic(ParameterKey::new(key), Binding::Body, value, SHIVER_NOTE)?;
-        }
-        packet.start_rest(&body, |_| 0.0, SHIVER_NOTE)?;
-        packet.within(ErrorScales::uniform(Measure::new(1e-12)?, Measure::new(1e-13)?)?);
-        let core = ng_solver::Core::new(SECOND / 1_000);
-        let store = MemoryStore::default();
-        let lens = body.lens(Vec::new(), NonZeroU64::MIN.saturating_add(SECOND - 1))?;
-        let port = BoundaryPort::new(Vec::new())?;
-        let session = admit_solved(&body, packet, port, &core, &lens, &store)?.session;
-        drives[at] = lead(session.record().accepted().value(drive));
-    }
-    Ok(drives)
-}
-
-/// Ticket 12's ruling on the shiver drive, a model default that departs from research 12's `smooth_min(u, 1, w)`:
-/// `(smooth_min(u, 1, w) - s_0) / (1 - s_0)` with `s_0 = smooth_min(0, 1, w)`.
-#[test]
-fn the_shiver_drive_rises_from_zero_under_one_to_1e6_at_most_one_at_1e7_and_meets_its_form_at_the_admitted_start()
--> Result<(), InitializationFailure> {
-    let drives = stated_shiver_drives()?;
-    for (command, drive) in SHIVER_COMMANDS.into_iter().zip(drives) {
-        let (holds, top) = if command <= SHIVER_UNDER_ONE {
-            (drive < 1.0, "under one")
-        } else {
-            (drive <= 1.0, "at most one")
-        };
-        assert!(
-            drive >= 0.0 && holds,
-            "at a command of {command} the shiver drive is {drive:e}, outside zero to {top}"
-        );
-    }
-    for (at, pair) in drives.windows(2).enumerate() {
-        let rises = if SHIVER_COMMANDS[at + 1] <= SHIVER_UNDER_ONE {
-            pair[1] > pair[0]
-        } else {
-            pair[1] >= pair[0]
-        };
-        assert!(
-            rises,
-            "the shiver drive does not rise from {:e} to {:e} as its command rises from {} to {}",
-            pair[0],
-            pair[1],
-            SHIVER_COMMANDS[at],
-            SHIVER_COMMANDS[at + 1]
-        );
-    }
-    let start = Start::admitted();
+fn the_shiver_drive_meets_its_form_at_the_admitted_start(start: &Start) {
     let (cap, width) = (
-        lead(parameter(&start, "ns.shiver-cap")),
-        lead(parameter(&start, "ns.shiver-cap-width")),
+        lead(parameter(start, "ns.shiver-cap")),
+        lead(parameter(start, "ns.shiver-cap-width")),
     );
-    let session = start.session();
+    let links = MemoryStore::default();
+    let session = start.session_in(&links);
     let view = session.record().accepted();
     let (command, drive) = (
-        lead(view.value(named(&start, "NS", "shiver command"))),
-        lead(view.value(named(&start, "NS", "shiver_drive"))),
+        lead(view.value(named(start, "NS", "shiver command"))),
+        lead(view.value(named(start, "NS", "shiver_drive"))),
     );
     let at_zero = smooth_min(0.0, cap, width);
     let form = (smooth_min(command, cap, width) - at_zero) / (cap - at_zero);
@@ -5017,7 +4439,6 @@ fn the_shiver_drive_rises_from_zero_under_one_to_1e6_at_most_one_at_1e7_and_meet
     .assert_eq(&format!(
         "shiver drive at admission {drive:.6e} on a shiver command of {command:.6e}\n"
     ));
-    Ok(())
 }
 
 fn junction_parameter(start: &Start, name: &'static str, junction: SiteId) -> f64 {
@@ -5093,10 +4514,8 @@ impl Release {
 
 /// Ticket 12's PR 12b, the skin junction. Each rate is a mean over a millisecond from 1 s, held between its form at the
 /// window's two ends.
-#[test]
-fn the_skin_junction_releases_by_its_shares_and_the_sinoatrial_junction_as_on_the_base() {
-    let start = Start::admitted();
-    let traffic = |name| named(&start, "NS", name);
+fn the_skin_junction_releases_by_its_shares_and_the_sinoatrial_junction_as_on_the_base(start: &Start) {
+    let traffic = |name| named(start, "NS", name);
     let (vagal, pump, sympathetic) = (
         traffic("vagal traffic"),
         traffic("pump drive"),
@@ -5107,7 +4526,7 @@ fn the_skin_junction_releases_by_its_shares_and_the_sinoatrial_junction_as_on_th
     let (vagal_share, motor_share) = (Some("ns.vagal-share"), Some("ns.motor-share"));
     let releases = [
         Release::at(
-            &start,
+            start,
             "skin junction",
             ach,
             &[
@@ -5117,7 +4536,7 @@ fn the_skin_junction_releases_by_its_shares_and_the_sinoatrial_junction_as_on_th
             ],
         ),
         Release::at(
-            &start,
+            start,
             "skin junction",
             ne,
             &[
@@ -5126,15 +4545,16 @@ fn the_skin_junction_releases_by_its_shares_and_the_sinoatrial_junction_as_on_th
             ],
         ),
         Release::at(
-            &start,
+            start,
             "sinoatrial junction",
             ach,
             &[(vagal_share, vagal), (motor_share, pump)],
         ),
-        Release::at(&start, "sinoatrial junction", ne, &[(None, sympathetic)]),
+        Release::at(start, "sinoatrial junction", ne, &[(None, sympathetic)]),
     ];
     let columns = every_column(&start.body);
-    let mut session = until(start.session(), SECOND);
+    let links = MemoryStore::default();
+    let mut session = until(start.session_in(&links), SECOND);
     let early = releases
         .each_ref()
         .map(|release| release.form(&session.record().accepted()));
@@ -5178,7 +4598,7 @@ fn the_skin_junction_releases_by_its_shares_and_the_sinoatrial_junction_as_on_th
         writeln!(
             report,
             "skin junction acetylcholine {space:?} at 1.001 s: {:.6e}",
-            value(&start, &session, kind)
+            value(start, &session, kind)
         )
         .expect("a string takes it");
     }
@@ -5186,7 +4606,7 @@ fn the_skin_junction_releases_by_its_shares_and_the_sinoatrial_junction_as_on_th
     writeln!(
         report,
         "skin junction acetylcholine effect at 1.001 s: {:.6e}",
-        value(&start, &session, effect)
+        value(start, &session, effect)
     )
     .expect("a string takes it");
     expect![[r#"
@@ -5260,10 +4680,8 @@ impl Carriage {
 /// Ticket 12's PR 12b, blood's carriage at the skin bed (record 0011, consequences 5 to 8): the carriage column's signed
 /// extent over a millisecond from admission and from 1 s, each held between its form at the window's two ends from the
 /// packet and the accepted state. The ledger counts from admission, so the first window's extent is the one at its end.
-#[test]
-fn blood_carries_heat_from_the_core_store_to_the_skin_store_at_the_skin_beds_inflow() {
-    let start = Start::admitted();
-    let carriage = Carriage::of(&start);
+fn blood_carries_heat_from_the_core_store_to_the_skin_store_at_the_skin_beds_inflow(start: &Start) {
+    let carriage = Carriage::of(start);
     let columns = every_column(&start.body);
     let column = (start.body.columns().iter().enumerate())
         .find(|(_, column)| column.origin().owner == "CV" && column.origin().local == "heat carried by blood")
@@ -5271,7 +4689,8 @@ fn blood_carries_heat_from_the_core_store_to_the_skin_store_at_the_skin_beds_inf
         .0;
     let anchor = anchor_moment().nanoseconds();
     let mut report = String::new();
-    let mut session = start.session();
+    let links = MemoryStore::default();
+    let mut session = start.session_in(&links);
     for from in [0, SECOND] {
         if from > 0 {
             session = until(session, from);
@@ -5317,18 +4736,19 @@ fn blood_carries_heat_from_the_core_store_to_the_skin_store_at_the_skin_beds_inf
 /// junction and `e_s` the skin store's temperature against the skin reference. Of every row only that feeder's flow
 /// reads the skin arteriole exponent, and the skin bed's drain, whose far end no junction supplies and owes no debt,
 /// answers its head over the base's form alone. No posture is stated, so the body lies flat and neither head has a fall.
-#[test]
-fn the_skin_arteriole_opens_with_the_dilator_and_the_skins_warmth_and_no_other_edge_reads_either() {
-    let start = Start::admitted();
+fn the_skin_arteriole_opens_with_the_dilator_and_the_skins_warmth_and_no_other_edge_reads_either(
+    start: &Start,
+) {
     let body = &start.body;
-    let session = start.session();
+    let links = MemoryStore::default();
+    let session = start.session_in(&links);
     let (arteries, skin_bed, veins) = (
         site::<VesselSegment>("systemic arteries"),
         site::<CapillaryBed>("skin bed"),
         site::<VesselSegment>("central veins"),
     );
-    let at = |kind| value(&start, &session, kind);
-    let number = |name| lead(parameter(&start, name));
+    let at = |kind| value(start, &session, kind);
+    let number = |name| lead(parameter(start, name));
     let pressure = |site| at(field("CV", "blood pressure", Context::Site(site)));
     let circulation = |from, to| field("CV", "circulation", Context::Edge { from, to });
     let held = |from, to| (pressure(from) - pressure(to)) / at(circulation(from, to));
@@ -5342,7 +4762,7 @@ fn the_skin_arteriole_opens_with_the_dilator_and_the_skins_warmth_and_no_other_e
     let edge = |from, to| [Binding::Edge { from, to }, Binding::Network(Network::Vascular)];
     let bed = [Binding::Site(skin_bed), Binding::Network(Network::Vascular)];
     for (from, to) in [(arteries, skin_bed), (skin_bed, veins)] {
-        let share = bound_at(&start, "cv.feedback-share", &edge(from, to));
+        let share = bound_at(start, "cv.feedback-share", &edge(from, to));
         assert_eq!(
             share,
             0.0,
@@ -5354,13 +4774,13 @@ fn the_skin_arteriole_opens_with_the_dilator_and_the_skins_warmth_and_no_other_e
     let viscous = number("cv.reference-viscosity-reciprocal") * at(field("HC", "viscosity", Context::Body));
     let (owed, share, half) = (
         at(field("MT", "oxygen_debt_per_bed", Context::Site(skin_bed))),
-        bound_at(&start, "cv.debt-share", &bed),
-        bound_at(&start, "cv.debt-half", &bed),
+        bound_at(start, "cv.debt-share", &bed),
+        bound_at(start, "cv.debt-half", &bed),
     );
     let kept = (half + (owed - share * owed)) / (owed + half);
     let feeder = edge(arteries, skin_bed);
-    let base = bound_at(&start, "cv.resistance", &feeder)
-        * (1.0 + bound_at(&start, "cv.tone-gain", &feeder) * effect("effect norepinephrine"))
+    let base = bound_at(start, "cv.resistance", &feeder)
+        * (1.0 + bound_at(start, "cv.tone-gain", &feeder) * effect("effect norepinephrine"))
         * viscous
         * kept;
     let skin = at(field(
@@ -5369,8 +4789,8 @@ fn the_skin_arteriole_opens_with_the_dilator_and_the_skins_warmth_and_no_other_e
         Context::Site(site::<TissueSite>("skin heat site")),
     ));
     let warmth = skin - number("ns.skin-reference");
-    let opening = (1.0 + bound_at(&start, "cv.skin-dilator-gain", &bed) * effect("effect acetylcholine"))
-        * exp(number("cv.ln-two") * warmth / bound_at(&start, "cv.skin-width", &bed));
+    let opening = (1.0 + bound_at(start, "cv.skin-dilator-gain", &bed) * effect("effect acetylcholine"))
+        * exp(number("cv.ln-two") * warmth / bound_at(start, "cv.skin-width", &bed));
     let (resistance, form) = (held(arteries, skin_bed), base / opening);
     assert!(
         (resistance - form).abs() <= 1e-6 * form,
@@ -5395,7 +4815,7 @@ fn the_skin_arteriole_opens_with_the_dilator_and_the_skins_warmth_and_no_other_e
     );
     let (drained, drain_form) = (
         held(skin_bed, veins),
-        bound_at(&start, "cv.resistance", &edge(skin_bed, veins)) * viscous,
+        bound_at(start, "cv.resistance", &edge(skin_bed, veins)) * viscous,
     );
     assert!(
         (drained - drain_form).abs() <= 1e-6 * drain_form,
@@ -5411,6 +4831,22 @@ fn the_skin_arteriole_opens_with_the_dilator_and_the_skins_warmth_and_no_other_e
         skin bed's drain at admission: resistance 5.007939e0
     "#]]
     .assert_eq(&report);
+}
+
+#[test]
+fn the_admitted_body_holds_its_breath_heat_and_thermostat_forms() -> Result<(), InitializationFailure> {
+    let start = Start::admitted();
+    each_tissue_heat_store_publishes_the_thermal_zero_plus_its_heat_over_its_own_capacity(&start);
+    the_shiver_drive_meets_its_form_at_the_admitted_start(&start);
+    the_skin_arteriole_opens_with_the_dilator_and_the_skins_warmth_and_no_other_edge_reads_either(&start);
+    over_admissions_cycle_each_tissue_heat_stores_transfers_net_within_its_tolerance(&start)?;
+    the_thermostats_set_point_and_each_command_meet_their_forms_at_the_admitted_start_and_a_second_on(&start);
+    the_skin_junction_releases_by_its_shares_and_the_sinoatrial_junction_as_on_the_base(&start);
+    blood_carries_heat_from_the_core_store_to_the_skin_store_at_the_skin_beds_inflow(&start);
+    evaporation_bears_its_forcing_on_the_diffusion_term_alone_where_the_sweat_term_outweighs_it(&start);
+    the_airway_loses_the_latent_heat_of_its_net_water_and_the_lining_reads_the_room_in_two_rooms(&start);
+    the_whole_body_breathes_from_its_rest_and_its_beat_heat_report_counts_what_the_core_receives(&start);
+    Ok(())
 }
 
 /// The warm room of ticket 12's third box: the body's own room with its air and radiant temperatures 5 K warmer, so
@@ -5792,12 +5228,18 @@ fn in_a_warm_room_the_skin_warms_its_feeder_opens_and_its_bed_takes_more_blood_a
  {
     let start = Start::admitted();
     let bed = SkinBed::of(&start);
-    let base = skin_pass(&bed, start.session(), WARM_ENDS);
-    let mut session = start.session();
-    let named = Digest::of_canonical(&WARM_STEP.to_be_bytes());
-    let input = AuthorizedInput::from_command_receipt(named, weather(WARM_STEP, &WARM_ROOM));
-    session.enqueue(input).expect("enqueued");
-    let warm = skin_pass(&bed, session, WARM_ENDS);
+    let base = {
+        let links = MemoryStore::default();
+        skin_pass(&bed, start.session_in(&links), WARM_ENDS)
+    };
+    let warm = {
+        let links = MemoryStore::default();
+        let mut session = start.session_in(&links);
+        let named = Digest::of_canonical(&WARM_STEP.to_be_bytes());
+        let input = AuthorizedInput::from_command_receipt(named, weather(WARM_STEP, &WARM_ROOM));
+        session.enqueue(input).expect("enqueued");
+        skin_pass(&bed, session, WARM_ENDS)
+    };
     let shown = warm_room(&bed, &base, &warm, &WARM_ROOM, WARM_ENDS);
     for (index, pair) in shown.pairs.iter().enumerate() {
         let [[base_from, base_to], [warm_from, warm_to]] = pair.windows;

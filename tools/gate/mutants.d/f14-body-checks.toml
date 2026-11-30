@@ -1,0 +1,39 @@
+[[mutant]]
+name = "body-trace-pinned"
+path = "crates/ng-validate/src/body/packet.rs"
+old = '''        RowKind::Memory(slot) if slot.law.local == "afferent filter" => 1.0,'''
+new = '''        RowKind::Memory(slot) if slot.law.local == "afferent filter" => 2.0,'''
+test = "-p ng-validate --test body_run the_whole_body_admits_runs_its_first_minute_and_holds_its_pins"
+budget = 1000
+
+[[mutant]]
+name = "body-held-pool-guess"
+path = "crates/ng-validate/tests/body_run.rs"
+old = '''        let guess = body_start_guess(*kind).expect("a finite guess");'''
+new = '''        let guess = body_start_guess(*kind)
+            .expect("a finite guess")
+            .plus(Compensated::of(&Measure::<Dimensionless>::new(1.0).expect("finite")));'''
+test = "-p ng-validate --test body_run the_whole_body_admits_runs_its_first_minute_and_holds_its_pins"
+budget = 1000
+
+[[mutant]]
+name = "body-cost-ceiling-comparison"
+path = "crates/ng-validate/tests/body_common/mod.rs"
+old = '''    solves: 29_000,'''
+new = '''    solves: 1,'''
+test = "-p ng-validate --test body_run the_whole_body_admits_runs_its_first_minute_and_holds_its_pins"
+budget = 1000
+
+[[mutant]]
+name = "counted-core-drops-solves"
+path = "crates/ng-validate/tests/body_common/mod.rs"
+old = '''        self.solves.set(self.solves.get() + 1);'''
+new = '''        self.solves.set(self.solves.get());'''
+test = "-p ng-validate --test body_policy counted_core_counts_solves_and_structural_counts_read_jacobian_nonzeros"
+
+[[mutant]]
+name = "body-counts-drops-jacobian-nonzeros"
+path = "crates/ng-validate/tests/body_common/mod.rs"
+old = '''    (body.rows().len(), body.sparsity().unknowns().len())'''
+new = '''    (body.rows().len(), 0)'''
+test = "-p ng-validate --test body_policy counted_core_counts_solves_and_structural_counts_read_jacobian_nonzeros"
