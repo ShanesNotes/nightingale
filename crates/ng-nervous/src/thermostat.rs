@@ -162,11 +162,21 @@ fn command<'b>(
     row
 }
 
-/// Arrow 87's shiver drive from the shiver command `u`, `(smooth_min(u, 1, w) - s_0) / (1 - s_0)` with
-/// `s_0 = smooth_min(0, 1, w)`: zero at a zero command, rising and under one over the tested range (to a command of
-/// 1e6). Past about 1e7 the contract's smooth minimum carries binary64's spacing at the command, so the drive can pass
-/// one (1.0312 just under 2^49), and from 1e16 the command is lost. Model default: research 12's `smooth_min(u, 1, w)`
-/// alone dips below zero for a small command, and the offset alone passes one at `u = 2`.
+/// Arrow 87's shiver drive from the shiver command `u`, `(m(u) - m(0)) / (c - m(0))` with the cap `c` written as the
+/// cap less a smooth maximum, `m(u) = c - smooth_max(c - u, 0, w)`. That is research 12's `smooth_min(u, c, w)`, but in
+/// binary64 the smooth maximum's root, `sqrt((c - u)^2 + w^2)`, rounds to no less than the magnitude of `c - u` while
+/// the squares neither overflow nor underflow, so the smooth maximum never rounds below zero. At the packet's cap of one
+/// and width of 0.1 the drive is zero at a zero command, from zero to at most one for every nonnegative command whose
+/// square is finite, to about 1.34e154, and between the shiver fixture's listed commands it rises under one to a
+/// command of 1e6. The bound does not hold for every positive cap and width the law accepts: where their squares
+/// underflow the form's arithmetic gives drives of 12 and -3 (cap and width 2^-541, commands of 12 and 13 caps,
+/// recomputed, not a run), and the shiver fixture's admission refuses that cap and width with
+/// `InitializationFailure::NoRank` at the drive's row. Past the square's limit the form is not finite, and the shiver
+/// fixture's admission at a command of 1.4e154 fails with `InitializationFailure::Inconsistent` at its shiver command's
+/// row. Between neighbouring commands the drive can fall by the root's cancellation, by up to about 6e-11 below 1e6 and
+/// 9e-10 from 1e6 to 1e8 (recomputed, not an engine run). Model default: research 12's `smooth_min(u, 1, w)` alone dips
+/// below zero for a small command, and in binary64 the offset alone gives one at `u = 2`, no more than one to about
+/// 2 + 8e-14, and passes one only past that (recomputed, not a run).
 pub(crate) fn shiver_drive<'b>(
     ns: &mut FragmentBuilder<'b, Nervous>,
     command: &AlgebraicSlot<'b, Nervous, Dimensionless>,
@@ -178,9 +188,12 @@ pub(crate) fn shiver_drive<'b>(
     let width = ns.parameter::<Dimensionless>(key("ns.shiver-cap-width"), Admissible::positive());
     let drive = ns.kernel(|mut k| {
         let (command, cap, width) = (k.algebraic(command), k.parameter(&cap), k.parameter(&width));
-        let capped = k.smooth_min(command, cap, width);
         let zero = k.zero();
-        let at_zero = k.smooth_min(zero, cap, width);
+        let gap = k.subtract(cap, command);
+        let over = k.smooth_max(gap, zero, width);
+        let capped = k.subtract(cap, over);
+        let over_at_zero = k.smooth_max(cap, zero, width);
+        let at_zero = k.subtract(cap, over_at_zero);
         let raised = k.subtract(capped, at_zero);
         let span = k.subtract(cap, at_zero);
         let share = k.divide(raised, span);

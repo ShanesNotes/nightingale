@@ -1,4 +1,5 @@
 mod anatomy;
+mod day_run;
 mod holds;
 mod keep_back;
 mod packet;
@@ -6,6 +7,7 @@ mod schema;
 mod table;
 
 pub use anatomy::body_anatomy;
+pub use day_run::{DayEnd, DayRun, DayRunError, DayRunSpec, DayStop, Minute, MinuteTrace, body_day_run};
 pub use keep_back::{FluidRoute, KEEP_BACKS, KeepBack};
 pub use packet::{
     BodyBreath, body_breath, body_certificate, body_lens, body_packet, body_packet_at_viscosity_exponent,

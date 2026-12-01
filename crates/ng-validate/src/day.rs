@@ -5,6 +5,7 @@ mod trace;
 #[cfg(test)]
 mod tests;
 
+use crate::KeepsNothing;
 use crate::initialize::{admit_start, solved_start};
 use crate::run::accept;
 use core::fmt;
@@ -15,7 +16,7 @@ use ng_contract::{
     Delivered, Digest, ErrorScales, InitializationFailure, InputId, Interval, Legs, Measure, ObservationLens,
     ParameterPacket, Posture, RowKind, RunIdentity, Seed, SimTime, SyntheticFixture,
 };
-use ng_record::{AuthorizedInput, Checkpoint, CheckpointError, FaultReport, Faulted, HistoryStore, Session};
+use ng_record::{AuthorizedInput, Checkpoint, CheckpointError, FaultReport, Faulted, Session};
 use table::{Bound, Course, Lean, Row, Scoring, Span};
 use trace::{DayTrace, Fold, Reading, Readings};
 
@@ -368,16 +369,6 @@ fn exported(mut stopped: Session<'_, Faulted>) -> DayFailure {
     match stopped.export() {
         Ok(report) => DayFailure::Faulted(report),
         Err(error) => DayFailure::Checkpoint(error),
-    }
-}
-
-struct KeepsNothing;
-impl HistoryStore for KeepsNothing {
-    fn resolve(&self, _: &Digest) -> Option<Vec<u8>> {
-        None
-    }
-    fn keep(&self, _: Digest, _: &[u8]) -> Result<(), CheckpointError> {
-        Ok(())
     }
 }
 

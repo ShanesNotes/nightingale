@@ -2966,8 +2966,13 @@ fn each_bed_burns_its_demand_and_rests_where_the_packet_puts_it(start: &Start) {
         lead(ends[1]) - lead(ends[0])
     };
     let admitted = start.session();
+    let muscle = site::<CapillaryBed>("muscle bed");
+    let drive = named(start, "NS", "shiver_drive");
+    let drive = lead(admitted.record().accepted().value(drive));
+    let shivering = lead(site_parameter(start, "mt.shiver-demand", muscle)) * drive;
     for (key, demand) in DEMANDS {
         let bed = site::<CapillaryBed>(key);
+        let burning = if bed == muscle { demand + shivering } else { demand };
         let used: f64 = (columns.iter())
             .filter(|column| burns(body, **column) && at_bed(body, **column, bed))
             .map(|column| {
@@ -2977,8 +2982,8 @@ fn each_bed_burns_its_demand_and_rests_where_the_packet_puts_it(start: &Start) {
             })
             .sum();
         assert!(
-            key == "coronary bed" || (used - demand).abs() <= AT_DEMAND * demand,
-            "the {key} burns {used} oxygen a second against its demand of {demand}"
+            key == "coronary bed" || (used - burning).abs() <= AT_DEMAND * burning,
+            "the {key} burns {used} oxygen a second against its demand of {burning}"
         );
         for (species, space) in [
             (Species::Glucose, Space::Cells),
@@ -2992,7 +2997,11 @@ fn each_bed_burns_its_demand_and_rests_where_the_packet_puts_it(start: &Start) {
                 space,
             };
             let held = value(start, &admitted, kind);
-            let rest = lead(body_start_guess(kind).expect("a finite guess"));
+            let rest = if bed == muscle {
+                rest_at_demand(start, species, burning)
+            } else {
+                lead(body_start_guess(kind).expect("a finite guess"))
+            };
             let ripples = key == "coronary bed" && species == Species::Energy;
             assert!(
                 ripples || (held - rest).abs() <= AT_REST * rest.abs(),
@@ -3021,6 +3030,127 @@ fn each_bed_burns_its_demand_and_rests_where_the_packet_puts_it(start: &Start) {
             );
         }
     }
+}
+
+/// A bed's rest at its oxygen demand `D` from the laws' forms, where the packet's rest takes the bed's design demand:
+/// the held feeds `k (N_set - N)` meet the burns' glucose `g D / 6` and fatty acids `(1 - g) D / 23`, the held drain
+/// `k_w (W - W_set)` meets their water, and the bed heat's way to the core store, `J = E k_h`, meets their energy.
+fn rest_at_demand(start: &Start, species: Species, demand: f64) -> f64 {
+    let value = |name| lead(parameter(start, name));
+    let share = value("mt.glucose-share");
+    let (glucose, fat) = (share * demand / 6.0, (1.0 - share) * demand / 23.0);
+    match species {
+        Species::Glucose => value("mt.cell-glucose-set") - glucose / value("mt.feed-speed"),
+        Species::FattyAcids => value("mt.cell-fatty-acid-set") - fat / value("mt.feed-speed"),
+        Species::Water => {
+            value("mt.cell-water-set") + (6.0 * glucose + 16.0 * fat) / value("mt.cell-water-speed")
+        }
+        _ => demand / value("mt.oxygen-per-energy") / value("mt.bed-heat-speed"),
+    }
+}
+
+/// The muscle bed's oxygen rate at the accepted state, as `burn.rs` writes it.
+fn muscle_oxygen_rate(start: &Start, session: &Session<'_, Running>, shivering: bool) -> f64 {
+    let muscle = site::<CapillaryBed>("muscle bed");
+    let at = |name| lead(site_parameter(start, name, muscle));
+    let packet = |name| lead(parameter(start, name));
+    let view = session.record().accepted();
+    let row = |owner, local| lead(view.value(named(start, owner, local)));
+    let cells = |species| {
+        let kind = RowKind::Amount {
+            site: muscle,
+            species,
+            space: Space::Cells,
+        };
+        value(start, session, kind)
+    };
+    let pressure = cells(Species::Oxygen)
+        / (cells(Species::Water) * PARTIAL_VOLUME * packet("mt.tissue-oxygen-solubility"));
+    let breathing = at("mt.oxygen-demand") + packet("mt.oxygen-per-energy") * row("RS", "work_of_breathing");
+    let demand = if shivering {
+        breathing + at("mt.shiver-demand") * row("NS", "shiver_drive")
+    } else {
+        breathing
+    };
+    let width = packet("mt.oxygen-rate-width-share") * demand;
+    smooth_max(demand, 0.0, width) - smooth_max(demand - at("mt.oxygen-reach") * pressure, 0.0, width)
+}
+
+/// Ticket 12's first box for shivering: over a millisecond from 1 s, the oxygen the muscle bed's glucose and fatty
+/// acid burns take is held between its oxygen rate's form at the window's two ends, an event at each end landing a
+/// head there.
+#[test]
+fn the_muscle_beds_burns_take_the_oxygen_rate_of_a_demand_that_carries_the_shiver_drive() {
+    let start = Start::admitted();
+    let body = &start.body;
+    let links = MemoryStore::default();
+    let mut session = start.session_in(&links);
+    let ends = [SECOND, SECOND + HEAT_WINDOW];
+    for at in ends {
+        let named = Digest::of_canonical(&at.to_be_bytes());
+        let input = AuthorizedInput::from_command_receipt(named, weather(at, &RESTING));
+        session.enqueue(input).expect("enqueued");
+    }
+    let mut forms = Vec::new();
+    for at in ends {
+        session = until(session, at);
+        let landed = session.record().accepted().time().nanoseconds();
+        assert_eq!(
+            landed,
+            anchor_moment().nanoseconds() + at,
+            "the sample lands where its form is claimed"
+        );
+        forms.push([true, false].map(|shivering| muscle_oxygen_rate(&start, &session, shivering)));
+    }
+    let columns = every_column(body);
+    let from = anchor_moment().nanoseconds() + SECOND;
+    let (early, late) = (
+        exchanged(&session, &columns, from),
+        exchanged(&session, &columns, from + HEAT_WINDOW),
+    );
+    let muscle = site::<CapillaryBed>("muscle bed");
+    let oxygen: f64 = (columns.iter())
+        .filter(|column| {
+            let origin = body.columns()[column.index()].origin();
+            origin.owner == "MT"
+                && ["glucose burn", "fatty acid burn"].contains(&origin.local)
+                && at_bed(body, **column, muscle)
+        })
+        .map(|column| {
+            let taken = -count(body, *column, |_, species, _| species == Species::Oxygen);
+            taken * lead(late[column.index()].minus(early[column.index()]))
+        })
+        .sum::<f64>()
+        / (HEAT_WINDOW as f64 / SECOND as f64);
+    let bracket = |at: usize| {
+        let (first, last) = (forms[0][at], forms[1][at]);
+        let slack = 1e-5 * (first.abs() + last.abs());
+        let (low, high) = if first < last {
+            (first, last)
+        } else {
+            (last, first)
+        };
+        (low - slack, high + slack)
+    };
+    let ((low, high), (bare_low, bare_high)) = (bracket(0), bracket(1));
+    assert!(
+        low <= oxygen && oxygen <= high,
+        "the muscle bed's burns take {oxygen:e} oxygen a second from 1 s, its form {:e} to {:e}",
+        forms[0][0],
+        forms[1][0]
+    );
+    assert!(
+        high < bare_low || bare_high < low,
+        "the bracket {low:e} to {high:e} does not part from the form without the shiver drive's term, \
+         {bare_low:e} to {bare_high:e}"
+    );
+    expect![[r#"
+        the muscle bed's burns from 1.000 s: 2.515356066e1 oxygen a second, its form 2.515354909e1 to 2.515356745e1, without shivering 2.501284379e1 to 2.501286210e1
+    "#]].assert_eq(&format!(
+        "the muscle bed's burns from 1.000 s: {oxygen:.9e} oxygen a second, its form {:.9e} to {:.9e}, without \
+         shivering {:.9e} to {:.9e}\n",
+        forms[0][0], forms[1][0], forms[0][1], forms[1][1]
+    ));
 }
 
 struct Ticks(Cell<u64>);
@@ -3259,37 +3389,37 @@ fn the_sleeping_branch_wakes_and_holds_the_reference_runs_pins() {
     );
     drop(reference);
     expect![[r#"
-        asleep from 30 s, branched at 29.990533 s; over whole breaths from 40 s to 60 s, 3 breaths asleep and 3 awake
-        asleep the drive scale 0.874224 and the breath 5.7193 s, awake 1.024349 and 4.8811 s
-        ventilation 1983.11 a second asleep against 2240.77 awake, by -2.577e2 where the cut pieces reach 5.774e0; from 35 s by -2.630e2, from 45 s by -2.538e2
-        arterial carbon dioxide over the clock, 19.9989 s and 19.9992 s, 30.1662 asleep against 30.0203 awake, by +1.459e-1 where the cut breaths reach 1.115e-2; from 35 s by +1.176e-1, from 45 s by +1.779e-1
-        alveolar carbon dioxide 29.3417 asleep against 28.9253 awake
-        asleep Energy: worst 7.1128e5 from 48.985 s to 58.985 s; from 30 s any ten seconds 7.1127e5, inside a breath 5.4977e5
-        asleep Element(Carbon): worst 3.3723e2 from 34.186 s to 44.186 s; from 30 s any ten seconds 3.3728e2, inside a breath 2.1645e2
-        asleep Element(Oxygen): worst 4.2636e3 from 31.802 s to 41.802 s; from 30 s any ten seconds 4.2554e3, inside a breath 4.6606e3
-        asleep Element(Hydrogen): worst 5.3512e-5 from 49.839 s to 59.839 s; from 30 s any ten seconds 5.3543e-5, inside a breath 3.1341e-5
-        asleep Of(NitrogenGas): worst 8.3407e3 from 34.104 s to 44.104 s; from 30 s any ten seconds 8.3376e3, inside a breath 8.9314e3
-        asleep Of(Water): worst 3.2964e-2 from 48.985 s to 58.985 s; from 30 s any ten seconds 3.2963e-2, inside a breath 2.5136e-2
-        asleep Of(Vasopressin): worst 1.5076e-2 from 44.221 s to 54.221 s; from 30 s any ten seconds 1.5041e-2, inside a breath 2.6384e-2
-        awake again from 150 s to 300 s; over whole breaths from 160 s, 29 breaths, the drive scale 1.057390 and the breath 4.7286 s, against 1.024349 and 4.8811 s awake and 0.874224 and 5.7193 s asleep
-        reference run: 59 breath edges from 5.006 s to 298.790 s, 56 windows between edges, the widest gap 5.8268 s to 35.870 s, the widest stretch 5.8268 s to 35.870 s
-        Energy: ten seconds 1.0817e6 from 150.091 s, inside a breath 5.8501e5; between edges 6.9438e4 a second from 147.616 s to 161.661 s, before the settling time 3.9358e4 from 15.074 s to 25.078 s
-        Element(Carbon): ten seconds 3.3723e2 from 34.186 s, inside a breath 2.1645e2; between edges 1.0706e1 a second from 30.043 s to 41.672 s, before the settling time 4.8555e0 from 5.006 s to 15.074 s
-        Element(Oxygen): ten seconds 4.2636e3 from 31.802 s, inside a breath 4.6606e3; between edges 1.8622e1 a second from 147.616 s to 161.661 s, before the settling time 3.4769e0 from 5.006 s to 15.074 s
-        Element(Hydrogen): ten seconds 6.9608e-5 from 60.359 s, inside a breath 3.8698e-5; between edges 6.8173e-6 a second from 64.476 s to 75.699 s, before the settling time 8.4964e-7 from 5.006 s to 15.074 s
-        Element(Hydrogen) at a payer: ten seconds 1.9376e-1 from 158.538 s; between edges 1.5792e-2 a second from 157.107 s to 170.846 s, before the settling time 9.2965e-3 from 5.006 s to 15.074 s
-        Of(NitrogenGas): ten seconds 8.3407e3 from 34.104 s, inside a breath 8.9314e3; between edges 5.9191e0 a second from 35.870 s to 47.434 s, before the settling time 3.6570e0 from 15.074 s to 25.078 s
-        Of(Water): ten seconds 5.1478e-2 from 150.091 s, inside a breath 2.7107e-2; between edges 3.3916e-3 a second from 152.569 s to 166.237 s, before the settling time 1.8103e-3 from 15.074 s to 25.078 s
-        Of(Sodium): ten seconds 4.2875e-3 from 290.000 s; between edges 4.2312e-4 a second from 284.508 s to 298.790 s, before the settling time 1.5722e-5 from 15.074 s to 25.078 s
-        Of(Chloride): ten seconds 4.4054e-3 from 290.000 s; between edges 4.3471e-4 a second from 284.508 s to 298.790 s, before the settling time 1.5940e-5 from 15.074 s to 25.078 s
-        Of(Potassium): ten seconds 1.1787e-4 from 290.000 s; between edges 1.1590e-5 a second from 284.508 s to 298.790 s, before the settling time 2.1752e-7 from 15.074 s to 25.078 s
-        Of(Vasopressin): ten seconds 2.0531e-2 from 287.838 s, inside a breath 2.6384e-2; between edges 2.1128e-3 a second from 284.508 s to 298.790 s, before the settling time 1.5461e-4 from 15.074 s to 25.078 s
-        heat made less heat lost over whole breaths, as a share of heat made: worst -5.2896e-2 from 147.616 s to 161.661 s over 53 windows
+        asleep from 30 s, branched at 29.990521 s; over whole breaths from 40 s to 60 s, 3 breaths asleep and 3 awake
+        asleep the drive scale 0.874391 and the breath 5.7182 s, awake 1.024515 and 4.8803 s
+        ventilation 1983.40 a second asleep against 2241.04 awake, by -2.576e2 where the cut pieces reach 5.803e0; from 35 s by -2.630e2, from 45 s by -2.538e2
+        arterial carbon dioxide over the clock, 19.9988 s and 19.9992 s, 30.2108 asleep against 30.0645 awake, by +1.463e-1 where the cut breaths reach 1.116e-2; from 35 s by +1.179e-1, from 45 s by +1.783e-1
+        alveolar carbon dioxide 29.3846 asleep against 28.9675 awake
+        asleep Energy: worst 7.1148e5 from 48.982 s to 58.982 s; from 30 s any ten seconds 7.1146e5, inside a breath 5.4981e5
+        asleep Element(Carbon): worst 3.3767e2 from 34.186 s to 44.186 s; from 30 s any ten seconds 3.3772e2, inside a breath 2.1675e2
+        asleep Element(Oxygen): worst 4.2627e3 from 31.801 s to 41.801 s; from 30 s any ten seconds 4.2552e3, inside a breath 4.6604e3
+        asleep Element(Hydrogen): worst 5.3709e-5 from 49.849 s to 59.849 s; from 30 s any ten seconds 5.3742e-5, inside a breath 3.1453e-5
+        asleep Of(NitrogenGas): worst 8.3390e3 from 34.104 s to 44.104 s; from 30 s any ten seconds 8.3356e3, inside a breath 8.9313e3
+        asleep Of(Water): worst 3.2976e-2 from 48.982 s to 58.982 s; from 30 s any ten seconds 3.2975e-2, inside a breath 2.5139e-2
+        asleep Of(Vasopressin): worst 1.5099e-2 from 44.221 s to 54.221 s; from 30 s any ten seconds 1.5066e-2, inside a breath 2.6427e-2
+        awake again from 150 s to 300 s; over whole breaths from 160 s, 29 breaths, the drive scale 1.057652 and the breath 4.7274 s, against 1.024515 and 4.8803 s awake and 0.874391 and 5.7182 s asleep
+        reference run: 59 breath edges from 5.006 s to 298.720 s, 56 windows between edges, the widest gap 5.8264 s to 35.870 s, the widest stretch 5.8264 s to 35.870 s
+        Energy: ten seconds 1.0812e6 from 150.059 s, inside a breath 5.8501e5; between edges 6.9451e4 a second from 147.581 s to 161.625 s, before the settling time 3.9400e4 from 15.074 s to 25.079 s
+        Element(Carbon): ten seconds 3.3767e2 from 34.186 s, inside a breath 2.1675e2; between edges 1.0719e1 a second from 30.043 s to 41.671 s, before the settling time 4.8648e0 from 5.006 s to 15.074 s
+        Element(Oxygen): ten seconds 4.2627e3 from 31.801 s, inside a breath 4.6604e3; between edges 1.8636e1 a second from 147.581 s to 161.625 s, before the settling time 3.4833e0 from 5.006 s to 15.074 s
+        Element(Hydrogen): ten seconds 6.9821e-5 from 60.355 s, inside a breath 3.8807e-5; between edges 6.8375e-6 a second from 64.470 s to 75.690 s, before the settling time 8.5122e-7 from 5.006 s to 15.074 s
+        Element(Hydrogen) at a payer: ten seconds 1.9596e-1 from 158.500 s; between edges 1.5999e-2 a second from 157.074 s to 170.806 s, before the settling time 9.2762e-3 from 5.006 s to 15.074 s
+        Of(NitrogenGas): ten seconds 8.3390e3 from 34.104 s, inside a breath 8.9313e3; between edges 5.9145e0 a second from 35.870 s to 47.432 s, before the settling time 3.6620e0 from 15.074 s to 25.079 s
+        Of(Water): ten seconds 5.1470e-2 from 150.059 s, inside a breath 2.7112e-2; between edges 3.3953e-3 a second from 152.538 s to 166.198 s, before the settling time 1.8122e-3 from 15.074 s to 25.079 s
+        Of(Sodium): ten seconds 4.3192e-3 from 290.001 s; between edges 4.2614e-4 a second from 284.441 s to 298.720 s, before the settling time 1.5958e-5 from 15.074 s to 25.079 s
+        Of(Chloride): ten seconds 4.4366e-3 from 290.001 s; between edges 4.3768e-4 a second from 284.441 s to 298.720 s, before the settling time 1.6175e-5 from 15.074 s to 25.079 s
+        Of(Potassium): ten seconds 1.1746e-4 from 290.001 s; between edges 1.1546e-5 a second from 284.441 s to 298.720 s, before the settling time 2.1752e-7 from 15.074 s to 25.079 s
+        Of(Vasopressin): ten seconds 2.0575e-2 from 287.835 s, inside a breath 2.6427e-2; between edges 2.1035e-3 a second from 284.441 s to 298.720 s, before the settling time 1.5531e-4 from 15.074 s to 25.079 s
+        heat made less heat lost over whole breaths, as a share of heat made: worst -5.2825e-2 from 147.581 s to 161.625 s over 53 windows
         evaporation's forcing: its period 300 s, the anchor 83 periods from the clock's zero
-        Sodium over the first minute from 0 s to 60 s: gut +1.000000e0, urine -9.914797e-1, sweat -8.494202e-3, gut less urine less sweat +2.6105e-5 a second
-        Chloride over the first minute from 0 s to 60 s: gut +1.050000e0, urine -1.041479e0, sweat -8.494202e-3, gut less urine less sweat +2.6521e-5 a second
-        Sodium over the reference run from 0 s to 300 s: gut +1.000000e0, urine -9.913924e-1, sweat -8.411633e-3, gut less urine less sweat +1.9597e-4 a second
-        Chloride over the reference run from 0 s to 300 s: gut +1.050000e0, urine -1.041388e0, sweat -8.411633e-3, gut less urine less sweat +2.0079e-4 a second
+        Sodium over the first minute from 0 s to 60 s: gut +1.000000e0, urine -9.913526e-1, sweat -8.620941e-3, gut less urine less sweat +2.6468e-5 a second
+        Chloride over the first minute from 0 s to 60 s: gut +1.050000e0, urine -1.041352e0, sweat -8.620941e-3, gut less urine less sweat +2.6884e-5 a second
+        Sodium over the reference run from 0 s to 300 s: gut +1.000000e0, urine -9.912655e-1, sweat -8.536673e-3, gut less urine less sweat +1.9782e-4 a second
+        Chloride over the reference run from 0 s to 300 s: gut +1.050000e0, urine -1.041261e0, sweat -8.536673e-3, gut less urine less sweat +2.0263e-4 a second
     "#]]
     .assert_eq(&report);
 }
@@ -4454,8 +4584,9 @@ fn the_shiver_drive_meets_its_form_at_the_admitted_start(start: &Start) {
         lead(view.value(named(start, "NS", "shiver command"))),
         lead(view.value(named(start, "NS", "shiver_drive"))),
     );
-    let at_zero = smooth_min(0.0, cap, width);
-    let form = (smooth_min(command, cap, width) - at_zero) / (cap - at_zero);
+    let capped = |command: f64| cap - smooth_max(cap - command, 0.0, width);
+    let at_zero = capped(0.0);
+    let form = (capped(command) - at_zero) / (cap - at_zero);
     assert!(
         drive >= 0.0 && (drive - form).abs() <= error_scale(form),
         "the shiver drive admits at {drive:e} on a shiver command of {command:e}, its form {form:e}"

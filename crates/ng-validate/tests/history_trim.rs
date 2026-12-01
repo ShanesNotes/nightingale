@@ -19,6 +19,7 @@ fn rolling_config(every_ns: u64) -> RollingConfig {
         build_id: String::from("nightingale-nc95-test"),
         checkpoint_every_ns: NonZeroU64::new(every_ns).expect("positive"),
         late_inputs: Vec::new(),
+        after_failure: AfterFailure::KeepToTheEnd,
     }
 }
 
@@ -757,6 +758,12 @@ fn the_flight_recorder_keeps_the_failing_span_on_closure_drift_and_rhythm_failur
     let RollingStatus::Completed(finished) = outcome.status else {
         panic!("completed");
     };
+    assert_eq!(
+        (fr.last_head_revision, fr.last_head_seal),
+        (finished.record().revision(), finished.record().seal().digest()),
+        "keeping to the end, the flight recorder runs \"from the checkpoint before the failing window to the run's \
+         last head\" (glossary, Flight recorder)"
+    );
     let retained = store
         .retained_flight_recorder(drift_case.body(), finished.record().identity())
         .expect("verified span")
@@ -2114,6 +2121,7 @@ fn run_rolling_refuses_foreign_store_hash_mismatch_and_empty_or_mismatched_build
             build_id: String::new(),
             checkpoint_every_ns: NonZeroU64::new(10 * SECOND).expect("pos"),
             late_inputs: Vec::new(),
+            after_failure: AfterFailure::KeepToTheEnd,
         },
     )
     .err()
@@ -2131,6 +2139,7 @@ fn run_rolling_refuses_foreign_store_hash_mismatch_and_empty_or_mismatched_build
             build_id: String::from("build-alpha"),
             checkpoint_every_ns: NonZeroU64::new(10 * SECOND).expect("pos"),
             late_inputs: Vec::new(),
+            after_failure: AfterFailure::KeepToTheEnd,
         },
     )
     .expect("run 1");
@@ -2148,6 +2157,7 @@ fn run_rolling_refuses_foreign_store_hash_mismatch_and_empty_or_mismatched_build
             build_id: String::from("build-beta"),
             checkpoint_every_ns: NonZeroU64::new(10 * SECOND).expect("pos"),
             late_inputs: Vec::new(),
+            after_failure: AfterFailure::KeepToTheEnd,
         },
     )
     .err()
@@ -2240,6 +2250,7 @@ fn an_admit_withheld_run_logs_late_inputs_and_regenerates_from_any_checkpoint_us
                 at_revision: 5,
                 input: late,
             }],
+            after_failure: AfterFailure::KeepToTheEnd,
         },
     )
     .expect("rolling with late input");
@@ -2927,5 +2938,375 @@ fn latching_with_no_target_and_no_checkpoint_retains_links_and_surfaces_history_
             .retained_flight_recorder(case.body(), session.record().identity())
             .err(),
         Some(CheckpointError::HistoryMissing { seal: head_seal })
+    );
+}
+
+const RULED_CHOICE: &str = "12c ruling 6: \"what follows the fold's first failure is a choice in `RollingConfig` \
+                            (keep to the end, as today, or stop)\"";
+const RULED_OWN_FAILURE: &str = "12c ruling 6: \"A stopped run hands back the fold's own first failure, never the \
+                                 coverage failure a short span gives\"";
+const RULED_CARRY_ON: &str = "12c ruling 6: \"it is carried on by a resume through the store adapter that reads the \
+                              stopped store and writes to the one that keeps no link, since a restore verifies its \
+                              ancestors\"";
+const RULED_STORE_HOLDS: &str =
+    "12c ruling 6: \"After the carrying on, the stopped store holds what it held at the stop.\"";
+const LATCH: &str = "native-contract 95's Answer: \"latch `FlightRecorderSpan` immediately on the first trigger \
+                     (closure, drift, edge-drift or stopped-rhythm failure even before `coverage_ns` is reached\"";
+const KEPT_SPAN: &str = "native-contract 95's Answer: \"`RollingStore::finish` removes all complete links outside any \
+                         latched flight recorder span\"";
+const FLIGHT_RECORDER: &str = "glossary, Flight recorder: \"from the checkpoint before the failing window to the run's \
+                               last head\"";
+
+fn stopping(every_ns: u64, late_inputs: Vec<ScheduledInput>) -> RollingConfig {
+    RollingConfig {
+        late_inputs,
+        after_failure: AfterFailure::Stop,
+        ..rolling_config(every_ns)
+    }
+}
+
+/// The burst is enqueued late so that its drift fails a window before the 200 s coverage span, and the sip is
+/// scheduled past that failure, so a stop has an input it has not enqueued.
+fn burst_then_sip() -> (TwoReservoirs, Vec<ScheduledInput>) {
+    let case = TwoReservoirs::delivering(
+        [measure(500.0), measure(500.0)],
+        vec![delivery(b"burst", 70, 110, 2.0), delivery(b"sip", 150, 170, 0.25)],
+    )
+    .expect("case");
+    let events = case.events().expect("case events");
+    let late = |at_revision, command: &[u8], event: &BoundaryEvent| ScheduledInput {
+        at_revision,
+        input: AuthorizedInput::from_command_receipt(Digest::of_canonical(command), event.clone()),
+    };
+    let inputs = vec![
+        late(30, b"cmd-burst", &events[0]),
+        late(60, b"cmd-sip", &events[1]),
+    ];
+    (case, inputs)
+}
+
+fn drift_policy(case: &TwoReservoirs) -> CertificatePolicy {
+    policy_for(case.body().conserved_basis(), 40, 200, 1e-9, 1e-12, 10.0)
+}
+
+fn enqueue_and_step<'m>(
+    mut session: Session<'m, Running>,
+    inputs: &[ScheduledInput],
+) -> Session<'m, Running> {
+    let revision = session.record().revision();
+    for item in inputs.iter().filter(|item| item.at_revision == revision) {
+        session.enqueue(item.input.clone()).expect("enqueued");
+    }
+    step_accepted(session)
+}
+
+fn step_to<'m>(
+    mut session: Session<'m, Running>,
+    end: SimTime,
+    inputs: &[ScheduledInput],
+) -> (Session<'m, Running>, Vec<Digest>) {
+    let mut seals = Vec::new();
+    while session.record().accepted().time() < end {
+        session = enqueue_and_step(session, inputs);
+        seals.push(session.record().seal().digest());
+    }
+    (session, seals)
+}
+
+fn first_failing_head(
+    case: &TwoReservoirs,
+    inputs: &[ScheduledInput],
+    policy: &CertificatePolicy,
+    end: SimTime,
+) -> (u64, Digest, CertificateFailure) {
+    let core = ReferenceIntegrator::new(2 * SECOND);
+    let full = MemoryStore::default();
+    let mut session = case.admit_withheld(&core, &full).expect("admitted");
+    let mut fold = CertificateFold::open(&session, policy).expect("fold");
+    while session.record().accepted().time() < end {
+        session = enqueue_and_step(session, inputs);
+        fold.advance(&session).expect("same session");
+        if let Some(failure) = fold.failure() {
+            return (
+                session.record().revision(),
+                session.record().seal().digest(),
+                failure,
+            );
+        }
+    }
+    panic!("the burst's drift fails a window before the end");
+}
+
+#[test]
+fn a_stopped_run_ends_at_the_folds_first_failure_and_keeps_the_flight_recorders_span_to_that_head() {
+    let (case, inputs) = burst_then_sip();
+    let policy = drift_policy(&case);
+    let end = at(200 * SECOND);
+    let (first_revision, first_seal, _) = first_failing_head(&case, &inputs, &policy, end);
+    let core = ReferenceIntegrator::new(2 * SECOND);
+    let store = RollingStore::new();
+    let session = case.admit_withheld(&core, &store).expect("admitted");
+    let out = run_rolling(session, end, &policy, &store, stopping(20 * SECOND, inputs)).expect("rolling");
+    let RollingStatus::Stopped { head, .. } = out.status else {
+        panic!("{RULED_CHOICE}");
+    };
+    assert_eq!(
+        (head.revision, head.seal),
+        (first_revision, first_seal),
+        "{RULED_CHOICE}: the stop ends at the head where the fold first fails"
+    );
+    assert_eq!(
+        (
+            out.step_trace.last().map(|step| step.revision),
+            out.listing.witness_count as u64
+        ),
+        (Some(head.revision), head.revision),
+        "{RULED_CHOICE}: no step follows the stop head"
+    );
+    assert_eq!(
+        out.listing.checkpoint_revisions.last(),
+        Some(&head.revision),
+        "{RULED_CHOICE}: the stop checkpoints its head, from which the run is carried on"
+    );
+    let span = out.listing.flight_recorder.clone().expect(LATCH);
+    assert_eq!(
+        span.trigger,
+        FlightRecorderTrigger::CertificateFailure(CertificateCheck::Drift),
+        "{LATCH}"
+    );
+    let window = (out.certificate.as_ref())
+        .expect_err(RULED_OWN_FAILURE)
+        .window()
+        .expect("a drift names its window");
+    let before = (out.listing.checkpoint_revisions.iter())
+        .filter_map(|&revision| store.checkpoint_at_revision(revision))
+        .filter(|saved| saved.time <= window.start())
+        .last()
+        .expect("a checkpoint before the failing window");
+    assert_eq!(
+        (span.from_checkpoint_revision, span.from_checkpoint_seal),
+        (before.revision, before.seal),
+        "{FLIGHT_RECORDER}"
+    );
+    assert_eq!(
+        (span.last_head_revision, span.last_head_seal),
+        (head.revision, head.seal),
+        "{FLIGHT_RECORDER}"
+    );
+    assert_eq!(
+        out.listing.complete_link_revisions,
+        (span.from_checkpoint_revision + 1..=head.revision).collect::<Vec<_>>(),
+        "{KEPT_SPAN}"
+    );
+    let retained = store
+        .retained_flight_recorder(case.body(), out.event_log.identity())
+        .expect("verified span")
+        .expect(LATCH);
+    let local = certify_flight_recorder(&retained, &policy).expect_err("the span reproduces the failure");
+    assert_eq!(local.window(), Some(window), "{KEPT_SPAN}");
+}
+
+#[test]
+fn a_run_stopped_before_its_coverage_span_hands_back_the_folds_own_failure_with_its_quantity_and_window() {
+    let (case, inputs) = burst_then_sip();
+    let policy = drift_policy(&case);
+    let end = at(200 * SECOND);
+    let (_, _, own) = first_failing_head(&case, &inputs, &policy, end);
+    let core = ReferenceIntegrator::new(2 * SECOND);
+    let store = RollingStore::new();
+    let session = case.admit_withheld(&core, &store).expect("admitted");
+    let out = run_rolling(session, end, &policy, &store, stopping(20 * SECOND, inputs)).expect("rolling");
+    let RollingStatus::Stopped { head, .. } = out.status else {
+        panic!("{RULED_CHOICE}");
+    };
+    assert!(
+        head.time < end,
+        "the fixture stops before its 200 s coverage span, where the fold's certificate is a coverage failure"
+    );
+    let failure = out.certificate.expect_err(RULED_OWN_FAILURE);
+    assert_eq!(
+        (
+            failure.check(),
+            failure.quantity(),
+            failure.window(),
+            failure.residual().bits()
+        ),
+        (own.check(), own.quantity(), own.window(), own.residual().bits()),
+        "{RULED_OWN_FAILURE}"
+    );
+    assert_eq!(failure.check(), CertificateCheck::Drift, "{RULED_OWN_FAILURE}");
+}
+
+#[test]
+fn a_stopped_run_carried_on_with_no_link_kept_ends_bit_for_bit_where_an_uninterrupted_run_ends() {
+    let (case, inputs) = burst_then_sip();
+    let policy = drift_policy(&case);
+    let end = at(200 * SECOND);
+    let core = ReferenceIntegrator::new(2 * SECOND);
+    let store = RollingStore::new();
+    let session = case.admit_withheld(&core, &store).expect("admitted");
+    let out = run_rolling(
+        session,
+        end,
+        &policy,
+        &store,
+        stopping(20 * SECOND, inputs.clone()),
+    )
+    .expect("rolling");
+    let RollingStatus::Stopped { head, unsent } = out.status else {
+        panic!("{RULED_CHOICE}");
+    };
+    assert_eq!(
+        (
+            out.event_log.events().len(),
+            unsent.iter().map(|item| item.at_revision).collect::<Vec<_>>()
+        ),
+        (1, vec![60]),
+        "{RULED_CARRY_ON}: the stop hands back the scheduled input it had not enqueued"
+    );
+    let identity = out.event_log.identity();
+    let nothing = KeepsNothing;
+    assert!(
+        matches!(
+            Session::resume(&head.checkpoint, identity, case.body(), &core, &nothing).err(),
+            Some(CheckpointError::HistoryMissing { .. })
+        ),
+        "{RULED_CARRY_ON}"
+    );
+    let replay = ReplayStore::from_rolling(&store, &nothing);
+    let resumed =
+        Session::resume(&head.checkpoint, identity, case.body(), &core, &replay).expect(RULED_CARRY_ON);
+    let (carried, after_stop) = step_to(resumed, end, &unsent);
+    let (uninterrupted, _) = step_to(
+        case.admit_withheld(&core, &nothing).expect("admitted"),
+        end,
+        &inputs,
+    );
+    assert!(
+        carried.record().accepted().time() >= end,
+        "{RULED_CARRY_ON}: carried on to the end"
+    );
+    assert_eq!(
+        (carried.record().seal().digest(), carried.record().digests()),
+        (
+            uninterrupted.record().seal().digest(),
+            uninterrupted.record().digests()
+        ),
+        "{RULED_CARRY_ON}: carried on, the run ends in an uninterrupted run's state, bit for bit"
+    );
+    assert_eq!(store.listing(), out.listing, "{RULED_STORE_HOLDS}");
+    assert!(!after_stop.is_empty(), "{RULED_CARRY_ON}: steps follow the stop");
+    for seal in &after_stop {
+        assert_eq!(
+            (replay.resolve(seal), replay.resolve_witness(seal)),
+            (None, None),
+            "{RULED_CARRY_ON}: no seal made after the stop resolves, so the carrying on kept no link"
+        );
+    }
+}
+
+const FLUSHES: &str =
+    "native-contract 95's Answer: \"flushes pending links (`Session::flush_store`) before finishing\"";
+
+struct RefusesOnce {
+    links: MemoryLinks,
+    revision: u64,
+    refused: bool,
+}
+impl LinkBackend for RefusesOnce {
+    fn get(&self, revision: u64, seal: &Digest) -> Option<Vec<u8>> {
+        self.links.get(revision, seal)
+    }
+    fn put(&mut self, revision: u64, seal: Digest, link: &[u8]) -> Result<(), CheckpointError> {
+        if revision == self.revision && !self.refused {
+            self.refused = true;
+            return Err(CheckpointError::StoreFailed { seal });
+        }
+        self.links.put(revision, seal, link)
+    }
+    fn remove_below(&mut self, min_revision: u64) -> Vec<Digest> {
+        self.links.remove_below(min_revision)
+    }
+    fn retain_range(&mut self, revisions: Option<RangeInclusive<u64>>) -> Vec<Digest> {
+        self.links.retain_range(revisions)
+    }
+    fn stored_bytes(&self) -> usize {
+        self.links.stored_bytes()
+    }
+    fn revisions(&self) -> Vec<u64> {
+        self.links.revisions()
+    }
+    fn latest(&self) -> Option<(u64, Digest)> {
+        self.links.latest()
+    }
+}
+
+#[test]
+fn a_stop_whose_store_refused_the_failing_heads_link_once_flushes_it_and_checkpoints_that_head() {
+    let (case, inputs) = burst_then_sip();
+    let policy = drift_policy(&case);
+    let end = at(200 * SECOND);
+    let (first_revision, first_seal, _) = first_failing_head(&case, &inputs, &policy, end);
+    let core = ReferenceIntegrator::new(2 * SECOND);
+    let store = RollingStore::with_backend(Box::new(RefusesOnce {
+        links: MemoryLinks::default(),
+        revision: first_revision,
+        refused: false,
+    }));
+    let session = case.admit_withheld(&core, &store).expect("admitted");
+    let out = run_rolling(session, end, &policy, &store, stopping(20 * SECOND, inputs))
+        .unwrap_or_else(|error| panic!("{FLUSHES}: the stop could not checkpoint its head: {error:?}"));
+    let RollingStatus::Stopped { head, .. } = out.status else {
+        panic!("{RULED_CHOICE}");
+    };
+    assert_eq!(
+        (head.revision, head.seal),
+        (first_revision, first_seal),
+        "{RULED_CHOICE}: the stop ends at the head where the fold first fails"
+    );
+    assert!(
+        matches!(
+            out.listing.flight_recorder.map(|span| span.trigger),
+            Some(FlightRecorderTrigger::StoreFailure { .. })
+        ),
+        "the store refused a link of this run"
+    );
+    assert_eq!(
+        (
+            out.listing.complete_link_revisions.last(),
+            out.listing.checkpoint_revisions.last()
+        ),
+        (Some(&head.revision), Some(&head.revision)),
+        "{FLUSHES}: the stop keeps its head's link and checkpoints that head"
+    );
+}
+
+#[test]
+fn a_stop_keeps_only_its_spans_links_while_an_older_window_is_still_open() {
+    let case = TwoReservoirs::delivering(
+        [measure(500.0), measure(500.0)],
+        vec![delivery(b"burst", 74, 114, 2.0)],
+    )
+    .expect("case");
+    let policy = drift_policy(&case);
+    let core = ReferenceIntegrator::new(2 * SECOND);
+    let store = RollingStore::new();
+    let session = case.admit(&core, &store).expect("admitted");
+    let out = run_rolling(
+        session,
+        at(200 * SECOND),
+        &policy,
+        &store,
+        stopping(20 * SECOND, Vec::new()),
+    )
+    .expect("rolling");
+    let RollingStatus::Stopped { head, .. } = out.status else {
+        panic!("{RULED_CHOICE}");
+    };
+    let span = out.listing.flight_recorder.clone().expect(LATCH);
+    assert_eq!(
+        out.listing.complete_link_revisions,
+        (span.from_checkpoint_revision + 1..=head.revision).collect::<Vec<_>>(),
+        "{KEPT_SPAN}"
     );
 }
