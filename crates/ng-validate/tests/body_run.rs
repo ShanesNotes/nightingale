@@ -1441,8 +1441,7 @@ const RUN_CLOCK: [(f64, f64); 5] = [
 ];
 /// Stretches of the reference run in seconds after the anchor: one asleep in each clock minute that sleep touches and
 /// one awake in each minute after waking. Each keeps 5 s from the ends of its minute and its sleep state, so the first
-/// accepted heads at or past its two ends lie inside both, and is as long as that allows, so the set point's change
-/// over it stands far above binary64's spacing at the set point.
+/// accepted heads at or past its two ends lie inside both.
 const FOLLOWED: [[u64; 2]; 6] = [
     [35, 55],
     [65, 115],
@@ -1452,10 +1451,8 @@ const FOLLOWED: [[u64; 2]; 6] = [
     [245, 295],
 ];
 
-/// Ticket 12's PR 12c, sleep's step on the body: over each stretch of `FOLLOWED`, the set point's change over the time
-/// between the first accepted heads at or past its two ends lies between `k_set (T_target - T_set)` at those two
-/// heads, within the speed times `error_scale` at the set point's target, the set point's target taken at the
-/// stretch's clock minute and stepped by sleep while asleep.
+/// Ticket 12's PR 12c, sleep's step on the body. The set point's target holds still over each stretch of `FOLLOWED`,
+/// so the set point's rate keeps its sign and shrinks across it, and its mean lies between its form at the two ends.
 fn sleeps_step_reaches_the_set_point(start: &Start, watch: &Watch) -> String {
     const MINUTE: u64 = 60 * SECOND;
     let thermostat = Thermostat::of(start);
