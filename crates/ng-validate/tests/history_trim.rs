@@ -3281,3 +3281,33 @@ fn a_stop_whose_store_refused_the_failing_heads_link_once_flushes_it_and_checkpo
         "{FLUSHES}: the stop keeps its head's link and checkpoints that head"
     );
 }
+
+#[test]
+fn a_stop_keeps_only_its_spans_links_while_an_older_window_is_still_open() {
+    let case = TwoReservoirs::delivering(
+        [measure(500.0), measure(500.0)],
+        vec![delivery(b"burst", 74, 114, 2.0)],
+    )
+    .expect("case");
+    let policy = drift_policy(&case);
+    let core = ReferenceIntegrator::new(2 * SECOND);
+    let store = RollingStore::new();
+    let session = case.admit(&core, &store).expect("admitted");
+    let out = run_rolling(
+        session,
+        at(200 * SECOND),
+        &policy,
+        &store,
+        stopping(20 * SECOND, Vec::new()),
+    )
+    .expect("rolling");
+    let RollingStatus::Stopped { head, .. } = out.status else {
+        panic!("{RULED_CHOICE}");
+    };
+    let span = out.listing.flight_recorder.clone().expect(LATCH);
+    assert_eq!(
+        out.listing.complete_link_revisions,
+        (span.from_checkpoint_revision + 1..=head.revision).collect::<Vec<_>>(),
+        "{KEPT_SPAN}"
+    );
+}

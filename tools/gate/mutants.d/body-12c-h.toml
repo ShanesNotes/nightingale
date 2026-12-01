@@ -54,3 +54,11 @@ path = "crates/ng-validate/src/trim.rs"
 old = '''                let head = match session.flush_store().and_then(|()| session.checkpoint()) {'''
 new = '''                let head = match session.checkpoint() {'''
 test = "-p ng-validate --test history_trim a_stop_whose_store_refused_the_failing_heads_link_once_flushes_it_and_checkpoints_that_head"
+
+[[mutant]]
+name = "the-stop-does-not-finish-the-store"
+path = "crates/ng-validate/src/trim.rs"
+old = '''                store.record_exported_checkpoint(kept.revision, kept.time, kept.seal, kept.checkpoint);
+                store.finish();'''
+new = '''                store.record_exported_checkpoint(kept.revision, kept.time, kept.seal, kept.checkpoint);'''
+test = "-p ng-validate --test history_trim a_stop_keeps_only_its_spans_links_while_an_older_window_is_still_open"
