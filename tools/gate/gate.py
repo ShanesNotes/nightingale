@@ -1641,26 +1641,30 @@ def must_fail_tests_exist(ws: Workspace) -> list[Violation]:
         "crates/ng-observe/src/lib.rs",
         "\n#[test]\nfn the_set_points_daily_swing_shows_in_core_temperature() {}\n",
     ),
+    append(
+        "crates/ng-record/src/lib.rs",
+        '\n#[test]\n#[ignore = "another slow test"]\npub fn the_set_points_daily_swing_shows_in_core_temperature() {}\n',
+    ),
 )
 def full_skips_name_one_ignored_test(ws: Workspace) -> list[Violation]:
     """Under `--exact`, libtest's `--skip` takes each test whose whole name is the entry, in every test binary of the
-    call, and a test's whole name is its fn's name only at the top of a binary's root file."""
+    call, and a test's whole name is its fn's name only at the top of a binary's root file. A test is found here by the
+    attributes right before its `fn`, and a `pub` there hides them, so no other fn of the workspace may have the name."""
     code, out = "seam.full-skip", []
-    tests = []
+    fns = []
     for m in sorted(ws.members.values(), key=lambda m: m.name):
         for src in m.sources:
             depth = 0
             for k in range(len(src.code) - 1):
                 depth += _punct(src.code, k, "{") - _punct(src.code, k, "}")
                 if src.code[k].value == "fn" and src.code[k + 1].kind == "ident":
-                    if ["test"] in (attrs := _attrs_before(src.code, k)):
-                        top = depth == 0 and posixpath.dirname(src.path) == f"{m.dir}/tests"
-                        ignored = any(a[:1] == ["ignore"] for a in attrs)
-                        tests.append((m.name, f"{src.path}:{src.code[k].line}", src.code[k + 1].value, top, ignored))
+                    top = depth == 0 and posixpath.dirname(src.path) == f"{m.dir}/tests"
+                    attrs = _attrs_before(src.code, k)
+                    fns.append((m.name, f"{src.path}:{src.code[k].line}", src.code[k + 1].value, top, attrs))
     for row in ws.registry.crates:
         for s in row.full_skip:
-            named = [t for t in tests if t[2] == s.test]
-            first = next((t for t in named if t[0] == row.name), None)
+            named = [f for f in fns if f[2] == s.test]
+            first = next((f for f in named if f[0] == row.name and ["test"] in f[4]), None)
             if first is None:
                 out.append(Violation(code, f"{s.test} in {row.name}", "no #[test] fn of the crate has the name"))
             elif not first[3]:
@@ -1672,7 +1676,7 @@ def full_skips_name_one_ignored_test(ws: Workspace) -> list[Violation]:
                         "name is the fn's name for --exact --skip to take",
                     )
                 )
-            elif not first[4]:
+            elif not any(a[:1] == ["ignore"] for a in first[4]):
                 out.append(
                     Violation(
                         code,
@@ -1681,9 +1685,9 @@ def full_skips_name_one_ignored_test(ws: Workspace) -> list[Violation]:
                     )
                 )
             out += [
-                Violation(code, t[1], f"a second #[test] fn named `{s.test}`; rename one, so the name is one test's")
-                for t in named
-                if t is not first
+                Violation(code, f[1], f"another fn named `{s.test}`; rename one, so the name is the entry's test's alone")
+                for f in named
+                if f is not first
             ]
     return out
 

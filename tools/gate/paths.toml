@@ -71,7 +71,8 @@ run = ["50-workspace"]
 #   [[crate.full_skip]]                        an ignored test the full run leaves out by its whole
 #   test = "a_test_function"                   name, and why; 05-seam holds that it names an
 #   reason = "..."                             #[ignore] #[test] fn at the top of a file directly
-#                                              under the crate's tests/, whose name no other test fn has
+#                                              under the crate's tests/, whose name no other fn of
+#                                              the workspace has
 [[crate]]
 name = "ng-contract"
 
