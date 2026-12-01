@@ -978,10 +978,10 @@ fn the_whole_body_holds_its_rows_columns_and_digests() -> Result<(), AdmissionEr
         hex(stated),
     );
     expect![[r#"
-        rows 1479 {"algebraic": 206, "amount": 1254, "memory": 19}, columns 1467, jacobian nonzeros 10238, blocks 417, largest block 682, parameter slots 814, conserved combinations 397, held pools 318, held route columns 80
-        model hash 245d681ae43070770abaa85772c55ab1ccc2ed2cfa4e30b9a6502b4ac174690a
+        rows 1479 {"algebraic": 206, "amount": 1254, "memory": 19}, columns 1467, jacobian nonzeros 10245, blocks 415, largest block 684, parameter slots 815, conserved combinations 397, held pools 318, held route columns 80
+        model hash 09aee237d827c8456b8e4d2ad5744b75112582fb4d946ac9a06fe2f5b2165332
         conserved basis 02e124038ff982ed095bbd65e46b53b21d6c198aa27e828b1efeb328bedb666f
-        stated packet d280289bfa0b20873d80a9f0c169ffefb3d657a78c6cd3aa73e143039178ac26
+        stated packet 452c081bad7bad64ccb35c8092f3fbb6cb0e9acfe4ded5dead74261cf948cb7c
     "#]].assert_eq(&pin);
     Ok(())
 }

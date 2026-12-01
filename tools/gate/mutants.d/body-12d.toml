@@ -11,3 +11,24 @@ new = '''        let capped = k.smooth_min(command, cap, width);
         let zero = k.zero();
         let at_zero = k.smooth_min(zero, cap, width);'''
 test = "-p ng-validate --test body_policy the_shiver_drive_is_zero_at_a_zero_command_rises_under_one_to_1e6_and_stays_within_zero_and_one_to_1e154"
+
+[[mutant]]
+name = "the-muscle-beds-shiver-oxygen-reads-no-drive"
+path = "crates/ng-metabolism/src/burn.rs"
+old = '''                let oxygen = k.scale(most, drive);'''
+new = '''                let _ = drive;
+                let oxygen = k.subtract(most, most);'''
+test = "-p ng-validate --test body_run the_muscle_beds_burns_take_the_oxygen_rate_of_a_demand_that_carries_the_shiver_drive"
+budget = 1000
+
+[[mutant]]
+name = "the-muscle-beds-demand-gives-up-its-shiver-oxygen"
+path = "crates/ng-metabolism/src/burn.rs"
+old = '''            Some(shiver) => k.add_from(breathing, shiver),'''
+new = '''            Some(shiver) => {
+                let added = k.add_from(breathing, shiver);
+                let twice = k.add(breathing, breathing);
+                k.subtract(twice, added)
+            }'''
+test = "-p ng-validate --test body_run the_muscle_beds_burns_take_the_oxygen_rate_of_a_demand_that_carries_the_shiver_drive"
+budget = 1000

@@ -1,5 +1,7 @@
 use crate::diffusion::CellOxygen;
-use ng_contract::catalog::{Defines, MyocardialWorkAndBedFlow, OxygenDebtPerBed, Reads, WorkOfBreathing};
+use ng_contract::catalog::{
+    Defines, MyocardialWorkAndBedFlow, OxygenDebtPerBed, Reads, ShiverDrive, WorkOfBreathing,
+};
 use ng_contract::*;
 
 type Bed<'b, 'k> = Kernel<'b, 'k, Metabolism, CapillaryBed>;
@@ -20,6 +22,7 @@ struct OxygenRate<'a, 'b> {
     width_share: SiteKey<'b, Dimensionless>,
     work: Option<SiteTerm<'b, Metabolism, Beds<Heart>, Rate<Oxygen>>>,
     breathing: Option<SiteTerm<'b, Metabolism, Beds<Muscle>, Rate<Oxygen>>>,
+    shivering: Option<SiteTerm<'b, Metabolism, Beds<Muscle>, Rate<Oxygen>>>,
 }
 
 impl<'b> OxygenRate<'_, 'b> {
@@ -29,9 +32,13 @@ impl<'b> OxygenRate<'_, 'b> {
             Some(work) => k.add_from(basal, work),
             None => basal,
         };
-        match &self.breathing {
+        let breathing = match &self.breathing {
             Some(work) => k.add_from(beating, work),
             None => beating,
+        };
+        match &self.shivering {
+            Some(shiver) => k.add_from(breathing, shiver),
+            None => breathing,
         }
     }
 
@@ -50,15 +57,19 @@ impl<'b> OxygenRate<'_, 'b> {
 }
 
 /// Each bed's cells burn glucose, `glucose + 6 O2 -> 6 CO2 + 6 H2O`, and fatty acids, `fatty acid + 23 O2 -> 16 CO2 +
-/// 16 H2O`, each releasing its energy into the bed's heat. The glucose burn takes a share `s` of the bed's oxygen rate
-/// and the fatty acid burn the rest, so the share fixes the respiratory quotient at `s + 16 (1 - s) / 23`. Given line
+/// 16 H2O`, each releasing its energy into the bed's heat. The glucose burn takes a share `g` of the bed's oxygen rate
+/// and the fatty acid burn the rest, so the share fixes the respiratory quotient at `g + 16 (1 - g) / 23`. Given line
 /// 78, the demand of the heart's beds also carries the oxygen of the heart's work, and given line 84 the muscle beds'
-/// carries the work of breathing's, since the pump is skeletal muscle. No other bed reads either.
+/// carries the work of breathing's, since the pump is skeletal muscle. Given arrow 87, the muscle beds' demand also
+/// carries shivering's oxygen, `D_shiv` times the shiver drive `s` (research 12, Answer table, row "Shivering"), so
+/// there `D = D_bed + per W_breath + D_shiv s`. Shivering's heat is the energy of the bed's own burns: no law writes a
+/// heat. No other bed reads any of the three.
 pub fn burn<'b>(
     laws: &mut FragmentBuilder<'b, Metabolism>,
     cells: &CellOxygen<'b>,
     work: Option<MyocardialWorkAndBedFlow<Reads<'b, Metabolism>>>,
     breathing: Option<WorkOfBreathing<Reads<'b, Metabolism>>>,
+    shiver: Option<ShiverDrive<Reads<'b, Metabolism>>>,
 ) -> Result<(), AdmissionError> {
     let class = RateClass::new(RateBand::Reflex, BURN_NS)?;
     let key = ParameterKey::new;
@@ -83,6 +94,15 @@ pub fn burn<'b>(
                 let (power, per) = (k.read(&line.work_of_breathing), k.parameter(per));
                 let product = k.multiply(power, per);
                 let oxygen = k.as_dimension(product);
+                k.finish_term(oxygen)
+            })
+        }),
+        shivering: shiver.map(|line| {
+            let most: SiteParameter<'b, Metabolism, Beds<Muscle>, Rate<Oxygen>> =
+                laws.site_parameter(key("mt.shiver-demand"), Admissible::nonnegative());
+            laws.site_term("shiver oxygen", |mut k| {
+                let (drive, most) = (k.read(&line.shiver_drive), k.site_parameter(&most));
+                let oxygen = k.scale(most, drive);
                 k.finish_term(oxygen)
             })
         }),
