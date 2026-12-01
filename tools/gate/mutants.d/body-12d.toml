@@ -32,3 +32,20 @@ new = '''            Some(shiver) => {
             }'''
 test = "-p ng-validate --test body_run the_muscle_beds_burns_take_the_oxygen_rate_of_a_demand_that_carries_the_shiver_drive"
 budget = 1000
+
+[[mutant]]
+name = "the-muscle-beds-burn-is-given-no-shiver-drive"
+path = "crates/ng-metabolism/src/burn.rs"
+old = '''                let (drive, most) = (k.read(&line.shiver_drive), k.site_parameter(&most));'''
+new = '''                let (drive, most) = (k.read(&line.shiver_drive), k.site_parameter(&most));
+                let drive = k.subtract(drive, drive);'''
+test = "-p ng-validate --test body_cool in_a_cool_room_the_skins_vessels_narrow_then_shivering_starts_and_the_muscle_beds_burns_make_its_heat"
+budget = 1000
+
+[[mutant]]
+name = "the-shiver-command-takes-the-constrictors-threshold"
+path = "crates/ng-validate/src/body/packet.rs"
+old = '''            ("ns.shiver-threshold", -1.0),'''
+new = '''            ("ns.shiver-threshold", -0.5),'''
+test = "-p ng-validate --test body_cool in_a_cool_room_the_skins_vessels_narrow_then_shivering_starts_and_the_muscle_beds_burns_make_its_heat"
+budget = 1000
