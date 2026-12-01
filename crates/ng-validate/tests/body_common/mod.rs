@@ -190,8 +190,7 @@ pub fn parameter(provenance: &InitializationProvenance, name: &'static str) -> C
         .unwrap_or_else(|| panic!("no parameter {name}"))
 }
 
-/// The set point's law from the packet's values: it follows the set point's target at `speed`,
-/// `dT_set/dt = k_set (T_target - T_set)`.
+/// The set point follows the set point's target as `dT_set/dt = speed (T_target - T_set)`.
 #[allow(dead_code)]
 pub struct SetPointLaw {
     mean: f64,

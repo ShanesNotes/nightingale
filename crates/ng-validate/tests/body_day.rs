@@ -522,18 +522,17 @@ const DAY: u64 = 86_400;
 /// 12c ruling 2: the set point starts on the set point's target and then lags it, so nothing is asserted of the
 /// first hour.
 const SETTLED: usize = 60;
-/// (d)'s floor, a model default stated before any run: a seventh of the plan's lower projection of the core's daily
-/// swing, a half-range of 0.035 K.
+/// (d)'s floor, a model default set before any run: a seventh of 0.07 K, the core's daily range at 12c's plan's lower
+/// projection.
 const SWING_FLOOR: f64 = 1e-2;
-/// (c)'s margin in minutes on each side of a crossing of the predicted set point difference: on the plan's projection
-/// the core trails the set point by up to 4.6 h, 278 minutes, on the day's harmonic.
+/// (c)'s margin in minutes either side of a sign change of the predicted set point difference: 12c's plan projects the
+/// core trailing the set point by up to 278 minutes on the day's harmonic.
 const CROSSING_MARGIN: usize = 300;
 /// A 1,440th of a day's turn as its cosine and sine rounded to nearest, written out because the host's sine and
 /// cosine are banned.
 const MINUTE_TURN: (f64, f64) = (0.9999904807207345, 0.004363309284746571);
-/// How far a pair turned from the anchor's lies from the contract's: a turn rounds each part by under 3.4e-16, so a
-/// day's 1,439 turns stay under 4.9e-13. A pair that far off moves the set point's target by under 1e-12 K and a
-/// minute's prediction by `1 - q` of that, which `error_scale`'s floor of 1e-9 K holds.
+/// A turn rounds each part by under 3.4e-16, so a day's 1,439 turns stay within 4.9e-13 of the contract's pair, which
+/// moves the set point's target by under 1e-12 K, inside `error_scale`'s 1e-9 K floor.
 const CLOCK_ROUNDING: f64 = 1e-12;
 
 fn awake(at_seconds: u64) -> BoundaryEvent {
@@ -544,8 +543,6 @@ fn awake(at_seconds: u64) -> BoundaryEvent {
     )
 }
 
-/// The clock stated at 06:55:00 at a whole minute after the anchor, so a body that reads it reads the anchor's minute
-/// until the next.
 fn restated(minute: u64) -> BoundaryEvent {
     let mut named = b"the clock restated at 06:55:00 at minute ".to_vec();
     named.extend(minute.to_be_bytes());
@@ -557,7 +554,6 @@ fn restated(minute: u64) -> BoundaryEvent {
     )
 }
 
-/// The clock's cosine and sine at each minute from the anchor: the anchor's pair turned by `MINUTE_TURN` once a minute.
 fn turned(minutes: usize) -> Vec<(f64, f64)> {
     let (cosine, sine) = MINUTE_TURN;
     let mut pairs = vec![ANCHOR_CLOCK];
@@ -568,8 +564,8 @@ fn turned(minutes: usize) -> Vec<(f64, f64)> {
     pairs
 }
 
-/// The set point's law over whole minutes: a minute that holds the set point's target at `G` takes the set point from
-/// `A` to `G + (A - G) q` with a mean of `G + (A - G) phi`, where `q = e^(-60 k)` and `phi = (1 - q) / (60 k)`.
+/// The set point's law over a minute that holds the set point's target at `G`: from `A` the set point ends at
+/// `G + (A - G) q` with a mean of `G + (A - G) phi`.
 struct Minutely {
     q: f64,
     phi: f64,
@@ -592,16 +588,13 @@ impl Minutely {
             })
             .collect()
     }
-    /// The next minute's mean from this minute's mean and the set point's target in this minute and the next.
-    fn next(&self, mean: f64, [target, next]: [f64; 2]) -> f64 {
-        self.q * mean + (self.phi - self.q) * target + (1.0 - self.phi) * next
+    fn next(&self, mean: f64, [target, next_target]: [f64; 2]) -> f64 {
+        self.q * mean + (self.phi - self.q) * target + (1.0 - self.phi) * next_target
     }
 }
 
-/// Each minute after the first hour whose set point leaves its law's prediction from the minute before. The trace
-/// holds each step's end over its length and no step passes `LONGEST_STEP`, so a mean is off its law's by under the
-/// set point's rate, the speed times its distance from the set point's target, times half a step: the slack is twice that for
-/// the two means, with `error_scale` for their rounding.
+/// The trace holds each step's end over its length and no step passes `LONGEST_STEP`, so each of the two means is off
+/// its law's by under `speed * distance * step / 2`: the slack is twice that, plus `error_scale` for rounding.
 fn off_its_law(law: &SetPointLaw, targets: &[f64], set_points: &[f64]) -> Vec<String> {
     let (minutely, step) = (Minutely::of(law), LONGEST_STEP as f64 / SECOND as f64);
     (SETTLED..set_points.len())
@@ -621,7 +614,6 @@ fn off_its_law(law: &SetPointLaw, targets: &[f64], set_points: &[f64]) -> Vec<St
 }
 
 const PAIR_ROWS: [&str; 5] = ["core", "skin", "set point", "sudomotor", "constrictor"];
-/// The pair's rows: `Rows`' four and the constrictor command.
 struct PairRows {
     rows: Rows,
     constrictor: TracedRow<Dimensionless>,
@@ -657,8 +649,7 @@ struct Pass {
     means: Vec<[f64; 5]>,
 }
 
-/// One pass from the admitted start in a store of its own, dropped as the pass returns, so two passes never hold
-/// links at once.
+/// A store of its own, dropped on return, so two passes never hold links at once.
 fn pass(start: &Admitted, rows: &PairRows, events: Vec<BoundaryEvent>, end: SimTime) -> Pass {
     let store = RollingStore::new();
     let spec = start.spec(events, end, &rows.kinds());
@@ -683,9 +674,8 @@ fn pass(start: &Admitted, rows: &PairRows, events: Vec<BoundaryEvent>, end: SimT
     }
 }
 
-/// Ticket 12's third box, 12c ruling 5: one admission and two passes to 24 h, both asleep from 23:00 to 06:30, the
-/// clock running in one and restated at 06:55:00 each whole minute in the other, so the core's difference is the set
-/// point's daily swing alone.
+/// Ticket 12's third box, 12c ruling 5: the control restates the clock at 06:55:00 each whole minute, so the core's
+/// difference answers the set point's daily swing alone.
 #[test]
 #[ignore = "two passes of the whole body through a day: a job's evidence, not the merge proof's"]
 fn the_set_points_daily_swing_shows_in_core_temperature() {
