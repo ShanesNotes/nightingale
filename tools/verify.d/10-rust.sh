@@ -27,7 +27,7 @@ if [ ${#pkgs[@]} -gt 0 ]; then
   ignored=()
   if [ "${NG_GATE_MODE:-}" = full ]; then
     skips=$(python3 -I tools/gate/gate.py full-skips) || { printf '%s\n' "$skips"; exit 1; }
-    ignored=(-- --include-ignored)
+    ignored=(-- --include-ignored --exact)
     for name in $skips; do ignored+=(--skip "$name"); done
   fi
   if [ -n "${NG_GATE_FIRST:-}" ]; then

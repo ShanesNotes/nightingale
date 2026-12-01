@@ -1632,48 +1632,58 @@ def must_fail_tests_exist(ws: Workspace) -> list[Violation]:
         "",
     ),
     edit(PATHS, r'^test = "the_set_points_daily_swing_shows_in_core_temperature"$', 'test = "a_name_no_test_has"'),
+    edit(
+        "crates/ng-validate/tests/body_day.rs",
+        r'^(#\[test\]\n#\[ignore = "[^"\n]*"\]\nfn the_set_points_daily_swing_shows_in_core_temperature\((?s:.*))',
+        "mod held {\n\\1}\n",
+    ),
     append(
         "crates/ng-observe/src/lib.rs",
-        "\n#[test]\nfn the_set_points_daily_swing_shows_in_core_temperature_again() {}\n",
+        "\n#[test]\nfn the_set_points_daily_swing_shows_in_core_temperature() {}\n",
     ),
 )
 def full_skips_name_one_ignored_test(ws: Workspace) -> list[Violation]:
-    """libtest's `--skip` matches part of a name, in every test binary of the call."""
+    """Under `--exact`, libtest's `--skip` takes each test whose whole name is the entry, in every test binary of the
+    call, and a test's whole name is its fn's name only at the top of a binary's root file."""
     code, out = "seam.full-skip", []
-    fns = [
-        (m.name, src.path, src.code[k].line, src.code[k + 1].value, _attrs_before(src.code, k))
-        for m in sorted(ws.members.values(), key=lambda m: m.name)
-        for src in m.sources
-        for k in range(len(src.code) - 1)
-        if src.code[k].value == "fn" and src.code[k + 1].kind == "ident"
-    ]
+    tests = []
+    for m in sorted(ws.members.values(), key=lambda m: m.name):
+        for src in m.sources:
+            depth = 0
+            for k in range(len(src.code) - 1):
+                depth += _punct(src.code, k, "{") - _punct(src.code, k, "}")
+                if src.code[k].value == "fn" and src.code[k + 1].kind == "ident":
+                    if ["test"] in (attrs := _attrs_before(src.code, k)):
+                        top = depth == 0 and posixpath.dirname(src.path) == f"{m.dir}/tests"
+                        ignored = any(a[:1] == ["ignore"] for a in attrs)
+                        tests.append((m.name, f"{src.path}:{src.code[k].line}", src.code[k + 1].value, top, ignored))
     for row in ws.registry.crates:
         for s in row.full_skip:
-            holders = [f for f in fns if s.test in f[3]]
-            named = [f for f in holders if f[0] == row.name and f[3] == s.test and ["test"] in f[4]]
-            if len(named) != 1:
+            named = [t for t in tests if t[2] == s.test]
+            first = next((t for t in named if t[0] == row.name), None)
+            if first is None:
+                out.append(Violation(code, f"{s.test} in {row.name}", "no #[test] fn of the crate has the name"))
+            elif not first[3]:
                 out.append(
                     Violation(
                         code,
-                        f"{s.test} in {row.name}",
-                        f"{len(named)} test functions of the crate have the name; a full_skip entry names one",
+                        first[1],
+                        f"`{s.test}` is not at the top of a file directly under its crate's tests/, where its whole "
+                        "name is the fn's name for --exact --skip to take",
                     )
                 )
-            elif not any(a[:1] == ["ignore"] for a in named[0][4]):
+            elif not first[4]:
                 out.append(
                     Violation(
                         code,
-                        f"{named[0][1]}:{named[0][2]}",
+                        first[1],
                         f"`{s.test}` carries no #[ignore], and only an ignored test is the full run's alone to leave out",
                     )
                 )
             out += [
-                Violation(
-                    code,
-                    f"{path}:{line}",
-                    f"`{name}` holds the full_skip entry `{s.test}`, so --skip would drop it too; rename one",
-                )
-                for _, path, line, name, _ in (f for f in holders if f not in named)
+                Violation(code, t[1], f"a second #[test] fn named `{s.test}`; rename one, so the name is one test's")
+                for t in named
+                if t is not first
             ]
     return out
 
@@ -4040,7 +4050,7 @@ def step_cases() -> list[Violation]:
 
 
 DRIVER_TEST = "test --locked --manifest-path tools/generative-physiology/driver/Cargo.toml"
-SKIPPED = "-- --include-ignored --skip slow_one --skip slow_two"
+SKIPPED = "-- --include-ignored --exact --skip slow_one --skip slow_two"
 SKIP_CASES: tuple[tuple[str, str, bool, tuple[str, ...]], ...] = (
     ("full", "", True, (f"test --locked -p ng-a {SKIPPED}", f"{DRIVER_TEST} -- --include-ignored")),
     (

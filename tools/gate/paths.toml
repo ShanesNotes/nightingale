@@ -68,9 +68,10 @@ run = ["50-workspace"]
 #   item = "packet::ParameterPacket::hash"     as 05-seam names it, and why the identity still
 #   field = "kind"                             covers it; an entry that matches no skip fails
 #   reason = "..."
-#   [[crate.full_skip]]                        an ignored test the full run leaves out by name,
-#   test = "a_test_function"                   and why; 05-seam holds that it names one
-#   reason = "..."                             #[ignore] test of the crate and no other name holds it
+#   [[crate.full_skip]]                        an ignored test the full run leaves out by its whole
+#   test = "a_test_function"                   name, and why; 05-seam holds that it names an
+#   reason = "..."                             #[ignore] #[test] fn at the top of a file directly
+#                                              under the crate's tests/, whose name no other test fn has
 [[crate]]
 name = "ng-contract"
 
