@@ -16,7 +16,7 @@ An agent loads this skill before it claims a change works or asks for a merge.
 
 - `tools/verify` is the merge run and the only run that is proof. It diffs the working tree against `git merge-base HEAD origin/main` without fetching, since a stale `origin/main` only gives an older base and a wider run, and covers the crates the change touches, every crate that depends on them and each registered smoke test.
 - `tools/verify --changed` is the changed run that the pre-push hook takes. It covers only the crates the change touches, skips the probes that compile, and ends with `verify: OK for changed paths only`, which is not proof.
-- `tools/verify --full` is the full run that the nightly takes. It runs every step over every crate, ignored tests included, and every mutant baseline.
+- `tools/verify --full` is the full run that the nightly takes. It runs every step over every crate, ignored tests included but those a `full_skip` entry of `tools/gate/paths.toml` names, and every mutant baseline.
 
 `--base REV` sets the base of a merge or changed run.
 

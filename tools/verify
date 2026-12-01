@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 #   tools/verify [--base REV]            the merge run: the pre-merge gate and the run prove.sh records
 #   tools/verify --changed [--base REV]  the changed run: the pre-push hook's checks for changed paths
-#   tools/verify --full                  the full run: every step and crate, ignored tests included
+#   tools/verify --full                  the full run: every step and crate, ignored tests included but those
+#                                        a full_skip entry of tools/gate/paths.toml names
 #
 # Exit 0 green, 1 the plan or a step failed, 64 usage.
 set -euo pipefail
