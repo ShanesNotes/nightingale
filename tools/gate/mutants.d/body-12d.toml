@@ -10,7 +10,7 @@ old = '''        let zero = k.zero();
 new = '''        let capped = k.smooth_min(command, cap, width);
         let zero = k.zero();
         let at_zero = k.smooth_min(zero, cap, width);'''
-test = "-p ng-validate --test body_policy the_shiver_drive_is_zero_at_a_zero_command_rises_under_one_to_1e6_and_stays_within_zero_and_one_to_1e154"
+test = "-p ng-validate --test body_policy the_shiver_drive_is_zero_at_a_zero_command_rises_under_one_between_listed_commands_to_1e6_and_stays_within_zero_and_one_to_1e154"
 
 [[mutant]]
 name = "the-muscle-beds-shiver-oxygen-reads-no-drive"

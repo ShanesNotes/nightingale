@@ -17,7 +17,7 @@ const SET_POINT_OFFSETS: [f64; 2] = [1.0, -1.0];
 const SET_POINT_NOTE: &str = "set point fixture: synthetic";
 
 /// Past 1e7 come the commands at which the cap written as a smooth minimum passed one (just under 2^49, then just over
-/// 1e16) or gave the resting drive.
+/// 1e16) or, from 1e20, gave 2.4876e-3, `-m(0) / (1 - m(0))`, the drive of a capped command of zero.
 const SHIVER_COMMANDS: [f64; 16] = [
     0.0,
     1e-3,
@@ -455,11 +455,11 @@ fn the_thermostats_set_point_moves_toward_its_target_at_its_speed_from_above_and
 /// Ticket 12's ruling on the shiver drive, a model default that departs from research 12's `smooth_min(u, 1, w)`:
 /// `(m(u) - m(0)) / (1 - m(0))` with `m(u) = 1 - smooth_max(1 - u, 0, w)`.
 #[test]
-fn the_shiver_drive_is_zero_at_a_zero_command_rises_under_one_to_1e6_and_stays_within_zero_and_one_to_1e154()
+fn the_shiver_drive_is_zero_at_a_zero_command_rises_under_one_between_listed_commands_to_1e6_and_stays_within_zero_and_one_to_1e154()
 -> Result<(), InitializationFailure> {
     const ZERO: &str = "zero at a zero command";
-    const BOUND: &str = "from zero to at most one for every command whose square is finite";
-    const RISE: &str = "it rises under one to a command of 1e6";
+    const BOUND: &str = "from zero to at most one for every nonnegative command whose square is finite";
+    const RISE: &str = "between the shiver fixture's listed commands it rises under one to a command of 1e6";
     let drives = stated_shiver_drives(&SHIVER_COMMANDS)?;
     assert!(
         drives[0] == 0.0,
