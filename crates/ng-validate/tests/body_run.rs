@@ -3049,10 +3049,7 @@ fn rest_at_demand(start: &Start, species: Species, demand: f64) -> f64 {
     }
 }
 
-/// The muscle bed's oxygen rate at the accepted state, as `burn.rs` writes it: `smooth_max(D, 0, w D) - smooth_max(D -
-/// k P, 0, w D)` with `D = D_bed + per W_breath + D_shiv s`, the work and the shiver drive `s` read from their rows and
-/// the cells' partial pressure `P` their oxygen over their water's volume and the tissue's solubility. Without
-/// shivering it leaves out `D_shiv s`.
+/// The muscle bed's oxygen rate at the accepted state, as `burn.rs` writes it.
 fn muscle_oxygen_rate(start: &Start, session: &Session<'_, Running>, shivering: bool) -> f64 {
     let muscle = site::<CapillaryBed>("muscle bed");
     let at = |name| lead(site_parameter(start, name, muscle));
@@ -3081,7 +3078,7 @@ fn muscle_oxygen_rate(start: &Start, session: &Session<'_, Running>, shivering: 
 
 /// Ticket 12's first box for shivering: over a millisecond from 1 s, the oxygen the muscle bed's glucose and fatty
 /// acid burns take is held between its oxygen rate's form at the window's two ends, an event at each end landing a
-/// head there. The bracket must tell the demand with the shiver drive's term from the demand without it.
+/// head there.
 #[test]
 fn the_muscle_beds_burns_take_the_oxygen_rate_of_a_demand_that_carries_the_shiver_drive() {
     let start = Start::admitted();

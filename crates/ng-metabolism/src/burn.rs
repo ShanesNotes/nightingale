@@ -9,12 +9,12 @@ type SiteKey<'b, U> = SiteParameter<'b, Metabolism, CapillaryBed, U>;
 
 const BURN_NS: u64 = 1_000_000_000;
 
-/// The oxygen a bed's cells burn each second: `B = smooth_max(D, 0, s D) - smooth_max(D - k P, 0, s D)`, its demand
-/// until its cells' partial pressure can no longer pass that much. It is the smooth minimum `smooth_min(D, k P, s D)`
+/// The oxygen a bed's cells burn each second: `B = smooth_max(D, 0, w D) - smooth_max(D - k P, 0, w D)`, its demand
+/// until its cells' partial pressure can no longer pass that much. It is the smooth minimum `smooth_min(D, k P, w D)`
 /// less its value at no cell oxygen, written as two smooth maxima so that a reach far above the demand cannot lose the
 /// demand to rounding. Both terms read the same operands at `P = 0`, so the rate is exactly zero there; it never runs a
-/// burn backward and passes the demand by at most `D (sqrt(1 + s^2) - 1) / 2`. The width is a share of the demand, so a
-/// zero demand burns nothing. These hold while `(s D)^2` stays a normal float: from a demand of 1e-150 up at `s` = 0.02.
+/// burn backward and passes the demand by at most `D (sqrt(1 + w^2) - 1) / 2`. The width is a share of the demand, so a
+/// zero demand burns nothing. These hold while `(w D)^2` stays a normal float: from a demand of 1e-150 up at `w` = 0.02.
 struct OxygenRate<'a, 'b> {
     cells: &'a CellOxygen<'b>,
     demand: SiteKey<'b, Rate<Oxygen>>,

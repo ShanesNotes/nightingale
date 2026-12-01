@@ -36,7 +36,7 @@ const SHIVER_COMMANDS: [f64; 16] = [
     1e100,
     1e150,
 ];
-/// The largest listed command the drive is held under one and rising at. At 1e7 it is one.
+/// At 1e7 the drive is one.
 const SHIVER_UNDER_ONE: f64 = 1e6;
 /// The sweep's binades are 2^-20 to 2^511, by their biased binary64 exponents: past 2^512 a command's square is not
 /// finite.
@@ -453,8 +453,7 @@ fn the_thermostats_set_point_moves_toward_its_target_at_its_speed_from_above_and
 }
 
 /// Ticket 12's ruling on the shiver drive, a model default that departs from research 12's `smooth_min(u, 1, w)`:
-/// `(m(u) - m(0)) / (1 - m(0))` with `m(u) = 1 - smooth_max(1 - u, 0, w)`. The listed commands hold its zero, its
-/// bound and its rise to 1e6; the sweep holds only its bound.
+/// `(m(u) - m(0)) / (1 - m(0))` with `m(u) = 1 - smooth_max(1 - u, 0, w)`.
 #[test]
 fn the_shiver_drive_is_zero_at_a_zero_command_rises_under_one_to_1e6_and_stays_within_zero_and_one_to_1e154()
 -> Result<(), InitializationFailure> {

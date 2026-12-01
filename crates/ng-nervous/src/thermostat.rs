@@ -141,8 +141,8 @@ fn command<'b>(
 /// finite, to about 1.34e154, and it rises under one to a command of 1e6. The bound does not hold for every positive
 /// cap and width the law accepts: a cap and width whose squares underflow break it.
 /// Past the square's limit the form is not finite, and the shiver fixture's admission at a command of 1.4e154 fails
-/// with `InitializationFailure::Inconsistent` at its shiver command's row. From a command of about 1.2e5 to 1e8 the
-/// drive can fall by about 1e-11 between some neighbouring commands, from the root's cancellation (recomputed, not an
+/// with `InitializationFailure::Inconsistent` at its shiver command's row. Between neighbouring commands the drive can
+/// fall by the root's cancellation, by up to about 6e-11 below 1e6 and 9e-10 from 1e6 to 1e8 (recomputed, not an
 /// engine run). Model default: research 12's `smooth_min(u, 1, w)` alone dips below zero for a small command, and the
 /// offset alone passes one at `u = 2`.
 pub(crate) fn shiver_drive<'b>(

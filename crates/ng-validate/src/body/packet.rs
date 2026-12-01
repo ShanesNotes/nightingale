@@ -112,7 +112,7 @@ const WORK_SPEED: f64 = 0.25;
 /// work and its burn at rest stays where it was. The work's heat stays in the bed, so its heat at rest does not move.
 const BREATH_PAYER: &str = "muscle bed";
 /// `mt.shiver-demand` at the muscle bed, MT-034's `D_shiv`, a model default: a drive of one adds to the muscle bed's
-/// demand half the beds' summed design demand (`USES`), derived from design values and never from an admitted one.
+/// demand half the beds' summed design demand (`USES`), never an admitted value (SRS invariant I14).
 const SHIVER_SHARE_OF_DESIGN: f64 = 0.5;
 /// How fast line 84's work follows the pump's: over about four breaths, as line 78's follows four beats. A model
 /// default with no source.

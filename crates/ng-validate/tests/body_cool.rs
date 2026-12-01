@@ -14,7 +14,7 @@ const COOL_ENDS: u64 = 70 * SECOND;
 const FORM: f64 = 1e-6;
 /// The muscle bed's oxygen bracket's slack in ticket 12's first box, a share of the form's two ends.
 const BRACKET: f64 = 1e-5;
-/// The schema's partial volume, which `volume_flow` converts the bed inflow by (`body_schema`).
+/// The schema's partial volume (`body_schema`).
 const PARTIAL_VOLUME: f64 = 1.0;
 
 const DISCHARGED: &str = "ticket 12's third box: \"A pass discharges the vessels' part only once the skin \
@@ -54,8 +54,7 @@ fn smooth_max(a: f64, b: f64, width: f64) -> f64 {
     0.5 * (a + b + ((a - b) * (a - b) + width * width).sqrt())
 }
 
-/// Ticket 12's cool room, synthetic: air and radiant at 283.15 K, an air speed of 15 times 0.1 m/s and no clothing,
-/// the rest as the body's room (`body_room`).
+/// Ticket 12's cool room, synthetic, otherwise the body's room (`body_room`).
 fn cool_room(at: u64) -> BoundaryEvent {
     let id = InputId::new(Digest::of_canonical(b"the cool room"));
     let room = Room {
@@ -72,7 +71,6 @@ fn cool_room(at: u64) -> BoundaryEvent {
     BoundaryEvent::new(id, at, BoundaryInput::Room(room))
 }
 
-/// One admission of the whole body, as main's tests admit it, that both passes resume from.
 struct Admitted {
     body: CompiledBody,
     core: ng_solver::Core,
@@ -147,7 +145,6 @@ impl Admitted {
             })
             .unwrap_or_else(|| panic!("no parameter {name}"))
     }
-    /// The parameter at the first of `bindings` that binds it.
     fn bound(&self, name: &'static str, bindings: &[Binding]) -> f64 {
         let at = |binding: &Binding| {
             (self.provenance.values().iter()).find_map(|record| match record.name {
@@ -172,8 +169,6 @@ fn field(owner: &'static str, local: &'static str, at: Context) -> RowKind {
     })
 }
 
-/// What each step reads: the skin bed's feeder with its resistance's constants, the two cold commands and the shiver
-/// drive, and the muscle bed's glucose and fatty acid burns with its oxygen rate's constants.
 struct Readers {
     phase: RowId,
     flow: RowId,
@@ -322,10 +317,7 @@ impl Readers {
         }
     }
 
-    /// The accepted state, and over the step that ended there, the oxygen the muscle bed's two burns took and the
-    /// energy they put into its bed heat. `form` is that bed's oxygen rate as `burn.rs` writes it, `smooth_max(D, 0,
-    /// w D) - smooth_max(D - k P, 0, w D)` with `D = D_bed + per W_breath + D_shiv s`, the work and the drive `s` read
-    /// from their rows and `P` the cells' oxygen over their water's volume and the tissue's solubility.
+    /// `form` is the muscle bed's oxygen rate as `burn.rs` writes it.
     fn see(&self, session: &Session<'_, Running>) -> Moment {
         let view = session.record().accepted();
         let at = |row: RowId| lead(view.value(row));
@@ -369,8 +361,6 @@ impl Readers {
         }
     }
 
-    /// The skin arteriole's resistance as a product of its terms: base, constrictor, viscosity, debt's share,
-    /// dilator and warmth, the last two dividing.
     fn terms(&self, moment: &Moment) -> [f64; 6] {
         let [
             resistance,
@@ -399,7 +389,6 @@ impl Readers {
     }
 }
 
-/// Every step of one pass to `COOL_ENDS`, each step's ledger segment checked to be that step's.
 fn pass(readers: &Readers, mut session: Session<'_, Running>) -> Vec<Moment> {
     let anchor = anchor_moment().nanoseconds();
     let mut moments = vec![readers.see(&session)];
@@ -437,8 +426,6 @@ struct Breath {
     terms: [f64; 6],
 }
 
-/// The whole breaths from the cool room's instant to the pass's end, each quantity its mean over the breath and the
-/// heat made the burns' energy over the breath's length.
 fn whole_breaths(readers: &Readers, moments: &[Moment]) -> Vec<Breath> {
     let edges: Vec<usize> = (edges(moments).into_iter())
         .filter(|&at| COOL_STEP <= moments[at].at && moments[at].at <= COOL_ENDS)
@@ -467,8 +454,6 @@ fn whole_breaths(readers: &Readers, moments: &[Moment]) -> Vec<Breath> {
         .collect()
 }
 
-/// The base pass's band of one quantity over its whole breaths, widened each way by its largest change between
-/// neighbouring breaths.
 struct Band {
     low: f64,
     high: f64,
@@ -490,7 +475,6 @@ impl Band {
     }
 }
 
-/// The resistance's worst share off its closed form over a pass's breath edges, with that edge's instant.
 fn worst_form(readers: &Readers, moments: &[Moment]) -> (usize, u64, f64) {
     let edges = edges(moments);
     let (at, off) = (edges.iter())
@@ -517,11 +501,11 @@ fn at_breath(at: Option<usize>) -> String {
 }
 
 /// Ticket 12's third box on the whole body in a cool room: the skin's vessels narrow, then shivering starts, and its
-/// heat is made in the muscle bed's own burns. From one admission, a base pass and a cool pass of 70 s. Each criterion
-/// was stated before any cool run, or is a law's form. A cool breath is compared with the base pass's whole band,
-/// widened by its breath-to-breath spread, and never paired with a base breath by ordinal: the cold quickens the
-/// breath, and paired windows part within a few breaths. Multiples chosen after the first cool runs are recorded and
-/// not asserted. The cool pass is not certified here: the body's policy is sized on the reference run.
+/// heat is made in the muscle bed's own burns. Each criterion was stated before any cool run, or is a law's form. A
+/// cool breath is compared with the base pass's whole band, widened by its breath-to-breath spread, and never paired
+/// with a base breath by ordinal: the cold quickens the breath, and paired windows part within a few breaths.
+/// Multiples chosen after the first cool runs are recorded and not asserted. The cool pass is not certified here: the
+/// body's policy is sized on the reference run.
 #[test]
 fn in_a_cool_room_the_skins_vessels_narrow_then_shivering_starts_and_the_muscle_beds_burns_make_its_heat() {
     let admitted = Admitted::new();
