@@ -57,7 +57,6 @@ fn lead(value: Compensated) -> f64 {
     f64::from_bits(value.bits()[0])
 }
 
-/// One admission of a body, checkpointed, so the day run and each run it is compared with start from one state.
 struct Admitted {
     body: CompiledBody,
     core: ng_solver::Core,
@@ -112,7 +111,6 @@ impl Admitted {
     }
 }
 
-/// The rows each case traces: the heat stores' temperatures and the set point, and the sudomotor command.
 struct Rows {
     temperatures: [RowKind; 3],
     sudomotor: RowKind,
@@ -182,7 +180,6 @@ impl Rows {
     }
 }
 
-/// A link store that keeps every link the rolling store hands it and notes the most bytes it held at once.
 struct Weighed {
     links: MemoryLinks,
     most: Rc<Cell<usize>>,
@@ -307,7 +304,6 @@ fn gate(at_ns: u64, gate: Gate) -> BoundaryEvent {
     )
 }
 
-/// The leak test's packet in `body_run.rs`: the drive scale held at `rate`, and each leak's route at its rate there.
 fn leaking_packet(body: &CompiledBody, rate: f64) -> ParameterPacket<SyntheticFixture> {
     let mut packet = body_packet_with_the_drive_scale_held(body, finite(rate)).expect("a packet");
     let (key, body) = (ParameterKey::new, Binding::Body);
@@ -343,7 +339,6 @@ fn leaking_packet(body: &CompiledBody, rate: f64) -> ParameterPacket<SyntheticFi
     packet
 }
 
-/// The gate opens at the settling time of the body's windows between breath edges, as in the leak test.
 fn opens(body: &CompiledBody) -> BoundaryEvent {
     let policy = body_certificate(body, SlidingWindows::new(NonZeroU64::MIN, 1).expect("windows"))
         .expect("the body's policy");
@@ -357,7 +352,6 @@ fn policy(body: &CompiledBody, end: SimTime) -> CertificatePolicy {
     body_certificate(body, windows).expect("the body's policy")
 }
 
-/// The fold's own first failure and the head that first shows it, read beside a store that keeps every link.
 fn first_failure(
     start: &Admitted,
     events: &[BoundaryEvent],
@@ -382,7 +376,6 @@ fn first_failure(
     panic!("the leaking body is refused before {} s", seconds(end));
 }
 
-/// One uninterrupted run from the same admission, keeping no link, folded into a minute trace head by head.
 fn uninterrupted(start: &Admitted, events: &[BoundaryEvent], end: SimTime, rows: &Rows) -> MinuteTrace {
     let mut trace = MinuteTrace::new(&start.body, &rows.kinds()).expect("traced rows");
     let resumed = Session::resume(

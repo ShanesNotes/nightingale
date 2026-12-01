@@ -95,8 +95,6 @@ impl MinuteTrace {
     }
 }
 
-/// What a body's day run takes besides the body, its core and the store: the admitted start, the day's events, its
-/// end and the rows it traces.
 pub struct DayRunSpec<'a> {
     pub start: &'a Checkpoint,
     pub identity: &'a RunIdentity,
@@ -120,8 +118,7 @@ pub enum DayEnd {
     Stopped(DayStop),
 }
 
-/// What a body's day run hands back: how it ended, the head it reached and that head's seal, the steps it accepted
-/// and the attempts refused over both parts, and its minute trace.
+/// `accepted` and `refused` count the accepted steps and refused attempts of both parts of a stopped run.
 pub struct DayRun {
     pub ended: DayEnd,
     pub reached: SimTime,
@@ -133,7 +130,6 @@ pub struct DayRun {
 
 #[derive(Debug)]
 pub enum DayRunError {
-    /// A row the trace names that this body lacks.
     MissingRow(RowKind),
     /// The body's certificate refused this run's length or its body.
     Policy(AdmissionError),
@@ -142,8 +138,6 @@ pub enum DayRunError {
     Faulted(FaultReport),
 }
 
-/// The caller's core as it is, which also folds each accepted head it is asked to step from into the trace and
-/// counts the refusals of each base by its tickets.
 struct Tracing<'c> {
     core: &'c dyn CoupledSolver,
     trace: RefCell<MinuteTrace>,
@@ -185,11 +179,11 @@ fn carried<'m>(mut session: Session<'m, Running>, end: SimTime) -> Result<Sessio
     Ok(session)
 }
 
-/// The body's day run. It resumes the admitted start on `store`, schedules every event at the start's revision, so
-/// a stop leaves none unsent, and certifies with `run_rolling` under the body's certificate over ten-second windows
-/// to `end`, stopping at the fold's first failure. A stopped run is carried on from its head through a store that
-/// reads `store` and keeps no link, so `store` holds after it what it held at the stop. The minute trace folds every
-/// accepted head of both parts.
+/// Resumes the admitted start on `store`, schedules every event at the start's revision, so a stop leaves none
+/// unsent, and certifies with `run_rolling` under the body's certificate over ten-second windows to `end`, stopping
+/// at the fold's first failure. A stopped run is carried on from its head through a store that reads `store` and
+/// keeps no link, so `store` holds after it what it held at the stop. The minute trace folds every accepted head of
+/// both parts.
 pub fn body_day_run(
     body: &CompiledBody,
     core: &dyn CoupledSolver,
