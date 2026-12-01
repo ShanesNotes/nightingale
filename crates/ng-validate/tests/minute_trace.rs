@@ -170,3 +170,33 @@ fn a_lumen_declared_in_another_dimension_than_the_bodys_is_refused_naming_its_ki
         );
     }
 }
+
+#[test]
+fn a_trace_asked_for_a_row_the_body_lacks_is_refused_naming_its_kind() {
+    let lumen = || Measure::<Water>::new(HELD).expect("finite");
+    let case = TwoReservoirs::delivering([lumen(), lumen()], Vec::new()).expect("case");
+    let body = case.body();
+    let held = body.rows().iter().find(|row| row.id() == case.rows()[0]);
+    let held = held.expect("a lumen").kind();
+    let lacked = RowKind::Algebraic(Slot {
+        law: LawName {
+            owner: "MT",
+            local: "core_temperature",
+        },
+        at: Context::Body,
+    });
+    assert!(
+        body.rows().iter().all(|row| row.kind() != lacked),
+        "the fixture holds no core temperature"
+    );
+    let refused = MinuteTrace::new(body, &[held, lacked]).err();
+    assert!(
+        matches!(refused, Some(DayRunError::MissingRow(row)) if row == lacked),
+        "{MEANS}: a trace asked for a row the body lacks is refused naming that row's kind, not {refused:?}"
+    );
+    let declared = TracedRow::<Temperature>::new(body, lacked).err();
+    assert!(
+        matches!(declared, Some(DayRunError::MissingRow(row)) if row == lacked),
+        "{MEANS}: a declaration of a row the body lacks is refused naming that row's kind, not {declared:?}"
+    );
+}

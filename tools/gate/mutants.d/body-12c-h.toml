@@ -226,3 +226,15 @@ path = "crates/ng-validate/src/body/day_run.rs"
 old = '''        let channel = Measure::<U>::new(0.0).map(|sd| ChannelSpec::new("minute trace", kind).erring(sd));'''
 new = '''        let channel = Measure::<U>::new(0.0).map(|_| ChannelSpec::new("minute trace", kind));'''
 test = "-p ng-validate --test minute_trace a_lumen_declared_in_another_dimension_than_the_bodys_is_refused_naming_its_kind"
+
+[[mutant]]
+name = "a-row-the-body-lacks-traces-its-first-row"
+path = "crates/ng-validate/src/body/day_run.rs"
+old = '''            found
+                .map(|row| (kind, row.id()))
+                .ok_or(DayRunError::MissingRow(kind))'''
+new = '''            found
+                .map(|row| (kind, row.id()))
+                .or_else(|| body.rows().first().map(|row| (kind, row.id())))
+                .ok_or(DayRunError::MissingRow(kind))'''
+test = "-p ng-validate --test minute_trace a_trace_asked_for_a_row_the_body_lacks_is_refused_naming_its_kind"
