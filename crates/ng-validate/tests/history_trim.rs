@@ -3013,7 +3013,6 @@ fn step_to<'m>(
     (session, seals)
 }
 
-/// The fold's own first failure, read beside a store that keeps every link, with the head that first shows it.
 fn first_failing_head(
     case: &TwoReservoirs,
     inputs: &[ScheduledInput],

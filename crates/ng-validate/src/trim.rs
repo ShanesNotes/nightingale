@@ -1119,7 +1119,6 @@ pub struct Regenerated<'m> {
     pub steps_verified: u64,
 }
 
-/// A history store that keeps no link and no witness.
 pub struct KeepsNothing;
 impl HistoryStore for KeepsNothing {
     fn resolve(&self, _: &Digest) -> Option<Vec<u8>> {
