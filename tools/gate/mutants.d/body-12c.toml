@@ -28,3 +28,12 @@ new = '''        let asleep = k.asleep();
         let awake = k.subtract(asleep, asleep);
         let asleep = k.subtract(awake, asleep);'''
 test = "-p ng-validate --test body_policy the_thermostats_set_point_moves_toward_its_target_at_its_speed_from_above_and_below"
+
+[[mutant]]
+name = "the-set-points-target-ignores-sleep-on-the-body"
+path = "crates/ng-nervous/src/thermostat.rs"
+old = '''        let asleep = k.asleep();'''
+new = '''        let asleep = k.asleep();
+        let asleep = k.subtract(asleep, asleep);'''
+test = "-p ng-validate --test body_run the_sleeping_branch_wakes_and_holds_the_reference_runs_pins"
+budget = 1000

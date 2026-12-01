@@ -481,6 +481,7 @@ struct Moment {
     work: f64,
     inventories: Vec<f64>,
     sensed: Sensed,
+    set_point: Compensated,
 }
 
 struct Watch {
@@ -493,6 +494,7 @@ struct Watch {
     work: RowId,
     books: Vec<(Book, Vec<(RowId, i64)>)>,
     reflex: Chemoreflex,
+    set_point: RowId,
     moments: Vec<Moment>,
 }
 impl Watch {
@@ -564,6 +566,7 @@ impl Watch {
             work: algebraic("work_of_breathing"),
             books,
             reflex: Chemoreflex::of(start),
+            set_point: named(start, "NS", "thermostat set point"),
             moments: Vec::new(),
         }
     }
@@ -588,6 +591,7 @@ impl Watch {
             work: at(self.work),
             inventories,
             sensed: self.reflex.read(&view),
+            set_point: view.value(self.set_point),
         });
     }
     fn edges(&self) -> Vec<usize> {
@@ -1424,6 +1428,74 @@ fn the_sleeping_branch_wakes_and_runs_on<'s>(
         "{report}waking does not lift the drive back over the awake run's"
     );
     (reference, report)
+}
+
+/// The clock's cosine and sine at each minute the reference run reaches, 06:55 to 06:59, written out because the
+/// host's sine and cosine are banned.
+const RUN_CLOCK: [(f64, f64); 5] = [
+    ANCHOR_CLOCK,
+    (-0.24192189559966773, 0.9702957262759965),
+    (-0.24615329302899303, 0.9692309097067544),
+    (-0.25038000405444144, 0.9681476403781077),
+    (-0.2546019482055276, 0.9670459389139431),
+];
+/// Stretches of the reference run in seconds after the anchor: one asleep in each clock minute that sleep touches and
+/// one awake in each minute after waking. Each keeps 5 s from the ends of its minute and its sleep state, so the first
+/// accepted heads at or past its two ends lie inside both, and is as long as that allows, so the set point's change
+/// over it stands far above binary64's spacing at the set point.
+const FOLLOWED: [[u64; 2]; 6] = [
+    [35, 55],
+    [65, 115],
+    [125, 145],
+    [155, 175],
+    [185, 235],
+    [245, 295],
+];
+
+/// Ticket 12's PR 12c, sleep's step on the body: over each stretch of `FOLLOWED`, the set point's change over the time
+/// between the first accepted heads at or past its two ends lies between `k_set (T_target - T_set)` at those two
+/// heads, within the speed times `error_scale` at the set point's target, the set point's target taken at the
+/// stretch's clock minute and stepped by sleep while asleep.
+fn sleeps_step_reaches_the_set_point(start: &Start, watch: &Watch) -> String {
+    const MINUTE: u64 = 60 * SECOND;
+    let thermostat = Thermostat::of(start);
+    let head = |at: u64| {
+        (watch.moments.iter())
+            .find(|moment| moment.at >= at * SECOND)
+            .expect("an accepted head")
+    };
+    let mut report = String::new();
+    for [from, to] in FOLLOWED {
+        let (first, last) = (head(from), head(to));
+        let minute = first.at / MINUTE;
+        let asleep = first.at >= ASLEEP * SECOND && last.at <= WAKES * SECOND;
+        assert!(
+            last.at <= (minute + 1) * MINUTE && (asleep || first.at >= WAKES * SECOND),
+            "the heads at {} ns and {} ns are not in one clock minute and one sleep state",
+            first.at,
+            last.at
+        );
+        let target = thermostat.target(RUN_CLOCK[minute as usize], if asleep { 1.0 } else { 0.0 });
+        let over = (last.at - first.at) as f64 / SECOND as f64;
+        let moved = lead(last.set_point.minus(first.set_point)) / over;
+        let [early, late] = [first, last].map(|moment| thermostat.speed * (target - lead(moment.set_point)));
+        let (low, high) = if early < late {
+            (early, late)
+        } else {
+            (late, early)
+        };
+        let slack = thermostat.speed * error_scale(target);
+        let line = format!(
+            "the set point {} at 06:{} from {:.3} s to {:.3} s: moves {moved:.9e} a second, its form {early:.9e} to {late:.9e}",
+            if asleep { "asleep" } else { "awake" },
+            55 + minute,
+            first.at as f64 / SECOND as f64,
+            last.at as f64 / SECOND as f64
+        );
+        assert!(low - slack <= moved && moved <= high + slack, "{line}");
+        writeln!(report, "{line}").expect("a string takes it");
+    }
+    report
 }
 
 fn seconds(ns: u64) -> f64 {
@@ -3378,6 +3450,7 @@ fn the_sleeping_branch_wakes_and_holds_the_reference_runs_pins() {
     report += &the_sleeping_branchs_breathing_books(&start, &asleep, &asleep_watch);
     let (reference, woken) = the_sleeping_branch_wakes_and_runs_on(&start, asleep, &mut asleep_watch, &watch);
     report += &woken;
+    report += &sleeps_step_reaches_the_set_point(&start, &asleep_watch);
     report += &the_reference_run_passes_the_bodys_policy_and_rule_holds_each_figure_to_it(
         &start,
         &reference,
@@ -3402,6 +3475,12 @@ fn the_sleeping_branch_wakes_and_holds_the_reference_runs_pins() {
         asleep Of(Water): worst 3.2892e-2 from 48.983 s to 58.983 s; from 30 s any ten seconds 3.2891e-2, inside a breath 2.5120e-2
         asleep Of(Vasopressin): worst 1.5438e-2 from 44.221 s to 54.221 s; from 30 s any ten seconds 1.5402e-2, inside a breath 2.7008e-2
         awake again from 150 s to 300 s; over whole breaths from 160 s, 29 breaths, the drive scale 1.057587 and the breath 4.7277 s, against 1.024475 and 4.8805 s awake and 0.874353 and 5.7185 s asleep
+        the set point asleep at 06:55 from 35.000 s to 55.000 s: moves -4.992505465e-5 a second, its form -4.997500597e-5 to -4.987515525e-5
+        the set point asleep at 06:56 from 65.001 s to 115.002 s: moves -4.951995111e-5 a second, its form -4.964386612e-5 to -4.939626089e-5
+        the set point asleep at 06:57 from 125.000 s to 145.001 s: moves -4.911534434e-5 a second, its form -4.916448728e-5 to -4.906625245e-5
+        the set point awake at 06:57 from 155.000 s to 175.003 s: moves 9.568314625e-7 a second, its form 9.577890177e-7 to 9.558750335e-7
+        the set point awake at 06:58 from 185.002 s to 235.002 s: moves 1.135455088e-6 a second, its form 1.138296297e-6 to 1.132619025e-6
+        the set point awake at 06:59 from 245.001 s to 295.002 s: moves 1.312542928e-6 a second, its form 1.315827371e-6 to 1.309264552e-6
         reference run: 59 breath edges from 5.006 s to 298.737 s, 56 windows between edges, the widest gap 5.8265 s to 35.870 s, the widest stretch 5.8265 s to 35.870 s
         Energy: ten seconds 1.0805e6 from 150.066 s, inside a breath 5.8479e5; between edges 6.9358e4 a second from 147.589 s to 161.633 s, before the settling time 3.9226e4 from 15.074 s to 25.078 s
         Element(Carbon): ten seconds 3.3757e2 from 34.185 s, inside a breath 2.1668e2; between edges 1.0716e1 a second from 30.043 s to 41.671 s, before the settling time 4.8629e0 from 5.006 s to 15.074 s
