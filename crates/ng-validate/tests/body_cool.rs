@@ -10,7 +10,7 @@ const LONGEST_STEP: u64 = 10 * MILLISECOND;
 const COOL_STEP: u64 = SECOND;
 /// The shortest pass that shows the order: the shiver command leaves its tail in the breath that ends at 69.211 s.
 const COOL_ENDS: u64 = 70 * SECOND;
-/// The warm room's bound on the skin arteriole's resistance against its closed form, held here on the shiver drive too.
+/// The warm room's bound on the skin arteriole's resistance against its closed form.
 const FORM: f64 = 1e-6;
 /// The muscle bed's oxygen bracket's slack in ticket 12's first box, a share of the form's two ends.
 const BRACKET: f64 = 1e-5;
@@ -410,8 +410,7 @@ impl Readers {
         let [base, constrictor, viscous, kept, dilator, warmth] = self.terms(moment);
         base * constrictor * viscous * kept / (dilator * warmth)
     }
-    /// The shiver drive as `thermostat.rs` writes it, from the shiver command.
-    fn drive(&self, command: f64) -> f64 {
+    fn drive_form(&self, command: f64) -> f64 {
         let [cap, width] = self.cap;
         let capped = |command: f64| cap - smooth_max(cap - command, 0.0, width);
         (capped(command) - capped(0.0)) / (cap - capped(0.0))
@@ -534,9 +533,9 @@ fn at_breath(at: Option<usize>) -> String {
 /// form. After those runs a cool breath is compared with the base pass's whole band, widened by its breath-to-breath
 /// spread, in place of the plan's breaths paired by ordinal, since the breath edges fall at different times in the two
 /// passes. The heat made above the band alone passes a body whose drive stays near rest, since the base pass drifts up
-/// to the band's top, so the chain from the shiver command to the heat is held by the laws' forms: the drive's, the
-/// burns' oxygen's and the glucose share's heat per oxygen. Multiples chosen after the first cool runs are recorded and
-/// not asserted. The cool pass is not certified here: the body's policy is sized on the reference run.
+/// to the band's top, so the chain from the shiver command to the heat is held by the laws' forms. Multiples chosen
+/// after the first cool runs are recorded and not asserted. The cool pass is not certified here: the body's policy is
+/// sized on the reference run.
 #[test]
 fn in_a_cool_room_the_skins_vessels_narrow_then_shivering_starts_and_the_muscle_beds_burns_make_its_heat() {
     let admitted = Admitted::new();
@@ -569,10 +568,10 @@ fn in_a_cool_room_the_skins_vessels_narrow_then_shivering_starts_and_the_muscle_
     let narrow = (0..after.len()).find(|&from| {
         (after[from..].iter()).all(|breath| breath.resistance > resistance.high && breath.flow < flow.low)
     });
-    let resistance_form = |moment: &Moment| [moment.head / moment.flow, readers.form(moment)];
-    let drive_form = |moment: &Moment| [moment.drive, readers.drive(moment.commands[1])];
-    let forms = [&base, &cool].map(|moments| worst_form(moments, &resistance_form));
-    let drives = [&base, &cool].map(|moments| worst_form(moments, &drive_form));
+    let held_resistance = |moment: &Moment| [moment.head / moment.flow, readers.form(moment)];
+    let held_drive = |moment: &Moment| [moment.drive, readers.drive_form(moment.commands[1])];
+    let forms = [&base, &cool].map(|moments| worst_form(moments, &held_resistance));
+    let drives = [&base, &cool].map(|moments| worst_form(moments, &held_drive));
     let steps: Vec<(u64, f64, f64)> = shiver.map_or(Vec::new(), |at| {
         (after[at].edges[0] + 1..cool.len())
             .map(|step| {
