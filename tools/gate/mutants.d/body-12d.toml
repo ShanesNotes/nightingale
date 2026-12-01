@@ -49,3 +49,43 @@ old = '''            ("ns.shiver-threshold", -1.0),'''
 new = '''            ("ns.shiver-threshold", -0.5),'''
 test = "-p ng-validate --test body_cool in_a_cool_room_the_skins_vessels_narrow_then_shivering_starts_and_the_muscle_beds_burns_make_its_heat"
 budget = 1000
+
+[[mutant]]
+name = "the-shiver-drive-is-capped-just-above-its-resting-value"
+path = "crates/ng-nervous/src/thermostat.rs"
+old = '''        let share = k.divide(raised, span);
+        let value = k.as_dimension(share);'''
+new = '''        let share = k.divide(raised, span);
+        let value = k.as_dimension(share);
+        let rest = k.subtract(zero, at_zero);
+        let lift = k.add(cap, width);
+        let lift = k.add(lift, width);
+        let rest = k.scale(rest, lift);
+        let narrow = k.scale(at_zero, at_zero);
+        let value = k.smooth_min(value, rest, narrow);'''
+test = "-p ng-validate --test body_cool in_a_cool_room_the_skins_vessels_narrow_then_shivering_starts_and_the_muscle_beds_burns_make_its_heat"
+budget = 1000
+
+[[mutant]]
+name = "the-burns-take-no-glucose-and-keep-their-oxygen"
+path = "crates/ng-metabolism/src/burn.rs"
+old = '''        let value = k.scale(oxygen, share);
+        k.finish(value, laws.every_mode(), class)
+    });
+    laws.react_at(&glucose, glucose_rate);
+    let fat_rate = laws.site_kernel(|mut k| {
+        let (oxygen, share) = (rate.at(&mut k), k.site_parameter(&share));
+        let glucose = k.scale(oxygen, share);
+        let value = k.subtract(oxygen, glucose);'''
+new = '''        let glucose = k.scale(oxygen, share);
+        let value = k.subtract(glucose, glucose);
+        k.finish(value, laws.every_mode(), class)
+    });
+    laws.react_at(&glucose, glucose_rate);
+    let fat_rate = laws.site_kernel(|mut k| {
+        let (oxygen, share) = (rate.at(&mut k), k.site_parameter(&share));
+        let glucose = k.scale(oxygen, share);
+        let rest = k.subtract(oxygen, glucose);
+        let value = k.add(rest, glucose);'''
+test = "-p ng-validate --test body_cool in_a_cool_room_the_skins_vessels_narrow_then_shivering_starts_and_the_muscle_beds_burns_make_its_heat"
+budget = 1000

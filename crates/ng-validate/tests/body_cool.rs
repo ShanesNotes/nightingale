@@ -10,10 +10,13 @@ const LONGEST_STEP: u64 = 10 * MILLISECOND;
 const COOL_STEP: u64 = SECOND;
 /// The shortest pass that shows the order: the shiver command leaves its tail in the breath that ends at 69.211 s.
 const COOL_ENDS: u64 = 70 * SECOND;
-/// The warm room's bound on the skin arteriole's resistance against its closed form.
+/// The warm room's bound on the skin arteriole's resistance against its closed form, held here on the shiver drive too.
 const FORM: f64 = 1e-6;
 /// The muscle bed's oxygen bracket's slack in ticket 12's first box, a share of the form's two ends.
 const BRACKET: f64 = 1e-5;
+/// The gate's bound on the burns' respiratory quotient over a step (`gases.rs`): the glucose share that fixes their
+/// quotient fixes their heat per oxygen.
+const QUOTIENT: f64 = 1e-12;
 /// The schema's partial volume (`body_schema`).
 const PARTIAL_VOLUME: f64 = 1.0;
 
@@ -26,6 +29,10 @@ const ORDER: &str = "ticket 12's seventh ruling: \"The cool pass shows the order
 const SHIVER_OXYGEN: &str = "burn's doc comment: \"Given arrow 87, the muscle beds' demand also carries shivering's \
                              oxygen, `D_shiv` times the shiver drive `s`\", \"so there `D = D_bed + per W_breath + \
                              D_shiv s`\"";
+const DRIVE: &str = "shiver_drive's doc comment: \"Arrow 87's shiver drive from the shiver command `u`, `(m(u) - \
+                     m(0)) / (c - m(0))`\", \"`m(u) = c - smooth_max(c - u, 0, w)`\"";
+const SHIVER_HEAT: &str = "burn's doc comment: \"The glucose burn takes a share `g` of the bed's oxygen rate and the \
+                           fatty acid burn the rest\", \"Shivering's heat is the energy of the bed's own burns\"";
 
 fn finite<U>(value: f64) -> Measure<U> {
     Measure::new(value).expect("finite")
@@ -181,9 +188,11 @@ struct Readers {
     debt: RowId,
     work: RowId,
     cells: [RowId; 2],
-    burns: Vec<(ColumnId, f64, f64)>,
+    burns: Vec<(ColumnId, f64, f64, f64)>,
+    per_oxygen: f64,
     feeder: [f64; 9],
     muscle: [f64; 6],
+    cap: [f64; 2],
 }
 
 #[derive(Clone, Copy)]
@@ -240,6 +249,10 @@ impl Readers {
             .collect();
         columns.sort();
         columns.dedup();
+        let glucose = admitted.bound(
+            "mt.glucose-share",
+            &[Binding::Site(muscle), Binding::Class(Class::CapillaryBed)],
+        );
         let burns = (columns.into_iter())
             .filter(|column| {
                 let column = &body.columns()[column.index()];
@@ -262,14 +275,22 @@ impl Readers {
                         .map(|&(_, count)| count as f64)
                         .sum::<f64>()
                 };
+                let share = match body.columns()[id.index()].origin().local {
+                    "glucose burn" => glucose,
+                    _ => 1.0 - glucose,
+                };
                 (
                     id,
                     count(Species::Oxygen, Space::Cells),
                     count(Species::Energy, Space::Thermal),
+                    share,
                 )
             })
             .collect::<Vec<_>>();
         assert_eq!(burns.len(), 2, "the muscle bed's glucose and fatty acid burns");
+        let per_oxygen: f64 = (burns.iter())
+            .map(|&(_, oxygen, energy, share)| share * energy / -oxygen)
+            .sum();
         let at_muscle = [Binding::Site(muscle)];
         Self {
             phase: admitted.named("NS", "breath phase"),
@@ -295,6 +316,7 @@ impl Readers {
             work: admitted.named("RS", "work_of_breathing"),
             cells: [Species::Oxygen, Species::Water].map(cells),
             burns,
+            per_oxygen,
             feeder: [
                 admitted.bound("cv.resistance", &feeder),
                 admitted.bound("cv.tone-gain", &feeder),
@@ -314,6 +336,7 @@ impl Readers {
                 admitted.parameter("mt.tissue-oxygen-solubility"),
                 admitted.parameter("mt.oxygen-rate-width-share"),
             ],
+            cap: ["ns.shiver-cap", "ns.shiver-cap-width"].map(|name| admitted.parameter(name)),
         }
     }
 
@@ -334,7 +357,7 @@ impl Readers {
         if let Some(head) = session.conservation().head() {
             let interval = head.interval();
             from = interval.start().nanoseconds() - anchor;
-            for &(column, oxygen, energy) in &self.burns {
+            for &(column, oxygen, energy, _) in &self.burns {
                 let (forward, reverse) = head.exchange(column);
                 let ends = |curve: Curve<'_>| curve.on(interval).expect("a segment holds its own interval");
                 let (forward, reverse) = (ends(forward), ends(reverse));
@@ -386,6 +409,12 @@ impl Readers {
     fn form(&self, moment: &Moment) -> f64 {
         let [base, constrictor, viscous, kept, dilator, warmth] = self.terms(moment);
         base * constrictor * viscous * kept / (dilator * warmth)
+    }
+    /// The shiver drive as `thermostat.rs` writes it, from the shiver command.
+    fn drive(&self, command: f64) -> f64 {
+        let [cap, width] = self.cap;
+        let capped = |command: f64| cap - smooth_max(cap - command, 0.0, width);
+        (capped(command) - capped(0.0)) / (cap - capped(0.0))
     }
 }
 
@@ -475,13 +504,13 @@ impl Band {
     }
 }
 
-fn worst_form(readers: &Readers, moments: &[Moment]) -> (usize, u64, f64) {
+fn worst_form(moments: &[Moment], held_and_form: &dyn Fn(&Moment) -> [f64; 2]) -> (usize, u64, f64) {
     let edges = edges(moments);
     let (at, off) = (edges.iter())
         .map(|&at| {
             let moment = &moments[at];
-            let form = readers.form(moment);
-            (moment.at, (moment.head / moment.flow - form).abs() / form)
+            let [held, form] = held_and_form(moment);
+            (moment.at, (held - form).abs() / form)
         })
         .fold(
             (0, 0.0),
@@ -503,9 +532,11 @@ fn at_breath(at: Option<usize>) -> String {
 /// Ticket 12's third box on the whole body in a cool room: the skin's vessels narrow, then shivering starts, and its
 /// heat is made in the muscle bed's own burns. Each criterion was stated before any cool run, or is a law's form. A
 /// cool breath is compared with the base pass's whole band, widened by its breath-to-breath spread, and never paired
-/// with a base breath by ordinal: the cold quickens the breath, and paired windows part within a few breaths.
-/// Multiples chosen after the first cool runs are recorded and not asserted. The cool pass is not certified here: the
-/// body's policy is sized on the reference run.
+/// with a base breath by ordinal, since the breath edges fall at different times in the two passes. The heat made
+/// above the band alone passes a body whose drive stays near rest, since the base pass drifts up to the band's top, so
+/// the chain from the shiver command to the heat is held by the laws' forms: the drive's, the burns' oxygen's and the
+/// glucose share's heat per oxygen. Multiples chosen after the first cool runs are recorded and not asserted. The cool
+/// pass is not certified here: the body's policy is sized on the reference run.
 #[test]
 fn in_a_cool_room_the_skins_vessels_narrow_then_shivering_starts_and_the_muscle_beds_burns_make_its_heat() {
     let admitted = Admitted::new();
@@ -538,15 +569,23 @@ fn in_a_cool_room_the_skins_vessels_narrow_then_shivering_starts_and_the_muscle_
     let narrow = (0..after.len()).find(|&from| {
         (after[from..].iter()).all(|breath| breath.resistance > resistance.high && breath.flow < flow.low)
     });
-    let forms = [worst_form(&readers, &base), worst_form(&readers, &cool)];
-    let steps: Vec<(u64, f64)> = shiver.map_or(Vec::new(), |at| {
+    let resistance_form = |moment: &Moment| [moment.head / moment.flow, readers.form(moment)];
+    let drive_form = |moment: &Moment| [moment.drive, readers.drive(moment.commands[1])];
+    let forms = [&base, &cool].map(|moments| worst_form(moments, &resistance_form));
+    let drives = [&base, &cool].map(|moments| worst_form(moments, &drive_form));
+    let steps: Vec<(u64, f64, f64)> = shiver.map_or(Vec::new(), |at| {
         (after[at].edges[0] + 1..cool.len())
             .map(|step| {
                 let (start, end) = (&cool[step - 1], &cool[step]);
                 let rate = end.taken * SECOND as f64 / (end.at - start.at) as f64;
                 let (low, high) = (smaller(start.form, end.form), larger(start.form, end.form));
                 let slack = BRACKET * (start.form.abs() + end.form.abs());
-                (end.at, larger(rate - high, low - rate) / slack)
+                let heat = readers.per_oxygen * end.taken;
+                (
+                    end.at,
+                    larger(rate - high, low - rate) / slack,
+                    (end.made - heat).abs() / heat,
+                )
             })
             .collect()
     });
@@ -602,6 +641,15 @@ fn in_a_cool_room_the_skins_vessels_narrow_then_shivering_starts_and_the_muscle_
         )
         .expect("a string takes it");
     }
+    for ((count, at, off), name) in drives.iter().zip(["base", "cool"]) {
+        writeln!(
+            report,
+            "the {name} pass's shiver drive against its closed form of the shiver command at {count} breath edges: \
+             worst {off:.3e} of the form, at {:.3} s",
+            seconds(*at)
+        )
+        .expect("a string takes it");
+    }
     writeln!(
         report,
         "the vessels narrow from {}; the constrictor command leaves its tail at {} and the shiver command at {}, \
@@ -617,6 +665,14 @@ fn in_a_cool_room_the_skins_vessels_narrow_then_shivering_starts_and_the_muscle_
         "from the shiver command's breath, the burns' oxygen against its form over {} steps: worst {worst:.3} of the \
          slack",
         steps.len()
+    )
+    .expect("a string takes it");
+    let worst = steps.iter().map(|step| step.2).fold(0.0, larger);
+    writeln!(
+        report,
+        "over the same steps, the burns' heat against their oxygen times the glucose share's heat per oxygen, {:.6e}: \
+         worst {worst:.3e} of the form",
+        readers.per_oxygen
     )
     .expect("a string takes it");
     let first = |passes: &dyn Fn(&Breath) -> bool| at_breath(after.iter().position(passes));
@@ -653,6 +709,13 @@ fn in_a_cool_room_the_skins_vessels_narrow_then_shivering_starts_and_the_muscle_
              form\n{report}"
         );
     }
+    for ((_, at, off), name) in drives.iter().zip(["base", "cool"]) {
+        assert!(
+            *off <= FORM,
+            "{DRIVE}: the {name} pass's shiver drive at the breath edge at {at} ns is {off:e} off its closed form of \
+             the shiver command\n{report}"
+        );
+    }
     let shiver =
         shiver.unwrap_or_else(|| panic!("{NARROWS}: the shiver command never leaves its tail\n{report}"));
     assert!(
@@ -676,11 +739,16 @@ fn in_a_cool_room_the_skins_vessels_narrow_then_shivering_starts_and_the_muscle_
             made.high
         );
     }
-    for (at, outside) in steps {
+    for (at, outside, heat) in steps {
         assert!(
             outside <= 1.0,
             "{SHIVER_OXYGEN}: the muscle bed's burns' oxygen over the step to {at} ns leaves its form's bracket by \
              {outside:.3} of the slack\n{report}"
+        );
+        assert!(
+            heat <= QUOTIENT,
+            "{SHIVER_HEAT}: the muscle bed's burns' heat over the step to {at} ns is {heat:e} off their oxygen times \
+             the glucose share's heat per oxygen\n{report}"
         );
     }
     expect![[r#"
@@ -704,8 +772,11 @@ fn in_a_cool_room_the_skins_vessels_narrow_then_shivering_starts_and_the_muscle_
         breath 13: 64.339 s to 69.211 s; resistance x2.472034, flow x0.422610, heat made x1.142016 of the base pass's mean; constrictor 5.492072e-1, shiver 7.763394e-2, drive 7.723217e-2
         the base pass's resistance against its closed form at 14 breath edges: worst 5.317e-9 of the form, at 44.785 s
         the cool pass's resistance against its closed form at 14 breath edges: worst 5.160e-9 of the form, at 25.081 s
+        the base pass's shiver drive against its closed form of the shiver command at 14 breath edges: worst 3.489e-14 of the form, at 64.293 s
+        the cool pass's shiver drive against its closed form of the shiver command at 14 breath edges: worst 2.851e-14 of the form, at 10.038 s
         the vessels narrow from breath 1; the constrictor command leaves its tail at breath 5 and the shiver command at breath 13, past 0.050
         from the shiver command's breath, the burns' oxygen against its form over 1062 steps: worst -0.017 of the slack
+        over the same steps, the burns' heat against their oxygen times the glucose share's heat per oxygen, 1.369048e4: worst 2.872e-16 of the form
         recorded: of the base pass's mean, the resistance first passes x1.10 at breath 2, the flow x0.90 at breath 2, the heat made x1.01 at breath 8
         recorded: the vessels narrow at breath 1, before the constrictor command leaves its tail at breath 5; there the form's terms (base resistance, constrictor, viscosity, debt's share, dilator, warmth) over the base pass's mean 1.000000, 1.000117, 0.999990, 1.000000, 0.997563, 0.936167
     "#]].assert_eq(&report);
