@@ -157,12 +157,19 @@ class SealSkip:
 
 
 @dataclasses.dataclass(frozen=True)
+class FullSkip:
+    test: str
+    reason: str
+
+
+@dataclasses.dataclass(frozen=True)
 class CrateRow:
     name: str
     smoke: tuple[str, ...] = ()
     dev_external: Mapping[str, str] = dataclasses.field(default_factory=dict)
     f64_allow: tuple[F64Allow, ...] = ()
     seal_skip: tuple[SealSkip, ...] = ()
+    full_skip: tuple[FullSkip, ...] = ()
 
 
 @dataclasses.dataclass(frozen=True)
@@ -224,7 +231,7 @@ def parse_registry(text: str) -> Registry:
     crates = []
     for i, c in enumerate(raw.get("crate", [])):
         where = f"{PATHS}: crate {i + 1}"
-        _table(c, where, {"name"}, {"smoke", "dev_external", "f64_allow", "seal_skip"})
+        _table(c, where, {"name"}, {"smoke", "dev_external", "f64_allow", "seal_skip", "full_skip"})
         dev = c.get("dev_external", {})
         if not isinstance(dev, dict) or not all(
             isinstance(v, str) and re.fullmatch(r"=\d+\.\d+\.\d+", v) for v in dev.values()
@@ -242,9 +249,22 @@ def parse_registry(text: str) -> Registry:
             if not all(isinstance(a[k], str) and a[k].strip() for k in ("item", "field", "reason")):
                 raise GateError(f"{where}: seal_skip {j + 1}: item, field and reason must be non-empty")
             skips.append(SealSkip(a["item"], a["field"], a["reason"]))
+        full = []
+        for j, a in enumerate(c.get("full_skip", [])):
+            a = _table(a, f"{where}: full_skip {j + 1}", {"test", "reason"})
+            if not all(isinstance(a[k], str) and a[k].strip() for k in ("test", "reason")):
+                raise GateError(f"{where}: full_skip {j + 1}: test and reason must be non-empty")
+            if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", a["test"]):
+                raise GateError(f"{where}: full_skip {j + 1}: test is a test function's name")
+            full.append(FullSkip(a["test"], a["reason"]))
         crates.append(
             CrateRow(
-                c["name"], _strings(c.get("smoke", []), f"{where}: smoke"), dict(dev), tuple(allows), tuple(skips)
+                c["name"],
+                _strings(c.get("smoke", []), f"{where}: smoke"),
+                dict(dev),
+                tuple(allows),
+                tuple(skips),
+                tuple(full),
             )
         )
     return Registry(
@@ -1497,23 +1517,26 @@ def mutant_tests(root: pathlib.Path) -> dict[str, str]:
     return out
 
 
+def _attrs_before(code: tuple[Token, ...], k: int) -> list[list[str]]:
+    out, j = [], k - 1
+    while j >= 0 and _punct(code, j, "]"):
+        depth, i = 0, j
+        while i >= 0:
+            depth += _punct(code, i, "]") - _punct(code, i, "[")
+            if depth == 0:
+                break
+            i -= 1
+        out.append([t.value for t in code[i + 1 : j]])
+        j = i - 2
+    return out
+
+
 def declares_test(src: Source, name: str) -> bool:
     code = src.code
-    for k in range(len(code) - 1):
-        if code[k].value != "fn" or code[k + 1].value != name:
-            continue
-        j = k - 1
-        while j >= 0 and _punct(code, j, "]"):
-            depth, i = 0, j
-            while i >= 0:
-                depth += _punct(code, i, "]") - _punct(code, i, "[")
-                if depth == 0:
-                    break
-                i -= 1
-            if [t.value for t in code[i + 1 : j]] == ["test"]:
-                return True
-            j = i - 2
-    return False
+    return any(
+        code[k].value == "fn" and code[k + 1].value == name and ["test"] in _attrs_before(code, k)
+        for k in range(len(code) - 1)
+    )
 
 
 def missing_test(ws: Workspace, test: str) -> str | None:
@@ -1595,6 +1618,61 @@ def must_fail_tests_exist(ws: Workspace) -> list[Violation]:
         out += [
             Violation(code, f"{d.path} {d.code}", why) for d in e.doctests if (why := missing_doctest(ws, d))
         ]
+    return out
+
+
+@rule(
+    "seam.full-skip",
+    "seam",
+    edit(
+        "crates/ng-validate/tests/body_day.rs",
+        r'^#\[ignore = "[^"\n]*"\]\n(?=fn the_set_points_daily_swing_shows_in_core_temperature\()',
+        "",
+    ),
+    edit(PATHS, r'^test = "the_set_points_daily_swing_shows_in_core_temperature"$', 'test = "a_name_no_test_has"'),
+    append(
+        "crates/ng-observe/src/lib.rs",
+        "\n#[test]\nfn the_set_points_daily_swing_shows_in_core_temperature_again() {}\n",
+    ),
+)
+def full_skips_name_one_ignored_test(ws: Workspace) -> list[Violation]:
+    """libtest's `--skip` matches part of a name, in every test binary of the call."""
+    code, out = "seam.full-skip", []
+    fns = [
+        (m.name, src.path, src.code[k].line, src.code[k + 1].value, _attrs_before(src.code, k))
+        for m in sorted(ws.members.values(), key=lambda m: m.name)
+        for src in m.sources
+        for k in range(len(src.code) - 1)
+        if src.code[k].value == "fn" and src.code[k + 1].kind == "ident"
+    ]
+    for row in ws.registry.crates:
+        for s in row.full_skip:
+            holders = [f for f in fns if s.test in f[3]]
+            named = [f for f in holders if f[0] == row.name and f[3] == s.test and ["test"] in f[4]]
+            if len(named) != 1:
+                out.append(
+                    Violation(
+                        code,
+                        f"{s.test} in {row.name}",
+                        f"{len(named)} test functions of the crate have the name; a full_skip entry names one",
+                    )
+                )
+            elif not any(a[:1] == ["ignore"] for a in named[0][4]):
+                out.append(
+                    Violation(
+                        code,
+                        f"{named[0][1]}:{named[0][2]}",
+                        f"`{s.test}` carries no #[ignore], and only an ignored test is the full run's alone to leave out",
+                    )
+                )
+            out += [
+                Violation(
+                    code,
+                    f"{path}:{line}",
+                    f"`{name}` holds the full_skip entry `{s.test}`, so --skip would drop it too; rename one",
+                )
+                for _, path, line, name, _ in (f for f in holders if f not in named)
+            ]
     return out
 
 

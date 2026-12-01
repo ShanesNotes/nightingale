@@ -68,6 +68,9 @@ run = ["50-workspace"]
 #   item = "packet::ParameterPacket::hash"     as 05-seam names it, and why the identity still
 #   field = "kind"                             covers it; an entry that matches no skip fails
 #   reason = "..."
+#   [[crate.full_skip]]                        an ignored test the full run leaves out by name,
+#   test = "a_test_function"                   and why; 05-seam holds that it names one
+#   reason = "..."                             #[ignore] test of the crate and no other name holds it
 [[crate]]
 name = "ng-contract"
 
@@ -331,3 +334,7 @@ reason = "a site of the body, whose model hash the digest seals first"
 item = "fixture::TwoReservoirs::digest"
 field = "direction"
 reason = "the boundary's direction, which the body's schema holds and its model hash seals"
+
+[[crate.full_skip]]
+test = "the_set_points_daily_swing_shows_in_core_temperature"
+reason = "two passes of the whole body through a day take hours, far past a gate step's time; the pair is a job's evidence, and only a job's rerun moves its pin"
