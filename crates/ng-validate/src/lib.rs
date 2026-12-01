@@ -397,8 +397,7 @@
 //!     suffix.span()
 //! }
 //! ```
-//! A minute's mean is read by its row's declaration, in the dimension the body's check let that row carry, and in no
-//! other.
+//! A minute's mean comes back in the dimension of the `TracedRow` that reads it, and in no other.
 //! ```compile_fail,E0308
 //! use ng_contract::*;
 //! use ng_validate::*;

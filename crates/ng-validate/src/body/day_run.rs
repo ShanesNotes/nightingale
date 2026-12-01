@@ -18,21 +18,19 @@ const SECOND: u64 = 1_000_000_000;
 const MINUTE: u64 = 60 * SECOND;
 const WINDOW: NonZeroU64 = NonZeroU64::MIN.saturating_add(10 * SECOND - 1);
 
-/// A row a minute trace reads, declared in the dimension `U` its value carries. Only `new` makes one, once the
-/// body's own lens reads the row in `U`, so a minute's mean read by it is in `U`.
+/// A row that `new` found in the body it was given, in the dimension `U`.
 pub struct TracedRow<U> {
     kind: RowKind,
     dimension: PhantomData<U>,
 }
 impl<U: Dimension> TracedRow<U> {
-    /// The lens holds this one channel at a zero standard deviation, so it refuses only a row the body lacks or one
-    /// in another dimension than `U`.
     pub fn new(body: &CompiledBody, kind: RowKind) -> Result<Self, DayRunError> {
         let channel = Measure::<U>::new(0.0).map(|sd| ChannelSpec::new("minute trace", kind).erring(sd));
         let lens = channel.and_then(|channel| body.lens(vec![channel], NonZeroU64::MIN));
         lens.map_err(|refused| match refused {
             AdmissionError::UnknownChannel { row } => DayRunError::MissingRow(row),
-            _ => DayRunError::RowDimension(kind),
+            AdmissionError::ChannelDimension { row } => DayRunError::RowInAnotherDimension(row),
+            refused => DayRunError::Policy(refused),
         })?;
         Ok(Self {
             kind,
@@ -159,9 +157,8 @@ pub struct DayRun {
 #[derive(Debug)]
 pub enum DayRunError {
     MissingRow(RowKind),
-    /// The body's row of this kind is in another dimension than its declaration.
-    RowDimension(RowKind),
-    /// The body's certificate refused this run's length or its body.
+    RowInAnotherDimension(RowKind),
+    /// The body's certificate refused this run's length or its body, or a lens refused a traced row.
     Policy(AdmissionError),
     Checkpoint(CheckpointError),
     Rolling(RollingError),

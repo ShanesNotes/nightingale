@@ -164,7 +164,7 @@ fn a_lumen_declared_in_another_dimension_than_the_bodys_is_refused_naming_its_ki
         );
         let refused = TracedRow::<Temperature>::new(body, kind).err();
         assert!(
-            matches!(refused, Some(DayRunError::RowDimension(row)) if row == kind),
+            matches!(refused, Some(DayRunError::RowInAnotherDimension(row)) if row == kind),
             "{DIMENSION}: a lumen declared as a temperature is refused as a row in another dimension, naming its \
              kind, not {refused:?}"
         );
