@@ -397,6 +397,22 @@
 //!     suffix.span()
 //! }
 //! ```
+//! A minute's mean is read by its row's declaration, in the dimension the body's check let that row carry, and in no
+//! other.
+//! ```compile_fail,E0308
+//! use ng_contract::*;
+//! use ng_validate::*;
+//! fn water(minute: &Minute, row: &TracedRow<Temperature>) -> Option<Measure<Water>> {
+//!     minute.mean(row)
+//! }
+//! ```
+//! ```
+//! use ng_contract::*;
+//! use ng_validate::*;
+//! fn temperature(minute: &Minute, row: &TracedRow<Temperature>) -> Option<Measure<Temperature>> {
+//!     minute.mean(row)
+//! }
+//! ```
 
 extern crate alloc;
 
@@ -430,7 +446,9 @@ pub use body::{
     body_packet_with_the_drive_scale_held, body_room, body_schema, body_start_guess, whole_body,
     whole_body_leaking,
 };
-pub use body::{DayEnd, DayRun, DayRunError, DayRunSpec, DayStop, Minute, MinuteTrace, body_day_run};
+pub use body::{
+    DayEnd, DayRun, DayRunError, DayRunSpec, DayStop, Minute, MinuteTrace, TracedRow, body_day_run,
+};
 pub use burning::BurningBeds;
 pub use certificate::{
     Certificate, CertificateCheck, CertificateFailure, CertificateFold, CertificatePolicy, DriftRecheck,

@@ -115,11 +115,16 @@ impl Admitted {
 }
 
 struct Rows {
-    temperatures: [RowKind; 3],
-    sudomotor: RowKind,
+    core: TracedRow<Temperature>,
+    skin: TracedRow<Temperature>,
+    set_point: TracedRow<Reference<Temperature>>,
+    sudomotor: TracedRow<Dimensionless>,
 }
 impl Rows {
     fn of(body: &CompiledBody) -> Self {
+        fn declared<U: Dimension>(body: &CompiledBody, kind: RowKind) -> TracedRow<U> {
+            TracedRow::new(body, kind).expect("the body's row in the dimension it is read in")
+        }
         let field = |owner, local, at| {
             RowKind::Algebraic(Slot {
                 law: LawName { owner, local },
@@ -140,45 +145,41 @@ impl Rows {
             .site::<TissueSite>("skin heat site", Position::new(origin(), origin(), origin()))
             .id();
         Self {
-            temperatures: [
-                field("MT", "core_temperature", Context::Body),
-                field("MT", "tissue_temperature", Context::Site(skin)),
-                named("thermostat set point"),
-            ],
-            sudomotor: named("sudomotor command"),
+            core: declared(body, field("MT", "core_temperature", Context::Body)),
+            skin: declared(body, field("MT", "tissue_temperature", Context::Site(skin))),
+            set_point: declared(body, named("thermostat set point")),
+            sudomotor: declared(body, named("sudomotor command")),
         }
     }
     fn kinds(&self) -> [RowKind; 4] {
-        let [core, skin, set_point] = self.temperatures;
-        [core, skin, set_point, self.sudomotor]
+        [
+            self.core.kind(),
+            self.skin.kind(),
+            self.set_point.kind(),
+            self.sudomotor.kind(),
+        ]
     }
-    fn means(&self, minute: &Minute) -> ([Measure<Temperature>; 3], Measure<Dimensionless>) {
-        fn traced<U>(minute: &Minute, row: RowKind) -> Measure<U> {
-            minute
-                .mean(row)
-                .unwrap_or_else(|| panic!("{MINUTE_TRACE}: no mean of {row:?}"))
+    fn means(&self, minute: &Minute) -> [Compensated; 4] {
+        fn traced<U>(minute: &Minute, row: &TracedRow<U>) -> Compensated {
+            let mean = minute.mean(row);
+            Compensated::of(&mean.unwrap_or_else(|| panic!("{MINUTE_TRACE}: no mean of {:?}", row.kind())))
         }
-        (
-            self.temperatures.map(|row| traced(minute, row)),
-            traced(minute, self.sudomotor),
-        )
+        [
+            traced(minute, &self.core),
+            traced(minute, &self.skin),
+            traced(minute, &self.set_point),
+            traced(minute, &self.sudomotor),
+        ]
     }
     fn bits(&self, minute: &Minute) -> Vec<[u64; 2]> {
-        let (temperatures, sudomotor) = self.means(minute);
-        let mut bits: Vec<[u64; 2]> = temperatures
-            .iter()
-            .map(|mean| Compensated::of(mean).bits())
-            .collect();
-        bits.push(Compensated::of(&sudomotor).bits());
-        bits
+        self.means(minute).into_iter().map(Compensated::bits).collect()
     }
     fn line(&self, minute: &Minute) -> String {
-        let (temperatures, sudomotor) = self.means(minute);
-        let [core, skin, set_point] = temperatures.map(|mean| lead(Compensated::of(&mean)));
+        let [core, skin, set_point, sudomotor] = self.means(minute).map(lead);
         format!(
             "minute from {:.0} s: core {core:.6}, skin {skin:.6}, set point {set_point:.6}, sudomotor {:.6e}\n",
             seconds(minute.start()),
-            lead(Compensated::of(&sudomotor))
+            sudomotor
         )
     }
 }

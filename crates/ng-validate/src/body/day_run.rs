@@ -5,17 +5,46 @@ use crate::{
     RollingStatus, RollingStore, SavedCheckpoint, ScheduledInput, SlidingWindows, StoreListing, run_rolling,
 };
 use core::cell::{Cell, RefCell};
+use core::marker::PhantomData;
 use core::num::NonZeroU64;
 use ng_contract::{
-    AcceptedStateView, AdmissionError, BoundaryEvent, CompiledBody, CoupledProblem, CoupledSolver,
-    DeclaredResolution, Digest, Measure, RowId, RowKind, RunIdentity, SimTime, StepProposal, StepTicket,
-    TrialFailure,
+    AcceptedStateView, AdmissionError, BoundaryEvent, ChannelSpec, CompiledBody, CoupledProblem,
+    CoupledSolver, DeclaredResolution, Digest, Dimension, Measure, RowId, RowKind, RunIdentity, SimTime,
+    StepProposal, StepTicket, TrialFailure,
 };
 use ng_record::{AuthorizedInput, Checkpoint, CheckpointError, FaultReport, Running, Session};
 
 const SECOND: u64 = 1_000_000_000;
 const MINUTE: u64 = 60 * SECOND;
 const WINDOW: NonZeroU64 = NonZeroU64::MIN.saturating_add(10 * SECOND - 1);
+
+/// A row a minute trace reads, declared in the dimension `U` its value carries. Only `new` makes one, once the
+/// body's own lens reads the row in `U`, so a minute's mean read by it is in `U`.
+pub struct TracedRow<U> {
+    kind: RowKind,
+    dimension: PhantomData<U>,
+}
+impl<U: Dimension> TracedRow<U> {
+    /// The lens holds this one channel at a zero standard deviation, so it refuses only a row the body lacks or one
+    /// in another dimension than `U`.
+    pub fn new(body: &CompiledBody, kind: RowKind) -> Result<Self, DayRunError> {
+        let channel = Measure::<U>::new(0.0).map(|sd| ChannelSpec::new("minute trace", kind).erring(sd));
+        let lens = channel.and_then(|channel| body.lens(vec![channel], NonZeroU64::MIN));
+        lens.map_err(|refused| match refused {
+            AdmissionError::UnknownChannel { row } => DayRunError::MissingRow(row),
+            _ => DayRunError::RowDimension(kind),
+        })?;
+        Ok(Self {
+            kind,
+            dimension: PhantomData,
+        })
+    }
+}
+impl<U> TracedRow<U> {
+    pub fn kind(&self) -> RowKind {
+        self.kind
+    }
+}
 
 /// One minute of a minute trace: its start and each traced row's mean over it.
 #[derive(Clone, Debug)]
@@ -27,10 +56,9 @@ impl Minute {
     pub fn start(&self) -> SimTime {
         self.start
     }
-    /// The row's mean over this minute in the dimension `U` its value carries, or `None` for a row the trace does
-    /// not hold.
-    pub fn mean<U>(&self, row: RowKind) -> Option<Measure<U>> {
-        let (_, mean) = self.means.iter().find(|(kind, _)| *kind == row)?;
+    /// The row's mean over this minute, or `None` for a row the trace does not hold.
+    pub fn mean<U>(&self, row: &TracedRow<U>) -> Option<Measure<U>> {
+        let (_, mean) = self.means.iter().find(|(kind, _)| *kind == row.kind)?;
         Measure::new(*mean).ok()
     }
 }
@@ -131,6 +159,8 @@ pub struct DayRun {
 #[derive(Debug)]
 pub enum DayRunError {
     MissingRow(RowKind),
+    /// The body's row of this kind is in another dimension than its declaration.
+    RowDimension(RowKind),
     /// The body's certificate refused this run's length or its body.
     Policy(AdmissionError),
     Checkpoint(CheckpointError),

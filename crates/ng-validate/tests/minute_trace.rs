@@ -8,6 +8,8 @@ const HELD: f64 = 500.0;
 const MEANS: &str = "glossary, Minute trace: \"One mean per whole minute of each row a run names, from the run's \
                      first head, with each accepted step's value held over its length\"";
 const FOLDED: &str = "glossary, Minute trace: \"It is folded from each accepted step while the run steps\"";
+const DIMENSION: &str = "crates/ng-contract/src/lens.rs, `ChannelSpec::erring`: \"The standard deviation of a \
+                         reading, in its row's dimension\"";
 
 fn values(head: AcceptedStateView<'_>, ids: [RowId; 2]) -> [f64; 2] {
     ids.map(|id| f64::from_bits(head.value(id).bits()[0]))
@@ -34,6 +36,7 @@ fn a_row_held_constant_has_that_constant_as_each_whole_minutes_mean_whatever_the
         let row = body.rows().iter().find(|row| row.id() == id);
         row.expect("a lumen").kind()
     });
+    let rows = kinds.map(|kind| TracedRow::<Water>::new(body, kind).expect("the lumens are rows of water"));
     for step_s in [2, 7, 90, 150] {
         let core = ReferenceIntegrator::new(step_s * SECOND);
         let mut session = case.admit(&core, &KeepsNothing).expect("admitted");
@@ -66,8 +69,8 @@ fn a_row_held_constant_has_that_constant_as_each_whole_minutes_mean_whatever_the
             "{step_s} s steps: {FOLDED}, so each minute is handed back at the first head at or past its end"
         );
         for minute in trace.minutes() {
-            for kind in kinds {
-                let mean = minute.mean::<Water>(kind).expect("a traced row");
+            for row in &rows {
+                let mean = minute.mean(row).expect("a traced row");
                 assert_eq!(
                     Compensated::of(&mean).bits()[0],
                     held,
@@ -96,6 +99,7 @@ fn a_changing_row_has_as_each_whole_minutes_mean_each_accepted_steps_value_at_it
         let row = body.rows().iter().find(|row| row.id() == id);
         row.expect("a lumen").kind()
     });
+    let rows = kinds.map(|kind| TracedRow::<Water>::new(body, kind).expect("the lumens are rows of water"));
     for step_s in [2, 7, 90, 150] {
         let core = ReferenceIntegrator::new(step_s * SECOND);
         let mut session = case.admit(&core, &KeepsNothing).expect("admitted");
@@ -134,15 +138,35 @@ fn a_changing_row_has_as_each_whole_minutes_mean_each_accepted_steps_value_at_it
             .collect();
         let traced: Vec<(u64, [u64; 2])> = (trace.minutes().iter())
             .map(|minute| {
-                let mean =
-                    |kind| Compensated::of(&minute.mean::<Water>(kind).expect("a traced row")).bits()[0];
-                (minute.start().nanoseconds(), kinds.map(mean))
+                let mean = |row| Compensated::of(&minute.mean(row).expect("a traced row")).bits()[0];
+                (minute.start().nanoseconds(), rows.each_ref().map(mean))
             })
             .collect();
         assert_eq!(
             traced, recomputed,
             "{step_s} s steps: {MEANS}, so each whole minute's mean is the sum over the accepted steps of each \
              step's value at its end times the part of its length inside that minute, over 60 s"
+        );
+    }
+}
+
+#[test]
+fn a_lumen_declared_in_another_dimension_than_the_bodys_is_refused_naming_its_kind() {
+    let lumen = || Measure::<Water>::new(HELD).expect("finite");
+    let case = TwoReservoirs::delivering([lumen(), lumen()], Vec::new()).expect("case");
+    let body = case.body();
+    for id in case.rows() {
+        let row = body.rows().iter().find(|row| row.id() == id);
+        let kind = row.expect("a lumen").kind();
+        assert!(
+            TracedRow::<Water>::new(body, kind).is_ok(),
+            "{DIMENSION}: a lumen declared as water is admitted"
+        );
+        let refused = TracedRow::<Temperature>::new(body, kind).err();
+        assert!(
+            matches!(refused, Some(DayRunError::RowDimension(row)) if row == kind),
+            "{DIMENSION}: a lumen declared as a temperature is refused as a row in another dimension, naming its \
+             kind, not {refused:?}"
         );
     }
 }

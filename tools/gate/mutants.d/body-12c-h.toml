@@ -219,3 +219,10 @@ impl MinuteTrace {
         let previous = core::mem::replace(&mut self.held, current.clone());
         let values = if previous.is_empty() { current } else { previous };'''
 test = "-p ng-validate --test minute_trace a_changing_row_has_as_each_whole_minutes_mean_each_accepted_steps_value_at_its_end_held_over_its_length"
+
+[[mutant]]
+name = "a-traced-row-is-not-checked-for-its-dimension"
+path = "crates/ng-validate/src/body/day_run.rs"
+old = '''        let channel = Measure::<U>::new(0.0).map(|sd| ChannelSpec::new("minute trace", kind).erring(sd));'''
+new = '''        let channel = Measure::<U>::new(0.0).map(|_| ChannelSpec::new("minute trace", kind));'''
+test = "-p ng-validate --test minute_trace a_lumen_declared_in_another_dimension_than_the_bodys_is_refused_naming_its_kind"
