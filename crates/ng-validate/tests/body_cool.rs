@@ -530,13 +530,13 @@ fn at_breath(at: Option<usize>) -> String {
 }
 
 /// Ticket 12's third box on the whole body in a cool room: the skin's vessels narrow, then shivering starts, and its
-/// heat is made in the muscle bed's own burns. Each criterion was stated before any cool run, or is a law's form. A
-/// cool breath is compared with the base pass's whole band, widened by its breath-to-breath spread, and never paired
-/// with a base breath by ordinal, since the breath edges fall at different times in the two passes. The heat made
-/// above the band alone passes a body whose drive stays near rest, since the base pass drifts up to the band's top, so
-/// the chain from the shiver command to the heat is held by the laws' forms: the drive's, the burns' oxygen's and the
-/// glucose share's heat per oxygen. Multiples chosen after the first cool runs are recorded and not asserted. The cool
-/// pass is not certified here: the body's policy is sized on the reference run.
+/// heat is made in the muscle bed's own burns. Each criterion was stated before the plan's cool runs, or is a law's
+/// form. After those runs a cool breath is compared with the base pass's whole band, widened by its breath-to-breath
+/// spread, in place of the plan's breaths paired by ordinal, since the breath edges fall at different times in the two
+/// passes. The heat made above the band alone passes a body whose drive stays near rest, since the base pass drifts up
+/// to the band's top, so the chain from the shiver command to the heat is held by the laws' forms: the drive's, the
+/// burns' oxygen's and the glucose share's heat per oxygen. Multiples chosen after the first cool runs are recorded and
+/// not asserted. The cool pass is not certified here: the body's policy is sized on the reference run.
 #[test]
 fn in_a_cool_room_the_skins_vessels_narrow_then_shivering_starts_and_the_muscle_beds_burns_make_its_heat() {
     let admitted = Admitted::new();
