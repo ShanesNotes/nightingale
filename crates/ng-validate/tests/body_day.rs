@@ -4,7 +4,7 @@ extern crate alloc;
 mod body_common;
 
 use alloc::rc::Rc;
-use body_common::{gate, leaking_packet};
+use body_common::{ANCHOR_CLOCK, RUN_CLOCK, SetPointLaw, error_scale, gate, leaking_packet};
 use core::cell::Cell;
 use core::fmt::Write;
 use core::num::NonZeroU64;
@@ -68,6 +68,7 @@ struct Admitted {
     core: ng_solver::Core,
     saved: Checkpoint,
     identity: RunIdentity,
+    law: SetPointLaw,
 }
 impl Admitted {
     fn of(
@@ -76,7 +77,7 @@ impl Admitted {
         anchored: Vec<BoundaryEvent>,
     ) -> Self {
         let core = ng_solver::Core::new(LONGEST_STEP);
-        let (saved, identity) = {
+        let (saved, identity, law) = {
             let (packet, lens) = (packet(&body), body_lens(&body).expect("a lens"));
             let events = WholeBody::anchored(anchor_moment())
                 .into_iter()
@@ -89,6 +90,7 @@ impl Admitted {
             let initial = system
                 .admit(workspace, history)
                 .unwrap_or_else(|refused| panic!("admission refused: {refused:?}"));
+            let law = SetPointLaw::of(initial.provenance());
             let identity = RunIdentity::new(
                 body.model_hash(),
                 initial.packet_hash(),
@@ -97,24 +99,42 @@ impl Admitted {
             );
             let session =
                 Session::admit(&body, &core, initial, identity.clone(), &KeepsNothing).expect("admitted");
-            (session.checkpoint().expect("a checkpoint"), identity)
+            (session.checkpoint().expect("a checkpoint"), identity, law)
         };
         Self {
             body,
             core,
             saved,
             identity,
+            law,
         }
     }
-    fn spec(&self, events: Vec<BoundaryEvent>, end: SimTime, rows: &Rows) -> DayRunSpec<'_> {
+    fn spec(&self, events: Vec<BoundaryEvent>, end: SimTime, rows: &[RowKind]) -> DayRunSpec<'_> {
         DayRunSpec {
             start: &self.saved,
             identity: &self.identity,
             events,
             end,
-            rows: rows.kinds().to_vec(),
+            rows: rows.to_vec(),
         }
     }
+}
+
+fn declared<U: Dimension>(body: &CompiledBody, kind: RowKind) -> TracedRow<U> {
+    TracedRow::new(body, kind).expect("the body's row in the dimension it is read in")
+}
+
+fn traced<U>(minute: &Minute, row: &TracedRow<U>) -> Compensated {
+    let mean = minute.mean(row);
+    Compensated::of(&mean.unwrap_or_else(|| panic!("{MINUTE_TRACE}: no mean of {:?}", row.kind())))
+}
+
+fn named(body: &CompiledBody, local: &str) -> RowKind {
+    let found = (body.rows().iter()).find(|row| match row.kind() {
+        RowKind::Memory(slot) | RowKind::Algebraic(slot) => slot.law.owner == "NS" && slot.law.local == local,
+        RowKind::Amount { .. } => false,
+    });
+    found.unwrap_or_else(|| panic!("no row {local}")).kind()
 }
 
 struct Rows {
@@ -125,23 +145,11 @@ struct Rows {
 }
 impl Rows {
     fn of(body: &CompiledBody) -> Self {
-        fn declared<U: Dimension>(body: &CompiledBody, kind: RowKind) -> TracedRow<U> {
-            TracedRow::new(body, kind).expect("the body's row in the dimension it is read in")
-        }
         let field = |owner, local, at| {
             RowKind::Algebraic(Slot {
                 law: LawName { owner, local },
                 at,
             })
-        };
-        let named = |local: &str| {
-            let found = (body.rows().iter()).find(|row| match row.kind() {
-                RowKind::Memory(slot) | RowKind::Algebraic(slot) => {
-                    slot.law.owner == "NS" && slot.law.local == local
-                }
-                RowKind::Amount { .. } => false,
-            });
-            found.unwrap_or_else(|| panic!("no row {local}")).kind()
         };
         let origin = || finite(0.0);
         let skin = AnatomyBuilder::new()
@@ -150,8 +158,8 @@ impl Rows {
         Self {
             core: declared(body, field("MT", "core_temperature", Context::Body)),
             skin: declared(body, field("MT", "tissue_temperature", Context::Site(skin))),
-            set_point: declared(body, named("thermostat set point")),
-            sudomotor: declared(body, named("sudomotor command")),
+            set_point: declared(body, named(body, "thermostat set point")),
+            sudomotor: declared(body, named(body, "sudomotor command")),
         }
     }
     fn kinds(&self) -> [RowKind; 4] {
@@ -163,10 +171,6 @@ impl Rows {
         ]
     }
     fn means(&self, minute: &Minute) -> [Compensated; 4] {
-        fn traced<U>(minute: &Minute, row: &TracedRow<U>) -> Compensated {
-            let mean = minute.mean(row);
-            Compensated::of(&mean.unwrap_or_else(|| panic!("{MINUTE_TRACE}: no mean of {:?}", row.kind())))
-        }
         [
             traced(minute, &self.core),
             traced(minute, &self.skin),
@@ -260,7 +264,7 @@ fn the_whole_body_runs_its_day_to_120_s_with_sleep_at_30_s_certified_and_folds_t
         links: MemoryLinks::default(),
         most: Rc::clone(&most),
     }));
-    let spec = start.spec(vec![asleep(30)], at(120), &rows);
+    let spec = start.spec(vec![asleep(30)], at(120), &rows.kinds());
     let run = body_day_run(&start.body, &start.core, &store, spec).expect("the day runs");
     let DayEnd::Completed(certificate) = run.ended else {
         panic!("{CERTIFICATE}: the body is refused before 120 s");
@@ -394,7 +398,7 @@ fn the_leaking_body_stops_at_its_first_failure_and_is_carried_on_to_61_s_with_no
     let (rows, events, end) = (Rows::of(&start.body), vec![opens(&start.body)], at(61));
     let (first_revision, first_seal, own) = first_failure(&start, &events, end);
     let store = RollingStore::new();
-    let spec = start.spec(events.clone(), end, &rows);
+    let spec = start.spec(events.clone(), end, &rows.kinds());
     let run = body_day_run(&start.body, &start.core, &store, spec).expect("the day runs");
     let DayEnd::Stopped(stop) = run.ended else {
         panic!("{RULED_STOP}: the leaking body is not stopped");
@@ -509,4 +513,310 @@ fn the_leaking_body_stops_at_its_first_failure_and_is_carried_on_to_61_s_with_no
         flight recorder from revision 0 to revision 4684; carried on to 61.000 s: 11875 accepted steps, 693 refused attempts
         minute from 0 s: core 310.141783, skin 306.136815, set point 309.783801, sudomotor 3.348134e-3
     "#]].assert_eq(&report);
+}
+
+/// 23:00 and 06:30, and the day's end, in seconds after the anchor at 06:55.
+const ASLEEP: u64 = 57_900;
+const WAKES: u64 = 84_900;
+const DAY: u64 = 86_400;
+/// 12c ruling 2: the set point starts on the set point's target and then lags it, so nothing is asserted of the
+/// first hour.
+const SETTLED: usize = 60;
+/// (d)'s floor, a model default stated before any run: a seventh of the plan's lower projection of the core's daily
+/// swing, a half-range of 0.035 K.
+const SWING_FLOOR: f64 = 1e-2;
+/// (c)'s margin in minutes on each side of a crossing of the predicted set point difference: on the plan's projection
+/// the core trails the set point by up to 4.6 h, 278 minutes, on the day's harmonic.
+const CROSSING_MARGIN: usize = 300;
+/// A 1,440th of a day's turn as its cosine and sine rounded to nearest, written out because the host's sine and
+/// cosine are banned.
+const MINUTE_TURN: (f64, f64) = (0.9999904807207345, 0.004363309284746571);
+/// How far a pair turned from the anchor's lies from the contract's: a turn rounds each part by under 3.4e-16, so a
+/// day's 1,439 turns stay under 4.9e-13. A pair that far off moves the set point's target by under 1e-12 K and a
+/// minute's prediction by `1 - q` of that, which `error_scale`'s floor of 1e-9 K holds.
+const CLOCK_ROUNDING: f64 = 1e-12;
+
+fn awake(at_seconds: u64) -> BoundaryEvent {
+    BoundaryEvent::new(
+        InputId::new(Digest::of_canonical(b"awake")),
+        at(at_seconds),
+        BoundaryInput::Sleep(Sleep::Awake),
+    )
+}
+
+/// The clock stated at 06:55:00 at a whole minute after the anchor, so a body that reads it reads the anchor's minute
+/// until the next.
+fn restated(minute: u64) -> BoundaryEvent {
+    let mut named = b"the clock restated at 06:55:00 at minute ".to_vec();
+    named.extend(minute.to_be_bytes());
+    let since_midnight_ns = anchor_moment().nanoseconds() % (24 * 3_600 * SECOND);
+    BoundaryEvent::new(
+        InputId::new(Digest::of_canonical(&named)),
+        at(60 * minute),
+        BoundaryInput::Clock(Clock { since_midnight_ns }),
+    )
+}
+
+/// The clock's cosine and sine at each minute from the anchor: the anchor's pair turned by `MINUTE_TURN` once a minute.
+fn turned(minutes: usize) -> Vec<(f64, f64)> {
+    let (cosine, sine) = MINUTE_TURN;
+    let mut pairs = vec![ANCHOR_CLOCK];
+    while pairs.len() < minutes {
+        let &(c, s) = pairs.last().expect("the anchor's pair");
+        pairs.push((c * cosine - s * sine, s * cosine + c * sine));
+    }
+    pairs
+}
+
+/// The set point's law over whole minutes: a minute that holds the set point's target at `G` takes the set point from
+/// `A` to `G + (A - G) q` with a mean of `G + (A - G) phi`, where `q = e^(-60 k)` and `phi = (1 - q) / (60 k)`.
+struct Minutely {
+    q: f64,
+    phi: f64,
+}
+impl Minutely {
+    fn of(law: &SetPointLaw) -> Self {
+        let q = exp(-60.0 * law.speed);
+        Self {
+            q,
+            phi: (1.0 - q) / (60.0 * law.speed),
+        }
+    }
+    fn means(&self, targets: &[f64], from: f64) -> Vec<f64> {
+        let mut at = from;
+        (targets.iter())
+            .map(|&target| {
+                let mean = target + (at - target) * self.phi;
+                at = target + (at - target) * self.q;
+                mean
+            })
+            .collect()
+    }
+    /// The next minute's mean from this minute's mean and the set point's target in this minute and the next.
+    fn next(&self, mean: f64, [target, next]: [f64; 2]) -> f64 {
+        self.q * mean + (self.phi - self.q) * target + (1.0 - self.phi) * next
+    }
+}
+
+/// Each minute after the first hour whose set point leaves its law's prediction from the minute before. The trace
+/// holds each step's end over its length and no step passes `LONGEST_STEP`, so a mean is off its law's by under the
+/// set point's rate, the speed times its distance from the set point's target, times half a step: the slack is twice that for
+/// the two means, with `error_scale` for their rounding.
+fn off_its_law(law: &SetPointLaw, targets: &[f64], set_points: &[f64]) -> Vec<String> {
+    let (minutely, step) = (Minutely::of(law), LONGEST_STEP as f64 / SECOND as f64);
+    (SETTLED..set_points.len())
+        .filter_map(|m| {
+            let predicted = minutely.next(set_points[m - 1], [targets[m - 1], targets[m]]);
+            let distance = (targets[m - 1] - set_points[m - 1]).abs() + (targets[m] - predicted).abs();
+            let slack = law.speed * step * distance + error_scale(predicted);
+            let off = set_points[m] - predicted;
+            (off.abs() > slack).then(|| {
+                format!(
+                    "minute {m}: {:.9} against {predicted:.9}, off {off:+.3e} beyond {slack:.3e}",
+                    set_points[m]
+                )
+            })
+        })
+        .collect()
+}
+
+const PAIR_ROWS: [&str; 5] = ["core", "skin", "set point", "sudomotor", "constrictor"];
+/// The pair's rows: `Rows`' four and the constrictor command.
+struct PairRows {
+    rows: Rows,
+    constrictor: TracedRow<Dimensionless>,
+}
+impl PairRows {
+    fn of(body: &CompiledBody) -> Self {
+        Self {
+            rows: Rows::of(body),
+            constrictor: declared(body, named(body, "constrictor command")),
+        }
+    }
+    fn kinds(&self) -> Vec<RowKind> {
+        let mut kinds = self.rows.kinds().to_vec();
+        kinds.push(self.constrictor.kind());
+        kinds
+    }
+    fn means(&self, minute: &Minute) -> [f64; 5] {
+        let [core, skin, set_point, sudomotor] = self.rows.means(minute).map(lead);
+        [
+            core,
+            skin,
+            set_point,
+            sudomotor,
+            lead(traced(minute, &self.constrictor)),
+        ]
+    }
+}
+
+struct Pass {
+    ended: String,
+    accepted: u64,
+    refused: u64,
+    means: Vec<[f64; 5]>,
+}
+
+/// One pass from the admitted start in a store of its own, dropped as the pass returns, so two passes never hold
+/// links at once.
+fn pass(start: &Admitted, rows: &PairRows, events: Vec<BoundaryEvent>, end: SimTime) -> Pass {
+    let store = RollingStore::new();
+    let spec = start.spec(events, end, &rows.kinds());
+    let run = body_day_run(&start.body, &start.core, &store, spec).expect("the day runs");
+    let ended = match &run.ended {
+        DayEnd::Completed(Ok(_)) => "completed certified".to_string(),
+        DayEnd::Completed(Err(failure)) => format!("completed, refused at its end on {:?}", failure.check()),
+        DayEnd::Stopped(stop) => format!(
+            "stopped at {:.3} s on {:?} of {:?}",
+            seconds(stop.head.time),
+            stop.failure.check(),
+            stop.failure.quantity().map(|quantity| quantity.book())
+        ),
+    };
+    Pass {
+        ended,
+        accepted: run.accepted,
+        refused: run.refused,
+        means: (run.minutes.minutes().iter())
+            .map(|minute| rows.means(minute))
+            .collect(),
+    }
+}
+
+/// Ticket 12's third box, 12c ruling 5: one admission and two passes to 24 h, both asleep from 23:00 to 06:30, the
+/// clock running in one and restated at 06:55:00 each whole minute in the other, so the core's difference is the set
+/// point's daily swing alone.
+#[test]
+#[ignore = "two passes of the whole body through a day: a job's evidence, not the merge proof's"]
+fn the_set_points_daily_swing_shows_in_core_temperature() {
+    let start = Admitted::of(
+        whole_body().expect("compiled"),
+        |body| body_packet(body).expect("a packet"),
+        Vec::new(),
+    );
+    let rows = PairRows::of(&start.body);
+    let minutes = (DAY / 60) as usize;
+    let clock = turned(minutes);
+    for (turns, (pair, written)) in clock.iter().zip(RUN_CLOCK).enumerate() {
+        assert!(
+            (pair.0 - written.0).abs() <= CLOCK_ROUNDING && (pair.1 - written.1).abs() <= CLOCK_ROUNDING,
+            "the anchor's pair turned {turns} times is {pair:?}, written out {written:?}"
+        );
+    }
+    let slept = vec![asleep(ASLEEP), awake(WAKES)];
+    let restatements = (1..minutes as u64).map(restated);
+    let held_events = slept.iter().cloned().chain(restatements).collect();
+    let running = pass(&start, &rows, slept, at(DAY));
+    let held = pass(&start, &rows, held_events, at(DAY));
+    let law = &start.law;
+    let asleep_at = |minute: usize| f64::from(u8::from((ASLEEP..WAKES).contains(&(60 * minute as u64))));
+    let running_targets: Vec<f64> = (0..minutes).map(|m| law.target(clock[m], asleep_at(m))).collect();
+    let held_targets: Vec<f64> = (0..minutes)
+        .map(|m| law.target(ANCHOR_CLOCK, asleep_at(m)))
+        .collect();
+    let both = running.means.len().min(held.means.len());
+    let row = |pass: &Pass, at: usize| {
+        pass.means[..both]
+            .iter()
+            .map(|means| means[at])
+            .collect::<Vec<_>>()
+    };
+    let mut failures = Vec::new();
+    for (named, pass, targets) in [
+        ("(a) the control's", &held, &held_targets),
+        ("(b) the running pass's", &running, &running_targets),
+    ] {
+        let off = off_its_law(law, targets, &row(pass, 2));
+        if let Some(first) = off.first() {
+            failures.push(format!(
+                "{named} set point leaves its law's prediction in {} of {} minutes after the first hour; the first, {first}",
+                off.len(),
+                both.saturating_sub(SETTLED)
+            ));
+        }
+    }
+    let differences: Vec<f64> = (running_targets.iter().zip(&held_targets))
+        .map(|(running, held)| running - held)
+        .collect();
+    let predicted = Minutely::of(law).means(&differences[..both], 0.0);
+    let crossings: Vec<usize> = (1..both)
+        .filter(|&m| predicted[m - 1] * predicted[m] < 0.0)
+        .collect();
+    let near = |m: usize| {
+        crossings
+            .iter()
+            .any(|&crossing| m.abs_diff(crossing) <= CROSSING_MARGIN)
+    };
+    let core: Vec<f64> = (row(&running, 0).iter().zip(row(&held, 0)))
+        .map(|(running, held)| running - held)
+        .collect();
+    let (checked, dropped): (Vec<usize>, Vec<usize>) = (SETTLED..both).partition(|&m| !near(m));
+    let unlike: Vec<usize> = (checked.iter().copied())
+        .filter(|&m| core[m] * predicted[m] <= 0.0)
+        .collect();
+    if let Some(&first) = unlike.first() {
+        failures.push(format!(
+            "(c) the core's difference lacks the predicted set point difference's sign in {} of {} minutes; the first, minute {first}: {:+.3e} against {:+.3e}",
+            unlike.len(),
+            checked.len(),
+            core[first],
+            predicted[first]
+        ));
+    }
+    let after = || (SETTLED..both).map(|m| (m, core[m]));
+    let lowest = after()
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .unwrap_or((0, f64::NAN));
+    let highest = after()
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+        .unwrap_or((0, f64::NAN));
+    let range = highest.1 - lowest.1;
+    if range.is_nan() || range < SWING_FLOOR {
+        failures.push(format!(
+            "(d) the core's difference ranges over {range:.4e} K after the first hour, under {SWING_FLOOR:.1e} K"
+        ));
+    }
+    let mut report = String::new();
+    for (named, pass) in [("running pass", &running), ("control", &held)] {
+        writeln!(
+            report,
+            "{named}: {}; {} accepted steps, {} refused attempts; {} minutes traced",
+            pass.ended,
+            pass.accepted,
+            pass.refused,
+            pass.means.len()
+        )
+        .expect("a string takes it");
+    }
+    for hour in 0..both / 60 {
+        let (ran, kept) = (running.means[60 * hour], held.means[60 * hour]);
+        write!(report, "{:02}:55", (6 + hour) % 24).expect("a string takes it");
+        for (at, name) in PAIR_ROWS.into_iter().enumerate() {
+            let (ran, kept) = (ran[at], kept[at]);
+            let line = if at < 3 {
+                format!("; {name} {ran:.6} {kept:.6} {:+.3e}", ran - kept)
+            } else {
+                format!("; {name} {ran:.6e} {kept:.6e} {:+.3e}", ran - kept)
+            };
+            report.push_str(&line);
+        }
+        report.push('\n');
+    }
+    let peak = |values: &[f64]| (0..values.len()).max_by(|&a, &b| values[a].total_cmp(&values[b]));
+    let (set_point_peak, core_peak) = (peak(&predicted).unwrap_or(0), peak(&core).unwrap_or(0));
+    writeln!(
+        report,
+        "the core's difference after the first hour: smallest {:+.4e} K at minute {}, largest {:+.4e} K at minute {}, range {range:.4e} K\n\
+         the predicted set point difference peaks at minute {set_point_peak}, the core's difference at minute {core_peak}: {} minutes later\n\
+         (c) leaves out {} minutes within {CROSSING_MARGIN} of the predicted difference's crossings at minutes {crossings:?}",
+        lowest.1,
+        lowest.0,
+        highest.1,
+        highest.0,
+        core_peak as i64 - set_point_peak as i64,
+        dropped.len()
+    )
+    .expect("a string takes it");
+    assert!(failures.is_empty(), "{}\n{report}", failures.join("\n"));
+    expect![[""]].assert_eq(&report);
 }
