@@ -3205,3 +3205,79 @@ fn a_stopped_run_carried_on_with_no_link_kept_ends_bit_for_bit_where_an_uninterr
         );
     }
 }
+
+const FLUSHES: &str =
+    "native-contract 95's Answer: \"flushes pending links (`Session::flush_store`) before finishing\"";
+
+struct RefusesOnce {
+    links: MemoryLinks,
+    revision: u64,
+    refused: bool,
+}
+impl LinkBackend for RefusesOnce {
+    fn get(&self, revision: u64, seal: &Digest) -> Option<Vec<u8>> {
+        self.links.get(revision, seal)
+    }
+    fn put(&mut self, revision: u64, seal: Digest, link: &[u8]) -> Result<(), CheckpointError> {
+        if revision == self.revision && !self.refused {
+            self.refused = true;
+            return Err(CheckpointError::StoreFailed { seal });
+        }
+        self.links.put(revision, seal, link)
+    }
+    fn remove_below(&mut self, min_revision: u64) -> Vec<Digest> {
+        self.links.remove_below(min_revision)
+    }
+    fn retain_range(&mut self, revisions: Option<RangeInclusive<u64>>) -> Vec<Digest> {
+        self.links.retain_range(revisions)
+    }
+    fn stored_bytes(&self) -> usize {
+        self.links.stored_bytes()
+    }
+    fn revisions(&self) -> Vec<u64> {
+        self.links.revisions()
+    }
+    fn latest(&self) -> Option<(u64, Digest)> {
+        self.links.latest()
+    }
+}
+
+#[test]
+fn a_stop_whose_store_refused_the_failing_heads_link_once_flushes_it_and_checkpoints_that_head() {
+    let (case, inputs) = burst_then_sip();
+    let policy = drift_policy(&case);
+    let end = at(200 * SECOND);
+    let (first_revision, first_seal, _) = first_failing_head(&case, &inputs, &policy, end);
+    let core = ReferenceIntegrator::new(2 * SECOND);
+    let store = RollingStore::with_backend(Box::new(RefusesOnce {
+        links: MemoryLinks::default(),
+        revision: first_revision,
+        refused: false,
+    }));
+    let session = case.admit_withheld(&core, &store).expect("admitted");
+    let out = run_rolling(session, end, &policy, &store, stopping(20 * SECOND, inputs))
+        .unwrap_or_else(|error| panic!("{FLUSHES}: the stop could not checkpoint its head: {error:?}"));
+    let RollingStatus::Stopped { head, .. } = out.status else {
+        panic!("{RULED_CHOICE}");
+    };
+    assert_eq!(
+        (head.revision, head.seal),
+        (first_revision, first_seal),
+        "{RULED_CHOICE}: the stop ends at the head where the fold first fails"
+    );
+    assert!(
+        matches!(
+            out.listing.flight_recorder.map(|span| span.trigger),
+            Some(FlightRecorderTrigger::StoreFailure { .. })
+        ),
+        "the store refused a link of this run"
+    );
+    assert_eq!(
+        (
+            out.listing.complete_link_revisions.last(),
+            out.listing.checkpoint_revisions.last()
+        ),
+        (Some(&head.revision), Some(&head.revision)),
+        "{FLUSHES}: the stop keeps its head's link and checkpoints that head"
+    );
+}

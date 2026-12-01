@@ -47,3 +47,10 @@ old = '''            let resumed = Session::resume(&head.checkpoint, identity, b
 new = '''            let resumed = Session::resume(&head.checkpoint, identity, body, core, &replay);'''
 test = "-p ng-validate --test body_day the_leaking_body_stops_at_its_first_failure_and_is_carried_on_to_60_s_with_no_link_kept"
 budget = 1000
+
+[[mutant]]
+name = "the-stop-checkpoints-its-head-without-a-flush"
+path = "crates/ng-validate/src/trim.rs"
+old = '''                let head = match session.flush_store().and_then(|()| session.checkpoint()) {'''
+new = '''                let head = match session.checkpoint() {'''
+test = "-p ng-validate --test history_trim a_stop_whose_store_refused_the_failing_heads_link_once_flushes_it_and_checkpoints_that_head"
