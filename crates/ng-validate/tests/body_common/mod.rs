@@ -2,6 +2,7 @@ extern crate alloc;
 
 use core::cell::Cell;
 use ng_contract::*;
+use ng_validate::{anchor_moment, body_packet_with_the_drive_scale_held};
 
 pub const MILLISECOND: u64 = 1_000_000;
 pub const SECOND: u64 = 1_000 * MILLISECOND;
@@ -249,4 +250,84 @@ pub fn burned(body: &CompiledBody, columns: &[ColumnId], from: &[f64], to: &[f64
         }
     }
     burned
+}
+
+const LEAK_NOTE: &str = "synthetic: a test's leak";
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Leak {
+    Oxygen,
+    Carbon,
+    NitrogenGas,
+    Vasopressin,
+}
+impl Leak {
+    pub fn size(self) -> f64 {
+        match self {
+            Leak::Oxygen => 6e1,
+            Leak::Carbon => 5e1,
+            Leak::NitrogenGas => 3e1,
+            Leak::Vasopressin => -7e-3,
+        }
+    }
+    /// Each route's rate is sized so its row nets its size over the window it is refused in. The lungs breathe most of
+    /// the nitrogen gas in their gas out within a breath, so its route is near six times its size. That gas lowers
+    /// oxygen's row by about a third of each unit and carbon's by about a fortieth, so carbon dioxide's route takes
+    /// back carbon's share, and oxygen gas's route makes up what oxygen's row lacks of its size after the two oxygen
+    /// atoms each carbon dioxide brings.
+    pub fn route(self) -> (f64, &'static str) {
+        match self {
+            Leak::Oxygen => (5.82, "oxygen gas into the arteries' blood"),
+            Leak::Carbon => (5.39e1, "carbon dioxide into the arteries' blood"),
+            Leak::NitrogenGas => (1.73e2, "nitrogen gas into the pulmonary bed's gas"),
+            Leak::Vasopressin => (self.size(), "vasopressin into the central veins' blood"),
+        }
+    }
+}
+
+#[allow(dead_code)]
+pub fn gate(at: u64, gate: Gate) -> BoundaryEvent {
+    let id = InputId::new(Digest::of_canonical(&[u8::from(gate == Gate::Open)]));
+    BoundaryEvent::new(
+        id,
+        SimTime::from_ns(anchor_moment().nanoseconds() + at),
+        BoundaryInput::Void(gate),
+    )
+}
+
+#[allow(dead_code)]
+pub fn leaking_packet(body: &CompiledBody, rate: f64) -> ParameterPacket<SyntheticFixture> {
+    let mut packet = body_packet_with_the_drive_scale_held(body, finite(rate)).expect("a packet");
+    let (key, at) = (ParameterKey::new, Binding::Body);
+    let route = |leak: Leak| leak.route().0;
+    let stated = [
+        packet.synthetic(
+            key("bd.oxygen-leak"),
+            at,
+            finite::<Rate<Oxygen>>(route(Leak::Oxygen)),
+            LEAK_NOTE,
+        ),
+        packet.synthetic(
+            key("bd.carbon-dioxide-leak"),
+            at,
+            finite::<Rate<CarbonDioxide>>(route(Leak::Carbon)),
+            LEAK_NOTE,
+        ),
+        packet.synthetic(
+            key("bd.nitrogen-gas-leak"),
+            at,
+            finite::<Rate<NitrogenGas>>(route(Leak::NitrogenGas)),
+            LEAK_NOTE,
+        ),
+        packet.synthetic(
+            key("bd.vasopressin-leak"),
+            at,
+            finite::<Rate<Vasopressin>>(route(Leak::Vasopressin)),
+            LEAK_NOTE,
+        ),
+    ];
+    for stated in stated {
+        stated.expect("once");
+    }
+    packet
 }

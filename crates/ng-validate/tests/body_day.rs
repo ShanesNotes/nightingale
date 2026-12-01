@@ -1,6 +1,10 @@
 extern crate alloc;
 
+#[allow(dead_code)]
+mod body_common;
+
 use alloc::rc::Rc;
+use body_common::{gate, leaking_packet};
 use core::cell::Cell;
 use core::fmt::Write;
 use core::num::NonZeroU64;
@@ -16,7 +20,6 @@ const LONGEST_STEP: u64 = 10 * MILLISECOND;
 const WINDOW: u64 = 10 * SECOND;
 const QUARTER: f64 = 0.25;
 const LINK_CEILING: usize = 2_000_000_000;
-const LEAK_NOTE: &str = "synthetic: a test's leak";
 
 const RULED_STOP: &str = "12c ruling 6: \"the body's day run certifies to the first refusal, latches the flight \
                           recorder, and steps on with no link kept, folding a trace of named rows into minute means\"";
@@ -297,50 +300,6 @@ fn the_whole_body_runs_its_day_to_120_s_with_sleep_at_30_s_certified_and_folds_t
         minute from 0 s: core 310.141788, skin 306.136843, set point 309.783426, sudomotor 3.349842e-3
         minute from 60 s: core 310.141761, skin 306.119886, set point 309.780816, sudomotor 3.353812e-3
     "#]].assert_eq(&report);
-}
-
-fn gate(at_ns: u64, gate: Gate) -> BoundaryEvent {
-    let id = InputId::new(Digest::of_canonical(&[u8::from(gate == Gate::Open)]));
-    BoundaryEvent::new(
-        id,
-        SimTime::from_ns(anchor_moment().nanoseconds() + at_ns),
-        BoundaryInput::Void(gate),
-    )
-}
-
-fn leaking_packet(body: &CompiledBody, rate: f64) -> ParameterPacket<SyntheticFixture> {
-    let mut packet = body_packet_with_the_drive_scale_held(body, finite(rate)).expect("a packet");
-    let (key, body) = (ParameterKey::new, Binding::Body);
-    let stated = [
-        packet.synthetic(
-            key("bd.oxygen-leak"),
-            body,
-            finite::<Rate<Oxygen>>(5.82),
-            LEAK_NOTE,
-        ),
-        packet.synthetic(
-            key("bd.carbon-dioxide-leak"),
-            body,
-            finite::<Rate<CarbonDioxide>>(5.39e1),
-            LEAK_NOTE,
-        ),
-        packet.synthetic(
-            key("bd.nitrogen-gas-leak"),
-            body,
-            finite::<Rate<NitrogenGas>>(1.73e2),
-            LEAK_NOTE,
-        ),
-        packet.synthetic(
-            key("bd.vasopressin-leak"),
-            body,
-            finite::<Rate<Vasopressin>>(-7e-3),
-            LEAK_NOTE,
-        ),
-    ];
-    for stated in stated {
-        stated.expect("once");
-    }
-    packet
 }
 
 fn opens(body: &CompiledBody) -> BoundaryEvent {
