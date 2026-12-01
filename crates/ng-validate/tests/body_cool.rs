@@ -8,8 +8,8 @@ const MILLISECOND: u64 = 1_000_000;
 const SECOND: u64 = 1_000 * MILLISECOND;
 const LONGEST_STEP: u64 = 10 * MILLISECOND;
 const COOL_STEP: u64 = SECOND;
-/// The shortest pass that shows the order: the shiver command leaves its tail in the seventeenth breath,
-/// which ends at 88.668 s.
+/// The shortest pass that shows the order: the shortest whole multiple of 10 s at which the shiver command leaves its
+/// tail within a whole breath.
 const COOL_ENDS: u64 = 90 * SECOND;
 /// The warm room's bound on the skin arteriole's resistance against its closed form.
 const FORM: f64 = 1e-6;
