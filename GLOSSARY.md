@@ -952,6 +952,10 @@ _Avoid_: cycle (the packet's equal-interval pass)
 **Day trace**:
 One mean per beat of each quantity the day checks read, folded from each accepted step while a run steps, with which of the plan's events applied. It is never rebuilt from history or taken from a previous run.
 
+**Minute trace**:
+One mean per whole minute of each row a run names, from the run's first head, with each accepted step's value held over its length. It is folded from each accepted step while the run steps, never rebuilt from history or taken from a previous run, so a day run of the body that stops at its certificate's first failure and is carried on folds one trace through both parts. The day checks read a day trace, never a minute trace.
+_Avoid_: day trace (one mean per beat of what the day checks read)
+
 **Counterfactual run**:
 A run from the same start with one meal of its day plan removed. That meal's day checks read against it, so the posture change and earlier meals cancel.
 
