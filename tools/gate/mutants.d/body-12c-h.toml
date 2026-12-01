@@ -23,3 +23,27 @@ path = "crates/ng-validate/src/trim.rs"
 old = '''                    certificate: Err(failure),'''
 new = '''                    certificate: fold.certificate(),'''
 test = "-p ng-validate --test history_trim a_run_stopped_before_its_coverage_span_hands_back_the_folds_own_failure_with_its_quantity_and_window"
+
+[[mutant]]
+name = "the-day-run-keeps-to-the-end-and-does-not-stop"
+path = "crates/ng-validate/src/body/day_run.rs"
+old = '''        after_failure: AfterFailure::Stop,'''
+new = '''        after_failure: AfterFailure::KeepToTheEnd,'''
+test = "-p ng-validate --test body_day the_leaking_body_stops_at_its_first_failure_and_is_carried_on_to_60_s_with_no_link_kept"
+budget = 1000
+
+[[mutant]]
+name = "the-carrying-on-keeps-its-links"
+path = "crates/ng-validate/src/body/day_run.rs"
+old = '''    let replay = ReplayStore::from_rolling(store, &nothing);'''
+new = '''    let replay = ReplayStore::from_rolling(store, store);'''
+test = "-p ng-validate --test body_day the_leaking_body_stops_at_its_first_failure_and_is_carried_on_to_60_s_with_no_link_kept"
+budget = 1000
+
+[[mutant]]
+name = "a-minute-mean-leaves-out-the-carried-on-steps"
+path = "crates/ng-validate/src/body/day_run.rs"
+old = '''            let resumed = Session::resume(&head.checkpoint, identity, body, &tracing, &replay);'''
+new = '''            let resumed = Session::resume(&head.checkpoint, identity, body, core, &replay);'''
+test = "-p ng-validate --test body_day the_leaking_body_stops_at_its_first_failure_and_is_carried_on_to_60_s_with_no_link_kept"
+budget = 1000

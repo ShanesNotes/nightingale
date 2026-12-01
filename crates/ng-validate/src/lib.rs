@@ -430,6 +430,7 @@ pub use body::{
     body_packet_with_the_drive_scale_held, body_room, body_schema, body_start_guess, whole_body,
     whole_body_leaking,
 };
+pub use body::{DayEnd, DayRun, DayRunError, DayRunSpec, DayStop, Minute, MinuteTrace, body_day_run};
 pub use burning::BurningBeds;
 pub use certificate::{
     Certificate, CertificateCheck, CertificateFailure, CertificateFold, CertificatePolicy, DriftRecheck,
