@@ -518,6 +518,15 @@ fn the_shiver_drive_is_zero_at_a_zero_command_rises_under_one_between_listed_com
             pair[1]
         );
     }
+    let at_one = (SHIVER_COMMANDS.iter())
+        .position(|&command| command == SHIVER_UNDER_ONE)
+        .expect("a listed command");
+    let [(below, under), (above, next)] = [at_one, at_one + 1].map(|at| (SHIVER_COMMANDS[at], drives[at]));
+    assert!(
+        next >= under,
+        "the shiver drive falls from {under:e} at a command of {below:e} to {next:e} at the next listed command, \
+         {above:e}"
+    );
     let swept = swept_commands();
     assert_eq!(swept.len(), SWEPT, "four commands a binade from 2^-20 to 2^511");
     for (command, drive) in swept.iter().zip(stated_shiver_drives(&swept)?) {
