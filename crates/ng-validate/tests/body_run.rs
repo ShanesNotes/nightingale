@@ -4,9 +4,9 @@ mod body_common;
 
 use alloc::collections::BTreeMap;
 use body_common::{
-    CEILINGS, Counted, Counts, Figure, Leak, MILLISECOND, QUARTER, RULE, SECOND, WIDEST, at_bed, burned,
-    burns, count, error_scale, every_column, finite, gate, holds, lead, leaking_packet, over_ceilings,
-    paid_by_a_works_payer, pays_work, site, structural_counts,
+    ANCHOR_CLOCK, CEILINGS, Counted, Counts, Figure, Leak, MILLISECOND, QUARTER, RULE, RUN_CLOCK, SECOND,
+    SetPointLaw, WIDEST, at_bed, burned, burns, count, error_scale, every_column, finite, gate, holds, lead,
+    leaking_packet, over_ceilings, paid_by_a_works_payer, pays_work, site, structural_counts,
 };
 use core::cell::Cell;
 use core::fmt::Write;
@@ -253,12 +253,7 @@ fn smooth_max(a: f64, b: f64, width: f64) -> f64 {
 }
 
 fn parameter(start: &Start, name: &'static str) -> Compensated {
-    (start.provenance.values().iter())
-        .find_map(|record| match record.name {
-            ValueName::Parameter { key, .. } if key == ParameterKey::new(name) => Some(record.value),
-            _ => None,
-        })
-        .unwrap_or_else(|| panic!("no parameter {name}"))
+    body_common::parameter(&start.provenance, name)
 }
 
 fn named(start: &Start, owner: &str, local: &str) -> RowId {
@@ -1430,15 +1425,6 @@ fn the_sleeping_branch_wakes_and_runs_on<'s>(
     (reference, report)
 }
 
-/// The clock's cosine and sine at each minute the reference run reaches, 06:55 to 06:59, written out because the
-/// host's sine and cosine are banned.
-const RUN_CLOCK: [(f64, f64); 5] = [
-    ANCHOR_CLOCK,
-    (-0.24192189559966773, 0.9702957262759965),
-    (-0.24615329302899303, 0.9692309097067544),
-    (-0.25038000405444144, 0.9681476403781077),
-    (-0.2546019482055276, 0.9670459389139431),
-];
 /// Stretches of the reference run in seconds after the anchor: one asleep in each clock minute that sleep touches and
 /// one awake in each minute after waking. Each keeps 5 s from the ends of its minute and its sleep state, so the first
 /// accepted heads at or past its two ends lie inside both.
@@ -1472,16 +1458,19 @@ fn sleeps_step_reaches_the_set_point(start: &Start, watch: &Watch) -> String {
             first.at,
             last.at
         );
-        let target = thermostat.target(RUN_CLOCK[minute as usize], if asleep { 1.0 } else { 0.0 });
+        let target = thermostat
+            .law
+            .target(RUN_CLOCK[minute as usize], if asleep { 1.0 } else { 0.0 });
         let over = (last.at - first.at) as f64 / SECOND as f64;
         let moved = lead(last.set_point.minus(first.set_point)) / over;
-        let [early, late] = [first, last].map(|moment| thermostat.speed * (target - lead(moment.set_point)));
+        let [early, late] =
+            [first, last].map(|moment| thermostat.law.speed * (target - lead(moment.set_point)));
         let (low, high) = if early < late {
             (early, late)
         } else {
             (late, early)
         };
-        let slack = thermostat.speed * error_scale(target);
+        let slack = thermostat.law.speed * error_scale(target);
         let line = format!(
             "the set point {} at 06:{} from {:.3} s to {:.3} s: moves {moved:.9e} a second, its form {early:.9e} to {late:.9e}",
             if asleep { "asleep" } else { "awake" },
@@ -3450,9 +3439,6 @@ const WINDY: Weather = Weather {
     clothing: 1.0,
 };
 const HEAT_WINDOW: u64 = MILLISECOND;
-/// The clock's cosine and sine at the anchor, 06:55, minute 415 of the day's 1,440, written out because the host's
-/// sine and cosine are banned.
-const ANCHOR_CLOCK: (f64, f64) = (-0.237685892326173, 0.9713420698132614);
 
 /// A room from `at` on, its input named by its air and its instant, so one room stated at two instants is two inputs and
 /// each cuts the step at its instant.
@@ -4406,9 +4392,7 @@ struct Thermostat {
     commands: [Command; 3],
     reference: f64,
     width: f64,
-    mean: f64,
-    terms: [f64; 5],
-    speed: f64,
+    law: SetPointLaw,
 }
 
 impl Thermostat {
@@ -4464,23 +4448,8 @@ impl Thermostat {
             ],
             reference: value("ns.skin-reference"),
             width: value("ns.command-width"),
-            mean: value("ns.thermostat-target"),
-            terms: [
-                "ns.target-day-cosine",
-                "ns.target-day-sine",
-                "ns.target-half-day-cosine",
-                "ns.target-half-day-sine",
-                "ns.target-sleep-step",
-            ]
-            .map(value),
-            speed: value("ns.thermostat-speed"),
+            law: SetPointLaw::of(&start.provenance),
         }
-    }
-    /// Research 12's set point's target at a clock reading and sleep state,
-    /// `M + a_1 C + b_1 S + a_2 (C C - S S) + b_2 S C + d s`.
-    fn target(&self, (cosine, sine): (f64, f64), asleep: f64) -> f64 {
-        let factors = [cosine, sine, cosine * cosine - sine * sine, sine * cosine, asleep];
-        (self.terms.iter().zip(factors)).fold(self.mean, |sum, (term, factor)| sum + term * factor)
     }
     /// Research 12's warm or cold form at the accepted state: the core against the set point over `D_c` and the skin
     /// thermoreceptor's store against the skin reference over `D_s`, against `theta`, smoothed at zero.
@@ -4507,7 +4476,7 @@ fn the_thermostats_set_point_and_each_command_meet_their_forms_at_the_admitted_s
 ) {
     let thermostat = Thermostat::of(start);
     let zero = lead(parameter(start, "mt.thermal-zero"));
-    let target = thermostat.target(ANCHOR_CLOCK, 0.0);
+    let target = thermostat.law.target(ANCHOR_CLOCK, 0.0);
     let mut report = String::new();
     writeln!(
         report,
@@ -4548,13 +4517,13 @@ fn the_thermostats_set_point_and_each_command_meet_their_forms_at_the_admitted_s
         session = until(session, at + HEAT_WINDOW);
         let to = session.record().accepted().value(thermostat.set_point);
         let moved = lead(to.minus(from)) / (HEAT_WINDOW as f64 / SECOND as f64);
-        let [first, last] = [from, to].map(|value| thermostat.speed * (target - lead(value)));
+        let [first, last] = [from, to].map(|value| thermostat.law.speed * (target - lead(value)));
         let (low, high) = if first < last {
             (first, last)
         } else {
             (last, first)
         };
-        let slack = thermostat.speed * error_scale(target);
+        let slack = thermostat.law.speed * error_scale(target);
         assert!(
             low - slack <= moved && moved <= high + slack,
             "the set point moves {moved:e} a second from {at} ns, its form {first:e} to {last:e}"

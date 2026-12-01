@@ -165,6 +165,64 @@ pub fn error_scale(value: f64) -> f64 {
     1e-9 + 1e-10 * value.abs()
 }
 
+/// The clock's cosine and sine at the anchor, 06:55, minute 415 of the day's 1,440, written out because the host's
+/// sine and cosine are banned.
+#[allow(dead_code)]
+pub const ANCHOR_CLOCK: (f64, f64) = (-0.237685892326173, 0.9713420698132614);
+/// The clock's cosine and sine at each minute the reference run reaches, 06:55 to 06:59, written out because the
+/// host's sine and cosine are banned.
+#[allow(dead_code)]
+pub const RUN_CLOCK: [(f64, f64); 5] = [
+    ANCHOR_CLOCK,
+    (-0.24192189559966773, 0.9702957262759965),
+    (-0.24615329302899303, 0.9692309097067544),
+    (-0.25038000405444144, 0.9681476403781077),
+    (-0.2546019482055276, 0.9670459389139431),
+];
+
+#[allow(dead_code)]
+pub fn parameter(provenance: &InitializationProvenance, name: &'static str) -> Compensated {
+    (provenance.values().iter())
+        .find_map(|record| match record.name {
+            ValueName::Parameter { key, .. } if key == ParameterKey::new(name) => Some(record.value),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no parameter {name}"))
+}
+
+/// The set point's law from the packet's values: it follows the set point's target at `speed`,
+/// `dT_set/dt = k_set (T_target - T_set)`.
+#[allow(dead_code)]
+pub struct SetPointLaw {
+    mean: f64,
+    terms: [f64; 5],
+    pub speed: f64,
+}
+#[allow(dead_code)]
+impl SetPointLaw {
+    pub fn of(provenance: &InitializationProvenance) -> Self {
+        let value = |name| lead(parameter(provenance, name));
+        Self {
+            mean: value("ns.thermostat-target"),
+            terms: [
+                "ns.target-day-cosine",
+                "ns.target-day-sine",
+                "ns.target-half-day-cosine",
+                "ns.target-half-day-sine",
+                "ns.target-sleep-step",
+            ]
+            .map(value),
+            speed: value("ns.thermostat-speed"),
+        }
+    }
+    /// Research 12's set point's target at a clock reading and sleep state,
+    /// `M + a_1 C + b_1 S + a_2 (C C - S S) + b_2 S C + d s`.
+    pub fn target(&self, (cosine, sine): (f64, f64), asleep: f64) -> f64 {
+        let factors = [cosine, sine, cosine * cosine - sine * sine, sine * cosine, asleep];
+        (self.terms.iter().zip(factors)).fold(self.mean, |sum, (term, factor)| sum + term * factor)
+    }
+}
+
 pub fn every_column(body: &CompiledBody) -> Vec<ColumnId> {
     let mut columns: Vec<ColumnId> = (body.instances().iter())
         .filter_map(|instance| match instance.target() {
