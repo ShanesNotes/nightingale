@@ -47,12 +47,12 @@ const SHIVER: Command = Command {
     threshold: "ns.shiver-threshold",
 };
 
-/// The core's set point `T_set`, memory that moves toward its target, `dT_set/dt = k_set deviation(T_target, T_set)`,
-/// with `T_target = M` until the clock and sleep move it, and three commands, each a weighted sum of the core's and the
-/// skin thermoreceptor's deviations against a threshold of its own: warm `smooth_max(e_c / D_c + e_s / D_s - theta, 0,
-/// w)` and cold `smooth_max(theta - e_c / D_c - e_s / D_s, 0, w)`, `e_c` the core against the set point and `e_s` the
-/// skin against the fixed skin reference (research 12, the rows 'The thermostat' and 'The set point'). The shiver
-/// command becomes arrow 87's shiver drive (the row 'Shivering').
+/// The core's set point `T_set`, memory that follows the set point's target, the mean `M` plus the clock's two
+/// harmonics and sleep's step (`set_point_rate`), and three commands, each a weighted sum of the core's and the skin
+/// thermoreceptor's deviations against a threshold of its own: warm `smooth_max(e_c / D_c + e_s / D_s - theta, 0, w)`
+/// and cold `smooth_max(theta - e_c / D_c - e_s / D_s, 0, w)`, `e_c` the core against the set point and `e_s` the skin
+/// against the fixed skin reference (research 12, the rows 'The thermostat' and 'The set point'). The shiver command
+/// becomes arrow 87's shiver drive (the row 'Shivering').
 pub(crate) fn declare<'b>(
     ns: &mut FragmentBuilder<'b, Nervous>,
     reflex: RateClass,
@@ -80,7 +80,7 @@ pub(crate) fn declare<'b>(
 /// The set point follows the set point's target, `dT_set/dt = k_set deviation(T_target, T_set)`, with
 /// `T_target = M + a_1 C + b_1 S + a_2 (C C - S S) + b_2 S C + d s`: `C` and `S` the cosine and sine of the clock's
 /// phase, so `C C - S S` is the cosine of twice the phase and `S C` half its sine, and `s` the sleep state (research
-/// 12, the row 'The set point'). The clock and sleep move the set point's target and nothing else.
+/// 12, the row 'The set point').
 pub(crate) fn set_point_rate<'b>(
     ns: &mut FragmentBuilder<'b, Nervous>,
     set_point: &StateSlot<'b, Nervous, Reference<Temperature>>,

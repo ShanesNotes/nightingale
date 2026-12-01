@@ -1190,12 +1190,11 @@ fn twins(packet: &mut ParameterPacket<SyntheticFixture>) -> Result<(), Admission
 
 /// The thermostat's packet, every value synthetic. Each key maps to research 16: the skin reference `T_s_ref` (NS-046),
 /// the mean `M` of the set point's target (NS-047, with the sudomotor command's threshold fixed by convention), the
-/// rhythm's terms `a_1` (NS-048), `b_1` (NS-049), `a_2` (NS-050) and `b_2` (NS-051), sleep's step `d` (NS-052) and the
-/// set point's speed `k_set` (NS-053), each command's core width `D_c`, skin width `D_s` and threshold `theta`
+/// clock's harmonic terms `a_1` (NS-048), `b_1` (NS-049), `a_2` (NS-050) and `b_2` (NS-051), sleep's step `d` (NS-052)
+/// and the set point's speed `k_set` (NS-053), each command's core width `D_c`, skin width `D_s` and threshold `theta`
 /// (sudomotor NS-037 to NS-039, constrictor NS-040 to NS-042, shiver NS-043 to NS-045), the commands' smoothing width
-/// (NS-055) and the shiver drive's (NS-056). `ns.thermostat-target` stays the mean while the clock and sleep move the
-/// set point's target about it. Model defaults with no row: the shiver drive's cap of one, and each junction's
-/// sudomotor, sympathetic and constrictor shares, set with the junctions'.
+/// (NS-055) and the shiver drive's (NS-056). Model defaults with no row: the shiver drive's cap of one, and each
+/// junction's sudomotor, sympathetic and constrictor shares, set with the junctions'.
 fn thermostat(packet: &mut ParameterPacket<SyntheticFixture>) -> Result<(), AdmissionError> {
     let body = Binding::Body;
     set::<Reference<Temperature>>(packet, "ns.skin-reference", body, SKIN_REFERENCE)?;
@@ -1364,13 +1363,7 @@ fn carbon_dioxide(packet: &mut ParameterPacket<SyntheticFixture>) -> Result<(), 
 /// moving the onset moves them. The salts' excess grows to the run's end, so a longer run leaves their bounds (body
 /// ticket 17). Their figures carry the sweat's salts, which follow the skin as evaporation's forcing leaves the mean
 /// that admission holds it at, and vasopressin's drift and settling rate carry the sweat, whose water the run that
-/// lowers the gland's maximal rate does not part from its heat (body ticket 12). Sodium's settling rate and chloride's
-/// drift, edge rate and settling rate each take one step more since the set point's target reads the clock and steps
-/// down in sleep (body ticket 12). A run with sleep's step at zero leaves both settling rates as they are and loosens
-/// both salts' drift and edge rate further, so the clock's harmonics loosen the four: the settling rates' windows close
-/// before sleep and before the first minute's edge, so the admitted state alone moves them, and no run parts
-/// chloride's drift and edge rate between the admitted state and the set point's target moving with the clock. That
-/// the clock's harmonics act through the sweat's salts, under the higher sweat rate the body admits with, is inferred.
+/// lowers the gland's maximal rate does not part from its heat (body ticket 12).
 /// Energy's figures are sized by native-contract 85's rule from the reference run, which includes the airway's latent
 /// heat (body ticket 12), and are sized again when body tickets 13 to 16 land. The payers of the stroke work and of the
 /// work of breathing take a hydrogen bound of their own, since their cells settle as their works do, and each is judged

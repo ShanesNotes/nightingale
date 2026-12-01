@@ -26,7 +26,7 @@ const SET_POINT_TERMS: [(&str, f64); 5] = [
     ("ns.target-sleep-step", -0.9),
 ];
 /// The hours the fixture states the clock at, its sleep state, and the factor on each of `SET_POINT_TERMS` there: `C`,
-/// `S`, `C C - S S`, `S C` and `s`, written out because the host's sine and cosine are banned.
+/// `S`, `C C - S S`, `S C` and `s`.
 const SET_POINT_TIMES: [(u64, Sleep, [f64; 5]); 4] = [
     (0, Sleep::Awake, [1.0, 0.0, 1.0, 0.0, 0.0]),
     (3, Sleep::Awake, [FRAC_1_SQRT_2, FRAC_1_SQRT_2, 0.0, 0.5, 0.0]),
@@ -111,7 +111,6 @@ fn set_point_packet(
     Ok(packet)
 }
 
-/// The set point's law reads the clock and sleep, so its fixture states both at its origin.
 fn set_point_port(hour: u64, sleep: Sleep) -> Result<BoundaryPort, AdmissionError> {
     let (origin, id) = (SimTime::from_ns(0), |name: &[u8]| {
         InputId::new(Digest::of_canonical(name))

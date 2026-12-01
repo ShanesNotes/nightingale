@@ -62,8 +62,7 @@ pub fn body_room(at: SimTime) -> BoundaryEvent {
     BoundaryEvent::new(id, at, BoundaryInput::Room(room))
 }
 
-/// The set point's target reads the clock, so every admission of the body states the time of day at the anchor. The
-/// run's clock counts from midnight, so the time of day is the anchor's time within its day.
+/// The set point's target reads the clock, so every admission of the body states the time of day at the anchor.
 pub fn body_clock(at: SimTime) -> BoundaryEvent {
     const DAY: u64 = 24 * 3_600 * 1_000_000_000;
     let id = InputId::new(Digest::of_canonical(b"the clock at the anchor"));

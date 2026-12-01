@@ -165,12 +165,10 @@ pub fn error_scale(value: f64) -> f64 {
     1e-9 + 1e-10 * value.abs()
 }
 
-/// The clock's cosine and sine at the anchor, 06:55, minute 415 of the day's 1,440, written out because the host's
-/// sine and cosine are banned.
+/// The clock's cosine and sine at the anchor, 06:55, minute 415 of the day's 1,440.
 #[allow(dead_code)]
 pub const ANCHOR_CLOCK: (f64, f64) = (-0.237685892326173, 0.9713420698132614);
-/// The clock's cosine and sine at each minute the reference run reaches, 06:55 to 06:59, written out because the
-/// host's sine and cosine are banned.
+/// The clock's cosine and sine at each minute the reference run reaches, 06:55 to 06:59.
 #[allow(dead_code)]
 pub const RUN_CLOCK: [(f64, f64); 5] = [
     ANCHOR_CLOCK,
@@ -190,7 +188,6 @@ pub fn parameter(provenance: &InitializationProvenance, name: &'static str) -> C
         .unwrap_or_else(|| panic!("no parameter {name}"))
 }
 
-/// The set point follows the set point's target as `dT_set/dt = speed (T_target - T_set)`.
 #[allow(dead_code)]
 pub struct SetPointLaw {
     mean: f64,
