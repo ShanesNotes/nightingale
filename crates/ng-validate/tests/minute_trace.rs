@@ -9,6 +9,10 @@ const MEANS: &str = "glossary, Minute trace: \"One mean per whole minute of each
                      first head, with each accepted step's value held over its length\"";
 const FOLDED: &str = "glossary, Minute trace: \"It is folded from each accepted step while the run steps\"";
 
+fn values(head: AcceptedStateView<'_>, ids: [RowId; 2]) -> [f64; 2] {
+    ids.map(|id| f64::from_bits(head.value(id).bits()[0]))
+}
+
 fn step_accepted<'m>(session: Session<'m, Running>) -> Session<'m, Running> {
     let mut step = session.step();
     loop {
@@ -74,5 +78,71 @@ fn a_row_held_constant_has_that_constant_as_each_whole_minutes_mean_whatever_the
                 );
             }
         }
+    }
+}
+
+#[test]
+fn a_changing_row_has_as_each_whole_minutes_mean_each_accepted_steps_value_at_its_end_held_over_its_length() {
+    let measure = |value: f64| Measure::<Water>::new(value).expect("finite");
+    let ramp = Delivery {
+        id: b"ramp",
+        from: SimTime::from_ns(10 * SECOND),
+        to: SimTime::from_ns(250 * SECOND),
+        amount: measure(360.0),
+    };
+    let case = TwoReservoirs::delivering([measure(500.0), measure(400.0)], vec![ramp]).expect("case");
+    let (body, ids) = (case.body(), case.rows());
+    let kinds = ids.map(|id| {
+        let row = body.rows().iter().find(|row| row.id() == id);
+        row.expect("a lumen").kind()
+    });
+    for step_s in [2, 7, 90, 150] {
+        let core = ReferenceIntegrator::new(step_s * SECOND);
+        let mut session = case.admit(&core, &KeepsNothing).expect("admitted");
+        let mut trace = MinuteTrace::new(body, &kinds).expect("the lumens are rows");
+        let first = session.record().accepted();
+        let mut heads = vec![(first.time().nanoseconds(), values(first, ids))];
+        trace.see(first);
+        while session.record().accepted().time() < SimTime::from_ns(330 * SECOND) {
+            session = step_accepted(session);
+            let head = session.record().accepted();
+            let now = values(head, ids);
+            assert_ne!(
+                now,
+                heads[heads.len() - 1].1,
+                "{step_s} s steps: the fixture changes a lumen at each step"
+            );
+            heads.push((head.time().nanoseconds(), now));
+            trace.see(head);
+        }
+        let start = heads[0].0;
+        let whole = (heads[heads.len() - 1].0 - start) / MINUTE;
+        let recomputed: Vec<(u64, [u64; 2])> = (0..whole)
+            .map(|k| {
+                let (from, to) = (start + k * MINUTE, start + (k + 1) * MINUTE);
+                let mut sums = [0.0; 2];
+                for step in heads.windows(2) {
+                    let (inside_from, inside_to) = (step[0].0.max(from), step[1].0.min(to));
+                    if inside_to > inside_from {
+                        for (sum, value) in sums.iter_mut().zip(step[1].1) {
+                            *sum += value * (inside_to - inside_from) as f64;
+                        }
+                    }
+                }
+                (from, sums.map(|sum| (sum / MINUTE as f64).to_bits()))
+            })
+            .collect();
+        let traced: Vec<(u64, [u64; 2])> = (trace.minutes().iter())
+            .map(|minute| {
+                let mean =
+                    |kind| Compensated::of(&minute.mean::<Water>(kind).expect("a traced row")).bits()[0];
+                (minute.start().nanoseconds(), kinds.map(mean))
+            })
+            .collect();
+        assert_eq!(
+            traced, recomputed,
+            "{step_s} s steps: {MEANS}, so each whole minute's mean is the sum over the accepted steps of each \
+             step's value at its end times the part of its length inside that minute, over 60 s"
+        );
     }
 }

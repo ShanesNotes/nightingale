@@ -99,3 +99,123 @@ path = "crates/ng-validate/src/body/day_run.rs"
 old = '''                    .map(|(&(kind, _), sum)| (kind, core::mem::take(sum) / MINUTE as f64))'''
 new = '''                    .map(|(&(kind, _), sum)| (kind, core::mem::take(sum) / (MINUTE - SECOND) as f64))'''
 test = "-p ng-validate --test minute_trace a_row_held_constant_has_that_constant_as_each_whole_minutes_mean_whatever_the_steps_length"
+
+[[mutant]]
+name = "a-minute-mean-holds-the-first-step-at-the-first-heads-value"
+path = "crates/ng-validate/src/body/day_run.rs"
+old = '''    minutes: Vec<Minute>,
+}
+impl MinuteTrace {
+    pub fn new(body: &CompiledBody, rows: &[RowKind]) -> Result<Self, DayRunError> {
+        let bound = |&kind: &RowKind| {
+            let found = body.rows().iter().find(|row| row.kind() == kind);
+            found
+                .map(|row| (kind, row.id()))
+                .ok_or(DayRunError::MissingRow(kind))
+        };
+        Ok(Self {
+            rows: rows.iter().map(bound).collect::<Result<_, _>>()?,
+            start: None,
+            last: None,
+            sums: vec![0.0; rows.len()],
+            minutes: Vec::new(),
+        })
+    }
+    /// Folds one accepted head: the run's first, then each one after the step that made it.
+    pub fn see(&mut self, head: AcceptedStateView<'_>) {
+        let time = head.time().nanoseconds();
+        let values: Vec<f64> = (self.rows.iter())
+            .map(|&(_, row)| f64::from_bits(head.value(row).bits()[0]))
+            .collect();'''
+new = '''    minutes: Vec<Minute>,
+    held: Vec<f64>,
+}
+impl MinuteTrace {
+    pub fn new(body: &CompiledBody, rows: &[RowKind]) -> Result<Self, DayRunError> {
+        let bound = |&kind: &RowKind| {
+            let found = body.rows().iter().find(|row| row.kind() == kind);
+            found
+                .map(|row| (kind, row.id()))
+                .ok_or(DayRunError::MissingRow(kind))
+        };
+        Ok(Self {
+            rows: rows.iter().map(bound).collect::<Result<_, _>>()?,
+            start: None,
+            last: None,
+            sums: vec![0.0; rows.len()],
+            minutes: Vec::new(),
+            held: Vec::new(),
+        })
+    }
+    /// Folds one accepted head: the run's first, then each one after the step that made it.
+    pub fn see(&mut self, head: AcceptedStateView<'_>) {
+        let time = head.time().nanoseconds();
+        let current: Vec<f64> = (self.rows.iter())
+            .map(|&(_, row)| f64::from_bits(head.value(row).bits()[0]))
+            .collect();
+        let values = if self.start.is_none() {
+            self.held = current.clone();
+            current
+        } else if self.held.is_empty() {
+            current
+        } else {
+            core::mem::take(&mut self.held)
+        };'''
+test = "-p ng-validate --test minute_trace a_changing_row_has_as_each_whole_minutes_mean_each_accepted_steps_value_at_its_end_held_over_its_length"
+
+[[mutant]]
+name = "a-minute-mean-holds-each-steps-length-at-the-value-of-the-head-before-it"
+path = "crates/ng-validate/src/body/day_run.rs"
+old = '''    minutes: Vec<Minute>,
+}
+impl MinuteTrace {
+    pub fn new(body: &CompiledBody, rows: &[RowKind]) -> Result<Self, DayRunError> {
+        let bound = |&kind: &RowKind| {
+            let found = body.rows().iter().find(|row| row.kind() == kind);
+            found
+                .map(|row| (kind, row.id()))
+                .ok_or(DayRunError::MissingRow(kind))
+        };
+        Ok(Self {
+            rows: rows.iter().map(bound).collect::<Result<_, _>>()?,
+            start: None,
+            last: None,
+            sums: vec![0.0; rows.len()],
+            minutes: Vec::new(),
+        })
+    }
+    /// Folds one accepted head: the run's first, then each one after the step that made it.
+    pub fn see(&mut self, head: AcceptedStateView<'_>) {
+        let time = head.time().nanoseconds();
+        let values: Vec<f64> = (self.rows.iter())
+            .map(|&(_, row)| f64::from_bits(head.value(row).bits()[0]))
+            .collect();'''
+new = '''    minutes: Vec<Minute>,
+    held: Vec<f64>,
+}
+impl MinuteTrace {
+    pub fn new(body: &CompiledBody, rows: &[RowKind]) -> Result<Self, DayRunError> {
+        let bound = |&kind: &RowKind| {
+            let found = body.rows().iter().find(|row| row.kind() == kind);
+            found
+                .map(|row| (kind, row.id()))
+                .ok_or(DayRunError::MissingRow(kind))
+        };
+        Ok(Self {
+            rows: rows.iter().map(bound).collect::<Result<_, _>>()?,
+            start: None,
+            last: None,
+            sums: vec![0.0; rows.len()],
+            minutes: Vec::new(),
+            held: Vec::new(),
+        })
+    }
+    /// Folds one accepted head: the run's first, then each one after the step that made it.
+    pub fn see(&mut self, head: AcceptedStateView<'_>) {
+        let time = head.time().nanoseconds();
+        let current: Vec<f64> = (self.rows.iter())
+            .map(|&(_, row)| f64::from_bits(head.value(row).bits()[0]))
+            .collect();
+        let previous = core::mem::replace(&mut self.held, current.clone());
+        let values = if previous.is_empty() { current } else { previous };'''
+test = "-p ng-validate --test minute_trace a_changing_row_has_as_each_whole_minutes_mean_each_accepted_steps_value_at_its_end_held_over_its_length"
