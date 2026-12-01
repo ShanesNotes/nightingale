@@ -1,0 +1,221 @@
+[[mutant]]
+name = "the-stop-latches-no-span"
+path = "crates/ng-validate/src/trim.rs"
+old = '''            let needed = failure.window().map(|window| window.start());
+            if store
+                .latch_flight_recorder('''
+new = '''            let needed = failure.window().map(|window| window.start());
+            if config.after_failure == AfterFailure::KeepToTheEnd
+                && store
+                .latch_flight_recorder('''
+test = "-p ng-validate --test history_trim a_stopped_run_ends_at_the_folds_first_failure_and_keeps_the_flight_recorders_span_to_that_head"
+
+[[mutant]]
+name = "the-stop-runs-on-past-the-failure-to-the-next-checkpoint"
+path = "crates/ng-validate/src/trim.rs"
+old = '''            if config.after_failure == AfterFailure::Stop {'''
+new = '''            if config.after_failure == AfterFailure::Stop && next_checkpoint.is_some_and(|deadline| time >= deadline) {'''
+test = "-p ng-validate --test history_trim a_stopped_run_ends_at_the_folds_first_failure_and_keeps_the_flight_recorders_span_to_that_head"
+
+[[mutant]]
+name = "the-stop-hands-back-the-coverage-failure"
+path = "crates/ng-validate/src/trim.rs"
+old = '''                    certificate: Err(failure),'''
+new = '''                    certificate: fold.certificate(),'''
+test = "-p ng-validate --test history_trim a_run_stopped_before_its_coverage_span_hands_back_the_folds_own_failure_with_its_quantity_and_window"
+
+[[mutant]]
+name = "the-day-run-keeps-to-the-end-and-does-not-stop"
+path = "crates/ng-validate/src/body/day_run.rs"
+old = '''        after_failure: AfterFailure::Stop,'''
+new = '''        after_failure: AfterFailure::KeepToTheEnd,'''
+test = "-p ng-validate --test body_day the_leaking_body_stops_at_its_first_failure_and_is_carried_on_to_61_s_with_no_link_kept"
+budget = 1000
+
+[[mutant]]
+name = "the-carrying-on-keeps-its-links"
+path = "crates/ng-validate/src/body/day_run.rs"
+old = '''    let replay = ReplayStore::from_rolling(store, &nothing);'''
+new = '''    let replay = ReplayStore::from_rolling(store, store);'''
+test = "-p ng-validate --test body_day the_leaking_body_stops_at_its_first_failure_and_is_carried_on_to_61_s_with_no_link_kept"
+budget = 1000
+
+[[mutant]]
+name = "a-minute-mean-leaves-out-the-carried-on-steps"
+path = "crates/ng-validate/src/body/day_run.rs"
+old = '''            let resumed = Session::resume(&head.checkpoint, identity, body, &tracing, &replay);'''
+new = '''            let resumed = Session::resume(&head.checkpoint, identity, body, core, &replay);'''
+test = "-p ng-validate --test body_day the_leaking_body_stops_at_its_first_failure_and_is_carried_on_to_61_s_with_no_link_kept"
+budget = 1000
+
+[[mutant]]
+name = "the-stop-checkpoints-its-head-without-a-flush"
+path = "crates/ng-validate/src/trim.rs"
+old = '''                let head = match session.flush_store().and_then(|()| session.checkpoint()) {'''
+new = '''                let head = match session.checkpoint() {'''
+test = "-p ng-validate --test history_trim a_stop_whose_store_refused_the_failing_heads_link_once_flushes_it_and_checkpoints_that_head"
+
+[[mutant]]
+name = "the-stop-does-not-finish-the-store"
+path = "crates/ng-validate/src/trim.rs"
+old = '''                store.record_exported_checkpoint(kept.revision, kept.time, kept.seal, kept.checkpoint);
+                store.finish();'''
+new = '''                store.record_exported_checkpoint(kept.revision, kept.time, kept.seal, kept.checkpoint);'''
+test = "-p ng-validate --test history_trim a_stop_keeps_only_its_spans_links_while_an_older_window_is_still_open"
+
+[[mutant]]
+name = "the-day-runs-core-steers-once-a-minute-has-closed"
+path = "crates/ng-validate/src/body/day_run.rs"
+old = '''        self.core.next_step(accepted)'''
+new = '''        self.core.next_step(accepted) - u64::from(!self.trace.borrow().minutes().is_empty())'''
+test = "-p ng-validate --test body_day the_leaking_body_stops_at_its_first_failure_and_is_carried_on_to_61_s_with_no_link_kept"
+budget = 1000
+
+[[mutant]]
+name = "a-minute-mean-weighs-each-step-as-one"
+path = "crates/ng-validate/src/body/day_run.rs"
+old = '''                *sum += value * (to - from) as f64;'''
+new = '''                *sum += value;'''
+test = "-p ng-validate --test minute_trace a_row_held_constant_has_that_constant_as_each_whole_minutes_mean_whatever_the_steps_length"
+
+[[mutant]]
+name = "a-minute-mean-does-not-split-a-step-at-the-minutes-end"
+path = "crates/ng-validate/src/body/day_run.rs"
+old = '''            let to = time.min(edge);
+            for (sum, value) in self.sums.iter_mut().zip(&values) {
+                *sum += value * (to - from) as f64;
+            }
+            if to == edge {'''
+new = '''            let to = time;
+            for (sum, value) in self.sums.iter_mut().zip(&values) {
+                *sum += value * (to - from) as f64;
+            }
+            if to >= edge {'''
+test = "-p ng-validate --test minute_trace a_row_held_constant_has_that_constant_as_each_whole_minutes_mean_whatever_the_steps_length"
+
+[[mutant]]
+name = "a-minute-mean-divides-by-59-s"
+path = "crates/ng-validate/src/body/day_run.rs"
+old = '''                    .map(|(&(kind, _), sum)| (kind, core::mem::take(sum) / MINUTE as f64))'''
+new = '''                    .map(|(&(kind, _), sum)| (kind, core::mem::take(sum) / (MINUTE - SECOND) as f64))'''
+test = "-p ng-validate --test minute_trace a_row_held_constant_has_that_constant_as_each_whole_minutes_mean_whatever_the_steps_length"
+
+[[mutant]]
+name = "a-minute-mean-holds-the-first-step-at-the-first-heads-value"
+path = "crates/ng-validate/src/body/day_run.rs"
+old = '''    minutes: Vec<Minute>,
+}
+impl MinuteTrace {
+    pub fn new(body: &CompiledBody, rows: &[RowKind]) -> Result<Self, DayRunError> {
+        let bound = |&kind: &RowKind| {
+            let found = body.rows().iter().find(|row| row.kind() == kind);
+            found
+                .map(|row| (kind, row.id()))
+                .ok_or(DayRunError::MissingRow(kind))
+        };
+        Ok(Self {
+            rows: rows.iter().map(bound).collect::<Result<_, _>>()?,
+            start: None,
+            last: None,
+            sums: vec![0.0; rows.len()],
+            minutes: Vec::new(),
+        })
+    }
+    /// Folds one accepted head: the run's first, then each one after the step that made it.
+    pub fn see(&mut self, head: AcceptedStateView<'_>) {
+        let time = head.time().nanoseconds();
+        let values: Vec<f64> = (self.rows.iter())
+            .map(|&(_, row)| f64::from_bits(head.value(row).bits()[0]))
+            .collect();'''
+new = '''    minutes: Vec<Minute>,
+    held: Vec<f64>,
+}
+impl MinuteTrace {
+    pub fn new(body: &CompiledBody, rows: &[RowKind]) -> Result<Self, DayRunError> {
+        let bound = |&kind: &RowKind| {
+            let found = body.rows().iter().find(|row| row.kind() == kind);
+            found
+                .map(|row| (kind, row.id()))
+                .ok_or(DayRunError::MissingRow(kind))
+        };
+        Ok(Self {
+            rows: rows.iter().map(bound).collect::<Result<_, _>>()?,
+            start: None,
+            last: None,
+            sums: vec![0.0; rows.len()],
+            minutes: Vec::new(),
+            held: Vec::new(),
+        })
+    }
+    /// Folds one accepted head: the run's first, then each one after the step that made it.
+    pub fn see(&mut self, head: AcceptedStateView<'_>) {
+        let time = head.time().nanoseconds();
+        let current: Vec<f64> = (self.rows.iter())
+            .map(|&(_, row)| f64::from_bits(head.value(row).bits()[0]))
+            .collect();
+        let values = if self.start.is_none() {
+            self.held = current.clone();
+            current
+        } else if self.held.is_empty() {
+            current
+        } else {
+            core::mem::take(&mut self.held)
+        };'''
+test = "-p ng-validate --test minute_trace a_changing_row_has_as_each_whole_minutes_mean_each_accepted_steps_value_at_its_end_held_over_its_length"
+
+[[mutant]]
+name = "a-minute-mean-holds-each-steps-length-at-the-value-of-the-head-before-it"
+path = "crates/ng-validate/src/body/day_run.rs"
+old = '''    minutes: Vec<Minute>,
+}
+impl MinuteTrace {
+    pub fn new(body: &CompiledBody, rows: &[RowKind]) -> Result<Self, DayRunError> {
+        let bound = |&kind: &RowKind| {
+            let found = body.rows().iter().find(|row| row.kind() == kind);
+            found
+                .map(|row| (kind, row.id()))
+                .ok_or(DayRunError::MissingRow(kind))
+        };
+        Ok(Self {
+            rows: rows.iter().map(bound).collect::<Result<_, _>>()?,
+            start: None,
+            last: None,
+            sums: vec![0.0; rows.len()],
+            minutes: Vec::new(),
+        })
+    }
+    /// Folds one accepted head: the run's first, then each one after the step that made it.
+    pub fn see(&mut self, head: AcceptedStateView<'_>) {
+        let time = head.time().nanoseconds();
+        let values: Vec<f64> = (self.rows.iter())
+            .map(|&(_, row)| f64::from_bits(head.value(row).bits()[0]))
+            .collect();'''
+new = '''    minutes: Vec<Minute>,
+    held: Vec<f64>,
+}
+impl MinuteTrace {
+    pub fn new(body: &CompiledBody, rows: &[RowKind]) -> Result<Self, DayRunError> {
+        let bound = |&kind: &RowKind| {
+            let found = body.rows().iter().find(|row| row.kind() == kind);
+            found
+                .map(|row| (kind, row.id()))
+                .ok_or(DayRunError::MissingRow(kind))
+        };
+        Ok(Self {
+            rows: rows.iter().map(bound).collect::<Result<_, _>>()?,
+            start: None,
+            last: None,
+            sums: vec![0.0; rows.len()],
+            minutes: Vec::new(),
+            held: Vec::new(),
+        })
+    }
+    /// Folds one accepted head: the run's first, then each one after the step that made it.
+    pub fn see(&mut self, head: AcceptedStateView<'_>) {
+        let time = head.time().nanoseconds();
+        let current: Vec<f64> = (self.rows.iter())
+            .map(|&(_, row)| f64::from_bits(head.value(row).bits()[0]))
+            .collect();
+        let previous = core::mem::replace(&mut self.held, current.clone());
+        let values = if previous.is_empty() { current } else { previous };'''
+test = "-p ng-validate --test minute_trace a_changing_row_has_as_each_whole_minutes_mean_each_accepted_steps_value_at_its_end_held_over_its_length"
