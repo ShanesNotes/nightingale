@@ -4060,7 +4060,6 @@ SKIP_CASES: tuple[tuple[str, str, bool, tuple[str, ...]], ...] = (
 
 
 def skip_cases() -> list[Violation]:
-    """10-rust.sh runs against stub cargo and python3, so each `cargo test` call's arguments are read back."""
     out = []
     for mode, first, helper_passes, want in SKIP_CASES:
         with tempfile.TemporaryDirectory(prefix="gate-skip-") as tmp:
