@@ -1366,11 +1366,11 @@ fn carbon_dioxide(packet: &mut ParameterPacket<SyntheticFixture>) -> Result<(), 
 /// that admission holds it at, and vasopressin's drift and settling rate carry the sweat, whose water the run that
 /// lowers the gland's maximal rate does not part from its heat (body ticket 12). Sodium's settling rate and chloride's
 /// drift, edge rate and settling rate each take one step more since the set point's target reads the clock and steps
-/// down in sleep (body ticket 12). A run with sleep's step at zero parts the step's share of each, and the settling
-/// rates' windows close before sleep and before the clock first turns, so the clock's terms at admission alone move
-/// them, while for chloride's drift and edge rate that run leaves admission and the set point's target moving with the
-/// clock together. That both act through the sweat's salts, under the higher sweat rate the clock's terms admit, is
-/// inferred.
+/// down in sleep (body ticket 12). A run with sleep's step at zero leaves both settling rates as they are and loosens
+/// both salts' drift and edge rate further, so the clock's terms loosen the four: the settling rates' windows close
+/// before sleep and before the clock first turns, so the admitted state alone moves them, and for chloride's drift and
+/// edge rate the admitted state and the set point's target moving with the clock are not parted. That the clock's
+/// terms act through the sweat's salts, under the higher sweat rate the body admits with, is inferred.
 /// Energy's figures are sized by native-contract 85's rule from the reference run, which includes the airway's latent
 /// heat (body ticket 12), and are sized again when body tickets 13 to 16 land. The payers of the stroke work and of the
 /// work of breathing take a hydrogen bound of their own, since their cells settle as their works do, and each is judged
