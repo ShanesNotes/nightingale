@@ -1013,6 +1013,21 @@ fn admission_refuses_the_body_before_any_solve_unless_its_port_states_sleep_the_
 }
 
 #[test]
+fn the_clock_stated_at_an_anchor_a_day_past_midnight_carries_its_time_of_day() {
+    const DAY: u64 = 24 * 3_600 * 1_000_000_000;
+    let since_midnight_ns = anchor_moment().nanoseconds();
+    let at = SimTime::from_ns(DAY + since_midnight_ns);
+    let stated = body_clock(at);
+    let carried = BoundaryEvent::new(stated.id(), at, BoundaryInput::Clock(Clock { since_midnight_ns }));
+    let read = |event| BoundaryPort::new(vec![event]).map(|port| port.digest());
+    assert_eq!(
+        read(stated),
+        read(carried),
+        "a day past 06:55, the clock states 06:55"
+    );
+}
+
+#[test]
 fn the_gut_transit_reads_both_lumens_so_admission_can_place_each_species_between_them()
 -> Result<(), AdmissionError> {
     let body = whole_body()?;

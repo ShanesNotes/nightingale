@@ -412,6 +412,22 @@
 //!     minute.mean(row)
 //! }
 //! ```
+//! A `TracedRow` comes only from `TracedRow::new`, which finds its row in the body in its dimension.
+//! ```compile_fail,E0451
+//! use core::marker::PhantomData;
+//! use ng_contract::*;
+//! use ng_validate::*;
+//! fn forged(kind: RowKind) -> TracedRow<Temperature> {
+//!     TracedRow { kind, dimension: PhantomData }
+//! }
+//! ```
+//! ```
+//! use ng_contract::*;
+//! use ng_validate::*;
+//! fn found(body: &CompiledBody, kind: RowKind) -> Result<TracedRow<Temperature>, DayRunError> {
+//!     TracedRow::new(body, kind)
+//! }
+//! ```
 
 extern crate alloc;
 
