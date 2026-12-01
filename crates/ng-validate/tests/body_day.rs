@@ -40,6 +40,9 @@ const ROLLING_DAY: &str = "native-contract 95: \"During a run the history store 
                            reaching back to the checkpoint before the oldest window still open\"";
 const MINUTE_TRACE: &str = "glossary, Minute trace: \"folded from each accepted step while the run steps, never \
                             rebuilt from history\"";
+const OBSERVES: &str = "crates/ng-contract/src/seam.rs: \"An implementor holds algorithm configuration, never accepted \
+                        continuation\"; the day run's core stands only as an observer, by 12c-h's ruling: \"accepted \
+                        as built if a run shows it cannot steer\"";
 
 fn at(seconds: u64) -> SimTime {
     SimTime::from_ns(anchor_moment().nanoseconds() + seconds * SECOND)
@@ -376,8 +379,16 @@ fn first_failure(
     panic!("the leaking body is refused before {} s", seconds(end));
 }
 
-fn uninterrupted(start: &Admitted, events: &[BoundaryEvent], end: SimTime, rows: &Rows) -> MinuteTrace {
-    let mut trace = MinuteTrace::new(&start.body, &rows.kinds()).expect("traced rows");
+struct Bare {
+    reached: SimTime,
+    seal: Digest,
+    accepted: u64,
+    refused: u64,
+    minutes: MinuteTrace,
+}
+
+fn uninterrupted(start: &Admitted, events: &[BoundaryEvent], end: SimTime, rows: &Rows) -> Bare {
+    let mut minutes = MinuteTrace::new(&start.body, &rows.kinds()).expect("traced rows");
     let resumed = Session::resume(
         &start.saved,
         &start.identity,
@@ -386,22 +397,41 @@ fn uninterrupted(start: &Admitted, events: &[BoundaryEvent], end: SimTime, rows:
         &KeepsNothing,
     );
     let mut session = enqueued(resumed.expect("resumed"), events);
-    trace.see(session.record().accepted());
+    let from = session.record().revision();
+    let mut refused = 0;
+    minutes.see(session.record().accepted());
     while session.record().accepted().time() < end {
-        session = accepted(session);
-        trace.see(session.record().accepted());
+        let mut step = session.step();
+        session = loop {
+            match step {
+                Step::Accepted(next, _) => break next,
+                Step::Refused(retrying) => {
+                    refused += 1;
+                    step = retrying.retry();
+                }
+                Step::Faulted(faulted) => panic!("{:?}", faulted.fault()),
+            }
+        };
+        minutes.see(session.record().accepted());
     }
-    trace
+    let record = session.record();
+    Bare {
+        reached: record.accepted().time(),
+        seal: record.seal().digest(),
+        accepted: record.revision() - from,
+        refused,
+        minutes,
+    }
 }
 
 #[test]
-fn the_leaking_body_stops_at_its_first_failure_and_is_carried_on_to_60_s_with_no_link_kept() {
+fn the_leaking_body_stops_at_its_first_failure_and_is_carried_on_to_61_s_with_no_link_kept() {
     let start = Admitted::of(
         whole_body_leaking().expect("compiled"),
         |body| leaking_packet(body, QUARTER),
         vec![gate(0, Gate::Shut)],
     );
-    let (rows, events, end) = (Rows::of(&start.body), vec![opens(&start.body)], at(60));
+    let (rows, events, end) = (Rows::of(&start.body), vec![opens(&start.body)], at(61));
     let (first_revision, first_seal, own) = first_failure(&start, &events, end);
     let store = RollingStore::new();
     let spec = start.spec(events.clone(), end, &rows);
@@ -475,13 +505,18 @@ fn the_leaking_body_stops_at_its_first_failure_and_is_carried_on_to_60_s_with_no
     };
     assert_eq!(
         bits(&run.minutes),
-        bits(&alone),
+        bits(&alone.minutes),
         "{RULED_STOP}; {MINUTE_TRACE}: the stopped run's minute means are an uninterrupted run's, bit for bit"
     );
     assert_eq!(
         run.minutes.minutes().len(),
         1,
-        "{MINUTE_TRACE}: one whole minute in 60 s"
+        "{MINUTE_TRACE}: one whole minute in 61 s, closed before the run's end"
+    );
+    assert_eq!(
+        (run.reached, run.seal, run.accepted, run.refused),
+        (alone.reached, alone.seal, alone.accepted, alone.refused),
+        "{OBSERVES}: the day run ends on the bare core's last head, with its accepted steps and refused attempts"
     );
     let mut report = format!(
         "stopped at {:.3} s on {:?} of {:?} over {:.3} s to {:.3} s: changed {:.4e} against {:.4e}\n",
@@ -511,7 +546,7 @@ fn the_leaking_body_stops_at_its_first_failure_and_is_carried_on_to_60_s_with_no
     }
     expect![[r#"
         stopped at 24.001 s on EdgeDrift of Of(Vasopressin) over 12.000 s to 24.001 s: changed 2.6973e-2 against 4.8001e-3
-        flight recorder from revision 0 to revision 4686; carried on to 60.001 s: 11692 accepted steps, 681 refused attempts
+        flight recorder from revision 0 to revision 4686; carried on to 61.000 s: 11878 accepted steps, 692 refused attempts
         minute from 0 s: core 310.224289, skin 306.169880, set point 310.150000, sudomotor 2.436270e-3
     "#]].assert_eq(&report);
 }
