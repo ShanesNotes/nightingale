@@ -70,3 +70,32 @@ old = '''        self.core.next_step(accepted)'''
 new = '''        self.core.next_step(accepted) - u64::from(!self.trace.borrow().minutes().is_empty())'''
 test = "-p ng-validate --test body_day the_leaking_body_stops_at_its_first_failure_and_is_carried_on_to_61_s_with_no_link_kept"
 budget = 1000
+
+[[mutant]]
+name = "a-minute-mean-weighs-each-step-as-one"
+path = "crates/ng-validate/src/body/day_run.rs"
+old = '''                *sum += value * (to - from) as f64;'''
+new = '''                *sum += value;'''
+test = "-p ng-validate --test minute_trace a_row_held_constant_has_that_constant_as_each_whole_minutes_mean_whatever_the_steps_length"
+
+[[mutant]]
+name = "a-minute-mean-does-not-split-a-step-at-the-minutes-end"
+path = "crates/ng-validate/src/body/day_run.rs"
+old = '''            let to = time.min(edge);
+            for (sum, value) in self.sums.iter_mut().zip(&values) {
+                *sum += value * (to - from) as f64;
+            }
+            if to == edge {'''
+new = '''            let to = time;
+            for (sum, value) in self.sums.iter_mut().zip(&values) {
+                *sum += value * (to - from) as f64;
+            }
+            if to >= edge {'''
+test = "-p ng-validate --test minute_trace a_row_held_constant_has_that_constant_as_each_whole_minutes_mean_whatever_the_steps_length"
+
+[[mutant]]
+name = "a-minute-mean-divides-by-59-s"
+path = "crates/ng-validate/src/body/day_run.rs"
+old = '''                    .map(|(&(kind, _), sum)| (kind, core::mem::take(sum) / MINUTE as f64))'''
+new = '''                    .map(|(&(kind, _), sum)| (kind, core::mem::take(sum) / (MINUTE - SECOND) as f64))'''
+test = "-p ng-validate --test minute_trace a_row_held_constant_has_that_constant_as_each_whole_minutes_mean_whatever_the_steps_length"
