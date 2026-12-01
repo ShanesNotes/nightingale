@@ -43,14 +43,28 @@ name = "the-clock-at-the-anchor-keeps-the-days-past-midnight"
 path = "crates/ng-validate/src/body/mod.rs"
 old = '''    let since_midnight_ns = at.nanoseconds() % DAY;'''
 new = '''    let since_midnight_ns = at.nanoseconds();'''
-test = "-p ng-validate --test body the_clock_stated_at_an_anchor_two_days_past_midnight_after_noon_carries_its_time_of_day"
+test = "-p ng-validate --test body the_clock_stated_one_and_two_days_past_midnight_after_noon_off_the_whole_second_carries_its_time_of_day"
 
 [[mutant]]
 name = "the-clock-at-the-anchor-is-taken-modulo-half-a-day"
 path = "crates/ng-validate/src/body/mod.rs"
 old = '''    let since_midnight_ns = at.nanoseconds() % DAY;'''
 new = '''    let since_midnight_ns = at.nanoseconds() % (DAY / 2);'''
-test = "-p ng-validate --test body the_clock_stated_at_an_anchor_two_days_past_midnight_after_noon_carries_its_time_of_day"
+test = "-p ng-validate --test body the_clock_stated_one_and_two_days_past_midnight_after_noon_off_the_whole_second_carries_its_time_of_day"
+
+[[mutant]]
+name = "the-clock-at-the-anchor-is-taken-modulo-two-days"
+path = "crates/ng-validate/src/body/mod.rs"
+old = '''    let since_midnight_ns = at.nanoseconds() % DAY;'''
+new = '''    let since_midnight_ns = at.nanoseconds() % (2 * DAY);'''
+test = "-p ng-validate --test body the_clock_stated_one_and_two_days_past_midnight_after_noon_off_the_whole_second_carries_its_time_of_day"
+
+[[mutant]]
+name = "the-clock-at-the-anchor-is-floored-to-the-minute"
+path = "crates/ng-validate/src/body/mod.rs"
+old = '''    let since_midnight_ns = at.nanoseconds() % DAY;'''
+new = '''    let since_midnight_ns = at.nanoseconds() % DAY / 60_000_000_000 * 60_000_000_000;'''
+test = "-p ng-validate --test body the_clock_stated_one_and_two_days_past_midnight_after_noon_off_the_whole_second_carries_its_time_of_day"
 
 [[mutant]]
 name = "a-traced-row-is-made-by-a-struct-literal"

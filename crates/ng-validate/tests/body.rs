@@ -1013,19 +1013,21 @@ fn admission_refuses_the_body_before_any_solve_unless_its_port_states_sleep_the_
 }
 
 #[test]
-fn the_clock_stated_at_an_anchor_two_days_past_midnight_after_noon_carries_its_time_of_day() {
-    const MINUTE: u64 = 60 * 1_000_000_000;
-    const DAY: u64 = 24 * 60 * MINUTE;
-    let since_midnight_ns = (18 * 60 + 55) * MINUTE;
-    let at = SimTime::from_ns(2 * DAY + since_midnight_ns);
-    let stated = body_clock(at);
-    let carried = BoundaryEvent::new(stated.id(), at, BoundaryInput::Clock(Clock { since_midnight_ns }));
+fn the_clock_stated_one_and_two_days_past_midnight_after_noon_off_the_whole_second_carries_its_time_of_day() {
+    const SECOND: u64 = 1_000_000_000;
+    const DAY: u64 = 24 * 3_600 * SECOND;
+    let since_midnight_ns = ((18 * 60 + 55) * 60 + 7) * SECOND + 1;
     let read = |event| BoundaryPort::new(vec![event]).map(|port| port.digest());
-    assert_eq!(
-        read(stated),
-        read(carried),
-        "two days past 18:55, the clock states 18:55"
-    );
+    for (days, past) in [(1, "a day"), (2, "two days")] {
+        let at = SimTime::from_ns(days * DAY + since_midnight_ns);
+        let stated = body_clock(at);
+        let carried = BoundaryEvent::new(stated.id(), at, BoundaryInput::Clock(Clock { since_midnight_ns }));
+        assert_eq!(
+            read(stated),
+            read(carried),
+            "{past} past 18:55:07 and 1 ns, the clock states 18:55:07 and 1 ns"
+        );
+    }
 }
 
 #[test]
