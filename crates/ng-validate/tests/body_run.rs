@@ -17,8 +17,8 @@ use ng_record::{AuthorizedInput, Checkpoint, Curve, Running, Session, Step};
 use ng_validate::*;
 
 const LONGEST_STEP: u64 = 10 * MILLISECOND;
-const PACKET: &str = "8b1dd520b86c4d3a20cb21718279cc1d5329b8906f01d621d339f697d50d53d0";
-const ADMITTED_SEAL: &str = "ebe7a7fe7328a98269e32e0b824f1c3ac15b6ce9c16b015820a8dda362a4c5cb";
+const PACKET: &str = "0ad8035412af258f27965ac686b56fd05360d1845dd51aa6c85839d4eee87d76";
+const ADMITTED_SEAL: &str = "34a3feec53b9cfddf4e1160c637828acbe3c81c070c91750b94d21280db3b5a5";
 
 /// The body's admission costs minutes, so one solve serves every check, each from a checkpoint of the admitted start.
 struct Start {
@@ -237,7 +237,7 @@ fn the_body_admits_at_06_55(start: &Start) {
     assert_eq!(hex(start.identity.packet().digest()), PACKET);
     assert_eq!(hex(start.session().record().seal().digest()), ADMITTED_SEAL);
     expect![[r#"
-        aortic valve shuts 0.285427992 s into the beat, leg veins 0.284798438 s
+        aortic valve shuts 0.285427745 s into the beat, leg veins 0.284779326 s
     "#]]
     .assert_eq(&closings(&start.provenance));
     let force = value(start, &start.session(), field("MS", "pump_force", Context::Body));
@@ -850,7 +850,7 @@ fn the_certificate_passes_on_ten_second_windows_over_the_first_minute_with_its_h
         writeln!(report, "{} {} moved", route.card(), route.name()).expect("a string takes it");
     }
     expect![[r#"
-        steps 11677, quantities 397, held routes 80
+        steps 11675, quantities 397, held routes 80
         EN vasopressin clearance moved
         EN vasopressin secretion moved
         GI gut chloride moved
@@ -943,7 +943,7 @@ fn line(worst: f64, figures: &Figures) -> String {
     )
 }
 
-const ADMITTED_CLOSINGS: &str = "aortic valve shuts 0.285427992 s into the beat, leg veins 0.284798438 s\n";
+const ADMITTED_CLOSINGS: &str = "aortic valve shuts 0.285427745 s into the beat, leg veins 0.284779326 s\n";
 
 /// No rest law reads the drive scale, so both admissions shut each valve at the same instants, and every row but the
 /// scale and every parameter admission calibrates, matched by key and binding, admits within admission's tolerance of
@@ -1897,13 +1897,13 @@ fn at_a_quarter_each_leak_is_refused_between_edges_against_its_drift() {
     }
     expect![[r#"
         leaking body at 0.25 a second: with its gate shut it passes each leak's own policy over 40 s; its rows' mean change from 20.001 s to 36.001 s
-        Element(Oxygen) moves -4.3423e0 a second; its leak, +5.82e0 a second of oxygen gas into the arteries' blood, nets +5.9993e1 from 20.001 s to 32.001 s against its size +6e1
-        Element(Carbon) moves -3.5229e0 a second; its leak, +5.39e1 a second of carbon dioxide into the arteries' blood, nets +4.9960e1 from 20.001 s to 32.001 s against its size +5e1
-        Of(NitrogenGas) moves -7.0111e-1 a second; its leak, +1.73e2 a second of nitrogen gas into the pulmonary bed's gas, nets +2.9975e1 from 20.001 s to 32.001 s against its size +3e1
-        Of(Vasopressin) moves +1.1958e-4 a second; its leak, -7e-3 a second of vasopressin into the central veins' blood, nets -6.9589e-3 from 20.001 s to 32.001 s against its size -7e-3
-        Element(Oxygen) refused between edges from 20.001 s to 32.001 s: changed +6.6877e2 against 4.8001e2
-        Element(Carbon) refused between edges from 20.001 s to 32.001 s: changed +5.5721e2 against 3.6001e2
-        Of(NitrogenGas) refused between edges from 20.001 s to 32.001 s: changed +3.5085e2 against 2.4000e2
+        Element(Oxygen) moves -4.3438e0 a second; its leak, +5.82e0 a second of oxygen gas into the arteries' blood, nets +5.9992e1 from 20.001 s to 32.001 s against its size +6e1
+        Element(Carbon) moves -3.5270e0 a second; its leak, +5.39e1 a second of carbon dioxide into the arteries' blood, nets +4.9954e1 from 20.001 s to 32.001 s against its size +5e1
+        Of(NitrogenGas) moves -7.0166e-1 a second; its leak, +1.73e2 a second of nitrogen gas into the pulmonary bed's gas, nets +2.9969e1 from 20.001 s to 32.001 s against its size +3e1
+        Of(Vasopressin) moves +1.2000e-4 a second; its leak, -7e-3 a second of vasopressin into the central veins' blood, nets -6.9593e-3 from 20.001 s to 32.001 s against its size -7e-3
+        Element(Oxygen) refused between edges from 20.001 s to 32.001 s: changed +6.6873e2 against 4.8001e2
+        Element(Carbon) refused between edges from 20.001 s to 32.001 s: changed +5.5709e2 against 3.6001e2
+        Of(NitrogenGas) refused between edges from 20.001 s to 32.001 s: changed +3.5078e2 against 2.4000e2
         Of(Vasopressin) refused between edges from 20.001 s to 32.001 s: changed -8.2196e-2 against 6.0001e-2
     "#]]
     .assert_eq(&report);
@@ -2111,23 +2111,23 @@ fn the_first_second_of_the_body_on_ng_solver_stays_where_it_was(start: &Start) {
         record.revision()
     );
     expect![[r#"
-        packet 8b1dd520b86c4d3a20cb21718279cc1d5329b8906f01d621d339f697d50d53d0
-        seal ecd847eb4f2a433880672c748f62d4896a99b20ea94bb5fde00f732cf8a26dfc
+        packet 0ad8035412af258f27965ac686b56fd05360d1845dd51aa6c85839d4eee87d76
+        seal 0ac2d5c85a553bb731f79ce672c32df6e61a0afa0b2deeff934b65f972b8fdfb
         steps 198
-        viscosity over its reference at the start 1.001587785
+        viscosity over its reference at the start 1.001577925
     "#]]
     .assert_eq(&pin);
     expect![[r#"
-         100.340302 ms  arterial pressure 134.673281  right atrial pressure 2.910726  portal vein pressure 6.250918  leg vein pressure 3.572441  heart rate 1.063976  sympathetic traffic 0.786575  filtration 1.664055  urine 0.015406  wall power 24651.264227  aortic flow 0.000000
-         201.203041 ms  arterial pressure 127.037800  right atrial pressure 3.345698  portal vein pressure 6.384986  leg vein pressure 3.733400  heart rate 1.081243  sympathetic traffic 0.085969  filtration 2.116302  urine 0.015406  wall power 15603.948671  aortic flow 39.556473
-         302.685566 ms  arterial pressure 118.711784  right atrial pressure 3.758990  portal vein pressure 6.167920  leg vein pressure 3.919670  heart rate 1.047356  sympathetic traffic 0.016384  filtration 2.356181  urine 0.015406  wall power 38266.883366  aortic flow 0.000000
-         402.950831 ms  arterial pressure 109.417040  right atrial pressure 3.266619  portal vein pressure 5.921040  leg vein pressure 4.268044  heart rate 1.004731  sympathetic traffic 0.012332  filtration 2.418855  urine 0.015406  wall power 14031.172947  aortic flow 0.000000
-         504.028973 ms  arterial pressure 100.951703  right atrial pressure 1.529223  portal vein pressure 5.668855  leg vein pressure 3.967332  heart rate 0.970401  sympathetic traffic 0.023183  filtration 2.352928  urine 0.015406  wall power 12029.555553  aortic flow 0.000000
-         608.059522 ms  arterial pressure 93.026989  right atrial pressure 0.930843  portal vein pressure 5.376308  leg vein pressure 3.270125  heart rate 0.947631  sympathetic traffic 0.075270  filtration 2.191943  urine 0.015406  wall power 8639.738925  aortic flow 0.000000
-         708.059522 ms  arterial pressure 86.040267  right atrial pressure 0.852711  portal vein pressure 5.153194  leg vein pressure 2.695374  heart rate 0.940735  sympathetic traffic 0.263562  filtration 1.990322  urine 0.015406  wall power 6304.640164  aortic flow 0.000000
-         808.059522 ms  arterial pressure 79.603591  right atrial pressure 1.021123  portal vein pressure 5.142707  leg vein pressure 2.450061  heart rate 0.952652  sympathetic traffic 0.644023  filtration 1.772389  urine 0.015406  wall power 4917.877289  aortic flow 0.000000
-         908.059522 ms  arterial pressure 73.687293  right atrial pressure 1.271941  portal vein pressure 5.417710  leg vein pressure 2.544416  heart rate 0.982971  sympathetic traffic 0.905294  filtration 1.553957  urine 0.015406  wall power 3950.371694  aortic flow 0.000000
-        1000.438207 ms  arterial pressure 68.659505  right atrial pressure 1.505438  portal vein pressure 5.782359  leg vein pressure 2.735924  heart rate 1.021838  sympathetic traffic 0.977702  filtration 1.360903  urine 0.015406  wall power 3078.613909  aortic flow 0.000000
+         100.341310 ms  arterial pressure 134.675714  right atrial pressure 2.911079  portal vein pressure 6.251282  leg vein pressure 3.572777  heart rate 1.063979  sympathetic traffic 0.786584  filtration 1.664048  urine 0.015385  wall power 24654.094464  aortic flow 0.000000
+         201.204089 ms  arterial pressure 127.039410  right atrial pressure 3.346148  portal vein pressure 6.385444  leg vein pressure 3.733805  heart rate 1.081245  sympathetic traffic 0.085957  filtration 2.116323  urine 0.015385  wall power 15605.390141  aortic flow 39.557693
+         302.685244 ms  arterial pressure 118.712829  right atrial pressure 3.759471  portal vein pressure 6.168379  leg vein pressure 3.920151  heart rate 1.047357  sympathetic traffic 0.016381  filtration 2.356212  urine 0.015385  wall power 38268.502367  aortic flow 0.000000
+         402.948042 ms  arterial pressure 109.417661  right atrial pressure 3.267110  portal vein pressure 5.921506  leg vein pressure 4.268559  heart rate 1.004731  sympathetic traffic 0.012329  filtration 2.418885  urine 0.015385  wall power 14032.209117  aortic flow 0.000000
+         504.023190 ms  arterial pressure 100.952018  right atrial pressure 1.529667  portal vein pressure 5.669324  leg vein pressure 3.967859  heart rate 0.970401  sympathetic traffic 0.023178  filtration 2.352954  urine 0.015385  wall power 12030.596388  aortic flow 0.000000
+         608.059522 ms  arterial pressure 93.026402  right atrial pressure 0.931190  portal vein pressure 5.376731  leg vein pressure 3.270584  heart rate 0.947629  sympathetic traffic 0.075266  filtration 2.191948  urine 0.015385  wall power 8640.296218  aortic flow 0.000000
+         708.059522 ms  arterial pressure 86.039326  right atrial pressure 0.853019  portal vein pressure 5.153566  leg vein pressure 2.695791  heart rate 0.940733  sympathetic traffic 0.263569  filtration 1.990313  urine 0.015385  wall power 6304.962903  aortic flow 0.000000
+         808.059522 ms  arterial pressure 79.602356  right atrial pressure 1.021409  portal vein pressure 5.143034  leg vein pressure 2.450436  heart rate 0.952651  sympathetic traffic 0.644052  filtration 1.772368  urine 0.015385  wall power 4918.046493  aortic flow 0.000000
+         908.059522 ms  arterial pressure 73.685814  right atrial pressure 1.272224  portal vein pressure 5.418003  leg vein pressure 2.544758  heart rate 0.982971  sympathetic traffic 0.905313  filtration 1.553926  urine 0.015385  wall power 3950.452461  aortic flow 0.000000
+        1000.438180 ms  arterial pressure 68.657842  right atrial pressure 1.505722  portal vein pressure 5.782616  leg vein pressure 2.736237  heart rate 1.021839  sympathetic traffic 0.977708  filtration 1.360867  urine 0.015385  wall power 3078.641493  aortic flow 0.000000
     "#]].assert_eq(&trace);
 }
 
@@ -2966,8 +2966,13 @@ fn each_bed_burns_its_demand_and_rests_where_the_packet_puts_it(start: &Start) {
         lead(ends[1]) - lead(ends[0])
     };
     let admitted = start.session();
+    let muscle = site::<CapillaryBed>("muscle bed");
+    let drive = named(start, "NS", "shiver_drive");
+    let drive = lead(admitted.record().accepted().value(drive));
+    let shivering = lead(site_parameter(start, "mt.shiver-demand", muscle)) * drive;
     for (key, demand) in DEMANDS {
         let bed = site::<CapillaryBed>(key);
+        let burning = if bed == muscle { demand + shivering } else { demand };
         let used: f64 = (columns.iter())
             .filter(|column| burns(body, **column) && at_bed(body, **column, bed))
             .map(|column| {
@@ -2977,8 +2982,8 @@ fn each_bed_burns_its_demand_and_rests_where_the_packet_puts_it(start: &Start) {
             })
             .sum();
         assert!(
-            key == "coronary bed" || (used - demand).abs() <= AT_DEMAND * demand,
-            "the {key} burns {used} oxygen a second against its demand of {demand}"
+            key == "coronary bed" || (used - burning).abs() <= AT_DEMAND * burning,
+            "the {key} burns {used} oxygen a second against its demand of {burning}"
         );
         for (species, space) in [
             (Species::Glucose, Space::Cells),
@@ -2992,7 +2997,11 @@ fn each_bed_burns_its_demand_and_rests_where_the_packet_puts_it(start: &Start) {
                 space,
             };
             let held = value(start, &admitted, kind);
-            let rest = lead(body_start_guess(kind).expect("a finite guess"));
+            let rest = if bed == muscle {
+                rest_at_demand(start, species, burning)
+            } else {
+                lead(body_start_guess(kind).expect("a finite guess"))
+            };
             let ripples = key == "coronary bed" && species == Species::Energy;
             assert!(
                 ripples || (held - rest).abs() <= AT_REST * rest.abs(),
@@ -3021,6 +3030,127 @@ fn each_bed_burns_its_demand_and_rests_where_the_packet_puts_it(start: &Start) {
             );
         }
     }
+}
+
+/// A bed's rest at its oxygen demand `D` from the laws' forms, where the packet's rest takes the bed's design demand:
+/// the held feeds `k (N_set - N)` meet the burns' glucose `g D / 6` and fatty acids `(1 - g) D / 23`, the held drain
+/// `k_w (W - W_set)` meets their water, and the bed heat's way to the core store, `J = E k_h`, meets their energy.
+fn rest_at_demand(start: &Start, species: Species, demand: f64) -> f64 {
+    let value = |name| lead(parameter(start, name));
+    let share = value("mt.glucose-share");
+    let (glucose, fat) = (share * demand / 6.0, (1.0 - share) * demand / 23.0);
+    match species {
+        Species::Glucose => value("mt.cell-glucose-set") - glucose / value("mt.feed-speed"),
+        Species::FattyAcids => value("mt.cell-fatty-acid-set") - fat / value("mt.feed-speed"),
+        Species::Water => {
+            value("mt.cell-water-set") + (6.0 * glucose + 16.0 * fat) / value("mt.cell-water-speed")
+        }
+        _ => demand / value("mt.oxygen-per-energy") / value("mt.bed-heat-speed"),
+    }
+}
+
+/// The muscle bed's oxygen rate at the accepted state, as `burn.rs` writes it.
+fn muscle_oxygen_rate(start: &Start, session: &Session<'_, Running>, shivering: bool) -> f64 {
+    let muscle = site::<CapillaryBed>("muscle bed");
+    let at = |name| lead(site_parameter(start, name, muscle));
+    let packet = |name| lead(parameter(start, name));
+    let view = session.record().accepted();
+    let row = |owner, local| lead(view.value(named(start, owner, local)));
+    let cells = |species| {
+        let kind = RowKind::Amount {
+            site: muscle,
+            species,
+            space: Space::Cells,
+        };
+        value(start, session, kind)
+    };
+    let pressure = cells(Species::Oxygen)
+        / (cells(Species::Water) * PARTIAL_VOLUME * packet("mt.tissue-oxygen-solubility"));
+    let breathing = at("mt.oxygen-demand") + packet("mt.oxygen-per-energy") * row("RS", "work_of_breathing");
+    let demand = if shivering {
+        breathing + at("mt.shiver-demand") * row("NS", "shiver_drive")
+    } else {
+        breathing
+    };
+    let width = packet("mt.oxygen-rate-width-share") * demand;
+    smooth_max(demand, 0.0, width) - smooth_max(demand - at("mt.oxygen-reach") * pressure, 0.0, width)
+}
+
+/// Ticket 12's first box for shivering: over a millisecond from 1 s, the oxygen the muscle bed's glucose and fatty
+/// acid burns take is held between its oxygen rate's form at the window's two ends, an event at each end landing a
+/// head there.
+#[test]
+fn the_muscle_beds_burns_take_the_oxygen_rate_of_a_demand_that_carries_the_shiver_drive() {
+    let start = Start::admitted();
+    let body = &start.body;
+    let links = MemoryStore::default();
+    let mut session = start.session_in(&links);
+    let ends = [SECOND, SECOND + HEAT_WINDOW];
+    for at in ends {
+        let named = Digest::of_canonical(&at.to_be_bytes());
+        let input = AuthorizedInput::from_command_receipt(named, weather(at, &RESTING));
+        session.enqueue(input).expect("enqueued");
+    }
+    let mut forms = Vec::new();
+    for at in ends {
+        session = until(session, at);
+        let landed = session.record().accepted().time().nanoseconds();
+        assert_eq!(
+            landed,
+            anchor_moment().nanoseconds() + at,
+            "the sample lands where its form is claimed"
+        );
+        forms.push([true, false].map(|shivering| muscle_oxygen_rate(&start, &session, shivering)));
+    }
+    let columns = every_column(body);
+    let from = anchor_moment().nanoseconds() + SECOND;
+    let (early, late) = (
+        exchanged(&session, &columns, from),
+        exchanged(&session, &columns, from + HEAT_WINDOW),
+    );
+    let muscle = site::<CapillaryBed>("muscle bed");
+    let oxygen: f64 = (columns.iter())
+        .filter(|column| {
+            let origin = body.columns()[column.index()].origin();
+            origin.owner == "MT"
+                && ["glucose burn", "fatty acid burn"].contains(&origin.local)
+                && at_bed(body, **column, muscle)
+        })
+        .map(|column| {
+            let taken = -count(body, *column, |_, species, _| species == Species::Oxygen);
+            taken * lead(late[column.index()].minus(early[column.index()]))
+        })
+        .sum::<f64>()
+        / (HEAT_WINDOW as f64 / SECOND as f64);
+    let bracket = |at: usize| {
+        let (first, last) = (forms[0][at], forms[1][at]);
+        let slack = 1e-5 * (first.abs() + last.abs());
+        let (low, high) = if first < last {
+            (first, last)
+        } else {
+            (last, first)
+        };
+        (low - slack, high + slack)
+    };
+    let ((low, high), (bare_low, bare_high)) = (bracket(0), bracket(1));
+    assert!(
+        low <= oxygen && oxygen <= high,
+        "the muscle bed's burns take {oxygen:e} oxygen a second from 1 s, its form {:e} to {:e}",
+        forms[0][0],
+        forms[1][0]
+    );
+    assert!(
+        high < bare_low || bare_high < low,
+        "the bracket {low:e} to {high:e} does not part from the form without the shiver drive's term, \
+         {bare_low:e} to {bare_high:e}"
+    );
+    expect![[r#"
+        the muscle bed's burns from 1.000 s: 2.515356066e1 oxygen a second, its form 2.515354909e1 to 2.515356745e1, without shivering 2.501284379e1 to 2.501286210e1
+    "#]].assert_eq(&format!(
+        "the muscle bed's burns from 1.000 s: {oxygen:.9e} oxygen a second, its form {:.9e} to {:.9e}, without \
+         shivering {:.9e} to {:.9e}\n",
+        forms[0][0], forms[1][0], forms[0][1], forms[1][1]
+    ));
 }
 
 struct Ticks(Cell<u64>);
@@ -3147,35 +3277,35 @@ fn the_whole_body_admits_runs_its_first_minute_and_holds_its_pins() {
     the_lining_moves_research_11s_form_over_the_first_minute(&start, &minute);
     report += &each_gas_closes_on_the_airway_the_room_and_the_membrane_over_two_whole_breaths(&start, minute);
     expect![[r#"
-        over the 11 whole breaths from 5.006 s to 59.430 s: the lung's interstitial water +7.6649e-5 a second, the pulmonary lymph +2.7426e-4 off its admitted 5.265165e-3
-        before the first breath edge: alveolar oxygen 101.293, carbon dioxide 28.357, venous return 77.33
-        breath from 5.006 s: alveolar oxygen 100.751 swinging 3.062, carbon dioxide 28.706 swinging 1.991, venous return's beat means 74.10 to 84.54 around 77.84, tidal volume 11021.6
-        breath from 10.037 s: alveolar oxygen 100.408 swinging 3.057, carbon dioxide 28.846 swinging 1.932, venous return's beat means 73.99 to 84.49 around 77.64, tidal volume 11026.2
-        breath from 15.074 s: alveolar oxygen 100.131 swinging 3.150, carbon dioxide 28.911 swinging 1.945, venous return's beat means 74.01 to 84.43 around 77.80, tidal volume 11016.7
-        breath from 20.091 s: alveolar oxygen 99.915 swinging 3.201, carbon dioxide 28.936 swinging 1.966, venous return's beat means 74.03 to 84.40 around 78.11, tidal volume 11001.8
-        breath from 25.078 s: alveolar oxygen 99.749 swinging 3.214, carbon dioxide 28.940 swinging 1.962, venous return's beat means 74.04 to 84.39 around 78.40, tidal volume 10987.4
-        breath from 30.036 s: alveolar oxygen 99.622 swinging 3.184, carbon dioxide 28.938 swinging 1.938, venous return's beat means 74.15 to 84.40 around 78.41, tidal volume 10974.4
-        breath from 34.971 s: alveolar oxygen 99.520 swinging 3.083, carbon dioxide 28.934 swinging 1.909, venous return's beat means 74.13 to 84.42 around 78.29, tidal volume 10957.5
-        breath from 39.886 s: alveolar oxygen 99.438 swinging 3.017, carbon dioxide 28.930 swinging 1.923, venous return's beat means 74.10 to 84.33 around 78.13, tidal volume 10948.0
-        breath from 44.787 s: alveolar oxygen 99.369 swinging 3.018, carbon dioxide 28.927 swinging 1.973, venous return's beat means 74.10 to 83.87 around 77.61, tidal volume 10941.3
-        breath from 49.676 s: alveolar oxygen 99.312 swinging 3.140, carbon dioxide 28.925 swinging 2.019, venous return's beat means 74.11 to 83.29 around 76.66, tidal volume 10937.2
-        breath from 54.557 s: alveolar oxygen 99.264 swinging 3.243, carbon dioxide 28.923 swinging 2.049, venous return's beat means 74.12 to 83.64 around 75.76, tidal volume 10933.9
-        highest alveolar oxygen 102.523 (4.101 times P50) at 2.024 s: plasma oxygen pressure 100.887 (4.035 times P50), bound 0.971002 of capacity
-        work of breathing: stated 5331.3, over two whole breaths from 49.676 s 5368.6
+        over the 11 whole breaths from 5.006 s to 59.426 s: the lung's interstitial water +7.6385e-5 a second, the pulmonary lymph +2.7421e-4 off its admitted 5.265972e-3
+        before the first breath edge: alveolar oxygen 101.241, carbon dioxide 28.398, venous return 77.34
+        breath from 5.006 s: alveolar oxygen 100.698 swinging 3.067, carbon dioxide 28.748 swinging 1.994, venous return's beat means 74.10 to 84.54 around 77.84, tidal volume 11021.7
+        breath from 10.037 s: alveolar oxygen 100.355 swinging 3.062, carbon dioxide 28.889 swinging 1.936, venous return's beat means 74.00 to 84.49 around 77.64, tidal volume 11026.4
+        breath from 15.074 s: alveolar oxygen 100.077 swinging 3.154, carbon dioxide 28.954 swinging 1.948, venous return's beat means 74.01 to 84.43 around 77.81, tidal volume 11016.7
+        breath from 20.091 s: alveolar oxygen 99.861 swinging 3.206, carbon dioxide 28.978 swinging 1.969, venous return's beat means 74.03 to 84.41 around 78.12, tidal volume 11001.8
+        breath from 25.079 s: alveolar oxygen 99.695 swinging 3.219, carbon dioxide 28.983 swinging 1.965, venous return's beat means 74.05 to 84.39 around 78.40, tidal volume 10987.3
+        breath from 30.037 s: alveolar oxygen 99.567 swinging 3.188, carbon dioxide 28.980 swinging 1.941, venous return's beat means 74.16 to 84.40 around 78.42, tidal volume 10974.2
+        breath from 34.970 s: alveolar oxygen 99.466 swinging 3.086, carbon dioxide 28.976 swinging 1.911, venous return's beat means 74.14 to 84.43 around 78.30, tidal volume 10957.1
+        breath from 39.885 s: alveolar oxygen 99.384 swinging 3.021, carbon dioxide 28.973 swinging 1.926, venous return's beat means 74.11 to 84.33 around 78.13, tidal volume 10947.6
+        breath from 44.785 s: alveolar oxygen 99.316 swinging 3.022, carbon dioxide 28.970 swinging 1.977, venous return's beat means 74.10 to 83.86 around 77.60, tidal volume 10940.9
+        breath from 49.674 s: alveolar oxygen 99.259 swinging 3.147, carbon dioxide 28.967 swinging 2.023, venous return's beat means 74.11 to 83.31 around 76.63, tidal volume 10936.8
+        breath from 54.554 s: alveolar oxygen 99.211 swinging 3.248, carbon dioxide 28.965 swinging 2.053, venous return's beat means 74.13 to 83.65 around 75.75, tidal volume 10933.4
+        highest alveolar oxygen 102.472 (4.099 times P50) at 2.024 s: plasma oxygen pressure 100.835 (4.033 times P50), bound 0.970909 of capacity
+        work of breathing: stated 5331.3, over two whole breaths from 49.674 s 5368.9
         alveolar water over whole breaths from 20.091 s: 1.02134 of the saturated vapour share
-        drive scale at admission 1.007417848447; over the first beat, to 0.998959168 s, 0.999997819456 by the trapezoid and 1.000013904372 from the set points
-        Energy: worst 6.0546e5, from admission 5.1047e5, steady 6.0917e5, inside a breath 5.0421e5
-        Element(Carbon): worst 6.6509e1, from admission 3.8478e1, steady 4.9940e1, inside a breath 2.0101e2
-        Element(Oxygen): worst 1.8722e3, from admission 1.8463e3, steady 1.0416e3, inside a breath 4.4955e3
-        Element(Hydrogen): worst 3.1879e-5, from admission 7.5207e-6, steady 3.1916e-5, inside a breath 1.5657e-5
-        Of(NitrogenGas): worst 3.4952e3, from admission 3.4596e3, steady 2.0754e3, inside a breath 8.6197e3
-        Of(Water): worst 2.8232e-2, from admission 2.3268e-2, steady 2.8401e-2, inside a breath 2.3094e-2
-        Of(Vasopressin): worst 3.6191e-3, from admission 3.8551e-4, steady 2.6442e-3, inside a breath 2.1374e-2
-        two breaths from 64.298 s to 74.023 s
-        Oxygen: in 4559.6173, out 3636.7414, across 899.3093, along 922.0110, gained 2.3567e1
-        CarbonDioxide: in 8.6850, out 679.6638, across -667.7520, along -671.3049, gained -3.2268e0
-        NitrogenGas: in 17144.1611, out 17137.7816, across 0.0000, along 0.0703, gained 6.3795e0
-        Water: in 0.0000, out 0.0389, across -0.0392, along -0.0389, gained 3.0044e-4
+        drive scale at admission 1.007415043243; over the first beat, to 0.998959182 s, 0.999997804272 by the trapezoid and 1.000013878058 from the set points
+        Energy: worst 6.0665e5, from admission 5.1087e5, steady 6.1032e5, inside a breath 5.0424e5
+        Element(Carbon): worst 6.6732e1, from admission 3.8527e1, steady 4.9965e1, inside a breath 2.0130e2
+        Element(Oxygen): worst 1.8725e3, from admission 1.8463e3, steady 1.0472e3, inside a breath 4.4954e3
+        Element(Hydrogen): worst 3.1988e-5, from admission 7.5144e-6, steady 3.2026e-5, inside a breath 1.5707e-5
+        Of(NitrogenGas): worst 3.4956e3, from admission 3.4596e3, steady 2.0868e3, inside a breath 8.6197e3
+        Of(Water): worst 2.8290e-2, from admission 2.3286e-2, steady 2.8458e-2, inside a breath 2.3096e-2
+        Of(Vasopressin): worst 3.6287e-3, from admission 3.8676e-4, steady 2.6623e-3, inside a breath 2.1411e-2
+        two breaths from 64.293 s to 74.016 s
+        Oxygen: in 4559.4600, out 3635.2902, across 900.9240, along 923.3167, gained 2.3246e1
+        CarbonDioxide: in 8.6847, out 680.5662, across -668.8482, along -672.1986, gained -3.0333e0
+        NitrogenGas: in 17143.5697, out 17136.8604, across 0.0000, along 0.4929, gained 6.7092e0
+        Water: in 0.0000, out 0.0389, across -0.0392, along -0.0389, gained 3.0084e-4
     "#]]
     .assert_eq(&report);
     let mut minute = format!(
@@ -3189,10 +3319,10 @@ fn the_whole_body_admits_runs_its_first_minute_and_holds_its_pins() {
         writeln!(minute, "refused {refusals} {reason}").expect("a string takes it");
     }
     expect![[r#"
-        steps 11677, solves 14427: ordinary 12357, landing 2070
+        steps 11675, solves 14429: ordinary 12357, landing 2072
         refused 74 Accuracy Algebraic(Slot { law: LawName { owner: "CV", local: "blood pressure" }, at: Site(SiteId { key: "left ventricle", class: VesselSegment }) })
         refused 242 Accuracy Memory(Slot { law: LawName { owner: "CV", local: "valves" }, at: Edge { from: SiteId { key: "left atrium", class: VesselSegment }, to: SiteId { key: "left ventricle", class: VesselSegment } } })
-        refused 303 Accuracy Memory(Slot { law: LawName { owner: "CV", local: "valves" }, at: Edge { from: SiteId { key: "left ventricle", class: VesselSegment }, to: SiteId { key: "systemic arteries", class: VesselSegment } } })
+        refused 305 Accuracy Memory(Slot { law: LawName { owner: "CV", local: "valves" }, at: Edge { from: SiteId { key: "left ventricle", class: VesselSegment }, to: SiteId { key: "systemic arteries", class: VesselSegment } } })
         refused 61 IterationLimit
     "#]]
     .assert_eq(&minute);
@@ -3213,25 +3343,25 @@ fn the_held_body_matches_admission_and_the_awake_loop_drives_ventilation() {
         report += &every_link_moves_its_reader_the_way_the_loop_needs(&start, &watch, &held_watch);
     }
     expect![[r#"
-        controlled admission: aortic valve shuts 0.285427992 s into the beat, leg veins 0.284798438 s
-        held admission: aortic valve shuts 0.285427992 s into the beat, leg veins 0.284798438 s
-        largest difference over every row but the drive scale 6.128e-9, 4.547e-3 of admission's tolerance, at Some(Amount { site: SiteId { key: "muscle bed", class: CapillaryBed }, space: Interstitium, species: Potassium }); over the 3 calibrated parameters 3.013e-12, 1.100e-14 of its value and 1.061e-4 of admission's tolerance, at Some(Parameter { key: ParameterKey { key: "rn.sodium-capacity" }, binding: Edge { from: SiteId { key: "renal tubule", class: VesselSegment }, to: SiteId { key: "peritubular bed", class: CapillaryBed } } })
-        held run: the drive scale is its rest's bits at all 11663 accepted steps
-        held Energy: worst 5.1004e5, from admission 5.1004e5, steady 4.8746e5, inside a breath 5.1172e5
-        held Element(Carbon): worst 4.6075e1, from admission 3.8294e1, steady 4.3029e1, inside a breath 2.0157e2
-        held Element(Oxygen): worst 1.8508e3, from admission 1.8470e3, steady 5.6836e1, inside a breath 4.4964e3
-        held Element(Hydrogen): worst 3.3630e-5, from admission 7.4907e-6, steady 3.3658e-5, inside a breath 1.6898e-5
-        held Of(NitrogenGas): worst 3.4629e3, from admission 3.4605e3, steady 8.2127e1, inside a breath 8.6213e3
-        held Of(Water): worst 2.3249e-2, from admission 2.3249e-2, steady 2.2903e-2, inside a breath 2.3431e-2
-        held Of(Vasopressin): worst 3.2277e-3, from admission 3.2446e-4, steady 1.5987e-3, inside a breath 2.1650e-2
+        controlled admission: aortic valve shuts 0.285427745 s into the beat, leg veins 0.284779326 s
+        held admission: aortic valve shuts 0.285427745 s into the beat, leg veins 0.284779326 s
+        largest difference over every row but the drive scale 4.419e-10, 4.377e-3 of admission's tolerance, at Some(Amount { site: SiteId { key: "systemic arteries", class: VesselSegment }, space: Lumen, species: Vasopressin }); over the 3 calibrated parameters 8.129e-12, 2.967e-14 of its value and 2.862e-4 of admission's tolerance, at Some(Parameter { key: ParameterKey { key: "rn.sodium-capacity" }, binding: Edge { from: SiteId { key: "renal tubule", class: VesselSegment }, to: SiteId { key: "peritubular bed", class: CapillaryBed } } })
+        held run: the drive scale is its rest's bits at all 11658 accepted steps
+        held Energy: worst 5.1044e5, from admission 5.1042e5, steady 4.8787e5, inside a breath 5.1181e5
+        held Element(Carbon): worst 4.6149e1, from admission 3.8310e1, steady 4.3096e1, inside a breath 2.0186e2
+        held Element(Oxygen): worst 1.8508e3, from admission 1.8470e3, steady 5.6451e1, inside a breath 4.4963e3
+        held Element(Hydrogen): worst 3.3749e-5, from admission 7.4835e-6, steady 3.3778e-5, inside a breath 1.6958e-5
+        held Of(NitrogenGas): worst 3.4629e3, from admission 3.4605e3, steady 8.2142e1, inside a breath 8.6213e3
+        held Of(Water): worst 2.3267e-2, from admission 2.3266e-2, steady 2.2926e-2, inside a breath 2.3436e-2
+        held Of(Vasopressin): worst 3.2353e-3, from admission 3.1612e-4, steady 1.5997e-3, inside a breath 2.1690e-2
         sign walk over whole breaths from 30 s to 60 s: 6 controlled breaths, 5 held
-        under-ventilation to the central sensor: acidity -3.373e-4 from its set point
-        under-ventilation to the peripheral sensor: x_p +1.677e-2 from its set point
-        the sensors to the drive scale: 1.020619, its central arm +1.997e-3 and peripheral arm +1.862e-2
-        the drive scale to the breath: 4.8990 s a breath against the period 5.0000 s, held 5.0000 s
-        the breath to ventilation: 2234.90 a second against held 2201.43
-        ventilation to alveolar carbon dioxide: 28.9296 against held 28.9671; alveolar oxygen 99.4215 against held 99.3667
-        alveolar to arterial carbon dioxide: over the clock from 30 s to 60 s, 29.9998 s and 29.9997 s, 30.0066 against held 30.0157, by -9.125e-3 where the cut breaths reach 2.662e-3; from 25 s by -6.977e-3, from 35 s by -1.186e-2; arterial oxygen pressure 90.1305 against held 90.1132, saturation 0.958906 against held 0.958869
+        under-ventilation to the central sensor: acidity -3.374e-4 from its set point
+        under-ventilation to the peripheral sensor: x_p +1.690e-2 from its set point
+        the sensors to the drive scale: 1.020765, its central arm +1.997e-3 and peripheral arm +1.877e-2
+        the drive scale to the breath: 4.8983 s a breath against the period 5.0000 s, held 5.0000 s
+        the breath to ventilation: 2235.14 a second against held 2201.42
+        ventilation to alveolar carbon dioxide: 28.9719 against held 29.0097; alveolar oxygen 99.3679 against held 99.3122
+        alveolar to arterial carbon dioxide: over the clock from 30 s to 60 s, 29.9998 s and 29.9995 s, 30.0508 against held 30.0600, by -9.220e-3 where the cut breaths reach 2.668e-3; from 25 s by -7.052e-3, from 35 s by -1.198e-2; arterial oxygen pressure 90.0748 against held 90.0574, saturation 0.958760 against held 0.958722
     "#]]
     .assert_eq(&report);
     a_water_bolus_dilutes_the_blood_and_leaves_its_gases_where_they_were(&start);
@@ -3259,37 +3389,37 @@ fn the_sleeping_branch_wakes_and_holds_the_reference_runs_pins() {
     );
     drop(reference);
     expect![[r#"
-        asleep from 30 s, branched at 29.990533 s; over whole breaths from 40 s to 60 s, 3 breaths asleep and 3 awake
-        asleep the drive scale 0.874224 and the breath 5.7193 s, awake 1.024349 and 4.8811 s
-        ventilation 1983.11 a second asleep against 2240.77 awake, by -2.577e2 where the cut pieces reach 5.774e0; from 35 s by -2.630e2, from 45 s by -2.538e2
-        arterial carbon dioxide over the clock, 19.9989 s and 19.9992 s, 30.1662 asleep against 30.0203 awake, by +1.459e-1 where the cut breaths reach 1.115e-2; from 35 s by +1.176e-1, from 45 s by +1.779e-1
-        alveolar carbon dioxide 29.3417 asleep against 28.9253 awake
-        asleep Energy: worst 7.1128e5 from 48.985 s to 58.985 s; from 30 s any ten seconds 7.1127e5, inside a breath 5.4977e5
-        asleep Element(Carbon): worst 3.3723e2 from 34.186 s to 44.186 s; from 30 s any ten seconds 3.3728e2, inside a breath 2.1645e2
-        asleep Element(Oxygen): worst 4.2636e3 from 31.802 s to 41.802 s; from 30 s any ten seconds 4.2554e3, inside a breath 4.6606e3
-        asleep Element(Hydrogen): worst 5.3512e-5 from 49.839 s to 59.839 s; from 30 s any ten seconds 5.3543e-5, inside a breath 3.1341e-5
-        asleep Of(NitrogenGas): worst 8.3407e3 from 34.104 s to 44.104 s; from 30 s any ten seconds 8.3376e3, inside a breath 8.9314e3
-        asleep Of(Water): worst 3.2964e-2 from 48.985 s to 58.985 s; from 30 s any ten seconds 3.2963e-2, inside a breath 2.5136e-2
-        asleep Of(Vasopressin): worst 1.5076e-2 from 44.221 s to 54.221 s; from 30 s any ten seconds 1.5041e-2, inside a breath 2.6384e-2
-        awake again from 150 s to 300 s; over whole breaths from 160 s, 29 breaths, the drive scale 1.057390 and the breath 4.7286 s, against 1.024349 and 4.8811 s awake and 0.874224 and 5.7193 s asleep
-        reference run: 59 breath edges from 5.006 s to 298.790 s, 56 windows between edges, the widest gap 5.8268 s to 35.870 s, the widest stretch 5.8268 s to 35.870 s
-        Energy: ten seconds 1.0817e6 from 150.091 s, inside a breath 5.8501e5; between edges 6.9438e4 a second from 147.616 s to 161.661 s, before the settling time 3.9358e4 from 15.074 s to 25.078 s
-        Element(Carbon): ten seconds 3.3723e2 from 34.186 s, inside a breath 2.1645e2; between edges 1.0706e1 a second from 30.043 s to 41.672 s, before the settling time 4.8555e0 from 5.006 s to 15.074 s
-        Element(Oxygen): ten seconds 4.2636e3 from 31.802 s, inside a breath 4.6606e3; between edges 1.8622e1 a second from 147.616 s to 161.661 s, before the settling time 3.4769e0 from 5.006 s to 15.074 s
-        Element(Hydrogen): ten seconds 6.9608e-5 from 60.359 s, inside a breath 3.8698e-5; between edges 6.8173e-6 a second from 64.476 s to 75.699 s, before the settling time 8.4964e-7 from 5.006 s to 15.074 s
-        Element(Hydrogen) at a payer: ten seconds 1.9376e-1 from 158.538 s; between edges 1.5792e-2 a second from 157.107 s to 170.846 s, before the settling time 9.2965e-3 from 5.006 s to 15.074 s
-        Of(NitrogenGas): ten seconds 8.3407e3 from 34.104 s, inside a breath 8.9314e3; between edges 5.9191e0 a second from 35.870 s to 47.434 s, before the settling time 3.6570e0 from 15.074 s to 25.078 s
-        Of(Water): ten seconds 5.1478e-2 from 150.091 s, inside a breath 2.7107e-2; between edges 3.3916e-3 a second from 152.569 s to 166.237 s, before the settling time 1.8103e-3 from 15.074 s to 25.078 s
-        Of(Sodium): ten seconds 4.2875e-3 from 290.000 s; between edges 4.2312e-4 a second from 284.508 s to 298.790 s, before the settling time 1.5722e-5 from 15.074 s to 25.078 s
-        Of(Chloride): ten seconds 4.4054e-3 from 290.000 s; between edges 4.3471e-4 a second from 284.508 s to 298.790 s, before the settling time 1.5940e-5 from 15.074 s to 25.078 s
-        Of(Potassium): ten seconds 1.1787e-4 from 290.000 s; between edges 1.1590e-5 a second from 284.508 s to 298.790 s, before the settling time 2.1752e-7 from 15.074 s to 25.078 s
-        Of(Vasopressin): ten seconds 2.0531e-2 from 287.838 s, inside a breath 2.6384e-2; between edges 2.1128e-3 a second from 284.508 s to 298.790 s, before the settling time 1.5461e-4 from 15.074 s to 25.078 s
-        heat made less heat lost over whole breaths, as a share of heat made: worst -5.2896e-2 from 147.616 s to 161.661 s over 53 windows
+        asleep from 30 s, branched at 29.990521 s; over whole breaths from 40 s to 60 s, 3 breaths asleep and 3 awake
+        asleep the drive scale 0.874391 and the breath 5.7182 s, awake 1.024515 and 4.8803 s
+        ventilation 1983.40 a second asleep against 2241.04 awake, by -2.576e2 where the cut pieces reach 5.803e0; from 35 s by -2.630e2, from 45 s by -2.538e2
+        arterial carbon dioxide over the clock, 19.9988 s and 19.9992 s, 30.2108 asleep against 30.0645 awake, by +1.463e-1 where the cut breaths reach 1.116e-2; from 35 s by +1.179e-1, from 45 s by +1.783e-1
+        alveolar carbon dioxide 29.3846 asleep against 28.9675 awake
+        asleep Energy: worst 7.1148e5 from 48.982 s to 58.982 s; from 30 s any ten seconds 7.1146e5, inside a breath 5.4981e5
+        asleep Element(Carbon): worst 3.3767e2 from 34.186 s to 44.186 s; from 30 s any ten seconds 3.3772e2, inside a breath 2.1675e2
+        asleep Element(Oxygen): worst 4.2627e3 from 31.801 s to 41.801 s; from 30 s any ten seconds 4.2552e3, inside a breath 4.6604e3
+        asleep Element(Hydrogen): worst 5.3709e-5 from 49.849 s to 59.849 s; from 30 s any ten seconds 5.3742e-5, inside a breath 3.1453e-5
+        asleep Of(NitrogenGas): worst 8.3390e3 from 34.104 s to 44.104 s; from 30 s any ten seconds 8.3356e3, inside a breath 8.9313e3
+        asleep Of(Water): worst 3.2976e-2 from 48.982 s to 58.982 s; from 30 s any ten seconds 3.2975e-2, inside a breath 2.5139e-2
+        asleep Of(Vasopressin): worst 1.5099e-2 from 44.221 s to 54.221 s; from 30 s any ten seconds 1.5066e-2, inside a breath 2.6427e-2
+        awake again from 150 s to 300 s; over whole breaths from 160 s, 29 breaths, the drive scale 1.057652 and the breath 4.7274 s, against 1.024515 and 4.8803 s awake and 0.874391 and 5.7182 s asleep
+        reference run: 59 breath edges from 5.006 s to 298.720 s, 56 windows between edges, the widest gap 5.8264 s to 35.870 s, the widest stretch 5.8264 s to 35.870 s
+        Energy: ten seconds 1.0812e6 from 150.059 s, inside a breath 5.8501e5; between edges 6.9451e4 a second from 147.581 s to 161.625 s, before the settling time 3.9400e4 from 15.074 s to 25.079 s
+        Element(Carbon): ten seconds 3.3767e2 from 34.186 s, inside a breath 2.1675e2; between edges 1.0719e1 a second from 30.043 s to 41.671 s, before the settling time 4.8648e0 from 5.006 s to 15.074 s
+        Element(Oxygen): ten seconds 4.2627e3 from 31.801 s, inside a breath 4.6604e3; between edges 1.8636e1 a second from 147.581 s to 161.625 s, before the settling time 3.4833e0 from 5.006 s to 15.074 s
+        Element(Hydrogen): ten seconds 6.9821e-5 from 60.355 s, inside a breath 3.8807e-5; between edges 6.8375e-6 a second from 64.470 s to 75.690 s, before the settling time 8.5122e-7 from 5.006 s to 15.074 s
+        Element(Hydrogen) at a payer: ten seconds 1.9596e-1 from 158.500 s; between edges 1.5999e-2 a second from 157.074 s to 170.806 s, before the settling time 9.2762e-3 from 5.006 s to 15.074 s
+        Of(NitrogenGas): ten seconds 8.3390e3 from 34.104 s, inside a breath 8.9313e3; between edges 5.9145e0 a second from 35.870 s to 47.432 s, before the settling time 3.6620e0 from 15.074 s to 25.079 s
+        Of(Water): ten seconds 5.1470e-2 from 150.059 s, inside a breath 2.7112e-2; between edges 3.3953e-3 a second from 152.538 s to 166.198 s, before the settling time 1.8122e-3 from 15.074 s to 25.079 s
+        Of(Sodium): ten seconds 4.3192e-3 from 290.001 s; between edges 4.2614e-4 a second from 284.441 s to 298.720 s, before the settling time 1.5958e-5 from 15.074 s to 25.079 s
+        Of(Chloride): ten seconds 4.4366e-3 from 290.001 s; between edges 4.3768e-4 a second from 284.441 s to 298.720 s, before the settling time 1.6175e-5 from 15.074 s to 25.079 s
+        Of(Potassium): ten seconds 1.1746e-4 from 290.001 s; between edges 1.1546e-5 a second from 284.441 s to 298.720 s, before the settling time 2.1752e-7 from 15.074 s to 25.079 s
+        Of(Vasopressin): ten seconds 2.0575e-2 from 287.835 s, inside a breath 2.6427e-2; between edges 2.1035e-3 a second from 284.441 s to 298.720 s, before the settling time 1.5531e-4 from 15.074 s to 25.079 s
+        heat made less heat lost over whole breaths, as a share of heat made: worst -5.2825e-2 from 147.581 s to 161.625 s over 53 windows
         evaporation's forcing: its period 300 s, the anchor 83 periods from the clock's zero
-        Sodium over the first minute from 0 s to 60 s: gut +1.000000e0, urine -9.914797e-1, sweat -8.494202e-3, gut less urine less sweat +2.6105e-5 a second
-        Chloride over the first minute from 0 s to 60 s: gut +1.050000e0, urine -1.041479e0, sweat -8.494202e-3, gut less urine less sweat +2.6521e-5 a second
-        Sodium over the reference run from 0 s to 300 s: gut +1.000000e0, urine -9.913924e-1, sweat -8.411633e-3, gut less urine less sweat +1.9597e-4 a second
-        Chloride over the reference run from 0 s to 300 s: gut +1.050000e0, urine -1.041388e0, sweat -8.411633e-3, gut less urine less sweat +2.0079e-4 a second
+        Sodium over the first minute from 0 s to 60 s: gut +1.000000e0, urine -9.913526e-1, sweat -8.620941e-3, gut less urine less sweat +2.6468e-5 a second
+        Chloride over the first minute from 0 s to 60 s: gut +1.050000e0, urine -1.041352e0, sweat -8.620941e-3, gut less urine less sweat +2.6884e-5 a second
+        Sodium over the reference run from 0 s to 300 s: gut +1.000000e0, urine -9.912655e-1, sweat -8.536673e-3, gut less urine less sweat +1.9782e-4 a second
+        Chloride over the reference run from 0 s to 300 s: gut +1.050000e0, urine -1.041261e0, sweat -8.536673e-3, gut less urine less sweat +2.0263e-4 a second
     "#]]
     .assert_eq(&report);
 }
@@ -3661,32 +3791,32 @@ fn each_tissue_heat_law_matches_its_form_in_two_rooms_and_evaporation_posts_wate
     let start = Start::admitted_with(body, packet, Vec::new());
     let report = tissue_heat_forms_in_three_rooms(&start, [1.0; 4]);
     expect![[r#"
-        conduction to the skin at 1.000 s: 5.665766e5 a second
+        conduction to the skin at 1.000 s: 5.665220e5 a second
         conduction to the airway at 1.000 s: 8.799732e4 a second
-        dry heat loss at 1.000 s: 9.933739e5 a second
-        skin evaporative heat at 1.000 s: 2.324650e5 a second
-        unevaporated sweat at 1.000 s: 3.181061e-9 a second
-        sweat sodium at 1.000 s: 8.511759e-3 a second
-        sweat chloride at 1.000 s: 8.511759e-3 a second
-        sweat rate at 1.000 s: 8.240160e-4 a second
-        conduction to the skin at 1.001 s: 5.665766e5 a second
+        dry heat loss at 1.000 s: 9.948454e5 a second
+        skin evaporative heat at 1.000 s: 2.329212e5 a second
+        unevaporated sweat at 1.000 s: 3.178185e-9 a second
+        sweat sodium at 1.000 s: 8.638863e-3 a second
+        sweat chloride at 1.000 s: 8.638863e-3 a second
+        sweat rate at 1.000 s: 8.359349e-4 a second
+        conduction to the skin at 1.001 s: 5.665220e5 a second
         conduction to the airway at 1.001 s: 8.799660e4 a second
-        dry heat loss at 1.001 s: 4.486423e5 a second
-        skin evaporative heat at 1.001 s: 4.334766e5 a second
-        unevaporated sweat at 1.001 s: 1.641558e-9 a second
-        sweat sodium at 1.001 s: 8.511759e-3 a second
-        sweat chloride at 1.001 s: 8.511759e-3 a second
-        sweat rate at 1.001 s: 8.240158e-4 a second
-        conduction to the skin at 1.002 s: 5.665759e5 a second
+        dry heat loss at 1.001 s: 4.500951e5 a second
+        skin evaporative heat at 1.001 s: 4.340950e5 a second
+        unevaporated sweat at 1.001 s: 1.640151e-9 a second
+        sweat sodium at 1.001 s: 8.638863e-3 a second
+        sweat chloride at 1.001 s: 8.638863e-3 a second
+        sweat rate at 1.001 s: 8.359347e-4 a second
+        conduction to the skin at 1.002 s: 5.665213e5 a second
         conduction to the airway at 1.002 s: 8.799546e4 a second
-        dry heat loss at 1.002 s: -3.678639e5 a second
-        skin evaporative heat at 1.002 s: 9.038629e3 a second
-        unevaporated sweat at 1.002 s: 4.132448e-4 a second
-        sweat sodium at 1.002 s: 8.511767e-3 a second
-        sweat chloride at 1.002 s: 8.511767e-3 a second
-        sweat rate at 1.002 s: 8.240159e-4 a second
-        at 1.002 s at humidity 0.846478: E_max 9.063088e3 beside E_rsw 1.812835e4, the sweat term 8.493458e3 beside the diffusion term 5.437853e2 a second
-        at 1.003 s at humidity 0.846478: E_max 9.065443e3 beside E_rsw 1.812837e4, the sweat term 8.495665e3 beside the diffusion term 5.439266e2 a second
+        dry heat loss at 1.002 s: -3.663924e5 a second
+        skin evaporative heat at 1.002 s: 9.170101e3 a second
+        unevaporated sweat at 1.002 s: 4.191867e-4 a second
+        sweat sodium at 1.002 s: 8.638870e-3 a second
+        sweat chloride at 1.002 s: 8.638870e-3 a second
+        sweat rate at 1.002 s: 8.359348e-4 a second
+        at 1.002 s at humidity 0.847023: E_max 9.194193e3 beside E_rsw 1.839057e4, the sweat term 8.617063e3 beside the diffusion term 5.516516e2 a second
+        at 1.003 s at humidity 0.847023: E_max 9.196548e3 beside E_rsw 1.839059e4, the sweat term 8.619271e3 beside the diffusion term 5.517929e2 a second
     "#]].assert_eq(&report);
 }
 
@@ -3844,32 +3974,32 @@ fn evaporation_bears_its_forcing_on_the_diffusion_term_alone_where_the_sweat_ter
         the forcing's factor at 1.001 s: 1.187018616
         the forcing's factor at 1.002 s: 1.187019859
         the forcing's factor at 1.003 s: 1.187021102
-        conduction to the skin at 1.000 s: 5.666096e5 a second
+        conduction to the skin at 1.000 s: 5.665551e5 a second
         conduction to the airway at 1.000 s: 8.799732e4 a second
-        dry heat loss at 1.000 s: 9.933447e5 a second
-        skin evaporative heat at 1.000 s: 2.727475e5 a second
-        unevaporated sweat at 1.000 s: 3.181122e-9 a second
-        sweat sodium at 1.000 s: 8.511334e-3 a second
-        sweat chloride at 1.000 s: 8.511334e-3 a second
-        sweat rate at 1.000 s: 8.239761e-4 a second
-        conduction to the skin at 1.001 s: 5.666097e5 a second
+        dry heat loss at 1.000 s: 9.948162e5 a second
+        skin evaporative heat at 1.000 s: 2.732429e5 a second
+        unevaporated sweat at 1.000 s: 3.178246e-9 a second
+        sweat sodium at 1.000 s: 8.638430e-3 a second
+        sweat chloride at 1.000 s: 8.638430e-3 a second
+        sweat rate at 1.000 s: 8.358944e-4 a second
+        conduction to the skin at 1.001 s: 5.665551e5 a second
         conduction to the airway at 1.001 s: 8.799660e4 a second
-        dry heat loss at 1.001 s: 4.486134e5 a second
-        skin evaporative heat at 1.001 s: 5.113487e5 a second
-        unevaporated sweat at 1.001 s: 1.641587e-9 a second
-        sweat sodium at 1.001 s: 8.511334e-3 a second
-        sweat chloride at 1.001 s: 8.511334e-3 a second
-        sweat rate at 1.001 s: 8.239759e-4 a second
-        conduction to the skin at 1.002 s: 5.666090e5 a second
+        dry heat loss at 1.001 s: 4.500662e5 a second
+        skin evaporative heat at 1.001 s: 5.120365e5 a second
+        unevaporated sweat at 1.001 s: 1.640180e-9 a second
+        sweat sodium at 1.001 s: 8.638429e-3 a second
+        sweat chloride at 1.001 s: 8.638429e-3 a second
+        sweat rate at 1.001 s: 8.358941e-4 a second
+        conduction to the skin at 1.002 s: 5.665545e5 a second
         conduction to the airway at 1.002 s: 8.799546e4 a second
-        dry heat loss at 1.002 s: -3.678932e5 a second
-        skin evaporative heat at 1.002 s: 9.070235e3 a second
-        unevaporated sweat at 1.002 s: 4.163555e-4 a second
-        sweat sodium at 1.002 s: 8.511341e-3 a second
-        sweat chloride at 1.002 s: 8.511341e-3 a second
-        sweat rate at 1.002 s: 8.239759e-4 a second
-        at 1.002 s at humidity 0.846478: E_max 8.993567e3 beside E_rsw 1.812747e4, the sweat term 8.428301e3 beside the diffusion term 6.405326e2 a second
-        at 1.003 s at humidity 0.846478: E_max 8.995922e3 beside E_rsw 1.812749e4, the sweat term 8.430508e3 beside the diffusion term 6.407009e2 a second
+        dry heat loss at 1.002 s: -3.664217e5 a second
+        skin evaporative heat at 1.002 s: 9.203064e3 a second
+        unevaporated sweat at 1.002 s: 4.223019e-4 a second
+        sweat sodium at 1.002 s: 8.638436e-3 a second
+        sweat chloride at 1.002 s: 8.638436e-3 a second
+        sweat rate at 1.002 s: 8.358942e-4 a second
+        at 1.002 s at humidity 0.847023: E_max 9.124564e3 beside E_rsw 1.838967e4, the sweat term 8.551800e3 beside the diffusion term 6.498623e2 a second
+        at 1.003 s at humidity 0.847023: E_max 9.126920e3 beside E_rsw 1.838970e4, the sweat term 8.554008e3 beside the diffusion term 6.500308e2 a second
     "#]].assert_eq(&report);
 }
 
@@ -4060,8 +4190,8 @@ fn the_airway_loses_the_latent_heat_of_its_net_water_and_the_lining_reads_the_ro
         .expect("a string takes it");
     }
     expect![[r#"
-        at 1.000 s: the lining 4.027103e-3 a second, the airway's heat -5.292719e4 a second
-        at 1.001 s: the lining 4.258835e-3 a second, the airway's heat -3.598234e4 a second
+        at 1.000 s: the lining 4.027103e-3 a second, the airway's heat -5.292733e4 a second
+        at 1.001 s: the lining 4.258835e-3 a second, the airway's heat -3.598243e4 a second
     "#]]
     .assert_eq(&report);
 }
@@ -4152,9 +4282,9 @@ fn over_admissions_cycle_each_tissue_heat_stores_transfers_net_within_its_tolera
         MethodHistory::new(core.resolution().policy(), at, Vec::new()),
     )?;
     expect![[r#"
-        body: nets +5.009e-10 over the cycle against 1.31441e-1
-        skin heat site: nets -4.519e-10 over the cycle against 2e-3
-        conducting airway: nets -1.319e-10 over the cycle against 2e-3
+        body: nets +9.908e-11 over the cycle against 1.31441e-1
+        skin heat site: nets -1.865e-10 over the cycle against 2e-3
+        conducting airway: nets +2.137e-11 over the cycle against 2e-3
     "#]]
     .assert_eq(&report);
     Ok(())
@@ -4403,14 +4533,14 @@ fn the_thermostats_set_point_and_each_command_meet_their_forms_at_the_admitted_s
         );
     }
     expect![[r#"
-        at 0.000 s: core 37.074307, skin 33.027336, set point 37.000000 degrees above the thermal zero
-        sudomotor command at 0.000 s: 2.438080e-3
-        constrictor command at 0.000 s: 7.384947e-3
-        shiver command at 0.000 s: 2.997104e-3
-        at 1.000 s: core 37.074308, skin 33.027096, set point 37.000000 degrees above the thermal zero
-        sudomotor command at 1.000 s: 2.438024e-3
-        constrictor command at 1.000 s: 7.386224e-3
-        shiver command at 1.000 s: 2.997318e-3
+        at 0.000 s: core 37.085809, skin 33.039227, set point 37.000000 degrees above the thermal zero
+        sudomotor command at 0.000 s: 2.468558e-3
+        constrictor command at 0.000 s: 7.088104e-3
+        shiver command at 0.000 s: 2.946162e-3
+        at 1.000 s: core 37.085809, skin 33.038987, set point 37.000000 degrees above the thermal zero
+        sudomotor command at 1.000 s: 2.468500e-3
+        constrictor command at 1.000 s: 7.089283e-3
+        shiver command at 1.000 s: 2.946369e-3
     "#]]
     .assert_eq(&report);
 }
@@ -4427,14 +4557,15 @@ fn the_shiver_drive_meets_its_form_at_the_admitted_start(start: &Start) {
         lead(view.value(named(start, "NS", "shiver command"))),
         lead(view.value(named(start, "NS", "shiver_drive"))),
     );
-    let at_zero = smooth_min(0.0, cap, width);
-    let form = (smooth_min(command, cap, width) - at_zero) / (cap - at_zero);
+    let capped = |command: f64| cap - smooth_max(cap - command, 0.0, width);
+    let at_zero = capped(0.0);
+    let form = (capped(command) - at_zero) / (cap - at_zero);
     assert!(
         drive >= 0.0 && (drive - form).abs() <= error_scale(form),
         "the shiver drive admits at {drive:e} on a shiver command of {command:e}, its form {form:e}"
     );
     expect![[r#"
-        shiver drive at admission 2.982208e-3 on a shiver command of 2.997104e-3
+        shiver drive at admission 2.931519e-3 on a shiver command of 2.946162e-3
     "#]]
     .assert_eq(&format!(
         "shiver drive at admission {drive:.6e} on a shiver command of {command:.6e}\n"
@@ -4610,14 +4741,14 @@ fn the_skin_junction_releases_by_its_shares_and_the_sinoatrial_junction_as_on_th
     )
     .expect("a string takes it");
     expect![[r#"
-        Acetylcholine at the skin junction released at 1.000 s: 9.848657e-3 a second
-        Norepinephrine at the skin junction released at 1.000 s: 4.917012e-1 a second
-        Acetylcholine at the sinoatrial junction released at 1.000 s: 1.261021e-1 a second
-        Norepinephrine at the sinoatrial junction released at 1.000 s: 4.881101e-1 a second
-        skin junction acetylcholine Vesicle at 1.001 s: 1.009902e2
-        skin junction acetylcholine Cleft at 1.001 s: 4.924456e-3
-        skin junction acetylcholine Bound at 1.001 s: 4.900336e-3
-        skin junction acetylcholine effect at 1.001 s: 9.752880e-3
+        Acetylcholine at the skin junction released at 1.000 s: 9.971756e-3 a second
+        Norepinephrine at the skin junction released at 1.000 s: 4.915599e-1 a second
+        Acetylcholine at the sinoatrial junction released at 1.000 s: 1.260775e-1 a second
+        Norepinephrine at the sinoatrial junction released at 1.000 s: 4.881131e-1 a second
+        skin junction acetylcholine Vesicle at 1.001 s: 1.009901e2
+        skin junction acetylcholine Cleft at 1.001 s: 4.986010e-3
+        skin junction acetylcholine Bound at 1.001 s: 4.961284e-3
+        skin junction acetylcholine effect at 1.001 s: 9.873582e-3
     "#]]
     .assert_eq(&report);
 }
@@ -4723,8 +4854,8 @@ fn blood_carries_heat_from_the_core_store_to_the_skin_store_at_the_skin_beds_inf
         .expect("a string takes it");
     }
     expect![[r#"
-        heat carried by blood from 0.000 s: 4.370507e5 a second
-        heat carried by blood from 1.000 s: 4.379780e5 a second
+        heat carried by blood from 0.000 s: 4.383282e5 a second
+        heat carried by blood from 1.000 s: 4.392607e5 a second
     "#]]
     .assert_eq(&report);
 }
@@ -4827,8 +4958,8 @@ fn the_skin_arteriole_opens_with_the_dilator_and_the_skins_warmth_and_no_other_e
         at(exponent.kind())
     );
     expect![[r#"
-        skin arteriole at admission: resistance 5.430008e1, the base's 4.990452e1, exponent 8.441401e-2
-        skin bed's drain at admission: resistance 5.007939e0
+        skin arteriole at admission: resistance 5.411635e1, the base's 4.988803e1, exponent 8.135526e-2
+        skin bed's drain at admission: resistance 5.007890e0
     "#]]
     .assert_eq(&report);
 }
@@ -5278,36 +5409,36 @@ fn in_a_warm_room_the_skin_warms_its_feeder_opens_and_its_bed_takes_more_blood_a
     }
     expect![[r#"
         the warm pass: air and radiant 303.15 K from 1.000 s, the rest as the body's room; 4 paired breaths by 30.000 s
-        breath 1: base 5.006 s to 10.037 s, warm 5.006 s to 10.037 s; skin +2.509567e-2 K, flow x1.004136, sweat rate x1.006390
-        breath 2: base 10.037 s to 15.074 s, warm 10.037 s to 15.074 s; skin +4.425555e-2 K, flow x1.007423, sweat rate x1.011617
-        breath 3: base 15.074 s to 20.091 s, warm 15.074 s to 20.091 s; skin +6.320077e-2 K, flow x1.010658, sweat rate x1.016822
-        breath 4: base 20.091 s to 25.078 s, warm 20.091 s to 25.078 s; skin +8.186836e-2 K, flow x1.013842, sweat rate x1.021985
-        the skin's temperature: the base pass's spread 1.289528e-3, the least margin over it 19.461 at breath 1
-        the feeder's resistance: the base pass's spread 5.604584e-2, the least margin over it 4.395 at breath 1
-        the skin bed's flow: the base pass's spread 5.386305e-3, the least margin over it 1.248 at breath 1
-        the sweat rate: the base pass's spread 2.861131e-7, the least margin over it 18.397 at breath 1
-        the warm pass's feeder at 5.006 s: resistance 5.378222e1, its form 5.378222e1
-        the warm pass's feeder at 25.078 s: resistance 5.384887e1, its form 5.384887e1
+        breath 1: base 5.006 s to 10.037 s, warm 5.006 s to 10.037 s; skin +2.509600e-2 K, flow x1.004132, sweat rate x1.006416
+        breath 2: base 10.037 s to 15.074 s, warm 10.037 s to 15.074 s; skin +4.425640e-2 K, flow x1.007420, sweat rate x1.011666
+        breath 3: base 15.074 s to 20.091 s, warm 15.074 s to 20.091 s; skin +6.320173e-2 K, flow x1.010649, sweat rate x1.016894
+        breath 4: base 20.091 s to 25.079 s, warm 20.091 s to 25.078 s; skin +8.186826e-2 K, flow x1.013826, sweat rate x1.022080
+        the skin's temperature: the base pass's spread 1.290684e-3, the least margin over it 19.444 at breath 1
+        the feeder's resistance: the base pass's spread 5.592270e-2, the least margin over it 4.389 at breath 1
+        the skin bed's flow: the base pass's spread 5.470323e-3, the least margin over it 1.232 at breath 1
+        the sweat rate: the base pass's spread 2.917909e-7, the least margin over it 18.372 at breath 1
+        the warm pass's feeder at 5.006 s: resistance 5.360012e1, its form 5.360012e1
+        the warm pass's feeder at 25.078 s: resistance 5.367117e1, its form 5.367117e1
         at breath 1, warm over base:
-          the form's terms (base resistance, constrictor, viscosity, debt's share, dilator, warmth) 1.000000, 0.999962, 1.000000, 1.000000, 1.000163, 1.004359
-          head, flow and sweat rate 0.999613, 1.004136, 1.006390
-          base: skin 33.025797, core 37.074297 degrees above the thermal zero; sudomotor 2.437690e-3, constrictor 7.393395e-3, shiver 2.998520e-3; acetylcholine effect 9.751538e-3, norepinephrine effect 4.260700e-1
-          warm: skin 33.050893, core 37.074301 degrees above the thermal zero; sudomotor 2.443667e-3, constrictor 7.261503e-3, shiver 2.976195e-3; acetylcholine effect 9.771261e-3, norepinephrine effect 4.260474e-1
+          the form's terms (base resistance, constrictor, viscosity, debt's share, dilator, warmth) 1.000000, 0.999967, 1.000000, 1.000000, 1.000167, 1.004359
+          head, flow and sweat rate 0.999610, 1.004132, 1.006416
+          base: skin 33.037687, core 37.085798 degrees above the thermal zero; sudomotor 2.468158e-3, constrictor 7.095904e-3, shiver 2.947531e-3; acetylcholine effect 9.872206e-3, norepinephrine effect 4.258799e-1
+          warm: skin 33.062783, core 37.085803 degrees above the thermal zero; sudomotor 2.474285e-3, constrictor 6.974124e-3, shiver 2.925953e-3; acetylcholine effect 9.892420e-3, norepinephrine effect 4.258602e-1
         at breath 2, warm over base:
-          the form's terms (base resistance, constrictor, viscosity, debt's share, dilator, warmth) 1.000000, 0.999898, 1.000000, 1.000000, 1.000314, 1.007699
-          head, flow and sweat rate 0.999350, 1.007423, 1.011617
-          base: skin 33.024542, core 37.074297 degrees above the thermal zero; sudomotor 2.437393e-3, constrictor 7.400114e-3, shiver 2.999644e-3; acetylcholine effect 9.750367e-3, norepinephrine effect 4.265526e-1
-          warm: skin 33.068798, core 37.074310 degrees above the thermal zero; sudomotor 2.447962e-3, constrictor 7.169997e-3, shiver 2.960443e-3; acetylcholine effect 9.788278e-3, norepinephrine effect 4.264921e-1
+          the form's terms (base resistance, constrictor, viscosity, debt's share, dilator, warmth) 1.000000, 0.999911, 1.000000, 1.000000, 1.000321, 1.007699
+          head, flow and sweat rate 0.999352, 1.007420, 1.011666
+          base: skin 33.036431, core 37.085798 degrees above the thermal zero; sudomotor 2.467853e-3, constrictor 7.102109e-3, shiver 2.948619e-3; acetylcholine effect 9.871005e-3, norepinephrine effect 4.263627e-1
+          warm: skin 33.080688, core 37.085812 degrees above the thermal zero; sudomotor 2.478688e-3, constrictor 6.889547e-3, shiver 2.910726e-3; acetylcholine effect 9.909861e-3, norepinephrine effect 4.263102e-1
         at breath 3, warm over base:
-          the form's terms (base resistance, constrictor, viscosity, debt's share, dilator, warmth) 1.000000, 0.999818, 1.000000, 1.000000, 1.000463, 1.011012
-          head, flow and sweat rate 0.999040, 1.010658, 1.016822
-          base: skin 33.023270, core 37.074297 degrees above the thermal zero; sudomotor 2.437090e-3, constrictor 7.406944e-3, shiver 3.000786e-3; acetylcholine effect 9.749173e-3, norepinephrine effect 4.264936e-1
-          warm: skin 33.086471, core 37.074324 degrees above the thermal zero; sudomotor 2.452228e-3, constrictor 7.081775e-3, shiver 2.945041e-3; acetylcholine effect 9.805192e-3, norepinephrine effect 4.263858e-1
+          the form's terms (base resistance, constrictor, viscosity, debt's share, dilator, warmth) 1.000000, 0.999835, 1.000000, 1.000000, 1.000475, 1.011013
+          head, flow and sweat rate 0.999037, 1.010649, 1.016894
+          base: skin 33.035158, core 37.085798 degrees above the thermal zero; sudomotor 2.467542e-3, constrictor 7.108418e-3, shiver 2.949724e-3; acetylcholine effect 9.869780e-3, norepinephrine effect 4.263032e-1
+          warm: skin 33.098360, core 37.085825 degrees above the thermal zero; sudomotor 2.483061e-3, constrictor 6.807935e-3, shiver 2.895835e-3; acetylcholine effect 9.927195e-3, norepinephrine effect 4.262053e-1
         at breath 4, warm over base:
-          the form's terms (base resistance, constrictor, viscosity, debt's share, dilator, warmth) 1.000000, 0.999742, 1.000001, 1.000000, 1.000612, 1.014288
-          head, flow and sweat rate 0.998725, 1.013842, 1.021985
-          base: skin 33.021981, core 37.074296 degrees above the thermal zero; sudomotor 2.436784e-3, constrictor 7.413884e-3, shiver 3.001946e-3; acetylcholine effect 9.747962e-3, norepinephrine effect 4.264606e-1
-          warm: skin 33.103849, core 37.074342 degrees above the thermal zero; sudomotor 2.456448e-3, constrictor 6.996985e-3, shiver 2.930035e-3; acetylcholine effect 9.821926e-3, norepinephrine effect 4.263074e-1
+          the form's terms (base resistance, constrictor, viscosity, debt's share, dilator, warmth) 1.000000, 0.999774, 1.000001, 1.000000, 1.000627, 1.014288
+          head, flow and sweat rate 0.998727, 1.013826, 1.022080
+          base: skin 33.033867, core 37.085797 degrees above the thermal zero; sudomotor 2.467227e-3, constrictor 7.114826e-3, shiver 2.950845e-3; acetylcholine effect 9.868538e-3, norepinephrine effect 4.262679e-1
+          warm: skin 33.115735, core 37.085843 degrees above the thermal zero; sudomotor 2.487387e-3, constrictor 6.729436e-3, shiver 2.881325e-3; acetylcholine effect 9.944346e-3, norepinephrine effect 4.261342e-1
         the order: the flow first passes a rise of 1e-2 at breath 3, the sweat rate at breath 2
     "#]].assert_eq(&shown.report);
 }

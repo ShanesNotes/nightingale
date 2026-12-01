@@ -111,6 +111,9 @@ const WORK_SPEED: f64 = 0.25;
 /// The muscle bed pays the work of breathing (line 84), so its stated demand gives up the oxygen of the breath's mean
 /// work and its burn at rest stays where it was. The work's heat stays in the bed, so its heat at rest does not move.
 const BREATH_PAYER: &str = "muscle bed";
+/// `mt.shiver-demand` at the muscle bed, MT-034's `D_shiv`, a model default: a drive of one adds to the muscle bed's
+/// demand half the beds' summed design demand (`USES`), never an admitted value (SRS invariant I14).
+const SHIVER_SHARE_OF_DESIGN: f64 = 0.5;
 /// How fast line 84's work follows the pump's: over about four breaths, as line 78's follows four beats. A model
 /// default with no source.
 const BREATH_WORK_SPEED: f64 = 0.05;
@@ -1112,6 +1115,9 @@ fn gases(packet: &mut ParameterPacket<SyntheticFixture>) -> Result<(), Admission
         };
         set::<Rate<Oxygen>>(packet, "mt.oxygen-demand", at, basal(bed, used) - breathing)?;
         set::<Conductance<Oxygen>>(packet, "mt.oxygen-reach", at, used / BODY_CELL_PRESSURE_AT_DEMAND)?;
+        if bed == "muscle bed" {
+            set::<Rate<Oxygen>>(packet, "mt.shiver-demand", at, SHIVER_SHARE_OF_DESIGN * total)?;
+        }
         set::<Conductance<Oxygen>>(packet, "mt.wall-oxygen-conductance", at, used / HEAD)?;
         set::<Conductance<Oxygen>>(packet, "mt.cell-oxygen-conductance", at, used / HEAD)?;
         let made = PER_OXYGEN * used / CARBON_DIOXIDE_HEAD;

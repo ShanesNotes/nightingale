@@ -1,6 +1,6 @@
 use super::super::schema::{CELL_WATER_OUT, FAT_FEED, GLUCOSE_FEED};
 use super::FIXED;
-use ng_contract::catalog::{MyocardialWorkAndBedFlow, PlasmaGases, Reads, WorkOfBreathing};
+use ng_contract::catalog::{MyocardialWorkAndBedFlow, PlasmaGases, Reads, ShiverDrive, WorkOfBreathing};
 use ng_contract::*;
 use ng_metabolism::{GasRoutes, bed_heat, burn, carbon_dioxide_diffusion, oxygen_diffusion, tissue_heat};
 
@@ -27,7 +27,8 @@ pub(super) fn metabolism(body: &mut Assembly<'_>) -> Result<(), AdmissionError> 
     carbon_dioxide_diffusion(&mut laws, &carbon_dioxide, carbon_dioxide_pressure)?;
     let work: MyocardialWorkAndBedFlow<Reads<'_, Metabolism>> = laws.receive();
     let breathing: WorkOfBreathing<Reads<'_, Metabolism>> = laws.receive();
-    burn(&mut laws, &cells, Some(work), Some(breathing))?;
+    let shiver: ShiverDrive<Reads<'_, Metabolism>> = laws.receive();
+    burn(&mut laws, &cells, Some(work), Some(breathing), Some(shiver))?;
     bed_heat(&mut laws, &ports)?;
     tissue_heat(&mut laws, &ports)?;
     body.add(laws.finish());

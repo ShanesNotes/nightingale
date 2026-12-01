@@ -73,7 +73,7 @@ name = "the-shiver-drive-keeps-the-caps-dip-below-zero"
 path = "crates/ng-nervous/src/thermostat.rs"
 old = '''        let raised = k.subtract(capped, at_zero);'''
 new = '''        let raised = capped;'''
-test = "-p ng-validate --test body_policy the_shiver_drive_rises_from_zero_under_one_to_1e6_and_at_most_one_at_1e7"
+test = "-p ng-validate --test body_policy the_shiver_drive_is_zero_at_a_zero_command_rises_under_one_between_listed_commands_to_1e6_and_stays_within_zero_and_one_to_1e154"
 
 [[mutant]]
 name = "the-shiver-drive-is-not-divided-and-passes-one"
@@ -82,7 +82,7 @@ old = '''        let share = k.divide(raised, span);
         let value = k.as_dimension(share);'''
 new = '''        let _ = span;
         let value = raised;'''
-test = "-p ng-validate --test body_policy the_shiver_drive_rises_from_zero_under_one_to_1e6_and_at_most_one_at_1e7"
+test = "-p ng-validate --test body_policy the_shiver_drive_is_zero_at_a_zero_command_rises_under_one_between_listed_commands_to_1e6_and_stays_within_zero_and_one_to_1e154"
 
 [[mutant]]
 name = "the-skin-junction-releases-acetylcholine-at-twice-the-sudomotor-command"

@@ -413,7 +413,7 @@ _Avoid_: content alone
 A reaction in a bed's cells that turns one fuel and oxygen into carbon dioxide and water, its energy into the bed's heat. Rung 0 has one burn a fuel, glucose and fatty acids, each at a share of the bed's oxygen rate.
 
 **Oxygen demand**:
-The oxygen a bed's cells would burn each second with oxygen enough, a parameter of each bed. At the heart's beds, which pay the stroke work, it is a basal value plus the oxygen of the heart's work, read from arrow 78; no other bed reads that work.
+The oxygen a bed's cells would burn each second with oxygen enough. Each bed has a basal value, a parameter. The heart's beds, which pay the stroke work, add the oxygen of the heart's work, read from arrow 78. The muscle bed adds the oxygen of the work of breathing, read from arrow 84, and shivering's, the shiver demand times arrow 87's shiver drive. No other bed reads these.
 
 **Oxygen rate**:
 The oxygen a bed's cells burn each second. It follows the oxygen demand until the cells' oxygen partial pressure can no longer pass that much, and then follows the partial pressure: a smooth minimum of the two, less that minimum's value at no cell oxygen. So it is zero when the cells hold no oxygen, never runs a burn backward and cannot draw a cell's oxygen below zero.
@@ -542,7 +542,7 @@ The thermostat's warm command: it rises as its weighted sum passes its threshold
 The thermostat's cold command for the skin's vessels: it rises as its weighted sum falls below its threshold. It reaches the skin only as norepinephrine released at the skin junction in that junction's constrictor share, beside the sympathetic traffic.
 
 **Shiver command**:
-The thermostat's cold command for shivering, with its own weights and threshold. Arrow 87's shiver drive is the command smoothly capped at one, shifted so that a zero command gives a zero drive and scaled so that the drive nears one from below as the command grows.
+The thermostat's cold command for shivering, with its own weights and threshold. Arrow 87's shiver drive is the command smoothly capped at one, then shifted and scaled so that the drive is zero at a zero command and, at the packet's width, from zero to at most one for a command up to about 1e154.
 
 **Skin reference**:
 The fixed skin temperature, a parameter of the body, that the thermostat compares the skin thermoreceptor's store with. Unlike the core's set point, it never moves. CV's skin arteriole exponent reads it too, against the skin store's temperature, and so does MT's sweat rate, against the temperature of the store the skin bed sits in.
