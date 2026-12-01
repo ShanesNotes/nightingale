@@ -146,7 +146,8 @@ fn command<'b>(
 /// fixture's admission at a command of 1.4e154 fails with `InitializationFailure::Inconsistent` at its shiver command's
 /// row. Between neighbouring commands the drive can fall by the root's cancellation, by up to about 6e-11 below 1e6 and
 /// 9e-10 from 1e6 to 1e8 (recomputed, not an engine run). Model default: research 12's `smooth_min(u, 1, w)` alone dips
-/// below zero for a small command, and the offset alone gives one at `u = 2` and more past it.
+/// below zero for a small command, and in binary64 the offset alone gives one at `u = 2`, no more than one to about
+/// 2 + 8e-14, and passes one only past that (recomputed, not a run).
 pub(crate) fn shiver_drive<'b>(
     ns: &mut FragmentBuilder<'b, Nervous>,
     command: &AlgebraicSlot<'b, Nervous, Dimensionless>,
