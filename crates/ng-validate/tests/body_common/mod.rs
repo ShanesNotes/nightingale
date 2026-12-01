@@ -107,12 +107,12 @@ pub const RULE: [(Book, bool, [Figure; 3]); 11] = [
     (
         Book::Of(Species::Sodium),
         false,
-        [(8e-3, 9e-3), (8e-4, 9e-4), (3e-5, 4e-5)],
+        [(8e-3, 9e-3), (8e-4, 9e-4), (4e-5, 5e-5)],
     ),
     (
         Book::Of(Species::Chloride),
         false,
-        [(8e-3, 9e-3), (8e-4, 9e-4), (3e-5, 4e-5)],
+        [(9e-3, 1e-2), (9e-4, 1e-3), (4e-5, 5e-5)],
     ),
     (
         Book::Of(Species::Potassium),

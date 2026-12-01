@@ -1364,7 +1364,13 @@ fn carbon_dioxide(packet: &mut ParameterPacket<SyntheticFixture>) -> Result<(), 
 /// moving the onset moves them. The salts' excess grows to the run's end, so a longer run leaves their bounds (body
 /// ticket 17). Their figures carry the sweat's salts, which follow the skin as evaporation's forcing leaves the mean
 /// that admission holds it at, and vasopressin's drift and settling rate carry the sweat, whose water the run that
-/// lowers the gland's maximal rate does not part from its heat (body ticket 12).
+/// lowers the gland's maximal rate does not part from its heat (body ticket 12). Sodium's settling rate and chloride's
+/// drift, edge rate and settling rate each take one step more since the set point's target reads the clock and steps
+/// down in sleep (body ticket 12). A run with sleep's step at zero parts the step's share of each, and the settling
+/// rates' windows close before sleep and before the clock first turns, so the clock's terms at admission alone move
+/// them, while for chloride's drift and edge rate that run leaves admission and the set point's target moving with the
+/// clock together. That both act through the sweat's salts, under the higher sweat rate the clock's terms admit, is
+/// inferred.
 /// Energy's figures are sized by native-contract 85's rule from the reference run, which includes the airway's latent
 /// heat (body ticket 12), and are sized again when body tickets 13 to 16 land. The payers of the stroke work and of the
 /// work of breathing take a hydrogen bound of their own, since their cells settle as their works do, and each is judged
@@ -1380,8 +1386,8 @@ const PAYERS: [&str; 2] = [STROKE_PAYER, BREATH_PAYER];
 const SPECIES_BOUNDS: [(Species, f64, f64, f64); 7] = [
     (Species::Energy, 3e6, 2e5, 8e4),
     (Species::Water, 2e-1, 7e-3, 4e-3),
-    (Species::Sodium, 9e-3, 9e-4, 4e-5),
-    (Species::Chloride, 9e-3, 9e-4, 4e-5),
+    (Species::Sodium, 9e-3, 9e-4, 5e-5),
+    (Species::Chloride, 1e-2, 1e-3, 5e-5),
     (Species::Potassium, 3e-4, 3e-5, 5e-7),
     (Species::Vasopressin, 6e-2, 5e-3, 4e-4),
     (Species::NitrogenGas, 2e4, 2e1, 8.0),
