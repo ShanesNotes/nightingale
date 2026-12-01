@@ -10,6 +10,8 @@ Python 3.11 stdlib only. Run as `python3 -I tools/gate/gate.py <command>`; it fi
                                              no part, both in turn. A sweep stops at its first row that is not caught
     tested --reset | -- ARGS                 10-rust's record of the `cargo test` calls it passed, written only when
                                              the checkout holds nothing the sweep's extract lacks
+    full-skips                               the ignored tests 10-rust's full run leaves out, one name a line, from
+                                             the full_skip entries of paths.toml
     bans                                     clippy rejects a probe built from clippy.toml, entry by entry
     f64                                      no bare f64 or f32 in a public API outside its row's allow list
     nightly-record <exit> <log>              record a nightly full run (tools/gate/nightly.sh)
@@ -4037,6 +4039,66 @@ def step_cases() -> list[Violation]:
     return out
 
 
+DRIVER_TEST = "test --locked --manifest-path tools/generative-physiology/driver/Cargo.toml"
+SKIPPED = "-- --include-ignored --skip slow_one --skip slow_two"
+SKIP_CASES: tuple[tuple[str, str, bool, tuple[str, ...]], ...] = (
+    ("full", "", True, (f"test --locked -p ng-a {SKIPPED}", f"{DRIVER_TEST} -- --include-ignored")),
+    (
+        "full",
+        "alpha",
+        True,
+        (
+            f"test --locked -p ng-a --test alpha {SKIPPED}",
+            f"test --locked -p ng-a --lib --test beta {SKIPPED}",
+            f"test --locked -p ng-a --doc {SKIPPED}",
+            f"{DRIVER_TEST} -- --include-ignored",
+        ),
+    ),
+    ("merge", "", True, ("test --locked -p ng-a", DRIVER_TEST)),
+    ("full", "", False, ()),
+)
+
+
+def skip_cases() -> list[Violation]:
+    """10-rust.sh runs against stub cargo and python3, so each `cargo test` call's arguments are read back."""
+    out = []
+    for mode, first, helper_passes, want in SKIP_CASES:
+        with tempfile.TemporaryDirectory(prefix="gate-skip-") as tmp:
+            root = pathlib.Path(tmp)
+            (root / STEPS).mkdir(parents=True)
+            (root / SCRUB).parent.mkdir(parents=True)
+            shutil.copyfile(ROOT / STEPS / "10-rust.sh", root / STEPS / "10-rust.sh")
+            shutil.copyfile(ROOT / SCRUB, root / SCRUB)
+            stub = root / "bin"
+            stub.mkdir()
+            names = "printf 'slow_one\\nslow_two\\n'" if helper_passes else "echo 'gate: refused'; exit 2"
+            (stub / "python3").write_text(f'#!/bin/sh\ncase "$*" in *full-skips) {names} ;; esac\n', encoding="utf-8")
+            (stub / "cargo").write_text(f"#!/bin/sh\necho \"$*\" >>'{tmp}/ran'\n", encoding="utf-8")
+            for f in stub.iterdir():
+                f.chmod(0o755)
+            env = {
+                **os.environ,
+                "PATH": f"{stub}:{os.environ['PATH']}",
+                "NG_GATE_MODE": mode,
+                "NG_GATE_CRATES": "ng-a",
+                "NG_GATE_FIRST": first,
+                "NG_GATE_REST": "beta" if first else "",
+                "NG_GATE_SMOKE": "",
+            }
+            env.pop("NG_GATE_TIMES", None)
+            run = subprocess.run(["bash", str(root / STEPS / "10-rust.sh")], env=env, capture_output=True, text=True)
+            ran = _read(root / "ran").splitlines() if (root / "ran").exists() else []
+        got = tuple(line for line in ran if line.startswith("test "))
+        if got != want or (run.returncode == 0) != helper_passes:
+            what = f"a {mode} run" + (" with a first target" if first else "") + ("" if helper_passes else ", refused")
+            out.append(
+                Violation(
+                    "full-skip", f"10-rust.sh in {what}", f"exit {run.returncode}, cargo test {list(got)}; want {list(want)}"
+                )
+            )
+    return out
+
+
 def mutants_dir_case() -> list[Violation]:
     out = []
     mutate = mutate_py()
@@ -4701,6 +4763,7 @@ DRIVER_CASES: tuple[Callable[[], list[Violation]], ...] = (
     cargo_config_case,
     hook_env_case,
     step_cases,
+    skip_cases,
 )
 ORDER_CASES: tuple[tuple[tuple[str, ...], str], ...] = (
     (("01-toolchain.sh", "99-unplaced.sh"), "verify: tools/verify.d/99-unplaced.sh has no place in the run order"),
@@ -4774,6 +4837,11 @@ def main(argv: list[str]) -> int:
                 return tested(["--reset"])
             case ["tested", "--", *args]:
                 return tested(args)
+            case ["full-skips"]:
+                for row in parse_registry(_read(ROOT / PATHS)).crates:
+                    for s in row.full_skip:
+                        print(s.test)
+                return 0
             case ["bans"]:
                 return bans()
             case ["f64"]:
