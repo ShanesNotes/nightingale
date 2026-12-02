@@ -4368,7 +4368,7 @@ LISTING_CASES: tuple[ListingCase, ...] = (
         _listing((), ("a_day", "an_hour"), (LISTING_DOC,)),
         _listing((), ("an_hour",), (LISTING_DOC,)),
         _listing((), ("a_day",), ()),
-        (),
+        ("10-rust: the skip leaves out 1 of 3 listed tests, each an entry's ignored test: a_day",),
     ),
     ListingCase(
         "a name listed more often under the skip than without it, which a build that changes between the calls "
@@ -4398,73 +4398,94 @@ LISTING_CASES: tuple[ListingCase, ...] = (
         ),
     ),
     ListingCase(
-        "an entry ignored twice and taken once, a guard on the comparison: a stable build's skip leaves no test of "
-        "the entry's name",
+        "an entry ignored twice and taken once, which no stable build prints: for the comparison alone",
         _listing(("a_day",), ("a_day",)),
         _listing((), ("a_day",)),
         _listing(("a_day",), ("a_day",)),
         ("full-skips: a_day: the ignored listing holds 2 tests of this whole name",),
     ),
     ListingCase(
-        "a taken test no entry names, a guard on the comparison: under --exact a stable build's skip takes only "
-        "the entry's name",
+        "a taken test no entry names, which under --exact no stable build prints: for the comparison alone",
         _listing(("a_day", "an_hour")),
         _listing(()),
         _listing(("a_day",)),
         ("full-skips: an_hour: the skip takes it and no entry names it",),
     ),
     ListingCase(
-        "a count line that does not add up, a guard on the parser",
+        "a count line that does not add up: for the parser alone",
         "a_day: test\n\n2 tests, 0 benchmarks\n",
         _listing(()),
         _listing(("a_day",)),
-        ("every:3: '2 tests, 0 benchmarks' after 1 tests and 0 benchmarks",),
+        ("gate: every:3: '2 tests, 0 benchmarks' after 1 tests and 0 benchmarks",),
     ),
     ListingCase(
-        "a line of cargo's own, which it prints on stderr, a guard on the parser",
+        "a line of cargo's own, which it prints on stderr: for the parser alone",
         "   Compiling ng-a v0.0.0\n" + _listing(("a_day",)),
         _listing(()),
         _listing(("a_day",)),
-        ("every:1: '   Compiling ng-a v0.0.0' is no line of a test listing",),
+        ("gate: every:1: '   Compiling ng-a v0.0.0' is no line of a test listing",),
     ),
     ListingCase(
-        "rustdoc's timing line with more after it, a guard on the parser",
+        "rustdoc's timing line with more after it: for the parser alone",
         _listing(("a_day",)) + "all doctests ran in 0.13s; merged doctests compilation took 0.13s, and more\n",
         _listing(()),
         _listing(("a_day",)),
         (
-            "every:4: 'all doctests ran in 0.13s; merged doctests compilation took 0.13s, and more' is no line of a "
-            "test listing",
+            "gate: every:4: 'all doctests ran in 0.13s; merged doctests compilation took 0.13s, and more' is no line "
+            "of a test listing",
         ),
     ),
     ListingCase(
-        "an empty listing, a guard on the parser",
+        "an empty listing: for the parser alone",
         "",
         _listing(()),
         _listing(("a_day",)),
-        ("every: a listing holds one binary at least, each closed by its count line",),
+        ("gate: every: a listing holds one binary at least, each closed by its count line",),
     ),
     ListingCase(
-        "a name no count line closes, a guard on the parser",
+        "a name no count line closes: for the parser alone",
         _listing(("a_day",)) + "an_hour: test\n",
         _listing(()),
         _listing(("a_day",)),
-        ("every: a listing holds one binary at least, each closed by its count line",),
+        ("gate: every: a listing holds one binary at least, each closed by its count line",),
     ),
 )
 
 
 def listing_cases() -> list[Violation]:
     out = []
-    for case in LISTING_CASES:
-        try:
-            texts = {"every": case.every, "skipped": case.skipped, "ignored": case.ignored}
-            lists = [listed(text, where) for where, text in texts.items()]
-            got = [str(v) for v in full_skips_left_out((("ng-a", "a_day"),), ("ng-a",), *lists)]
-        except GateError as e:
-            got = [str(e)]
-        if len(got) != len(case.want) or not all(g.startswith(w) for g, w in zip(got, case.want)):
-            out.append(Violation("full-skips", f"the listings of {case.what}", f"give {got}; want {list(case.want)}"))
+    with tempfile.TemporaryDirectory(prefix="gate-listing-") as tmp:
+        root = pathlib.Path(tmp)
+        (root / "tools/gate").mkdir(parents=True)
+        shutil.copyfile(ROOT / "tools/gate/gate.py", root / "tools/gate/gate.py")
+        (root / PATHS).write_text(
+            'schema = 1\nalways = []\ncrate_steps = []\n\n[[crate]]\nname = "ng-a"\n\n'
+            '[[crate.full_skip]]\ntest = "a_day"\nreason = "a day"\n',
+            encoding="utf-8",
+        )
+        for case in LISTING_CASES:
+            for name in ("every", "skipped", "ignored"):
+                (root / name).write_text(getattr(case, name), encoding="utf-8")
+            run = subprocess.run(
+                [sys.executable, "-I", "tools/gate/gate.py", "full-skips", "every", "skipped", "ignored", "ng-a"],
+                cwd=root,
+                capture_output=True,
+                text=True,
+            )
+            got = run.stdout.splitlines()
+            code = 0 if case.want[0].startswith("10-rust: ") else 2 if case.want[0].startswith("gate: ") else 1
+            if (
+                run.returncode != code
+                or len(got) != len(case.want)
+                or not all(g.startswith(w) for g, w in zip(got, case.want))
+            ):
+                out.append(
+                    Violation(
+                        "full-skips",
+                        f"the command fed the listings of {case.what}",
+                        f"exit {run.returncode}, printed {got}; want exit {code} and {list(case.want)}",
+                    )
+                )
     return out
 
 
