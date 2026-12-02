@@ -69,8 +69,8 @@ run = ["50-workspace"]
 #   field = "kind"                             covers it; an entry that matches no skip fails
 #   reason = "..."
 #   [[crate.full_skip]]                        an ignored test the full run leaves out by its whole
-#   test = "a_test_function"                   name, and why; before its tests, 10-rust's full run
-#   reason = "..."                             checks from the harness's listings that the skip
+#   test = "a_test_function"                   name, and why; 10-rust's merge and full runs check
+#   reason = "..."                             from the harness's listings that the full run's skip
 #                                              leaves out each entry's ignored test alone
 [[crate]]
 name = "ng-contract"
