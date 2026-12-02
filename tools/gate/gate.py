@@ -1637,15 +1637,15 @@ def listed(text: str, where: str) -> collections.Counter[str]:
     names: collections.Counter[str] = collections.Counter()
     since: collections.Counter[str] = collections.Counter()
     binaries = 0
-    for n, line in enumerate(text.splitlines(), 1):
+    for n, line in enumerate(text.split("\n"), 1):
         if m := re.fullmatch(r"(.+): (test|benchmark)", line):
             names[m[1]] += 1
             since[m[2]] += 1
-        elif m := re.fullmatch(r"(\d+) tests?, (\d+) benchmarks?", line):
+        elif m := re.fullmatch(r"([0-9]+) tests?, ([0-9]+) benchmarks?", line):
             if [int(m[1]), int(m[2])] != [since["test"], since["benchmark"]]:
                 raise GateError(f"{where}:{n}: {line!r} after {since['test']} tests and {since['benchmark']} benchmarks")
             since, binaries = collections.Counter(), binaries + 1
-        elif re.fullmatch(r"all doctests ran in \d+\.\d+s; merged doctests compilation took \d+\.\d+s", line):
+        elif re.fullmatch(r"all doctests ran in [0-9]+\.[0-9]+s; merged doctests compilation took [0-9]+\.[0-9]+s", line):
             continue  # rustdoc prints it on stdout after a crate whose doctests all merge
         elif line:
             raise GateError(f"{where}:{n}: {line!r} is no line of a test listing")
@@ -4167,6 +4167,7 @@ class ListCase:
     mode: Literal["full", "merge"] = "full"
     crate: str = "ng-a"
     lib: str = ""
+    overlap: str = ""
 
 
 LIST_DAY = '#[test]\n#[ignore = "a day"]\nfn a_day() {}\n'
@@ -4231,6 +4232,17 @@ LIST_CASES: tuple[ListCase, ...] = (
         lib="/// ```\n/// assert!(true);\n/// ```\npub fn one() {}\n",
     ),
     ListCase(
+        "an ordinary a_day in ng-b, with a merge run over ng-a alone in the same checkout between this run's "
+        "listings and its comparison",
+        "a_day",
+        {"day.rs": LIST_DAY},
+        (
+            "10-rust: the skip leaves out 1 of 1 listed tests, each an entry's ignored test: a_day",
+            "full-skips: a_day: the skip takes 2 tests of this whole name",
+        ),
+        overlap="#[test]\nfn a_day() {}\n",
+    ),
+    ListCase(
         "the entry's ignored test, taken once",
         "a_day",
         {"day.rs": LIST_DAY + "#[test]\nfn an_hour() {}\n"},
@@ -4280,18 +4292,22 @@ def list_cases() -> list[Violation]:
                 f'[[crate.full_skip]]\ntest = "{case.entry}"\nreason = "a day"\n',
                 encoding="utf-8",
             )
+            libs = {"ng-a": case.lib} | ({"ng-b": case.overlap} if case.overlap else {})
             (root / "Cargo.toml").write_text(
-                '[workspace]\nmembers = ["crates/ng-a"]\nresolver = "3"\n', encoding="utf-8"
+                f"[workspace]\nmembers = {json.dumps([f'crates/{c}' for c in libs])}\nresolver = \"3\"\n",
+                encoding="utf-8",
             )
             (root / "Cargo.lock").write_text(
-                PROBE_LOCK + '\n[[package]]\nname = "ng-a"\nversion = "0.0.0"\n', encoding="utf-8"
+                PROBE_LOCK + "".join(f'\n[[package]]\nname = "{c}"\nversion = "0.0.0"\n' for c in libs),
+                encoding="utf-8",
             )
-            (root / "crates/ng-a/src").mkdir(parents=True)
+            for c, lib in libs.items():
+                (root / f"crates/{c}/src").mkdir(parents=True)
+                (root / f"crates/{c}/Cargo.toml").write_text(
+                    f'[package]\nname = "{c}"\nversion = "0.0.0"\nedition = "2024"\n', encoding="utf-8"
+                )
+                (root / f"crates/{c}/src/lib.rs").write_text(lib, encoding="utf-8")
             (root / "crates/ng-a/tests").mkdir()
-            (root / "crates/ng-a/Cargo.toml").write_text(
-                '[package]\nname = "ng-a"\nversion = "0.0.0"\nedition = "2024"\n', encoding="utf-8"
-            )
-            (root / "crates/ng-a/src/lib.rs").write_text(case.lib, encoding="utf-8")
             for name, text in case.files.items():
                 (root / "crates/ng-a/tests" / name).write_text(text, encoding="utf-8")
             stub.mkdir()
@@ -4300,8 +4316,14 @@ def list_cases() -> list[Violation]:
                 f"case \" $* \" in *' --list '* | *' --no-run '*) exec '{cargo}' \"$@\" ;; esac\n",
                 encoding="utf-8",
             )
+            merge_between = (
+                f'case "$NG_GATE_MODE $*" in "full "*"gate.py full-skips "*) NG_GATE_MODE=merge NG_GATE_CRATES=ng-a '
+                f"bash {STEPS}/10-rust.sh ;; esac\n"
+            )
             (stub / "python3").write_text(
-                f"#!/bin/sh\ncase \"$*\" in *'gate.py full-skips'*) exec '{sys.executable}' \"$@\" ;; esac\n",
+                "#!/bin/sh\n"
+                + (merge_between if case.overlap else "")
+                + f"case \"$*\" in *'gate.py full-skips'*) exec '{sys.executable}' \"$@\" ;; esac\n",
                 encoding="utf-8",
             )
             for f in stub.iterdir():
@@ -4310,7 +4332,7 @@ def list_cases() -> list[Violation]:
                 **os.environ,
                 "PATH": f"{stub}:{os.environ['PATH']}",
                 "NG_GATE_MODE": case.mode,
-                "NG_GATE_CRATES": "ng-a",
+                "NG_GATE_CRATES": " ".join(libs),
                 "NG_GATE_FIRST": "",
                 "NG_GATE_REST": "",
                 "NG_GATE_SMOKE": "",
@@ -4320,9 +4342,11 @@ def list_cases() -> list[Violation]:
             env.pop("NG_GATE_TIMES", None)
             run = subprocess.run(["bash", str(root / STEPS / "10-rust.sh")], env=env, capture_output=True, text=True)
             ran = _read(base / "ran").splitlines() if (base / "ran").exists() else []
-        passes = case.want[0].startswith("10-rust: ")
+        passes = case.want[-1].startswith("10-rust: ")
         got = [line for line in run.stdout.splitlines() if line.startswith(("full-skips: ", "10-rust: the skip "))]
-        call = "test --locked -p ng-a" + (f" -- --include-ignored --exact --skip {case.entry}" if case.mode == "full" else "")
+        call = f"test --locked {' '.join(f'-p {c}' for c in libs)}" + (
+            f" -- --include-ignored --exact --skip {case.entry}" if case.mode == "full" else ""
+        )
         tests_before_check = case.mode == "merge"
         test_ran, want_ran = call in ran, passes or tests_before_check
         if (
@@ -4362,6 +4386,12 @@ def _listing(*binaries: tuple[str, ...]) -> str:
 
 
 LISTING_DOC = "src/lib.rs - one (line 1)"
+LISTING_SEPARATED = (
+    "all doctests ran in 0.12s; merged doctests compilation took 0.12s\u2028a_day: test\u20281 test, 0 benchmarks"
+    "\u2028note.rs - note::one (line 1)"
+)
+LISTING_WIDE = "all doctests ran in \uff10.\uff11\uff12s; merged doctests compilation took \uff10.\uff11\uff11s\n"
+LISTING_WIDE_COUNT = "\uff10 tests, \uff10 benchmarks\n"
 LISTING_CASES: tuple[ListingCase, ...] = (
     ListingCase(
         "the entry's ignored test beside a doctest, taken once",
@@ -4396,6 +4426,28 @@ LISTING_CASES: tuple[ListingCase, ...] = (
             "full-skips: a_day: the ignored listing lists it 2 time(s) and the listing of every test 1",
             "full-skips: a_day: the ignored listing holds 2 tests of this whole name",
         ),
+    ),
+    ListingCase(
+        "an ordinary a_day beside an ignored doctest in a file whose name holds U+2028 and listing text, as rustdoc "
+        "lists it",
+        _listing((), ("a_day",), (LISTING_SEPARATED,)),
+        _listing((), (), (LISTING_SEPARATED,)),
+        _listing((), (), (LISTING_SEPARATED,)),
+        ("full-skips: a_day: the skip takes a test that is not ignored",),
+    ),
+    ListingCase(
+        "rustdoc's timing line in fullwidth digits, as a proc macro prints it while rustdoc lists the doctests",
+        _listing((), ("a_day", "an_hour")) + LISTING_WIDE + _listing(("lib.rs - one (line 4)",)),
+        _listing((), ("an_hour",)) + LISTING_WIDE + _listing(("lib.rs - one (line 4)",)),
+        _listing((), ("a_day",)) + LISTING_WIDE + _listing(()),
+        (f"gate: every:6: {LISTING_WIDE.strip()!r} is no line of a test listing",),
+    ),
+    ListingCase(
+        "a count line in fullwidth digits, as a proc macro prints it while rustdoc lists the doctests",
+        _listing((), ("a_day", "an_hour")) + LISTING_WIDE_COUNT + _listing(("lib.rs - one (line 4)",)),
+        _listing((), ("an_hour",)) + LISTING_WIDE_COUNT + _listing(("lib.rs - one (line 4)",)),
+        _listing((), ("a_day",)) + LISTING_WIDE_COUNT + _listing(()),
+        (f"gate: every:6: {LISTING_WIDE_COUNT.strip()!r} is no line of a test listing",),
     ),
     ListingCase(
         "an entry ignored twice and taken once, which no stable build prints: for the comparison alone",
