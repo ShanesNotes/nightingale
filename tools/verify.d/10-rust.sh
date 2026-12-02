@@ -16,6 +16,14 @@ tested() {
   phase "$1" cargo test --locked "${@:2}" || return
   python3 -I tools/gate/gate.py tested -- "${@:2}"
 }
+listed() {
+  local out
+  mkdir -p target/gate && out=$(mktemp -d target/gate/full-skips.XXXXXX) &&
+    cargo test --locked "$@" -- --list >"$out/every" &&
+    cargo test --locked "$@" "${skip[@]}" --list >"$out/skipped" &&
+    cargo test --locked "$@" -- --list --ignored >"$out/ignored" &&
+    python3 -I tools/gate/gate.py full-skips "$out/every" "$out/skipped" "$out/ignored" $NG_GATE_CRATES
+}
 python3 -I tools/gate/gate.py tested --reset
 phase fmt cargo fmt --all --check
 pkgs=()
@@ -24,11 +32,16 @@ for crate in $NG_GATE_CRATES; do
 done
 if [ ${#pkgs[@]} -gt 0 ]; then
   phase clippy cargo clippy --locked --all-targets "${pkgs[@]}" -- -D warnings
-  ignored=()
-  if [ "${NG_GATE_MODE:-}" = full ]; then
+  skip=() ignored=()
+  if [ "${NG_GATE_MODE:-}" != changed ]; then
     skips=$(python3 -I tools/gate/gate.py full-skips) || { printf '%s\n' "$skips"; exit 1; }
-    ignored=(-- --include-ignored --exact)
-    for name in $skips; do ignored+=(--skip "$name"); done
+    skip=(-- --include-ignored --exact)
+    for name in $skips; do skip+=(--skip "$name"); done
+  fi
+  if [ "${NG_GATE_MODE:-}" = full ]; then
+    ignored=("${skip[@]}")
+    phase build cargo test --locked "${pkgs[@]}" --no-run
+    phase full-skips listed "${pkgs[@]}"
   fi
   if [ -n "${NG_GATE_FIRST:-}" ]; then
     first=() rest=()
@@ -40,6 +53,7 @@ if [ ${#pkgs[@]} -gt 0 ]; then
   else
     tested test "${pkgs[@]}" "${ignored[@]}"
   fi
+  [ "${NG_GATE_MODE:-}" = full ] || [ "${NG_GATE_MODE:-}" = changed ] || phase full-skips listed "${pkgs[@]}"
 fi
 for smoke in ${NG_GATE_SMOKE:-}; do
   case " $NG_GATE_CRATES " in
