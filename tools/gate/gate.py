@@ -1634,8 +1634,6 @@ def full_skip_entries() -> list[tuple[str, str]]:
 
 
 def listed(text: str, where: str) -> collections.Counter[str]:
-    """The whole names one `cargo test ... --list` call prints, as a multiset. Each binary's count line must match the
-    names above it, so a listing cut short or mixed with other output is refused rather than read as fewer tests."""
     names: collections.Counter[str] = collections.Counter()
     since: collections.Counter[str] = collections.Counter()
     binaries = 0
@@ -1661,9 +1659,7 @@ def full_skips_left_out(
     skipped: collections.Counter[str],
     ignored: collections.Counter[str],
 ) -> list[Violation]:
-    """Under `--exact`, a `--skip` takes every test whose whole name is the entry, in every binary of the call. The
-    listings are what the run will do, so the tests the skip takes are those `every` lists and `skipped` does not. A
-    run that lists none of an entry's crate's tests can hold only that the skip takes no test it lists."""
+    """Under `--exact`, a `--skip` takes every test whose whole name is the entry, in every binary of the call."""
     code, taken = "full-skips", every - skipped
     names = sorted({e for _, e in entries})
     out = [Violation(code, name, "listed under the skip and not without it") for name in sorted(skipped - every)]
@@ -4250,8 +4246,6 @@ LIST_CASES: tuple[ListCase, ...] = (
 
 
 def list_cases() -> list[Violation]:
-    """10-rust.sh's full and merge modes on real trees, where cargo builds and lists for real and every other call is a
-    stub. The merge run's test call comes before its check, so it runs whether or not the check refuses."""
     out, cargo = [], shutil.which("cargo")
     for case in LIST_CASES:
         with tempfile.TemporaryDirectory(prefix="gate-list-") as tmp:
@@ -4308,7 +4302,8 @@ def list_cases() -> list[Violation]:
         passes = case.want[0].startswith("10-rust: ")
         got = [line for line in run.stdout.splitlines() if line.startswith(("full-skips: ", "10-rust: the skip "))]
         call = "test --locked -p ng-a" + (f" -- --include-ignored --exact --skip {case.entry}" if case.mode == "full" else "")
-        test_ran, want_ran = call in ran, passes or case.mode == "merge"
+        tests_before_check = case.mode == "merge"
+        test_ran, want_ran = call in ran, passes or tests_before_check
         if (
             len(got) != len(case.want)
             or not all(g == w if passes else g.startswith(w) for g, w in zip(got, case.want))
