@@ -1,0 +1,17 @@
+[[mutant]]
+name = "the-sudomotor-command-counts-its-threshold-twice"
+path = "crates/ng-nervous/src/thermostat.rs"
+old = '''            Side::Warm => k.subtract(load, threshold),'''
+new = '''            Side::Warm => {
+                let twice = k.add(threshold, threshold);
+                k.subtract(load, twice)
+            }'''
+test = "-p ng-validate --test body_warm in_a_warm_room_the_skins_vessels_open_then_the_sudomotor_command_passes_its_threshold"
+
+[[mutant]]
+name = "the-skin-arteriole-reads-no-warmth"
+path = "crates/ng-cardiovascular/src/circulation.rs"
+old = '''        let both = k.add(dilated, warmed);'''
+new = '''        let none = k.subtract(warmed, warmed);
+        let both = k.add(dilated, none);'''
+test = "-p ng-validate --test body_warm in_a_warm_room_the_skins_vessels_open_then_the_sudomotor_command_passes_its_threshold"
