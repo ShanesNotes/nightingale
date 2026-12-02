@@ -4443,7 +4443,7 @@ LISTING_CASES: tuple[ListingCase, ...] = (
         (f"gate: every:6: {LISTING_WIDE.strip()!r} is no line of a test listing",),
     ),
     ListingCase(
-        "a count line in fullwidth digits, as a proc macro prints it while rustdoc lists the doctests",
+        "a count line in fullwidth digits, as a proc macro can print it while rustdoc lists the doctests",
         _listing((), ("a_day", "an_hour")) + LISTING_WIDE_COUNT + _listing(("lib.rs - one (line 4)",)),
         _listing((), ("an_hour",)) + LISTING_WIDE_COUNT + _listing(("lib.rs - one (line 4)",)),
         _listing((), ("a_day",)) + LISTING_WIDE_COUNT + _listing(()),
