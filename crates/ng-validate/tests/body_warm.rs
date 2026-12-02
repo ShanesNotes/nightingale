@@ -8,15 +8,11 @@ const MILLISECOND: u64 = 1_000_000;
 const SECOND: u64 = 1_000 * MILLISECOND;
 const LONGEST_STEP: u64 = 10 * MILLISECOND;
 const WARM_STEP: u64 = SECOND;
-/// The cool test's `COOL_ENDS`: from one admission in the body's room this base pass is the cool test's own, so the two
-/// tests' bands are one.
+const WARM_AIR: f64 = 309.15;
 const BASE_ENDS: u64 = 90 * SECOND;
 const WARM_ENDS: u64 = 3_600 * SECOND;
-/// The flow is held above its band from the first whole breath that opens once 12b's warm pass has ended
-/// (`WARM_ENDS` in `body_run.rs`), which holds only the flow's rise.
-const OPEN_BY: u64 = 30 * SECOND;
-/// The cool test's bound on the skin arteriole's resistance against its closed form.
-const FORM: f64 = 1e-6;
+const FLOW_HELD_FROM: u64 = 30 * SECOND;
+const RESISTANCE_OFF_FORM: f64 = 1e-6;
 
 const WARMER: &str = "ticket 12's third box: \"a warmer room raises skin flow and then sweat\"";
 const ORDER: &str = "ticket 12's seventh ruling: \"The warm pass shows the vessels open from the first breaths and \
@@ -50,12 +46,15 @@ fn smaller(a: f64, b: f64) -> f64 {
     if b < a { b } else { a }
 }
 
-/// Ticket 12's warm room, synthetic: 12b's hottest probed room, otherwise the body's room (`body_room`).
+fn smooth_max(a: f64, b: f64, width: f64) -> f64 {
+    0.5 * (a + b + ((a - b) * (a - b) + width * width).sqrt())
+}
+
 fn warm_room(at: u64) -> BoundaryEvent {
     let id = InputId::new(Digest::of_canonical(b"the warm room"));
     let room = Room {
-        air: finite(309.15),
-        radiant: finite(309.15),
+        air: finite(WARM_AIR),
+        radiant: finite(WARM_AIR),
         humidity: finite(0.5),
         air_speed: finite(1.0),
         pressure: finite(760.0),
@@ -111,8 +110,6 @@ impl Admitted {
             provenance,
         }
     }
-    /// No pass keeps a link: the warm pass to its onset would hold about 27 GB of them at 12b's 10 MB a simulated
-    /// second.
     fn session(&self) -> Session<'_, Running> {
         Session::resume(&self.saved, &self.identity, &self.body, &self.core, &KeepsNothing).expect("resumed")
     }
@@ -187,7 +184,7 @@ struct Moment {
     flow: f64,
     head: f64,
     skin: f64,
-    sum: f64,
+    sudomotor_sum: f64,
     sudomotor: f64,
     effects: [f64; 2],
     viscosity: f64,
@@ -256,7 +253,6 @@ impl Readers {
         }
     }
 
-    /// `sum` is the sudomotor command's weighted sum as `thermostat.rs` writes it.
     fn see(&self, session: &Session<'_, Running>) -> Moment {
         let view = session.record().accepted();
         let at = |row: RowId| lead(view.value(row));
@@ -269,7 +265,7 @@ impl Readers {
             flow: at(self.flow),
             head: arterial - bed,
             skin,
-            sum: (core - set_point) / core_width + (skin - reference) / skin_width,
+            sudomotor_sum: (core - set_point) / core_width + (skin - reference) / skin_width,
             sudomotor: at(self.sudomotor),
             effects: self.effects.map(at),
             viscosity: at(self.viscosity),
@@ -314,9 +310,12 @@ fn mean(span: &[Moment], of: impl Fn(&Moment) -> f64) -> f64 {
     area / length
 }
 
-/// Runs `session` to `end`, or to the close of the first whole breath after the step whose mean sudomotor command
-/// passes `past`.
-fn pass(readers: &Readers, mut session: Session<'_, Running>, end: u64, past: f64) -> Vec<Moment> {
+fn pass(
+    readers: &Readers,
+    mut session: Session<'_, Running>,
+    end: u64,
+    stop_at_onset: Option<f64>,
+) -> Vec<Moment> {
     let anchor = anchor_moment().nanoseconds();
     let mut moments = vec![readers.see(&session)];
     let mut opened = None;
@@ -331,7 +330,9 @@ fn pass(readers: &Readers, mut session: Session<'_, Running>, end: u64, past: f6
         if WARM_STEP <= moments[at].at && moments[at].phase < moments[at - 1].phase {
             let breath = opened.map(|from| mean(&moments[from..=at], |moment| moment.sudomotor));
             opened = Some(at);
-            if breath.is_some_and(|command| command > past) {
+            if let (Some(command), Some(onset)) = (breath, stop_at_onset)
+                && command > onset
+            {
                 break;
             }
         }
@@ -350,7 +351,7 @@ struct Breath {
     resistance: f64,
     flow: f64,
     sudomotor: f64,
-    sum: f64,
+    sudomotor_sum: f64,
     sweat: f64,
 }
 
@@ -366,7 +367,7 @@ fn whole_breaths(moments: &[Moment], end: u64) -> Vec<Breath> {
                 resistance: mean(span, |moment| moment.head / moment.flow),
                 flow: mean(span, |moment| moment.flow),
                 sudomotor: mean(span, |moment| moment.sudomotor),
-                sum: mean(span, |moment| moment.sum),
+                sudomotor_sum: mean(span, |moment| moment.sudomotor_sum),
                 sweat: mean(span, |moment| moment.sweat),
             }
         })
@@ -417,25 +418,21 @@ fn at_breath(at: Option<usize>) -> String {
     at.map_or("never".to_string(), |at| format!("breath {}", at + 1))
 }
 
-/// Ticket 12's third box on the whole body in a warm room, read as the cool room's clause is read: the skin's vessels
-/// open from the first breaths, and then the sudomotor command passes its threshold. The onset is the cool test's: the
-/// first whole breath whose mean command passes half of `ns.command-width`, the smooth maximum's value where the
-/// weighted sum meets `ns.sudomotor-threshold`. A warm breath is compared with the base pass's whole band, widened by
-/// its breath-to-breath spread, as in the cool test. The sweat rate rises from the first breath too, so no assertion
-/// orders it after the flow. Neither pass is certified here: the body's policy is sized on the reference run.
+/// The onset is the cool test's: the first whole breath whose mean command passes the command's value where its
+/// weighted sum meets its threshold.
 #[test]
 fn in_a_warm_room_the_skins_vessels_open_then_the_sudomotor_command_passes_its_threshold() {
     let admitted = Admitted::new();
     let readers = Readers::of(&admitted);
-    let past = 0.5 * admitted.parameter("ns.command-width");
+    let past = smooth_max(0.0, 0.0, admitted.parameter("ns.command-width"));
     let threshold = admitted.parameter("ns.sudomotor-threshold");
-    let base = pass(&readers, admitted.session(), BASE_ENDS, f64::INFINITY);
+    let base = pass(&readers, admitted.session(), BASE_ENDS, None);
     let warm = {
         let mut session = admitted.session();
         let named = Digest::of_canonical(&WARM_STEP.to_be_bytes());
         let input = AuthorizedInput::from_command_receipt(named, warm_room(WARM_STEP));
         session.enqueue(input).expect("enqueued");
-        pass(&readers, session, WARM_ENDS, past)
+        pass(&readers, session, WARM_ENDS, Some(past))
     };
     let (before, after) = (whole_breaths(&base, BASE_ENDS), whole_breaths(&warm, WARM_ENDS));
     assert!(
@@ -453,7 +450,7 @@ fn in_a_warm_room_the_skins_vessels_open_then_the_sudomotor_command_passes_its_t
     let onset = after.iter().position(|breath| breath.sudomotor > past);
     let last = onset.unwrap_or(after.len() - 1);
     let stated = (after.iter())
-        .position(|breath| OPEN_BY <= breath.window[0])
+        .position(|breath| FLOW_HELD_FROM <= breath.window[0])
         .unwrap_or(after.len());
     let held =
         |holds: &dyn Fn(&Breath) -> bool| (0..=last).find(|&from| after[from..=last].iter().all(holds));
@@ -464,7 +461,7 @@ fn in_a_warm_room_the_skins_vessels_open_then_the_sudomotor_command_passes_its_t
     let mut report = String::new();
     writeln!(
         report,
-        "the warm room from {:.3} s: air and radiant 309.15 K, the rest as the body's room",
+        "the warm room from {:.3} s: air and radiant {WARM_AIR:.2} K, the rest as the body's room",
         seconds(WARM_STEP)
     )
     .expect("a string takes it");
@@ -500,7 +497,7 @@ fn in_a_warm_room_the_skins_vessels_open_then_the_sudomotor_command_passes_its_t
             breath.resistance / resistance.mean,
             breath.flow / flow.mean,
             breath.sudomotor,
-            breath.sum,
+            breath.sudomotor_sum,
             breath.sweat
         )
         .expect("a string takes it");
@@ -556,10 +553,10 @@ fn in_a_warm_room_the_skins_vessels_open_then_the_sudomotor_command_passes_its_t
         stated + 1
     );
     assert!(
-        after[onset].sum >= threshold,
+        after[onset].sudomotor_sum >= threshold,
         "{PASSES}: at breath {} the weighted sum's mean is {:e}, below its threshold {threshold:e}\n{report}",
         onset + 1,
-        after[onset].sum
+        after[onset].sudomotor_sum
     );
     assert!(
         after[onset].sweat > sweat,
@@ -569,7 +566,7 @@ fn in_a_warm_room_the_skins_vessels_open_then_the_sudomotor_command_passes_its_t
     );
     for ((_, at, off), name) in forms.iter().zip(["base", "warm"]) {
         assert!(
-            *off <= FORM,
+            *off <= RESISTANCE_OFF_FORM,
             "{DISCHARGED}: the {name} pass's resistance at the breath edge at {at} ns is {off:e} off its closed \
              form\n{report}"
         );
