@@ -10,8 +10,10 @@ Python 3.11 stdlib only. Run as `python3 -I tools/gate/gate.py <command>`; it fi
                                              no part, both in turn. A sweep stops at its first row that is not caught
     tested --reset | -- ARGS                 10-rust's record of the `cargo test` calls it passed, written only when
                                              the checkout holds nothing the sweep's extract lacks
-    full-skips                               the ignored tests 10-rust's full run leaves out, one name a line, from
-                                             the full_skip entries of paths.toml
+    full-skips [EVERY SKIPPED IGNORED]       the ignored tests 10-rust's full run leaves out, one name a line, from
+                                             the full_skip entries of paths.toml; given the run's three `--list`
+                                             outputs (every test, under the skip, --ignored), that the skip leaves
+                                             out each entry's one ignored test and no other test
     bans                                     clippy rejects a probe built from clippy.toml, entry by entry
     f64                                      no bare f64 or f32 in a public API outside its row's allow list
     nightly-record <exit> <log>              record a nightly full run (tools/gate/nightly.sh)
@@ -29,6 +31,7 @@ reads is missing or malformed.
 
 from __future__ import annotations
 
+import collections
 import contextlib
 import dataclasses
 import datetime
@@ -1623,73 +1626,81 @@ def must_fail_tests_exist(ws: Workspace) -> list[Violation]:
     return out
 
 
-@rule(
-    "seam.full-skip",
-    "seam",
-    edit(
-        "crates/ng-validate/tests/body_day.rs",
-        r'^#\[ignore = "[^"\n]*"\]\n(?=fn the_set_points_daily_swing_shows_in_core_temperature\()',
-        "",
-    ),
-    edit(PATHS, r'^test = "the_set_points_daily_swing_shows_in_core_temperature"$', 'test = "a_name_no_test_has"'),
-    edit(
-        "crates/ng-validate/tests/body_day.rs",
-        r'^(#\[test\]\n#\[ignore = "[^"\n]*"\]\nfn the_set_points_daily_swing_shows_in_core_temperature\((?s:.*))',
-        "mod held {\n\\1}\n",
-    ),
-    append(
-        "crates/ng-observe/src/lib.rs",
-        "\n#[test]\nfn the_set_points_daily_swing_shows_in_core_temperature() {}\n",
-    ),
-    append(
-        "crates/ng-record/src/lib.rs",
-        '\n#[test]\n#[ignore = "another slow test"]\npub fn the_set_points_daily_swing_shows_in_core_temperature() {}\n',
-    ),
-)
-def full_skips_name_one_ignored_test(ws: Workspace) -> list[Violation]:
-    """Under `--exact`, libtest's `--skip` takes each test whose whole name is the entry, in every test binary of the
-    call, and a test's whole name is its fn's name only at the top of a binary's root file. A test is found here by the
-    attributes right before its `fn`, and a `pub` there hides them, so no other fn of the workspace may have the name."""
-    code, out = "seam.full-skip", []
-    fns = []
-    for m in sorted(ws.members.values(), key=lambda m: m.name):
-        for src in m.sources:
-            depth = 0
-            for k in range(len(src.code) - 1):
-                depth += _punct(src.code, k, "{") - _punct(src.code, k, "}")
-                if src.code[k].value == "fn" and src.code[k + 1].kind == "ident":
-                    top = depth == 0 and posixpath.dirname(src.path) == f"{m.dir}/tests"
-                    attrs = _attrs_before(src.code, k)
-                    fns.append((m.name, f"{src.path}:{src.code[k].line}", src.code[k + 1].value, top, attrs))
-    for row in ws.registry.crates:
-        for s in row.full_skip:
-            named = [f for f in fns if f[2] == s.test]
-            first = next((f for f in named if f[0] == row.name and ["test"] in f[4]), None)
-            if first is None:
-                out.append(Violation(code, f"{s.test} in {row.name}", "no #[test] fn of the crate has the name"))
-            elif not first[3]:
-                out.append(
-                    Violation(
-                        code,
-                        first[1],
-                        f"`{s.test}` is not at the top of a file directly under its crate's tests/, where its whole "
-                        "name is the fn's name for --exact --skip to take",
-                    )
-                )
-            elif not any(a[:1] == ["ignore"] for a in first[4]):
-                out.append(
-                    Violation(
-                        code,
-                        first[1],
-                        f"`{s.test}` carries no #[ignore], and only an ignored test is the full run's alone to leave out",
-                    )
-                )
-            out += [
-                Violation(code, f[1], f"another fn named `{s.test}`; rename one, so the name is the entry's test's alone")
-                for f in named
-                if f is not first
-            ]
+def full_skip_entries() -> list[str]:
+    return [s.test for row in parse_registry(_read(ROOT / PATHS)).crates for s in row.full_skip]
+
+
+def listed(text: str, where: str) -> collections.Counter[str]:
+    """The whole names one `cargo test ... --list` call prints, as a multiset. Each binary's count line must match the
+    names above it, so a listing cut short or mixed with other output is refused rather than read as fewer tests."""
+    names: collections.Counter[str] = collections.Counter()
+    since: collections.Counter[str] = collections.Counter()
+    binaries = 0
+    for n, line in enumerate(text.splitlines(), 1):
+        if m := re.fullmatch(r"(.+): (test|benchmark)", line):
+            names[m[1]] += 1
+            since[m[2]] += 1
+        elif m := re.fullmatch(r"(\d+) tests?, (\d+) benchmarks?", line):
+            if [int(m[1]), int(m[2])] != [since["test"], since["benchmark"]]:
+                raise GateError(f"{where}:{n}: {line!r} after {since['test']} tests and {since['benchmark']} benchmarks")
+            since, binaries = collections.Counter(), binaries + 1
+        elif line:
+            raise GateError(f"{where}:{n}: {line!r} is no line of a test listing")
+    if since or not binaries:
+        raise GateError(f"{where}: a listing holds one binary at least, each closed by its count line")
+    return names
+
+
+def full_skips_left_out(
+    entries: Sequence[str],
+    every: collections.Counter[str],
+    skipped: collections.Counter[str],
+    ignored: collections.Counter[str],
+) -> list[Violation]:
+    """Under `--exact`, a `--skip` takes every test whose whole name is the entry, in every binary of the call. The
+    listings are what the run will do, so the tests the skip takes are those `every` lists and `skipped` does not."""
+    code, taken = "full-skips", every - skipped
+    out = [Violation(code, name, "listed under the skip and not without it") for name in sorted(skipped - every)]
+    for e in entries:
+        if taken[e] == 0:
+            fix = "the skip takes no listed test; an entry is a test's whole name as --list prints it"
+        elif taken[e] > 1:
+            fix = f"the skip takes {taken[e]} tests of this whole name; rename all but the entry's own"
+        elif not ignored[e]:
+            fix = (
+                "the skip takes a test that is not ignored, and only an ignored test is the full run's alone to "
+                "leave out"
+            )
+        else:
+            continue
+        out.append(Violation(code, e, fix))
+    out += [
+        Violation(code, name, "the skip takes it and no entry names it") for name in sorted(taken) if name not in entries
+    ]
+    out += [
+        Violation(
+            code,
+            name,
+            f"still runs after the skip and ends in the entry `{e}`; rename it, or keep its file out of another test "
+            "file's mod",
+        )
+        for name in sorted(skipped)
+        for e in entries
+        if name.endswith(f"::{e}")
+    ]
     return out
+
+
+def full_skips(every: str, skipped: str, ignored: str) -> int:
+    lists = [listed(_read(pathlib.Path(p)), p) for p in (every, skipped, ignored)]
+    if found := full_skips_left_out(full_skip_entries(), *lists):
+        raise Violations(found)
+    taken = lists[0] - lists[1]
+    print(
+        f"10-rust: the skip leaves out {taken.total()} of {lists[0].total()} listed tests, each an entry's ignored "
+        f"test: {', '.join(sorted(taken)) or 'none'}"
+    )
+    return 0
 
 
 PROBE_COPY = (
@@ -4055,13 +4066,20 @@ def step_cases() -> list[Violation]:
 
 DRIVER_TEST = "test --locked --manifest-path tools/generative-physiology/driver/Cargo.toml"
 SKIPPED = "-- --include-ignored --exact --skip slow_one --skip slow_two"
+LISTED = (
+    "test --locked -p ng-a --no-run",
+    "test --locked -p ng-a -- --list",
+    f"test --locked -p ng-a {SKIPPED} --list",
+    "test --locked -p ng-a -- --list --ignored",
+)
 SKIP_CASES: tuple[tuple[str, str, bool, tuple[str, ...]], ...] = (
-    ("full", "", True, (f"test --locked -p ng-a {SKIPPED}", f"{DRIVER_TEST} -- --include-ignored")),
+    ("full", "", True, (*LISTED, f"test --locked -p ng-a {SKIPPED}", f"{DRIVER_TEST} -- --include-ignored")),
     (
         "full",
         "alpha",
         True,
         (
+            *LISTED,
             f"test --locked -p ng-a --test alpha {SKIPPED}",
             f"test --locked -p ng-a --lib --test beta {SKIPPED}",
             f"test --locked -p ng-a --doc {SKIPPED}",
@@ -4106,7 +4124,7 @@ def skip_cases() -> list[Violation]:
             what = f"a {mode} run" + (" with a first target" if first else "") + ("" if helper_passes else ", refused")
             out.append(
                 Violation(
-                    "full-skip", f"10-rust.sh in {what}", f"exit {run.returncode}, cargo test {list(got)}; want {list(want)}"
+                    "full-skips", f"10-rust.sh in {what}", f"exit {run.returncode}, cargo test {list(got)}; want {list(want)}"
                 )
             )
     return out
@@ -4851,10 +4869,11 @@ def main(argv: list[str]) -> int:
             case ["tested", "--", *args]:
                 return tested(args)
             case ["full-skips"]:
-                for row in parse_registry(_read(ROOT / PATHS)).crates:
-                    for s in row.full_skip:
-                        print(s.test)
+                for name in full_skip_entries():
+                    print(name)
                 return 0
+            case ["full-skips", every, skipped, ignored]:
+                return full_skips(every, skipped, ignored)
             case ["bans"]:
                 return bans()
             case ["f64"]:

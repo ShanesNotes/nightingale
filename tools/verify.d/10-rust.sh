@@ -16,6 +16,13 @@ tested() {
   phase "$1" cargo test --locked "${@:2}" || return
   python3 -I tools/gate/gate.py tested -- "${@:2}"
 }
+listed() {
+  local out=target/gate/full-skips
+  mkdir -p "$out" && cargo test --locked "$@" -- --list >"$out/every" &&
+    cargo test --locked "$@" "${ignored[@]}" --list >"$out/skipped" &&
+    cargo test --locked "$@" -- --list --ignored >"$out/ignored" &&
+    python3 -I tools/gate/gate.py full-skips "$out/every" "$out/skipped" "$out/ignored"
+}
 python3 -I tools/gate/gate.py tested --reset
 phase fmt cargo fmt --all --check
 pkgs=()
@@ -29,6 +36,8 @@ if [ ${#pkgs[@]} -gt 0 ]; then
     skips=$(python3 -I tools/gate/gate.py full-skips) || { printf '%s\n' "$skips"; exit 1; }
     ignored=(-- --include-ignored --exact)
     for name in $skips; do ignored+=(--skip "$name"); done
+    phase build cargo test --locked "${pkgs[@]}" --no-run
+    phase full-skips listed "${pkgs[@]}"
   fi
   if [ -n "${NG_GATE_FIRST:-}" ]; then
     first=() rest=()
