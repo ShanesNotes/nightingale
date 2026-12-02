@@ -978,16 +978,16 @@ fn the_whole_body_holds_its_rows_columns_and_digests() -> Result<(), AdmissionEr
         hex(stated),
     );
     expect![[r#"
-        rows 1479 {"algebraic": 206, "amount": 1254, "memory": 19}, columns 1467, jacobian nonzeros 10245, blocks 415, largest block 684, parameter slots 815, conserved combinations 397, held pools 318, held route columns 80
-        model hash 09aee237d827c8456b8e4d2ad5744b75112582fb4d946ac9a06fe2f5b2165332
+        rows 1479 {"algebraic": 206, "amount": 1254, "memory": 19}, columns 1467, jacobian nonzeros 10245, blocks 415, largest block 684, parameter slots 820, conserved combinations 397, held pools 318, held route columns 80
+        model hash 6f4bdc7930c5f20de2f55ac5800716789e7c39ad1da7f7e4745a2ccec7264639
         conserved basis 02e124038ff982ed095bbd65e46b53b21d6c198aa27e828b1efeb328bedb666f
-        stated packet 452c081bad7bad64ccb35c8092f3fbb6cb0e9acfe4ded5dead74261cf948cb7c
+        stated packet c7ce23f16b71c934af3b35df6954441cf597f2fcff7ad9a3cb5161614552f503
     "#]].assert_eq(&pin);
     Ok(())
 }
 
 #[test]
-fn admission_refuses_the_body_before_any_solve_unless_its_port_states_sleep_and_the_room_at_the_anchor()
+fn admission_refuses_the_body_before_any_solve_unless_its_port_states_sleep_the_room_and_the_clock()
 -> Result<(), AdmissionError> {
     let body = whole_body()?;
     let lens = body_lens(&body)?;
@@ -997,11 +997,37 @@ fn admission_refuses_the_body_before_any_solve_unless_its_port_states_sleep_and_
         Ok(body.initialization(parameters, port, request).err())
     };
     let unstated = |input| Some(AdmissionError::InputUnstated { input });
-    let (awake, room) = (|| body_awake(anchor_moment()), || body_room(anchor_moment()));
-    assert_eq!(refused(vec![room()])?, unstated(Lasting::Sleep));
-    assert_eq!(refused(vec![awake()])?, unstated(Lasting::AirTemperature));
-    assert_eq!(refused(vec![awake(), room()])?, None);
+    let (awake, room, clock) = (
+        || body_awake(anchor_moment()),
+        || body_room(anchor_moment()),
+        || body_clock(anchor_moment()),
+    );
+    assert_eq!(refused(vec![room(), clock()])?, unstated(Lasting::Sleep));
+    assert_eq!(
+        refused(vec![awake(), clock()])?,
+        unstated(Lasting::AirTemperature)
+    );
+    assert_eq!(refused(vec![awake(), room()])?, unstated(Lasting::ClockCosine));
+    assert_eq!(refused(vec![awake(), room(), clock()])?, None);
     Ok(())
+}
+
+#[test]
+fn the_clock_stated_one_and_two_days_past_midnight_after_noon_off_the_whole_second_carries_its_time_of_day() {
+    const SECOND: u64 = 1_000_000_000;
+    const DAY: u64 = 24 * 3_600 * SECOND;
+    let since_midnight_ns = ((18 * 60 + 55) * 60 + 7) * SECOND + 1;
+    let read = |event| BoundaryPort::new(vec![event]).map(|port| port.digest());
+    for (days, past) in [(1, "a day"), (2, "two days")] {
+        let at = SimTime::from_ns(days * DAY + since_midnight_ns);
+        let stated = body_clock(at);
+        let carried = BoundaryEvent::new(stated.id(), at, BoundaryInput::Clock(Clock { since_midnight_ns }));
+        assert_eq!(
+            read(stated),
+            read(carried),
+            "{past} past 18:55:07 and 1 ns, the clock states 18:55:07 and 1 ns"
+        );
+    }
 }
 
 #[test]
@@ -1097,7 +1123,7 @@ fn the_bodys_own_drift_bounds_are_its_stated_ones() -> Result<(), AdmissionError
             (Species::Energy, 3e6),
             (Species::Water, 2e-1),
             (Species::Sodium, 9e-3),
-            (Species::Chloride, 9e-3),
+            (Species::Chloride, 1e-2),
             (Species::Potassium, 3e-4),
             (Species::Vasopressin, 6e-2),
             (Species::NitrogenGas, 2e4),

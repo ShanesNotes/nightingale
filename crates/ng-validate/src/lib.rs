@@ -397,6 +397,37 @@
 //!     suffix.span()
 //! }
 //! ```
+//! A minute's mean comes back in the dimension of the `TracedRow` that reads it, and in no other.
+//! ```compile_fail,E0308
+//! use ng_contract::*;
+//! use ng_validate::*;
+//! fn water(minute: &Minute, row: &TracedRow<Temperature>) -> Option<Measure<Water>> {
+//!     minute.mean(row)
+//! }
+//! ```
+//! ```
+//! use ng_contract::*;
+//! use ng_validate::*;
+//! fn temperature(minute: &Minute, row: &TracedRow<Temperature>) -> Option<Measure<Temperature>> {
+//!     minute.mean(row)
+//! }
+//! ```
+//! A `TracedRow` comes only from `TracedRow::new`, which finds its row in the body in its dimension.
+//! ```compile_fail,E0451
+//! use core::marker::PhantomData;
+//! use ng_contract::*;
+//! use ng_validate::*;
+//! fn forged(kind: RowKind) -> TracedRow<Temperature> {
+//!     TracedRow { kind, dimension: PhantomData }
+//! }
+//! ```
+//! ```
+//! use ng_contract::*;
+//! use ng_validate::*;
+//! fn found(body: &CompiledBody, kind: RowKind) -> Result<TracedRow<Temperature>, DayRunError> {
+//!     TracedRow::new(body, kind)
+//! }
+//! ```
 
 extern crate alloc;
 
@@ -425,12 +456,14 @@ pub use accuracy::{
 pub use arena::{Arena, ArenaProtocol};
 pub use body::{
     BodyBreath, BodyCase, FluidRoute, HOLD_TABLE, Held, Hold, KEEP_BACKS, KeepBack, Release, WholeBody,
-    body_anatomy, body_awake, body_breath, body_certificate, body_lens, body_packet,
+    body_anatomy, body_awake, body_breath, body_certificate, body_clock, body_lens, body_packet,
     body_packet_at_viscosity_exponent, body_packet_with_steady_evaporation,
     body_packet_with_the_drive_scale_held, body_room, body_schema, body_start_guess, whole_body,
     whole_body_leaking,
 };
-pub use body::{DayEnd, DayRun, DayRunError, DayRunSpec, DayStop, Minute, MinuteTrace, body_day_run};
+pub use body::{
+    DayEnd, DayRun, DayRunError, DayRunSpec, DayStop, Minute, MinuteTrace, TracedRow, body_day_run,
+};
 pub use burning::BurningBeds;
 pub use certificate::{
     Certificate, CertificateCheck, CertificateFailure, CertificateFold, CertificatePolicy, DriftRecheck,

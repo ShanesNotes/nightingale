@@ -2,6 +2,7 @@ extern crate alloc;
 
 use core::cell::Cell;
 use ng_contract::*;
+use ng_validate::{anchor_moment, body_packet_with_the_drive_scale_held};
 
 pub const MILLISECOND: u64 = 1_000_000;
 pub const SECOND: u64 = 1_000 * MILLISECOND;
@@ -107,12 +108,12 @@ pub const RULE: [(Book, bool, [Figure; 3]); 11] = [
     (
         Book::Of(Species::Sodium),
         false,
-        [(8e-3, 9e-3), (8e-4, 9e-4), (3e-5, 4e-5)],
+        [(8e-3, 9e-3), (8e-4, 9e-4), (4e-5, 5e-5)],
     ),
     (
         Book::Of(Species::Chloride),
         false,
-        [(8e-3, 9e-3), (8e-4, 9e-4), (3e-5, 4e-5)],
+        [(9e-3, 1e-2), (9e-4, 1e-3), (4e-5, 5e-5)],
     ),
     (
         Book::Of(Species::Potassium),
@@ -162,6 +163,60 @@ pub fn finite<U>(value: f64) -> Measure<U> {
 /// A stated tolerance at a value: the packet's figures, written in the test and not read from the packet.
 pub fn error_scale(value: f64) -> f64 {
     1e-9 + 1e-10 * value.abs()
+}
+
+/// The clock's cosine and sine at the anchor, 06:55, minute 415 of the day's 1,440.
+#[allow(dead_code)]
+pub const ANCHOR_CLOCK: (f64, f64) = (-0.237685892326173, 0.9713420698132614);
+/// The clock's cosine and sine at each minute the reference run reaches, 06:55 to 06:59.
+#[allow(dead_code)]
+pub const RUN_CLOCK: [(f64, f64); 5] = [
+    ANCHOR_CLOCK,
+    (-0.24192189559966773, 0.9702957262759965),
+    (-0.24615329302899303, 0.9692309097067544),
+    (-0.25038000405444144, 0.9681476403781077),
+    (-0.2546019482055276, 0.9670459389139431),
+];
+
+#[allow(dead_code)]
+pub fn parameter(provenance: &InitializationProvenance, name: &'static str) -> Compensated {
+    (provenance.values().iter())
+        .find_map(|record| match record.name {
+            ValueName::Parameter { key, .. } if key == ParameterKey::new(name) => Some(record.value),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no parameter {name}"))
+}
+
+#[allow(dead_code)]
+pub struct SetPointLaw {
+    mean: f64,
+    terms: [f64; 5],
+    pub speed: f64,
+}
+#[allow(dead_code)]
+impl SetPointLaw {
+    pub fn of(provenance: &InitializationProvenance) -> Self {
+        let value = |name| lead(parameter(provenance, name));
+        Self {
+            mean: value("ns.thermostat-target"),
+            terms: [
+                "ns.target-day-cosine",
+                "ns.target-day-sine",
+                "ns.target-half-day-cosine",
+                "ns.target-half-day-sine",
+                "ns.target-sleep-step",
+            ]
+            .map(value),
+            speed: value("ns.thermostat-speed"),
+        }
+    }
+    /// Research 12's set point's target at a clock reading and sleep state,
+    /// `M + a_1 C + b_1 S + a_2 (C C - S S) + b_2 S C + d s`.
+    pub fn target(&self, (cosine, sine): (f64, f64), asleep: f64) -> f64 {
+        let factors = [cosine, sine, cosine * cosine - sine * sine, sine * cosine, asleep];
+        (self.terms.iter().zip(factors)).fold(self.mean, |sum, (term, factor)| sum + term * factor)
+    }
 }
 
 pub fn every_column(body: &CompiledBody) -> Vec<ColumnId> {
@@ -249,4 +304,84 @@ pub fn burned(body: &CompiledBody, columns: &[ColumnId], from: &[f64], to: &[f64
         }
     }
     burned
+}
+
+const LEAK_NOTE: &str = "synthetic: a test's leak";
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Leak {
+    Oxygen,
+    Carbon,
+    NitrogenGas,
+    Vasopressin,
+}
+impl Leak {
+    pub fn size(self) -> f64 {
+        match self {
+            Leak::Oxygen => 6e1,
+            Leak::Carbon => 5e1,
+            Leak::NitrogenGas => 3e1,
+            Leak::Vasopressin => -7e-3,
+        }
+    }
+    /// Each route's rate is sized so its row nets its size over the window it is refused in. The lungs breathe most of
+    /// the nitrogen gas in their gas out within a breath, so its route is near six times its size. That gas lowers
+    /// oxygen's row by about a third of each unit and carbon's by about a fortieth, so carbon dioxide's route takes
+    /// back carbon's share, and oxygen gas's route makes up what oxygen's row lacks of its size after the two oxygen
+    /// atoms each carbon dioxide brings.
+    pub fn route(self) -> (f64, &'static str) {
+        match self {
+            Leak::Oxygen => (5.82, "oxygen gas into the arteries' blood"),
+            Leak::Carbon => (5.39e1, "carbon dioxide into the arteries' blood"),
+            Leak::NitrogenGas => (1.73e2, "nitrogen gas into the pulmonary bed's gas"),
+            Leak::Vasopressin => (self.size(), "vasopressin into the central veins' blood"),
+        }
+    }
+}
+
+#[allow(dead_code)]
+pub fn gate(at: u64, gate: Gate) -> BoundaryEvent {
+    let id = InputId::new(Digest::of_canonical(&[u8::from(gate == Gate::Open)]));
+    BoundaryEvent::new(
+        id,
+        SimTime::from_ns(anchor_moment().nanoseconds() + at),
+        BoundaryInput::Void(gate),
+    )
+}
+
+#[allow(dead_code)]
+pub fn leaking_packet(body: &CompiledBody, rate: f64) -> ParameterPacket<SyntheticFixture> {
+    let mut packet = body_packet_with_the_drive_scale_held(body, finite(rate)).expect("a packet");
+    let (key, at) = (ParameterKey::new, Binding::Body);
+    let route = |leak: Leak| leak.route().0;
+    let stated = [
+        packet.synthetic(
+            key("bd.oxygen-leak"),
+            at,
+            finite::<Rate<Oxygen>>(route(Leak::Oxygen)),
+            LEAK_NOTE,
+        ),
+        packet.synthetic(
+            key("bd.carbon-dioxide-leak"),
+            at,
+            finite::<Rate<CarbonDioxide>>(route(Leak::Carbon)),
+            LEAK_NOTE,
+        ),
+        packet.synthetic(
+            key("bd.nitrogen-gas-leak"),
+            at,
+            finite::<Rate<NitrogenGas>>(route(Leak::NitrogenGas)),
+            LEAK_NOTE,
+        ),
+        packet.synthetic(
+            key("bd.vasopressin-leak"),
+            at,
+            finite::<Rate<Vasopressin>>(route(Leak::Vasopressin)),
+            LEAK_NOTE,
+        ),
+    ];
+    for stated in stated {
+        stated.expect("once");
+    }
+    packet
 }

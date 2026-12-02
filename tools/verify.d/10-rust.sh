@@ -25,7 +25,11 @@ done
 if [ ${#pkgs[@]} -gt 0 ]; then
   phase clippy cargo clippy --locked --all-targets "${pkgs[@]}" -- -D warnings
   ignored=()
-  [ "${NG_GATE_MODE:-}" != full ] || ignored=(-- --include-ignored)
+  if [ "${NG_GATE_MODE:-}" = full ]; then
+    skips=$(python3 -I tools/gate/gate.py full-skips) || { printf '%s\n' "$skips"; exit 1; }
+    ignored=(-- --include-ignored --exact)
+    for name in $skips; do ignored+=(--skip "$name"); done
+  fi
   if [ -n "${NG_GATE_FIRST:-}" ]; then
     first=() rest=()
     for name in $NG_GATE_FIRST; do first+=(--test "$name"); done
