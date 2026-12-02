@@ -721,9 +721,10 @@ class Workspace:
         return max(owners, key=lambda m: len(m.dir)).name if owners else None
 
 
-def _read(path: pathlib.Path) -> str:
+def _read(path: pathlib.Path, newline: str | None = None) -> str:
     try:
-        return path.read_text(encoding="utf-8")
+        with path.open(encoding="utf-8", newline=newline) as f:
+            return f.read()
     except OSError as e:
         raise GateError(f"{path}: {e.strerror}") from None
 
@@ -1714,7 +1715,7 @@ def full_skips_left_out(
 
 
 def full_skips(every: str, skipped: str, ignored: str, crates: Sequence[str]) -> int:
-    lists = [listed(_read(pathlib.Path(p)), p) for p in (every, skipped, ignored)]
+    lists = [listed(_read(pathlib.Path(p), newline=""), p) for p in (every, skipped, ignored)]
     entries = full_skip_entries()
     if found := full_skips_left_out(entries, crates, *lists):
         raise Violations(found)
@@ -4392,6 +4393,7 @@ LISTING_SEPARATED = (
 )
 LISTING_WIDE = "all doctests ran in \uff10.\uff11\uff12s; merged doctests compilation took \uff10.\uff11\uff11s\n"
 LISTING_WIDE_COUNT = "\uff10 tests, \uff10 benchmarks\n"
+LISTING_RETURNED = LISTING_SEPARATED.replace("\u2028", "\r")
 LISTING_CASES: tuple[ListingCase, ...] = (
     ListingCase(
         "the entry's ignored test beside a doctest, taken once",
@@ -4433,6 +4435,14 @@ LISTING_CASES: tuple[ListingCase, ...] = (
         _listing((), ("a_day",), (LISTING_SEPARATED,)),
         _listing((), (), (LISTING_SEPARATED,)),
         _listing((), (), (LISTING_SEPARATED,)),
+        ("full-skips: a_day: the skip takes a test that is not ignored",),
+    ),
+    ListingCase(
+        "an ordinary a_day beside an ignored doctest in a file whose name holds U+000D and listing text, as rustdoc "
+        "lists it",
+        _listing((), ("a_day",), (LISTING_RETURNED,)),
+        _listing((), (), (LISTING_RETURNED,)),
+        _listing((), (), (LISTING_RETURNED,)),
         ("full-skips: a_day: the skip takes a test that is not ignored",),
     ),
     ListingCase(
