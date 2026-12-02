@@ -17,8 +17,9 @@ tested() {
   python3 -I tools/gate/gate.py tested -- "${@:2}"
 }
 listed() {
-  local out=target/gate/full-skips
-  mkdir -p "$out" && cargo test --locked "$@" -- --list >"$out/every" &&
+  local out
+  mkdir -p target/gate && out=$(mktemp -d target/gate/full-skips.XXXXXX) &&
+    cargo test --locked "$@" -- --list >"$out/every" &&
     cargo test --locked "$@" "${skip[@]}" --list >"$out/skipped" &&
     cargo test --locked "$@" -- --list --ignored >"$out/ignored" &&
     python3 -I tools/gate/gate.py full-skips "$out/every" "$out/skipped" "$out/ignored" $NG_GATE_CRATES

@@ -14,9 +14,9 @@ Python 3.11 stdlib only. Run as `python3 -I tools/gate/gate.py <command>`; it fi
                                              the full_skip entries of paths.toml
     full-skips EVERY SKIPPED IGNORED CRATE...
                                              given a run's three `--list` outputs (every test, under the full run's
-                                             skip, --ignored) and the crates it lists, that the skip leaves out each
-                                             entry's one ignored test and no other test, and takes no listed test
-                                             for an entry whose crate the run does not list
+                                             skip, --ignored) and the crates it lists, that the three agree, that the
+                                             skip leaves out each entry's one ignored test and no other test, and
+                                             takes no listed test for an entry whose crate the run does not list
     bans                                     clippy rejects a probe built from clippy.toml, entry by entry
     f64                                      no bare f64 or f32 in a public API outside its row's allow list
     nightly-record <exit> <log>              record a nightly full run (tools/gate/nightly.sh)
@@ -1645,6 +1645,8 @@ def listed(text: str, where: str) -> collections.Counter[str]:
             if [int(m[1]), int(m[2])] != [since["test"], since["benchmark"]]:
                 raise GateError(f"{where}:{n}: {line!r} after {since['test']} tests and {since['benchmark']} benchmarks")
             since, binaries = collections.Counter(), binaries + 1
+        elif re.fullmatch(r"all doctests ran in \d+\.\d+s; merged doctests compilation took \d+\.\d+s", line):
+            continue  # rustdoc prints it on stdout after a crate whose doctests all merge
         elif line:
             raise GateError(f"{where}:{n}: {line!r} is no line of a test listing")
     if since or not binaries:
@@ -1662,7 +1664,16 @@ def full_skips_left_out(
     """Under `--exact`, a `--skip` takes every test whose whole name is the entry, in every binary of the call."""
     code, taken = "full-skips", every - skipped
     names = sorted({e for _, e in entries})
-    out = [Violation(code, name, "listed under the skip and not without it") for name in sorted(skipped - every)]
+    out = [
+        Violation(
+            code,
+            name,
+            f"{which} lists it {listing[name]} time(s) and the listing of every test {every[name]}; the three "
+            "listings must agree",
+        )
+        for which, listing in (("the skip's listing", skipped), ("the ignored listing", ignored))
+        for name in sorted(listing - every)
+    ]
     for crate, e in entries:
         if crate not in crates:
             if not taken[e]:
@@ -1680,6 +1691,8 @@ def full_skips_left_out(
                 "the skip takes a test that is not ignored, and only an ignored test is the full run's alone to "
                 "leave out"
             )
+        elif ignored[e] > 1:
+            fix = f"the ignored listing holds {ignored[e]} tests of this whole name; rename all but the entry's own"
         else:
             continue
         out.append(Violation(code, e, fix))
@@ -4153,6 +4166,7 @@ class ListCase:
     want: tuple[str, ...]
     mode: Literal["full", "merge"] = "full"
     crate: str = "ng-a"
+    lib: str = ""
 
 
 LIST_DAY = '#[test]\n#[ignore = "a day"]\nfn a_day() {}\n'
@@ -4208,6 +4222,13 @@ LIST_CASES: tuple[ListCase, ...] = (
         "a_day",
         {"day.rs": LIST_DAY, "week.rs": "mod day;\n"},
         ("full-skips: day::a_day: still runs after the skip and ends in the entry `a_day`",),
+    ),
+    ListCase(
+        "a crate whose doctests all merge, so rustdoc adds its timing line to each listing",
+        "a_day",
+        {"day.rs": LIST_DAY + "#[test]\nfn an_hour() {}\n"},
+        ("10-rust: the skip leaves out 1 of 3 listed tests, each an entry's ignored test: a_day",),
+        lib="/// ```\n/// assert!(true);\n/// ```\npub fn one() {}\n",
     ),
     ListCase(
         "the entry's ignored test, taken once",
@@ -4270,7 +4291,7 @@ def list_cases() -> list[Violation]:
             (root / "crates/ng-a/Cargo.toml").write_text(
                 '[package]\nname = "ng-a"\nversion = "0.0.0"\nedition = "2024"\n', encoding="utf-8"
             )
-            (root / "crates/ng-a/src/lib.rs").write_text("", encoding="utf-8")
+            (root / "crates/ng-a/src/lib.rs").write_text(case.lib, encoding="utf-8")
             for name, text in case.files.items():
                 (root / "crates/ng-a/tests" / name).write_text(text, encoding="utf-8")
             stub.mkdir()
@@ -4319,6 +4340,131 @@ def list_cases() -> list[Violation]:
                     f"{'0' if passes else 'not 0'} and the test call {'run' if want_ran else 'not run'}",
                 )
             )
+    return out
+
+
+@dataclasses.dataclass(frozen=True)
+class ListingCase:
+    what: str
+    every: str
+    skipped: str
+    ignored: str
+    want: tuple[str, ...]
+
+
+def _listing(*binaries: tuple[str, ...]) -> str:
+    return "".join(
+        "".join(f"{name}: test\n" for name in names)
+        + ("\n" if names else "")
+        + f"{len(names)} test{'' if len(names) == 1 else 's'}, 0 benchmarks\n"
+        for names in binaries
+    )
+
+
+LISTING_DOC = "src/lib.rs - one (line 1)"
+LISTING_CASES: tuple[ListingCase, ...] = (
+    ListingCase(
+        "the entry's ignored test beside a doctest, taken once",
+        _listing((), ("a_day", "an_hour"), (LISTING_DOC,)),
+        _listing((), ("an_hour",), (LISTING_DOC,)),
+        _listing((), ("a_day",), ()),
+        (),
+    ),
+    ListingCase(
+        "a name listed more often under the skip than without it, which a build that changes between the calls "
+        "can print",
+        _listing(("a_day", "an_hour")),
+        _listing(("an_hour",), ("an_hour",)),
+        _listing(("a_day",)),
+        ("full-skips: an_hour: the skip's listing lists it 2 time(s) and the listing of every test 1",),
+    ),
+    ListingCase(
+        "an ignored test the listing of every test does not hold, which a build that changes between the calls "
+        "can print",
+        _listing(("a_day", "an_hour")),
+        _listing(("an_hour",)),
+        _listing(("a_day", "a_week")),
+        ("full-skips: a_week: the ignored listing lists it 1 time(s) and the listing of every test 0",),
+    ),
+    ListingCase(
+        "a second ignored test of the entry's name in the ignored listing alone, as a build that changes between "
+        "the calls printed it",
+        _listing((), ("a_day",), ()),
+        _listing((), (), ()),
+        _listing((), ("a_day",), ("a_day",)),
+        (
+            "full-skips: a_day: the ignored listing lists it 2 time(s) and the listing of every test 1",
+            "full-skips: a_day: the ignored listing holds 2 tests of this whole name",
+        ),
+    ),
+    ListingCase(
+        "an entry ignored twice and taken once, a guard on the comparison: a stable build's skip leaves no test of "
+        "the entry's name",
+        _listing(("a_day",), ("a_day",)),
+        _listing((), ("a_day",)),
+        _listing(("a_day",), ("a_day",)),
+        ("full-skips: a_day: the ignored listing holds 2 tests of this whole name",),
+    ),
+    ListingCase(
+        "a taken test no entry names, a guard on the comparison: under --exact a stable build's skip takes only "
+        "the entry's name",
+        _listing(("a_day", "an_hour")),
+        _listing(()),
+        _listing(("a_day",)),
+        ("full-skips: an_hour: the skip takes it and no entry names it",),
+    ),
+    ListingCase(
+        "a count line that does not add up, a guard on the parser",
+        "a_day: test\n\n2 tests, 0 benchmarks\n",
+        _listing(()),
+        _listing(("a_day",)),
+        ("every:3: '2 tests, 0 benchmarks' after 1 tests and 0 benchmarks",),
+    ),
+    ListingCase(
+        "a line of cargo's own, which it prints on stderr, a guard on the parser",
+        "   Compiling ng-a v0.0.0\n" + _listing(("a_day",)),
+        _listing(()),
+        _listing(("a_day",)),
+        ("every:1: '   Compiling ng-a v0.0.0' is no line of a test listing",),
+    ),
+    ListingCase(
+        "rustdoc's timing line with more after it, a guard on the parser",
+        _listing(("a_day",)) + "all doctests ran in 0.13s; merged doctests compilation took 0.13s, and more\n",
+        _listing(()),
+        _listing(("a_day",)),
+        (
+            "every:4: 'all doctests ran in 0.13s; merged doctests compilation took 0.13s, and more' is no line of a "
+            "test listing",
+        ),
+    ),
+    ListingCase(
+        "an empty listing, a guard on the parser",
+        "",
+        _listing(()),
+        _listing(("a_day",)),
+        ("every: a listing holds one binary at least, each closed by its count line",),
+    ),
+    ListingCase(
+        "a name no count line closes, a guard on the parser",
+        _listing(("a_day",)) + "an_hour: test\n",
+        _listing(()),
+        _listing(("a_day",)),
+        ("every: a listing holds one binary at least, each closed by its count line",),
+    ),
+)
+
+
+def listing_cases() -> list[Violation]:
+    out = []
+    for case in LISTING_CASES:
+        try:
+            texts = {"every": case.every, "skipped": case.skipped, "ignored": case.ignored}
+            lists = [listed(text, where) for where, text in texts.items()]
+            got = [str(v) for v in full_skips_left_out((("ng-a", "a_day"),), ("ng-a",), *lists)]
+        except GateError as e:
+            got = [str(e)]
+        if len(got) != len(case.want) or not all(g.startswith(w) for g, w in zip(got, case.want)):
+            out.append(Violation("full-skips", f"the listings of {case.what}", f"give {got}; want {list(case.want)}"))
     return out
 
 
@@ -4988,6 +5134,7 @@ DRIVER_CASES: tuple[Callable[[], list[Violation]], ...] = (
     step_cases,
     skip_cases,
     list_cases,
+    listing_cases,
 )
 ORDER_CASES: tuple[tuple[tuple[str, ...], str], ...] = (
     (("01-toolchain.sh", "99-unplaced.sh"), "verify: tools/verify.d/99-unplaced.sh has no place in the run order"),
