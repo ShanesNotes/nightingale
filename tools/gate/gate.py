@@ -4130,6 +4130,139 @@ def skip_cases() -> list[Violation]:
     return out
 
 
+LIST_DAY = '#[test]\n#[ignore = "a day"]\nfn a_day() {}\n'
+LIST_FOLD = "#![allow(non_snake_case, uncommon_codepoints)]\n"
+LIST_CASES: tuple[tuple[str, str, Mapping[str, str], tuple[str, ...]], ...] = (
+    (
+        "the entry's ignored test, taken once",
+        "a_day",
+        {"day.rs": LIST_DAY + "#[test]\nfn an_hour() {}\n"},
+        ("10-rust: the skip leaves out 1 of 2 listed tests, each an entry's ignored test: a_day",),
+    ),
+    (
+        "an entry that names no listed test",
+        "a_week",
+        {"day.rs": LIST_DAY + "#[test]\nfn an_hour() {}\n"},
+        ("full-skips: a_week: the skip takes no listed test",),
+    ),
+    (
+        "an entry whose test is not ignored",
+        "a_day",
+        {"day.rs": "#[test]\nfn a_day() {}\n"},
+        ("full-skips: a_day: the skip takes a test that is not ignored",),
+    ),
+    (
+        "a second test of the entry's whole name, made by a macro in another binary",
+        "a_day",
+        {"day.rs": LIST_DAY, "hour.rs": "macro_rules! made { ($n:ident) => { #[test] fn $n() {} }; }\nmade!(a_day);\n"},
+        ("full-skips: a_day: the skip takes 2 tests of this whole name",),
+    ),
+    (
+        "an inner #![ignore] before an ordinary test",
+        "a_day",
+        {"day.rs": "#![allow(unused_attributes)]\n#![ignore]\n\n#[test]\nfn a_day() {}\n"},
+        ("full-skips: a_day: the skip takes a test that is not ignored",),
+    ),
+    (
+        "a raw identifier",
+        "type",
+        {"day.rs": '#[test]\n#[ignore = "a day"]\nfn r#type() {}\n'},
+        ("full-skips: type: the skip takes no listed test",),
+    ),
+    (
+        "a character the compiler folds",
+        "a_day_in_K",
+        {
+            "day.rs": LIST_FOLD + '#[test]\n#[ignore = "a day"]\nfn a_day_in_K() {}\n',
+            "hour.rs": LIST_FOLD + "#[test]\nfn a_day_in_K() {}\n",
+        },
+        ("full-skips: a_day_in_K: the skip takes 2 tests of this whole name",),
+    ),
+    (
+        "a tests file another test file takes in with mod",
+        "a_day",
+        {"day.rs": LIST_DAY, "week.rs": "mod day;\n"},
+        ("full-skips: day::a_day: still runs after the skip and ends in the entry `a_day`",),
+    ),
+)
+
+
+def list_cases() -> list[Violation]:
+    """10-rust.sh's full mode on real trees, where cargo builds and lists for real and every other call is a stub."""
+    out, cargo = [], shutil.which("cargo")
+    for what, entry, files, want in LIST_CASES:
+        with tempfile.TemporaryDirectory(prefix="gate-list-") as tmp:
+            base = pathlib.Path(tmp)
+            root, stub, target = base / "repo", base / "bin", str(base / "target")
+            for f in (f"{STEPS}/10-rust.sh", SCRUB, "tools/gate/gate.py", "rust-toolchain.toml"):
+                (root / f).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(ROOT / f, root / f)
+            (root / PATHS).write_text(
+                'schema = 1\nalways = []\ncrate_steps = []\n\n[[crate]]\nname = "ng-a"\n\n'
+                f'[[crate.full_skip]]\ntest = "{entry}"\nreason = "a day"\n',
+                encoding="utf-8",
+            )
+            (root / "Cargo.toml").write_text(
+                '[workspace]\nmembers = ["crates/ng-a"]\nresolver = "3"\n', encoding="utf-8"
+            )
+            (root / "Cargo.lock").write_text(
+                PROBE_LOCK + '\n[[package]]\nname = "ng-a"\nversion = "0.0.0"\n', encoding="utf-8"
+            )
+            (root / "crates/ng-a/src").mkdir(parents=True)
+            (root / "crates/ng-a/tests").mkdir()
+            (root / "crates/ng-a/Cargo.toml").write_text(
+                '[package]\nname = "ng-a"\nversion = "0.0.0"\nedition = "2024"\n', encoding="utf-8"
+            )
+            (root / "crates/ng-a/src/lib.rs").write_text("", encoding="utf-8")
+            for name, text in files.items():
+                (root / "crates/ng-a/tests" / name).write_text(text, encoding="utf-8")
+            stub.mkdir()
+            (stub / "cargo").write_text(
+                f"#!/bin/sh\necho \"$*\" >>'{tmp}/ran'\n"
+                f"case \" $* \" in *' --list '* | *' --no-run '*) exec '{cargo}' \"$@\" ;; esac\n",
+                encoding="utf-8",
+            )
+            (stub / "python3").write_text(
+                f"#!/bin/sh\ncase \"$*\" in *'gate.py full-skips'*) exec '{sys.executable}' \"$@\" ;; esac\n",
+                encoding="utf-8",
+            )
+            for f in stub.iterdir():
+                f.chmod(0o755)
+            env = {
+                **os.environ,
+                "PATH": f"{stub}:{os.environ['PATH']}",
+                "NG_GATE_MODE": "full",
+                "NG_GATE_CRATES": "ng-a",
+                "NG_GATE_FIRST": "",
+                "NG_GATE_REST": "",
+                "NG_GATE_SMOKE": "",
+                "CARGO_TARGET_DIR": target,
+                "CARGO_BUILD_BUILD_DIR": target,
+            }
+            env.pop("NG_GATE_TIMES", None)
+            run = subprocess.run(["bash", str(root / STEPS / "10-rust.sh")], env=env, capture_output=True, text=True)
+            ran = _read(base / "ran").splitlines() if (base / "ran").exists() else []
+        passes = want[0].startswith("10-rust: ")
+        got = [line for line in run.stdout.splitlines() if line.startswith(("full-skips: ", "10-rust: the skip "))]
+        test_ran = f"test --locked -p ng-a -- --include-ignored --exact --skip {entry}" in ran
+        if (
+            len(got) != len(want)
+            or not all(g.startswith(w) for g, w in zip(got, want))
+            or (run.returncode == 0) != passes
+            or test_ran != passes
+        ):
+            out.append(
+                Violation(
+                    "full-skips",
+                    f"10-rust.sh on {what}",
+                    f"exit {run.returncode}, the test call {'ran' if test_ran else 'did not run'}, printed {got}, "
+                    f"stderr ends {run.stderr.splitlines()[-1:]}; want {list(want)}, exit "
+                    f"{'0' if passes else 'not 0'} and the test call {'run' if passes else 'not run'}",
+                )
+            )
+    return out
+
+
 def mutants_dir_case() -> list[Violation]:
     out = []
     mutate = mutate_py()
@@ -4795,6 +4928,7 @@ DRIVER_CASES: tuple[Callable[[], list[Violation]], ...] = (
     hook_env_case,
     step_cases,
     skip_cases,
+    list_cases,
 )
 ORDER_CASES: tuple[tuple[tuple[str, ...], str], ...] = (
     (("01-toolchain.sh", "99-unplaced.sh"), "verify: tools/verify.d/99-unplaced.sh has no place in the run order"),
