@@ -4174,7 +4174,7 @@ LIST_CASES: tuple[tuple[str, str, Mapping[str, str], tuple[str, ...]], ...] = (
         "a_day_in_K",
         {
             "day.rs": LIST_FOLD + '#[test]\n#[ignore = "a day"]\nfn a_day_in_K() {}\n',
-            "hour.rs": LIST_FOLD + "#[test]\nfn a_day_in_K() {}\n",
+            "hour.rs": LIST_FOLD + "#[test]\nfn a_day_in_\u212a() {}\n",
         },
         ("full-skips: a_day_in_K: the skip takes 2 tests of this whole name",),
     ),
