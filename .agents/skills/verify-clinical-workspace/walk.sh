@@ -4,7 +4,7 @@ repo=$(cd "$(dirname "$0")/../../.." && pwd)
 pkg=$repo/clinical-workspace
 evidence=${1:?usage: walk.sh <evidence folder> [feature ...]}
 shift
-features=("${@:-monitor chart-a-vital flowsheet amend chart-a-note outage device-messages}")
+features=("${@:-monitor chart-a-vital flowsheet amend chart-a-note outage device-messages tree}")
 read -r -a features <<<"${features[*]}"
 mkdir -p "$evidence"
 evidence=$(cd "$evidence" && pwd)
@@ -258,6 +258,91 @@ for feature in "${features[@]}"; do
           FROM entry_version v JOIN content_vital c ON c.entry = v.entry AND c.number = v.number WHERE c.vital = 'RR' AND v.number = 2;
         INSERT INTO content_vital (entry, number, vital, value) SELECT entry, 3, 'HR', value FROM content_vital WHERE vital = 'RR' AND number = 2" >"$evidence/postgres-fixed-field.txt" 2>&1
       grep -q 'violates foreign key constraint' "$evidence/postgres-fixed-field.txt" && pass 'device: Postgres on its own refuses a version that changes which vital an entry is about' || fail 'device: Postgres took a version that changes the vital'
+      ;;
+    tree)
+      if node scripts/tree.ts "$evidence/tree" "$service" --save-chart "$evidence/chart-tree.json" >>"$report" 2>&1 \
+        && [ -f "$evidence/tree/index.txt" ] && [ -f "$evidence/tree/monitor/statements.txt" ] && [ -f "$evidence/chart-tree.json" ]; then
+        pass 'tree: exported the running chart as a text tree with index.txt and monitor/statements.txt'
+      else
+        fail 'tree: failed to export the running chart as a text tree'
+      fi
+      if node --input-type=module -e "
+        import assert from 'node:assert/strict'
+        import { existsSync, readdirSync, readFileSync } from 'node:fs'
+        import { join } from 'node:path'
+        import { parseReadModel } from './src/chart-api.ts'
+        import { parseTree, readTree } from './test/tree-parser.ts'
+        const [treeDir, chartPath] = process.argv.slice(1)
+        const expected = parseReadModel(JSON.parse(readFileSync(chartPath, 'utf8')))
+        if (!expected.ok) throw new Error(expected.reason)
+        const files = readTree(treeDir)
+        const parsed = parseTree(files)
+        assert.deepStrictEqual(parsed, expected.value)
+        const indexText = files.get('index.txt') ?? ''
+        if (!indexText.includes('no source') || !indexText.includes('missing')) throw new Error('index.txt lacks no source or missing')
+        const hasTxt = (dir) => existsSync(dir) && readdirSync(dir).some((f) => f.endsWith('.txt'))
+        if (!hasTxt(join(treeDir, 'entries', 'vital')) || !hasTxt(join(treeDir, 'entries', 'note'))) throw new Error('missing vital or note entry files')
+      " "$evidence/tree" "$evidence/chart-tree.json" >>"$report" 2>&1; then
+        pass 'tree: round-trip parse matches chart-tree.json, index.txt mentions no source and missing, and vital and note entry files exist'
+      else
+        fail 'tree: round-trip parse or tree contents check failed'
+      fi
+      if live_json=$(curl -sf "$service/api/chart") && printf '%s' "$live_json" | node --input-type=module -e "
+        import assert from 'node:assert/strict'
+        import { readFileSync } from 'node:fs'
+        import { text } from 'node:stream/consumers'
+        import { parseReadModel } from './src/chart-api.ts'
+        const treeParsed = parseReadModel(JSON.parse(readFileSync(process.argv[1], 'utf8')))
+        if (!treeParsed.ok) throw new Error(treeParsed.reason)
+        const liveParsed = parseReadModel(JSON.parse(await text(process.stdin)))
+        if (!liveParsed.ok) throw new Error(liveParsed.reason)
+        const treeModel = treeParsed.value
+        const liveModel = liveParsed.value
+        assert.ok(treeModel.now <= liveModel.now, 'tree now exceeds live now')
+        assert.deepStrictEqual(liveModel.run, treeModel.run)
+        assert.deepStrictEqual(liveModel.entries, treeModel.entries)
+        assert.strictEqual(liveModel.entries.length, 4)
+        const vitals = liveModel.entries.filter((e) => e.kind === 'vital')
+        const notes = liveModel.entries.filter((e) => e.kind === 'note')
+        assert.strictEqual(vitals.length, 3)
+        assert.strictEqual(notes.length, 1)
+        const rr = vitals.find((e) => e.content.vital === 'RR')
+        const hr = vitals.find((e) => e.content.vital === 'HR')
+        const temp = vitals.find((e) => e.content.vital === 'Temp')
+        assert.ok(rr && hr && temp)
+        assert.strictEqual(rr.versions, 2)
+        assert.strictEqual(rr.earlier.length, 1)
+        assert.strictEqual(rr.earlier[0]?.content.value, 18)
+        assert.strictEqual(rr.content.value, 20)
+        assert.strictEqual(hr.versions, 1)
+        assert.strictEqual(hr.earlier.length, 0)
+        assert.strictEqual(hr.content.value, 64)
+        assert.strictEqual(temp.versions, 1)
+        assert.strictEqual(temp.earlier.length, 0)
+        assert.strictEqual(temp.content.value, 37.1)
+        const note = notes[0]
+        assert.ok(note)
+        assert.strictEqual(note.versions, 2)
+        assert.strictEqual(note.earlier.length, 1)
+        assert.strictEqual(note.earlier[0]?.content.text, 'Synthetic walk note, first version.')
+        assert.strictEqual(note.content.text, 'Synthetic walk note, second version.')
+        assert.deepStrictEqual(liveModel.statements, treeModel.statements)
+        const devMissing = (m) => m.missing.filter((s) => s.device === 'verify-walk-device' && s.vital === 'HR')
+        const treeDevMissing = devMissing(treeModel)
+        const liveDevMissing = devMissing(liveModel)
+        assert.ok(treeDevMissing.length >= 1, 'verify-walk-device missing span absent in chart-tree.json')
+        assert.ok(liveDevMissing.length >= treeDevMissing.length, 'verify-walk-device missing span shrunk on live service')
+        assert.deepStrictEqual(liveDevMissing[0], treeDevMissing[0])
+        assert.strictEqual(treeDevMissing[0].from, treeDevMissing[0].through)
+        for (const [i, span] of treeDevMissing.entries()) {
+          const liveSpan = liveDevMissing[i]
+          assert.ok(liveSpan && liveSpan.from === span.from && liveSpan.through >= span.through)
+        }
+      " "$evidence/chart-tree.json" >>"$report" 2>&1; then
+        pass 'tree: live chart service agrees with chart-tree.json on run, all 4 entries with earlier versions, statements and verify-walk-device missing span'
+      else
+        fail 'tree: live chart service check failed'
+      fi
       ;;
     *) fail "no feature named $feature" ;;
   esac

@@ -14,7 +14,7 @@ The clinical workspace is two pages and a chart service in `clinical-workspace/`
 
     bash .agents/skills/verify-clinical-workspace/walk.sh <evidence folder> [feature ...]
 
-`walk.sh` is the whole recipe: launch, doctor, every mapped feature, evidence and cleanup. With no feature named it walks all of them in order: `monitor chart-a-vital flowsheet amend chart-a-note outage device-messages`. It prints one `PASS` or `FAIL` line per check into `walk.txt` in the evidence folder and exits 0 only when every check passed. A failed launch ends the walk at once.
+`walk.sh` is the whole recipe: launch, doctor, every mapped feature, evidence and cleanup. With no feature named it walks all of them in order: `monitor chart-a-vital flowsheet amend chart-a-note outage device-messages tree`. It prints one `PASS` or `FAIL` line per check into `walk.txt` in the evidence folder and exits 0 only when every check passed. A failed launch ends the walk at once.
 
 The walk starts a Postgres container, the chart service, Vite and Chromium together, so run it as one heavy step where the machine has a heavy-step lock. It takes about three minutes.
 
@@ -49,6 +49,8 @@ The evidence folder is the one you pass, outside the repo. Use `~/lanes/logs/<la
 - `walk.txt`, every check with its result, the commit walked and the cleanup lines;
 - `NN-<feature>.png`, full-page screenshots after each step that changes what a person sees;
 - `chart-<phase>.json`, the chart's rows as `GET /api/chart` gave them at that moment;
+- `chart-tree.json`, the read model JSON kept by `scripts/tree.ts` when exporting `tree/`;
+- `tree/`, the exported plain text tree of the running chart (`index.txt`, `entries/`, `monitor/`);
 - `device-first.json`, `device-again.json`, `postgres-refusals.txt` and `postgres-fixed-field.txt`, the chart service's answers and Postgres's own refusals;
 - `note-versions.json`, the note's versions as `GET /api/entries/<id>/versions` gave them;
 - `dev.log` and `service-again.log`, the launcher's and the restarted chart service's output.
