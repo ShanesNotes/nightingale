@@ -32,17 +32,33 @@ export const reading = (vital: string, collected: string, value: number | 'not c
   value: value === 'not collected' ? { kind: 'absent', reason: value } : { kind: 'present', value },
 })
 
-export const entry = (fields: { id: string; vital: string; value: number; care: string; charted: string; versions?: number; author?: object }) => ({
-  entry: fields.id,
-  patient: 'test-patient',
-  kind: 'vital' as const,
-  number: fields.versions ?? 1,
-  content: { vital: fields.vital, value: fields.value },
-  care: at(fields.care),
-  charted: at(fields.charted),
-  author: fields.author ?? NURSE,
-  versions: fields.versions ?? 1,
-})
+export const entry = (fields: {
+  id: string
+  vital: string
+  value: number
+  care: string
+  charted: string
+  versions?: number
+  author?: object
+  earlier?: readonly object[]
+}) => {
+  const total = fields.versions ?? 1
+  const base = {
+    entry: fields.id,
+    patient: 'test-patient',
+    kind: 'vital' as const,
+    content: { vital: fields.vital, value: fields.value },
+    care: at(fields.care),
+    charted: at(fields.charted),
+    author: fields.author ?? NURSE,
+  }
+  return {
+    ...base,
+    number: total,
+    versions: total,
+    earlier: fields.earlier ?? Array.from({ length: total - 1 }, (_, i) => ({ ...base, number: i + 1 })),
+  }
+}
 
 export function readModel(overrides: Readonly<Record<string, unknown>>): ReadModel {
   const parsed = parseReadModel({ run: RUN, now: at('06:57:30'), entries: [], readings: [], statements: [], missing: [], ...overrides })

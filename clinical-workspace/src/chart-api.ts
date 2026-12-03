@@ -15,7 +15,7 @@ import {
 } from './device.ts'
 import { isPatientTime, isWallTime, type PatientTime, type WallTime } from './time.ts'
 import { isVital, type PerVital, type Vital } from './vitals.ts'
-import { type EntryContent, type EntryKind, type KindRefusal, parseContent } from './entry-kinds.ts'
+import { type EntryContent, type EntryKind, fixedFields, type KindRefusal, parseContent } from './entry-kinds.ts'
 
 export type EntryId = string & { readonly __brand: 'EntryId' }
 export type ClinicianId = string & { readonly __brand: 'ClinicianId' }
@@ -97,7 +97,12 @@ export type EntryVersion<K extends EntryKind = EntryKind> = EntryContent<K> & {
   readonly author: Clinician
 }
 
-export type EntryView<K extends EntryKind = EntryKind> = EntryVersion<K> & { readonly versions: number }
+export type EntryView<K extends EntryKind = EntryKind> = {
+  [P in K]: EntryVersion<P> & {
+    readonly versions: number
+    readonly earlier: readonly EntryVersion<P>[]
+  }
+}[K]
 
 export type WriteResult = { readonly kind: 'taken'; readonly entry: EntryView } | { readonly kind: 'refused'; readonly refusal: Refusal }
 
@@ -227,19 +232,58 @@ function clinician(value: unknown): Clinician {
 
 function entryVersion(value: unknown): EntryVersion {
   const json = object(value, 'an entry version')
+  const care = time(json, 'care')
+  const charted = time(json, 'charted')
+  if (charted < care) fail('charted time is before care time')
   return {
     ...content(json, 'read'),
     entry: entryOf(json, 'entry'),
     patient: patientOf(json),
     number: versionOf(json, 'number'),
-    care: time(json, 'care'),
-    charted: time(json, 'charted'),
+    care,
+    charted,
     author: clinician(json['author']),
   }
 }
 
+function isKindVersion<K extends EntryKind>(v: EntryVersion, kind: K): v is EntryVersion & EntryVersion<K> {
+  return v.kind === kind
+}
+
+function validatedEarlier<K extends EntryKind>(
+  kind: K,
+  current: EntryVersion<K>,
+  rawEarlier: readonly EntryVersion[],
+): readonly EntryVersion<K>[] {
+  const earlier: EntryVersion<K>[] = []
+  for (const [i, v] of rawEarlier.entries()) {
+    if (v.entry !== current.entry) fail('earlier version entry does not match current entry')
+    if (v.patient !== current.patient) fail('earlier version patient does not match current patient')
+    if (!isKindVersion(v, kind)) fail('earlier version kind does not match current kind')
+    if (v.number !== i + 1) fail('earlier versions must be numbered consecutively from 1')
+    for (const field of fixedFields(kind)) {
+      if (Reflect.get(v.content, field.name) !== Reflect.get(current.content, field.name)) {
+        fail(`earlier version changed fixed field ${field.name}`)
+      }
+    }
+    earlier.push(v)
+  }
+  return earlier
+}
+
 function entryView(value: unknown): EntryView {
-  return { ...entryVersion(value), versions: count(object(value, 'an entry'), 'versions') }
+  const json = object(value, 'an entry')
+  const current = entryVersion(json)
+  const versions = count(json, 'versions')
+  if (current.number !== versions) fail('current version number must equal versions count')
+  const rawEarlier = list(json['earlier'], 'earlier').map(entryVersion)
+  if (rawEarlier.length !== versions - 1) fail('earlier versions length must equal versions - 1')
+  switch (current.kind) {
+    case 'vital':
+      return { ...current, versions, earlier: validatedEarlier('vital', current, rawEarlier) }
+    case 'note':
+      return { ...current, versions, earlier: validatedEarlier('note', current, rawEarlier) }
+  }
 }
 
 function refusal(value: unknown): Refusal {

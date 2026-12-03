@@ -11,6 +11,7 @@ const note = (entry: string, care: string, charted: string, fields: object = {})
   content: { text: `Synthetic note ${entry}.` },
   number: 1,
   versions: 1,
+  earlier: [],
   author: NURSE,
   care: at(care),
   charted: at(charted),
@@ -20,7 +21,24 @@ const note = (entry: string, care: string, charted: string, fields: object = {})
 test('the notes view lists typed notes newest care time first, whatever order the chart gives, with lateness and current versions only', () => {
   const middle = note('synthetic-note-b', '06:56:00', '06:56:00')
   const earliest = note('synthetic-note-a', '06:55:00', '06:56:00')
-  const latest = note('synthetic-note-d', '06:57:00', '06:57:00', { number: 2, versions: 2, author: PHYSICIAN, content: { text: 'Synthetic amended note.' } })
+  const latest = note('synthetic-note-d', '06:57:00', '06:57:00', {
+    number: 2,
+    versions: 2,
+    author: PHYSICIAN,
+    content: { text: 'Synthetic amended note.' },
+    earlier: [
+      {
+        entry: 'synthetic-note-d',
+        patient: 'test-patient',
+        kind: 'note',
+        content: { text: 'Synthetic note synthetic-note-d.' },
+        number: 1,
+        author: NURSE,
+        care: at('06:57:00'),
+        charted: at('06:57:00'),
+      },
+    ],
+  })
   const sameCareChartedLater = note('synthetic-note-c', '06:56:00', '06:57:20')
   const vital = { ...earliest, entry: 'synthetic-vital', kind: 'vital', content: { vital: 'HR', value: 1.25 } }
   const model = readModel({ entries: [middle, vital, earliest, latest, sameCareChartedLater] })

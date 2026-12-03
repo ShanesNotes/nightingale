@@ -39,3 +39,5 @@ declare const chart: ReadModel
 export const noteText: string | undefined = entriesOfKind(chart, 'note')[0]?.content.text
 // @ts-expect-error a typed note read has no numeric vital value
 export const noteValue = entriesOfKind(chart, 'note')[0]?.content.value
+// @ts-expect-error an earlier version of a typed note read has no numeric vital value
+export const earlierNoteValue = entriesOfKind(chart, 'note')[0]?.earlier[0]?.content.value

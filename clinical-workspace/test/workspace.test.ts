@@ -158,7 +158,8 @@ test('the charting form and the flowsheet follow the vitals table, so EtCO2 is o
 
 test('a charted value shows its details; edit amends its value but never its vital; earlier versions come from the service on request, each with its own vital and unit', () => {
   const first = entry({ id: 'test-entry-1', vital: 'RR', value: 18, care: '06:56:30', charted: '06:57:15' })
-  const second = { ...first, number: 2, versions: 2, content: { ...first.content, value: 19 }, charted: at('06:57:40') }
+  const { versions: _v, earlier: _e, ...firstVersion } = first
+  const second = { ...first, number: 2, versions: 2, content: { ...first.content, value: 19 }, charted: at('06:57:40'), earlier: [firstVersion] }
   Scene.scene(
     { update, view },
     Scene.given(loaded({ entries: [first] })),
@@ -192,7 +193,8 @@ test('a charted value shows its details; edit amends its value but never its vit
 
 test('an edit amends the version it began from, so a stale draft is refused when a poll brings a newer version', () => {
   const first = entry({ id: 'test-entry-1', vital: 'RR', value: 18, care: '06:56:30', charted: '06:57:15' })
-  const newer = { ...first, number: 2, versions: 2, content: { ...first.content, value: 20 }, author: THERAPIST, charted: at('06:57:40') }
+  const { versions: _v, earlier: _e, ...firstVersion } = first
+  const newer = { ...first, number: 2, versions: 2, content: { ...first.content, value: 20 }, author: THERAPIST, charted: at('06:57:40'), earlier: [firstVersion] }
   Story.story(
     update,
     Story.given(loaded({ entries: [first] })),
@@ -212,8 +214,9 @@ test('an edit amends the version it began from, so a stale draft is refused when
 
 test('a write in flight takes no input, and its answer clears only the draft it answered, so no draft is lost', () => {
   const first = entry({ id: 'test-entry-1', vital: 'RR', value: 18, care: '06:56:30', charted: '06:57:15' })
+  const { versions: _v, earlier: _e, ...firstVersion } = first
   const charted = entry({ id: 'test-entry-2', vital: 'HR', value: 61, care: '06:57:30', charted: '06:57:30' })
-  const amended = { ...first, number: 2, versions: 2, content: { ...first.content, value: 19 }, charted: at('06:57:40') }
+  const amended = { ...first, number: 2, versions: 2, content: { ...first.content, value: 19 }, charted: at('06:57:40'), earlier: [firstVersion] }
   Story.story(
     update,
     Story.given(loaded({ entries: [first] })),
