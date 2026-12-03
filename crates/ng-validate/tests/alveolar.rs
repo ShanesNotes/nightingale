@@ -32,6 +32,10 @@ const TOLERANCE: f64 = 1e-6;
 const DEAD_SPACE_ELASTANCE: f64 = 1e-2;
 const DEAD_SPACE: f64 = 500.0;
 const WATER_VOLUME: f64 = 10.0;
+const LINING_SPEED: f64 = 10.0;
+/// The trapezoid over the wetter room's accepted steps of 10 ms meets the solver's own extent of the lining to 8.2e-5
+/// of it: twice that, rounded up to one figure.
+const INTEGRAL_SLACK: f64 = 2e-4;
 const HUMIDITY: f64 = 0.5;
 const ROOM_VAPOUR: f64 = 20.0;
 /// The room's air, where the vapour form's exponent `a - b / (T + c)` is zero, so the room's saturated vapour pressure
@@ -319,17 +323,41 @@ fn coefficients(unit: Case) -> (f64, f64) {
     (g * smooth(head) + m, g * smooth(-head) + m)
 }
 
+/// The alveolar unit's dry volume where its head carries the net uptake.
+fn alveolar_volume(unit: Case) -> f64 {
+    let [vo, vc, _] = unit.molar_volume;
+    let net = unit.oxygen_use * vo - unit.carbon_dioxide_made * vc;
+    let head = net / (unit.conductance * unit.ventilation);
+    zero_head(unit.rests) - head / (ELASTANCES[0] + ELASTANCES[1])
+}
+
+fn room_share(unit: Case) -> f64 {
+    HUMIDITY * unit.room_vapour / (ROOM - HUMIDITY * unit.room_vapour)
+}
+
+/// The lining's feed, `q = (M / 2)(σ - i)` of vapour's volume a second, with `σ = P_H2O / (P_B - P_H2O)`.
+fn fed(unit: Case) -> f64 {
+    unit.mixing * unit.ventilation / 2.0 * (VAPOUR / DRY - room_share(unit))
+}
+
+/// The lining's form at the alveolar unit's dry volume `V` and water `W`: the feed plus the draw toward the vapour
+/// limit, `q + k (V σ - v_w W)` of vapour's volume a second.
+fn lining(unit: Case, volume: f64, water: f64) -> f64 {
+    fed(unit) + LINING_SPEED * (volume * VAPOUR / DRY - WATER_VOLUME * water)
+}
+
 /// Water's share `s` is its vapour's volume over the dry gas's. It crosses the room's side and the airway edge at the
-/// dry gases' two coefficients, the room gives back `i = h P_r / (P_B - h P_r)`, and the lining adds
-/// `q = (M / 2)(σ - i)` of vapour's volume to the alveolar unit, with `σ = P_H2O / (P_B - P_H2O)`. So
-/// `s_D = (A i + q) / B` and `s_A = (A s_D + q) / B`, which is `σ` where `A = B = M`.
-fn water_closed_form(unit: Case) -> [f64; 3] {
+/// dry gases' two coefficients, and the room gives back `i = h P_r / (P_B - h P_r)`. The lining moves
+/// `Q = q + k V (σ - s_A)` of vapour's volume into the alveolar unit, so `s_D = (A i + Q) / B` and
+/// `s_A = (A s_D + Q) / B`, which give `s_A = (A² i + (A + B)(q + k V σ)) / (B² + (A + B) k V)`, `σ` where
+/// `A = B = M`.
+fn water_closed_form(unit: Case) -> [f64; 2] {
     let (a, b) = coefficients(unit);
-    let saturated = VAPOUR / DRY;
-    let room = HUMIDITY * unit.room_vapour / (ROOM - HUMIDITY * unit.room_vapour);
-    let q = unit.mixing * unit.ventilation / 2.0 * (saturated - room);
-    let dead = (a * room + q) / b;
-    [q, dead, (a * dead + q) / b]
+    let (room, saturated) = (room_share(unit), VAPOUR / DRY);
+    let drawn = LINING_SPEED * alveolar_volume(unit);
+    let alveolar = (a * a * room + (a + b) * (fed(unit) + drawn * saturated)) / (b * b + (a + b) * drawn);
+    let moved = fed(unit) + drawn * (saturated - alveolar);
+    [(a * room + moved) / b, alveolar]
 }
 
 fn packet(body: &CompiledBody, unit: Case) -> Result<ParameterPacket<SyntheticFixture>, AdmissionError> {
@@ -431,6 +459,7 @@ fn packet(body: &CompiledBody, unit: Case) -> Result<ParameterPacket<SyntheticFi
     set::<Rate<Volume>>(p, "rs.airway-mixing", m)?;
     set::<Quotient<Volume, Water>>(p, "rs.water-volume", WATER_VOLUME)?;
     set::<Rate<Volume>>(p, "rs.alveolar-ventilation", m / 2.0)?;
+    set::<Rate<Dimensionless>>(p, "rs.lining-speed", LINING_SPEED)?;
     set::<Pressure>(p, "rs.vapour-reference", unit.room_vapour)?;
     set::<Dimensionless>(p, "rs.vapour-a", VAPOUR_B / AIR)?;
     set::<Temperature>(p, "rs.vapour-b", VAPOUR_B)?;
@@ -957,7 +986,7 @@ fn the_lining_feeds_the_alveolar_gas_and_the_airway_carries_the_water_to_the_roo
 -> Result<(), InitializationFailure> {
     let unit = AT_REST;
     let settled = settled(unit)?;
-    let [_, dead, alveolar] = water_closed_form(unit);
+    let [dead, alveolar] = water_closed_form(unit);
     let shares = [
         WATER_VOLUME * settled.water[0] / settled.alveolar_volume,
         WATER_VOLUME * settled.water[1] / settled.dead_volume,
@@ -971,6 +1000,10 @@ fn the_lining_feeds_the_alveolar_gas_and_the_airway_carries_the_water_to_the_roo
     Ok(())
 }
 
+/// With the membrane trading equal volumes the head is zero, so the alveolar unit rests at `V_0` and both
+/// coefficients are `E = M + G w / 2`. The lining's whole flow `Q` raises the dead space's share `Q / E` over the
+/// room's and the alveolar unit's `2 Q / E`, and `Q = (M / 2)(σ - i) + k V_0 (σ - s_A)` makes that rise
+/// `Q / E = (M / 2 + k V_0)(σ - i) / (E + 2 k V_0)`.
 #[test]
 fn the_water_closed_form_meets_both_gas_spaces_when_the_membrane_trades_equal_volumes()
 -> Result<(), InitializationFailure> {
@@ -987,8 +1020,9 @@ fn the_water_closed_form_meets_both_gas_spaces_when_the_membrane_trades_equal_vo
     let room = room_partial / (ROOM - room_partial);
     let mixing = unit.mixing * unit.ventilation;
     let each_way = mixing + unit.conductance * unit.ventilation * unit.width / 2.0;
-    let rise = (mixing / 2.0) * (VAPOUR / DRY - room) / each_way;
-    let [_, dead, alveolar] = water_closed_form(unit);
+    let drawn = LINING_SPEED * ZERO_HEAD;
+    let rise = (mixing / 2.0 + drawn) * (VAPOUR / DRY - room) / (each_way + 2.0 * drawn);
+    let [dead, alveolar] = water_closed_form(unit);
     for (site, amount, volume, closed, expected) in [
         (AIRWAY, settled.water[1], settled.dead_volume, dead, room + rise),
         (
@@ -1027,6 +1061,8 @@ fn expired_water_column(body: &CompiledBody) -> ColumnId {
         .expect("expired water")
 }
 
+/// The wetter room's air reaches the alveolar unit through the second and the draw follows its water, so the
+/// lining's extent is its form's integral over the run's accepted steps, here by the trapezoid rule.
 #[test]
 fn in_a_room_wetter_than_the_lung_the_lining_returns_water_to_the_interstitium()
 -> Result<(), InitializationFailure> {
@@ -1034,15 +1070,33 @@ fn in_a_room_wetter_than_the_lung_the_lining_returns_water_to_the_interstitium()
         room_vapour: 4.0 * VAPOUR / HUMIDITY,
         ..AT_REST
     };
-    let [q, ..] = water_closed_form(unit);
-    let moved = run(unit, 1, |body, session| {
-        let lining = lining_column(body);
-        extents(&session, &every_column(body), SECOND)[lining.index()]
-    })?;
-    let expected = q / WATER_VOLUME;
+    let (moved, form) = run(
+        unit,
+        0,
+        |body, mut session| -> Result<(f64, f64), AdmissionError> {
+            let lung = gas_rows(body, LUNG)?;
+            let water = amount_row(body, LUNG, Species::Water, Space::Gas)?;
+            let sample = |session: &Session<'_, Running>| {
+                let at = session.record().accepted().time().nanoseconds();
+                let volume = gas_space(unit, session, lung).volume;
+                (at, lining(unit, volume, now(session, water)) / WATER_VOLUME)
+            };
+            let (mut last, mut form) = (sample(&session), 0.0);
+            while last.0 < SECOND {
+                session = run_until(session, SimTime::from_ns(last.0 + 1))
+                    .unwrap_or_else(|stopped| panic!("{:?}", stopped.fault()));
+                let next = sample(&session);
+                form += 0.5 * (last.1 + next.1) * (next.0 - last.0) as f64 / SECOND as f64;
+                last = next;
+            }
+            let moved = extents(&session, &every_column(body), last.0)[lining_column(body).index()];
+            Ok((moved, form))
+        },
+    )?
+    .map_err(InitializationFailure::Admission)?;
     assert!(
-        expected < 0.0 && close(moved, expected, 1e-9),
-        "in the wetter room the lining moved {moved} in one second, the form {expected}"
+        form < 0.0 && close(moved, form, INTEGRAL_SLACK),
+        "in the wetter room the lining moved {moved} by its first step past one second, its form's integral {form}"
     );
     Ok(())
 }

@@ -1478,6 +1478,7 @@ fn respiratory(
     set::<Rate<Volume>>(packet, "rs.airway-mixing", body, MIXING)?;
     set::<Quotient<Volume, Water>>(packet, "rs.water-volume", body, 24_000.0)?;
     set::<Rate<Volume>>(packet, "rs.alveolar-ventilation", body, alveolar_ventilation())?;
+    set::<Rate<Dimensionless>>(packet, "rs.lining-speed", body, LINING_SPEED)?;
     for (key, value) in [
         ("ns.breath-rate", breath_rate),
         ("ns.drive-rise", BODY_RHYTHM.rise),
@@ -1555,6 +1556,8 @@ const WALL_ELASTANCE: f64 = 1.6e-4;
 /// -3.0, the values the circulation's packet is stated at.
 const WALL_REST: f64 = 75_750.0;
 const MIXING: f64 = 3_240.0;
+/// How fast the lining draws the alveolar gas toward its vapour limit: a model default with no source.
+const LINING_SPEED: f64 = 10.0;
 const DEAD_SPACE: f64 = 3_400.0;
 const DEAD_SPACE_ELASTANCE: f64 = 6.4e-4;
 const AIRWAY_CONDUCTANCE: f64 = 15_600.0;

@@ -392,10 +392,12 @@ impl<'b> Ventilation<'b> {
     /// airway carries it as it carries each dry gas and it adds nothing to the volume the heads read. The lining
     /// feeds the alveolar gas the water the breath carries out, `V'_A (σ - i) / v_w`, with `V'_A` the alveolar
     /// ventilation the breath is fitted to, `σ = P_H2O / (P_B - P_H2O)` the saturated vapour share and `i` the
-    /// room's (research 11, Guyton p. 285). It reads no gas row and no water pool, which keeps the gas's water out of
-    /// the elimination's largest block (native-contract 89). The room takes the dead space's water out and gives back
-    /// its own at `i = h P_r / (P_B - h P_r)` of the dry gas, with `h` the room's humidity and `P_r` its saturated
-    /// vapour pressure at its air temperature, both read from the room.
+    /// room's (research 11, Guyton p. 285). It also draws the alveolar gas toward its vapour limit, the saturated
+    /// vapour share, at which the alveolar gas holds its water vapour (research 11, West p. 20):
+    /// `k (V σ - v_w W) / v_w`, with `V` the gas's dry volume and `W` its water. No source on hand gives the draw's
+    /// speed `k`, so it is a synthetic model default. The room takes the dead space's water out and gives back its
+    /// own at `i = h P_r / (P_B - h P_r)` of the dry gas, with `h` the room's humidity and `P_r` its saturated vapour
+    /// pressure at its air temperature, both read from the room.
     pub fn water(
         &self,
         laws: &mut FragmentBuilder<'b, Respiratory>,
@@ -408,8 +410,16 @@ impl<'b> Ventilation<'b> {
             Admissible::nonnegative(),
         );
         let room = Room::declare(laws);
+        let speed = laws
+            .parameter::<Rate<Dimensionless>>(ParameterKey::new("rs.lining-speed"), Admissible::positive());
 
         let lining = ports.lining(laws);
+        let gas = (
+            lining.to_amount::<Oxygen>(),
+            lining.to_amount::<CarbonDioxide>(),
+            lining.to_amount::<NitrogenGas>(),
+            lining.to_amount::<Water>(),
+        );
         let rate = laws.site_kernel(|mut k| {
             let dry = self.dry_gas_pressure(&mut k);
             let vapour = k.parameter(&self.vapour);
@@ -418,7 +428,17 @@ impl<'b> Ventilation<'b> {
             let given = self.room_water(&mut k, &room);
             let gap = k.subtract(saturated, given);
             let ventilation = k.parameter(&ventilated);
-            let flow = k.scale(ventilation, gap);
+            let fed = k.scale(ventilation, gap);
+            let alveolar = (k.at_site(&gas.0), k.at_site(&gas.1), k.at_site(&gas.2));
+            let volume = self.volume(&mut k, alveolar);
+            let limit = k.scale(volume, saturated);
+            let v = k.parameter(&per);
+            let water = k.at_site(&gas.3);
+            let held = k.multiply(v, water);
+            let held = k.as_dimension(held);
+            let pace = k.parameter(&speed);
+            let drawn = k.relax(limit, held, pace);
+            let flow = k.add(fed, drawn);
             let value = self.amount_rate(&mut k, flow, &per);
             k.finish(value, laws.every_mode(), class)
         });
