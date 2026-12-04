@@ -21,6 +21,13 @@ new = '''const LUNG_POOL_LATE_SHARE: f64 = 1.0;'''
 test = "-p ng-validate --test body_run the_sleeping_branch_wakes_and_holds_the_reference_runs_pins"
 
 [[mutant]]
+name = "lung-pool-late-share-compared-loosely"
+path = "crates/ng-validate/tests/body_run.rs"
+old = '''    let settles = |minute: f64, late: f64| late.abs() / minute.abs() <= LUNG_POOL_LATE_SHARE;'''
+new = '''    let settles = |minute: f64, late: f64| late.abs() / minute.abs() <= 1.0;'''
+test = "-p ng-validate --test body_run the_sleeping_branch_wakes_and_holds_the_reference_runs_pins"
+
+[[mutant]]
 name = "chloride-drift-bound-loosened"
 path = "crates/ng-validate/src/body/packet.rs"
 old = '''(Species::Chloride, 9e-3, 9e-4, 5e-5),'''

@@ -2518,9 +2518,9 @@ fn lung_water_rate(
     (moved / (seconds[1] - seconds[0]), seconds)
 }
 
-/// A pool drifting steadily at the awake minute's rate reads near 1, and the reference run reads 0.30. Windows of 11
-/// whole breaths scatter by a standard deviation of 1.4e-5 to 2.9e-5 a second, so half sits 4.5 to 9.0 of them under
-/// a steady drift and 1.8 to 3.6 over the run, whose 12 latest windows read 0.26 to 0.47 whichever breath each starts
+/// Sized on the reference run, asleep from `ASLEEP` to `WAKES`, whose late share reads 0.30. Windows of 11 whole
+/// breaths scatter by a standard deviation of 1.4e-5 to 2.9e-5 a second, so half sits 4.5 to 9.0 of them under a
+/// steady drift and 1.8 to 3.6 over the run, whose 12 latest windows read 0.26 to 0.47 whichever breath each starts
 /// at.
 const LUNG_POOL_LATE_SHARE: f64 = 0.5;
 
@@ -2541,9 +2541,14 @@ fn the_lungs_interstitial_water_settles_after_admission_over_the_reference_run(
          {last:+.4e} on the reference run from {after:.3} s to {ends:.3} s, {share:.4} of it against \
          {LUNG_POOL_LATE_SHARE}\n"
     );
+    let settles = |minute: f64, late: f64| late.abs() / minute.abs() <= LUNG_POOL_LATE_SHARE;
     assert!(
-        share <= LUNG_POOL_LATE_SHARE,
+        settles(first, last),
         "{line}the lung's interstitial water does not settle after admission"
+    );
+    assert!(
+        !settles(first, first),
+        "{line}a pool that keeps the minute's rate passes as settled"
     );
     line
 }
