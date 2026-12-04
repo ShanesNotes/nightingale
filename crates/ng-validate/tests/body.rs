@@ -1120,10 +1120,10 @@ fn the_bodys_own_drift_bounds_are_its_stated_ones() -> Result<(), AdmissionError
     };
     let stated = Stated {
         species: [
-            (Species::Energy, 3e6),
-            (Species::Water, 2e-1),
+            (Species::Energy, 2e6),
+            (Species::Water, 1e-1),
             (Species::Sodium, 9e-3),
-            (Species::Chloride, 1e-2),
+            (Species::Chloride, 9e-3),
             (Species::Potassium, 3e-4),
             (Species::Vasopressin, 6e-2),
             (Species::NitrogenGas, 2e4),

@@ -1,0 +1,14 @@
+[[mutant]]
+name = "the-lining-draws-nothing"
+path = "crates/ng-respiratory/src/airway.rs"
+old = '''            let drawn = k.relax(limit, held, pace);'''
+new = '''            let _ = limit;
+            let drawn = k.relax(held, held, pace);'''
+test = "-p ng-validate --test body_run the_sleeping_branch_wakes_and_holds_the_reference_runs_pins"
+
+[[mutant]]
+name = "the-lining-draws-toward-the-rooms-share"
+path = "crates/ng-respiratory/src/airway.rs"
+old = '''            let limit = k.scale(volume, saturated);'''
+new = '''            let limit = k.scale(volume, given);'''
+test = "-p ng-validate --test body_run the_sleeping_branch_wakes_and_holds_the_reference_runs_pins"

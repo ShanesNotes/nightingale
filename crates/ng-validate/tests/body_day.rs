@@ -300,9 +300,9 @@ fn the_whole_body_runs_its_day_to_120_s_with_sleep_at_30_s_certified_and_folds_t
         report.push_str(&rows.line(minute));
     }
     expect![[r#"
-        reached 120.000 s certified: 23335 accepted steps, 1371 refused attempts; at most 1803460912 bytes of complete links at once
-        minute from 0 s: core 310.141788, skin 306.136843, set point 309.783426, sudomotor 3.349842e-3
-        minute from 60 s: core 310.141761, skin 306.119886, set point 309.780816, sudomotor 3.353812e-3
+        reached 120.000 s certified: 23335 accepted steps, 1372 refused attempts; at most 1803460912 bytes of complete links at once
+        minute from 0 s: core 310.135705, skin 306.130295, set point 309.783426, sudomotor 3.320001e-3
+        minute from 60 s: core 310.135686, skin 306.113346, set point 309.780816, sudomotor 3.323940e-3
     "#]].assert_eq(&report);
 }
 
@@ -509,9 +509,9 @@ fn the_leaking_body_stops_at_its_first_failure_and_is_carried_on_to_61_s_with_no
         report.push_str(&rows.line(minute));
     }
     expect![[r#"
-        stopped at 24.001 s on EdgeDrift of Of(Vasopressin) over 12.000 s to 24.001 s: changed 2.6950e-2 against 4.8001e-3
+        stopped at 24.001 s on EdgeDrift of Of(Vasopressin) over 12.000 s to 24.001 s: changed 2.6917e-2 against 4.8001e-3
         flight recorder from revision 0 to revision 4684; carried on to 61.000 s: 11875 accepted steps, 693 refused attempts
-        minute from 0 s: core 310.141783, skin 306.136815, set point 309.783801, sudomotor 3.348134e-3
+        minute from 0 s: core 310.135697, skin 306.130267, set point 309.783801, sudomotor 3.318309e-3
     "#]].assert_eq(&report);
 }
 

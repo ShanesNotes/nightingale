@@ -340,8 +340,6 @@ fn fed(unit: Case) -> f64 {
     unit.mixing * unit.ventilation / 2.0 * (VAPOUR / DRY - room_share(unit))
 }
 
-/// The lining's form at the alveolar unit's dry volume `V` and water `W`: the feed plus the draw toward the vapour
-/// limit, `q + k (V σ - v_w W)` of vapour's volume a second.
 fn lining(unit: Case, volume: f64, water: f64) -> f64 {
     fed(unit) + LINING_SPEED * (volume * VAPOUR / DRY - WATER_VOLUME * water)
 }
@@ -1101,10 +1099,9 @@ fn in_a_room_wetter_than_the_lung_the_lining_returns_water_to_the_interstitium()
     Ok(())
 }
 
-/// With the breath running the gas's water settles at the wash-out's time constant, the alveolar unit's volume over
-/// the alveolar ventilation, `17,000 / 194.5` = 87 s here. After 900 s a start as far off as the whole pool, 131, has
-/// `e^(-900 / 87)` of itself left, 4e-3, under 2e-4 of the lining's 24 over four breaths, so the room's take meets
-/// the lining's extent to 1e-3.
+/// With the breath running, the draw takes the alveolar gas's water toward its limit at 10 a second, so the water no
+/// longer settles at the wash-out's time constant, `17,000 / 194.5` = 87 s here, but with the dry gas, whose slowest
+/// mode `BREATHING_SETTLED` puts near seventy seconds. After 900 s the room's take meets the lining's extent to 1e-3.
 #[test]
 fn once_settled_the_room_takes_what_the_lining_moves_over_whole_breaths() -> Result<(), InitializationFailure>
 {
