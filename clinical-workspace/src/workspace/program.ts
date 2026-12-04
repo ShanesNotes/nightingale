@@ -2,11 +2,8 @@ import { Effect, Equal, Schema, Stream } from 'effect'
 import { Command, Subscription, type Update } from 'foldkit'
 import { defineMessageUnion } from 'foldkit/message'
 import {
-  type EntryVersion,
   type EntryView,
-  isEntryId,
   parseReadModel,
-  parseVersions,
   parseWriteResult,
   type ReadModel,
   type Refusal,
@@ -20,7 +17,6 @@ import * as client from './client.ts'
 
 const ReadModelSchema = Schema.declare((value: unknown): value is ReadModel => parseReadModel(value).ok)
 const WriteResultSchema = Schema.declare((value: unknown): value is WriteResult => parseWriteResult(value).ok)
-const VersionsSchema = Schema.declare((value: unknown): value is readonly EntryVersion[] => parseVersions(value).ok)
 const WallTimeSchema = Schema.declare(isWallTime)
 const KindSchema = Schema.declare(isEntryKind)
 const Fields = Schema.Record(Schema.String, Schema.String)
@@ -61,7 +57,7 @@ export const Model = Schema.Struct({
   drafts: Schema.Struct({ vital: Draft, note: Draft }),
   notice: Schema.Struct({ about: KindSchema, text: Schema.String }),
   selected: Schema.NullOr(Schema.String),
-  versions: Schema.NullOr(Schema.Struct({ entry: Schema.String, list: VersionsSchema })),
+  showingVersions: Schema.NullOr(Schema.String),
   editing: Schema.NullOr(Schema.Struct({ entry: Schema.String, replaces: Schema.Number, kind: KindSchema, content: Fields, care: Schema.String })),
   writing: Schema.NullOr(Write),
   unanswered: Schema.NullOr(Schema.Struct({ writeId: Schema.String, write: Write })),
@@ -80,8 +76,6 @@ export const Message = defineMessageUnion({
   WriteUnanswered: { writeId: Schema.String },
   ClickedEntry: { entry: Schema.String },
   ClickedVersions: { entry: Schema.String },
-  GotVersions: { entry: Schema.String, versions: VersionsSchema },
-  VersionsUnanswered: { entry: Schema.String },
   ClickedEdit: { entry: Schema.String },
   TypedEditField: { field: Schema.String, text: Schema.String },
   TypedEditCare: { text: Schema.String },
@@ -120,15 +114,6 @@ export const PostAmendment = Command.define('PostAmendment', {
   args: { request: AmendmentRequest, writeId: Schema.NullOr(Schema.String) },
   messages: [Message.Wrote, Message.WriteUnanswered],
   execute: ({ request, writeId }) => posting((id) => client.write('/api/amendments', { ...request, writeId: id }), writeId),
-})
-
-export const FetchVersions = Command.define('FetchVersions', {
-  args: { entry: Schema.String },
-  messages: [Message.GotVersions, Message.VersionsUnanswered],
-  execute: ({ entry }) =>
-    Effect.promise(async () => (isEntryId(entry) ? client.versions(entry) : undefined)).pipe(
-      Effect.map((versions) => (versions === undefined ? Message.VersionsUnanswered({ entry }) : Message.GotVersions({ entry, versions }))),
-    ),
 })
 
 export const subscriptions = Subscription.make<Model, Message>()((entry) => ({
@@ -187,7 +172,7 @@ export function init(): Return {
       drafts: { vital: blankDraft('vital'), note: blankDraft('note') },
       notice: { about: 'vital', text: '' },
       selected: null,
-      versions: null,
+      showingVersions: null,
       editing: null,
       writing: null,
       unanswered: null,
@@ -234,7 +219,7 @@ function wrote(model: Model, write: Write, result: WriteResult): Return {
   const { entry } = result
   const did = entry.number > 1 ? 'Amended' : 'Charted'
   const answered = write.kind === 'new entry' ? redrafted(model, kind, blankDraft(kind)) : { ...model, editing: null }
-  return readChart({ ...told(answered, kind, `${did} ${entry.kind === 'note' ? 'note' : contentText(entry)} as ${entry.author.name}.`), versions: null })
+  return readChart({ ...told(answered, kind, `${did} ${entry.kind === 'note' ? 'note' : contentText(entry)} as ${entry.author.name}.`), showingVersions: null })
 }
 
 const entryOf = (model: Model, entry: string): EntryView | undefined => model.latest?.entries.find((e) => e.entry === entry)
@@ -274,10 +259,8 @@ export function update(model: Model, message: Message): Return {
       model.writing === null
         ? { model }
         : { model: { ...told(model, model.writing.request.kind, UNANSWERED[model.writing.kind]), writing: null, unanswered: { writeId, write: model.writing } } },
-    ClickedEntry: ({ entry }) => ({ model: { ...model, selected: entry, versions: null, editing: null } }),
-    ClickedVersions: ({ entry }) => (model.versions?.entry === entry ? { model: { ...model, versions: null } } : { model, commands: [FetchVersions({ entry })] }),
-    GotVersions: ({ entry, versions }) => ({ model: { ...model, versions: { entry, list: versions } } }),
-    VersionsUnanswered: ({ entry }) => ({ model: told(model, entryOf(model, entry)?.kind ?? model.notice.about, 'The chart service did not answer; the earlier versions are not shown.') }),
+    ClickedEntry: ({ entry }) => ({ model: { ...model, selected: entry, showingVersions: null, editing: null } }),
+    ClickedVersions: ({ entry }) => ({ model: { ...model, showingVersions: model.showingVersions === entry ? null : entry } }),
     ClickedEdit: ({ entry }) => {
       const current = entryOf(model, entry)
       if (current === undefined) return { model }
@@ -294,7 +277,7 @@ export function update(model: Model, message: Message): Return {
       return send(model, { kind: 'amendment', request: { patient: model.latest.run.patient, author: model.author, entry, replaces, kind, content, care: when.care } }, 'Amending.')
     },
     ClickedCancelEdit: () => ({ model: { ...model, editing: null } }),
-    ClickedClose: () => ({ model: { ...told(model, model.notice.about, ''), screen: 'closed', latest: null, selected: null, versions: null, editing: null } }),
+    ClickedClose: () => ({ model: { ...told(model, model.notice.about, ''), screen: 'closed', latest: null, selected: null, showingVersions: null, editing: null } }),
     ClickedReopen: () => readChart({ ...model, screen: 'open' }),
   })
 }

@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { Scene, Story } from 'foldkit'
-import { FetchChart, FetchVersions, init, Message, type Model, PostAmendment, PostEntry, subscriptions, update } from '../src/workspace/program.ts'
+import { FetchChart, init, Message, type Model, PostAmendment, PostEntry, subscriptions, update } from '../src/workspace/program.ts'
 import { makeView, view } from '../src/workspace/view.ts'
 import { wallTime } from '../src/time.ts'
 import { VITALS } from '../src/vitals.ts'
-import { at, entry, reading, readModel, statement, THERAPIST, versions, written } from './fixtures.ts'
+import { at, entry, reading, readModel, statement, THERAPIST, written } from './fixtures.ts'
 
 type Sim = Parameters<Extract<Parameters<typeof Story.story>[1], (s: never) => unknown>>[0]
 const park = (sim: Sim) => ({ ...sim, commands: [] })
@@ -156,7 +156,7 @@ test('the charting form and the flowsheet follow the vitals table, so EtCO2 is o
   )
 })
 
-test('a charted value shows its details; edit amends its value but never its vital; earlier versions come from the service on request, each with its own vital and unit', () => {
+test('a charted value shows its details; edit amends its value but never its vital; earlier versions show from the chart on request, each with its own vital and unit', () => {
   const first = entry({ id: 'test-entry-1', vital: 'RR', value: 18, care: '06:56:30', charted: '06:57:15' })
   const { versions: _v, earlier: _e, ...firstVersion } = first
   const second = { ...first, number: 2, versions: 2, content: { ...first.content, value: 19 }, charted: at('06:57:40'), earlier: [firstVersion] }
@@ -171,6 +171,7 @@ test('a charted value shows its details; edit amends its value but never its vit
     Scene.expect(Scene.selector('#details')).toContainText('Charted time 06:57:15'),
     Scene.expect(Scene.selector('#details')).toContainText('Late by 45 s'),
     Scene.expect(Scene.selector('#details')).toContainText('Version 1 of 1'),
+    Scene.expect(Scene.selector('#versions-button')).toBeAbsent(),
     Scene.expect(Scene.selector('#versions')).toBeAbsent(),
     Scene.click('#edit'),
     Scene.expect(Scene.selector('#edit-value')).toHaveValue('18'),
@@ -185,9 +186,12 @@ test('a charted value shows its details; edit amends its value but never its vit
     Scene.expect(cell('RR charted 06:56')).toContainText('19 /min'),
     Scene.expect(Scene.selector('#details')).toContainText('Version 2 of 2'),
     Scene.click('#versions-button'),
-    Scene.Command.resolve(FetchVersions, Message.GotVersions({ entry: 'test-entry-1', versions: versions([{ ...first, number: 1 }, second]) })),
+    Scene.Command.expectNone(),
     Scene.expect(Scene.selector('#versions')).toContainText('Version 1: RR 18 /min'),
     Scene.expect(Scene.selector('#versions')).toContainText('Version 2: RR 19 /min'),
+    Scene.click('#versions-button'),
+    Scene.Command.expectNone(),
+    Scene.expect(Scene.selector('#versions')).toBeAbsent(),
   )
 })
 
