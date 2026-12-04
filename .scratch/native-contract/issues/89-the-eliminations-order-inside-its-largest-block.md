@@ -34,7 +34,7 @@ The rows that joined are the two gas water pools, the alveolar gas's and the con
 - [x] How every pin and seal is re-pinned once
 - [x] A test that fails when rows join the largest block at more than a stated price
 
-**What the feed-forward leaves.** The built lining reads no gas row, so the gas's water share is set by the airway's wash-out and not held at its vapour limit: on the body it rises to 1.0574 of the saturated vapour share at five minutes. A lining that reads the gas's water holds the share at the limit, and a later ticket that needs the gas at its limit would want that form at the feed-forward's price.
+**What the feed-forward leaves.** The lining body 10 built read no gas row, so the gas's water share was set by the airway's wash-out and not held at its vapour limit: on that body it rose to 1.0574 of the saturated vapour share at five minutes. A lining that reads the gas's water holds the share at the limit, and a later ticket that needs the gas at its limit would want that form at the feed-forward's price. On main the lining reads the gas's water through `Ventilation::water` in `crates/ng-respiratory/src/airway.rs` and draws it toward the limit, and [body 12](../../body/issues/12-heat-balance.md)'s seventh box shows the share within 3e-4 of the limit over the reference run's last whole breath before 300 s. Before that law, main's body stood at 1.03244 of the saturated share over the whole breath that holds 300 s, and why it stood there and not at 1.0574 is not shown.
 
 **Non-goals:** a new solver, a sparse direct solver from outside the workspace, and the lung's water, which body 10 builds as a feed-forward that reads no gas row.
 
