@@ -854,6 +854,110 @@ fn an_error_past_the_finite_range_is_an_invalid_signal() {
 }
 
 #[test]
+fn the_stock_lenses_name_heart_rate_pressure_and_filtration() -> Result<(), AdmissionError> {
+    use CanonicalUnit::{MillimetreOfMercury, MolePerSecond, PerSecond};
+    let slice = arena_body()?;
+    for lens in [arena_lens(&slice)?, body_lens(&whole_body()?)?] {
+        let [rate, pressure, filtration] = lens.channels() else {
+            panic!("three stock channels")
+        };
+        let units = [rate, pressure, filtration].map(Channel::unit);
+        assert_eq!(
+            units,
+            [Some(PerSecond), Some(MillimetreOfMercury), Some(MolePerSecond)]
+        );
+        assert_eq!(
+            units.map(|unit| unit.map(CanonicalUnit::symbol)),
+            [Some("1/s"), Some("mmHg"), Some("mol/s")]
+        );
+    }
+    let power = LawName {
+        owner: Cardiovascular::CARD,
+        local: "wall power",
+    };
+    let lens = slice.lens(
+        vec![ChannelSpec::new(
+            "synthetic monitor",
+            RowKind::Algebraic(power.into()),
+        )],
+        count(SECOND),
+    )?;
+    assert_eq!(lens.channels()[0].unit(), None);
+    Ok(())
+}
+
+#[test]
+fn a_delayed_reading_keeps_its_rows_unit_across_a_refused_view() {
+    use CanonicalUnit::{MillimetreOfMercury, MolePerSecond, PerSecond};
+    let case = SliceCase::new().expect("a solved slice");
+    let stock = arena_lens(case.body()).expect("the stock lens");
+    let [rate, pressure, flow] = stock.channels() else {
+        panic!("three stock channels")
+    };
+    let channel = |row| ChannelSpec::new("synthetic monitor", kind(case.body(), row));
+    let lens = lens(
+        case.body(),
+        vec![
+            channel(flow.row()).delayed(1),
+            channel(pressure.row()).averaged(count(2)),
+            channel(rate.row()),
+        ],
+        SECOND,
+    );
+    let core = ng_solver::Core::new(10_000_000);
+    let store = MemoryStore::default();
+    let session = case.admit(&core, &store).expect("admitted");
+    let head = session.record().accepted();
+    let instant = head.time();
+    let flow_value = head.value(flow.row());
+    let describe = |seen: &Observation| {
+        let channel = &lens.channels()[seen.channel()];
+        (channel.row(), channel.unit(), seen.value())
+    };
+    let mut observer = Observer::new(&lens, seed());
+    let readings = read(&mut observer, &session, &lens);
+    assert_eq!(
+        readings.iter().map(describe).collect::<Vec<_>>(),
+        [
+            (flow.row(), Some(MolePerSecond), ObservedValue::Pending),
+            (
+                pressure.row(),
+                Some(MillimetreOfMercury),
+                ObservedValue::NotCollected
+            ),
+            (
+                rate.row(),
+                Some(PerSecond),
+                ObservedValue::Present(head.value(rate.row()))
+            ),
+        ]
+    );
+    assert!(readings.iter().all(|seen| seen.collected() == instant));
+    let due = instant.plus_ns(1).expect("within the clock");
+    assert_eq!(readings[0].available(), due);
+
+    let (session, _) = step(session);
+    let other = session.observation(&stock).expect("the same body");
+    assert_eq!(
+        observer.advance(&other).err(),
+        Some(ObservationRefusal::OtherLens)
+    );
+    let readings = read(&mut observer, &session, &lens);
+    let [released] = readings.as_slice() else {
+        panic!("one reading due before the next grid instant")
+    };
+    assert_eq!(
+        describe(released),
+        (
+            flow.row(),
+            Some(MolePerSecond),
+            ObservedValue::Present(flow_value)
+        )
+    );
+    assert_eq!((released.collected(), released.available()), (instant, due));
+}
+
+#[test]
 fn a_lens_digest_covers_its_body_its_grid_and_each_channel() {
     let (case, other) = (water_case(), TwoReservoirs::closed().expect("a body"));
     let row = |case: &TwoReservoirs| kind(case.body(), case.rows()[0]);

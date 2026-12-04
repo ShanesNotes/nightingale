@@ -2,8 +2,8 @@ use crate::chance::{first_word, measurement_error};
 use crate::identity::{Canonical, Seal};
 use crate::quantity::dimension;
 use crate::{
-    AdmissionError, Compensated, CompiledBody, Digest, Dimension, Dimensionless, Measure, ModelHash,
-    ObservationSeed, RowId, RowKind, SimTime,
+    AdmissionError, CanonicalUnit, Compensated, CompiledBody, Digest, Dimension, Dimensionless, Measure,
+    ModelHash, ObservationSeed, RowId, RowKind, SimTime,
 };
 use core::num::NonZeroU64;
 
@@ -65,6 +65,7 @@ impl ChannelSpec {
 pub struct Channel {
     method: &'static str,
     row: RowId,
+    unit: Option<CanonicalUnit>,
     window: Window,
     period_ns: u64,
     delay_ns: u64,
@@ -77,6 +78,19 @@ impl Channel {
     }
     pub fn row(&self) -> RowId {
         self.row
+    }
+    /// The row's canonical unit applies to its readings and their standard deviation. An unmapped
+    /// dimension gives `None`.
+    /// ```compile_fail,E0616
+    /// use ng_contract::{CanonicalUnit, Channel};
+    /// fn relabel(channel: &mut Channel) { channel.unit = Some(CanonicalUnit::Kelvin); }
+    /// ```
+    /// ```
+    /// use ng_contract::{CanonicalUnit, Channel};
+    /// fn unit(channel: &Channel) -> Option<CanonicalUnit> { channel.unit() }
+    /// ```
+    pub fn unit(&self) -> Option<CanonicalUnit> {
+        self.unit
     }
     /// How many grid instants one reading holds, or for a time mean how many nanoseconds.
     pub fn window(&self) -> u64 {
@@ -216,6 +230,7 @@ impl CompiledBody {
             compiled.push(Channel {
                 method,
                 row: row.id(),
+                unit: row.unit(),
                 window,
                 period_ns,
                 delay_ns,

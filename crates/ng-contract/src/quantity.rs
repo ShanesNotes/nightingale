@@ -8,6 +8,9 @@ pub(crate) mod dimensions {
     pub trait Sealed {
         fn name() -> String;
     }
+    pub trait Named {
+        const NAME: &'static str;
+    }
 }
 pub trait Dimension: dimensions::Sealed {}
 
@@ -19,7 +22,26 @@ pub trait NonMaterial: material::Sealed + Dimension {}
 mod sensed {
     pub trait Sealed {}
 }
-pub trait Sensed: sensed::Sealed + Dimension {}
+/// A dimension a guard can sense or a set point can follow.
+/// ```compile_fail,E0277
+/// use ng_contract::*;
+/// fn heart_rate(laws: &mut FragmentBuilder<'_, Nervous>) {
+///     laws.set_point::<Rate<Dimensionless>>("heart rate", Admissible::finite());
+/// }
+/// ```
+/// ```
+/// use ng_contract::*;
+/// assert_eq!(Measure::<Rate<Dimensionless>>::UNIT, CanonicalUnit::PerSecond);
+/// fn pressure(laws: &mut FragmentBuilder<'_, Nervous>) {
+///     laws.set_point::<Pressure>("pressure", Admissible::finite());
+/// }
+/// ```
+pub trait Sensed: sensed::Sealed + HasUnit {}
+
+/// A dimension whose canonical unit the contract names.
+pub trait HasUnit: Dimension {
+    const UNIT: CanonicalUnit;
+}
 
 pub(crate) mod plain {
     pub trait Sealed {}
@@ -101,10 +123,17 @@ pub enum Makeup {
 }
 
 macro_rules! named {
+    (@rate $name:literal) => { concat!("rate(", $name, ")") };
     ($($dimension:ident = $name:literal),* $(,)?) => {$(
+        impl dimensions::Named for $dimension {
+            const NAME: &'static str = $name;
+        }
+        impl dimensions::Named for $crate::Rate<$dimension> {
+            const NAME: &'static str = named!(@rate $name);
+        }
         impl dimensions::Sealed for $dimension {
             fn name() -> String {
-                String::from($name)
+                String::from(<Self as dimensions::Named>::NAME)
             }
         }
         impl Dimension for $dimension {}
@@ -112,6 +141,7 @@ macro_rules! named {
         impl Plain for $dimension {}
     )*};
 }
+pub(crate) use named;
 named!(
     Dimensionless = "dimensionless",
     Pressure = "pressure",
@@ -132,7 +162,7 @@ named!(
 );
 impl<Q: Dimension> dimensions::Sealed for Rate<Q> {
     fn name() -> String {
-        format!("rate({})", Q::name())
+        format!(named!(@rate "{}"), Q::name())
     }
 }
 impl<Q: Dimension> Dimension for Rate<Q> {}
@@ -211,6 +241,66 @@ macro_rules! sensed {
     )*};
 }
 sensed!(Dimensionless, Pressure, Volume, Temperature, Length, Rate<Water>);
+
+/// The unit in which a measure or channel expresses a value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum CanonicalUnit {
+    One,
+    MillimetreOfMercury,
+    Millilitre,
+    Kelvin,
+    Metre,
+    MolePerSecond,
+    Mole,
+    PerSecond,
+}
+impl CanonicalUnit {
+    pub const fn symbol(self) -> &'static str {
+        match self {
+            Self::One => "1",
+            Self::MillimetreOfMercury => "mmHg",
+            Self::Millilitre => "mL",
+            Self::Kelvin => "K",
+            Self::Metre => "m",
+            Self::MolePerSecond => "mol/s",
+            Self::Mole => "mol",
+            Self::PerSecond => "1/s",
+        }
+    }
+}
+
+macro_rules! canonical_units {
+    ($($(#[$attr:meta])* $dimension:ty => $unit:ident),+ $(,)?) => {
+        $($(#[$attr])*
+        impl HasUnit for $dimension {
+            const UNIT: CanonicalUnit = CanonicalUnit::$unit;
+        })+
+
+        impl CanonicalUnit {
+            pub(crate) fn for_dimension(name: &str) -> Option<Self> {
+                match name {
+                    $($(#[$attr])* <$dimension as dimensions::Named>::NAME => Some(<$dimension>::UNIT),)+
+                    _ => None,
+                }
+            }
+        }
+    };
+}
+canonical_units!(
+    Dimensionless => One,
+    Pressure => MillimetreOfMercury,
+    Volume => Millilitre,
+    Temperature => Kelvin,
+    Length => Metre,
+    Rate<Water> => MolePerSecond,
+    Water => Mole,
+    Rate<Dimensionless> => PerSecond,
+    #[cfg(test)]
+    tests::Fraction => One,
+    #[cfg(test)]
+    tests::PressureDifference => MillimetreOfMercury,
+);
 
 impl<Q: Plain> plain::Sealed for Rate<Q> {}
 impl<Q: Plain> Plain for Rate<Q> {}
@@ -299,9 +389,24 @@ pub(crate) fn dimension<U: Dimension>() -> String {
 }
 
 /// A finite value of dimension `U` in its canonical unit.
+/// Sensed values use 1 for dimensionless quantities, mmHg for pressure, mL for volume, K for absolute
+/// temperature, m for length and mol/s for the rate of water. Water amounts use mol and dimensionless
+/// rates, including heart rate, use 1/s.
 pub struct Measure<U> {
     value: f64,
     unit: PhantomData<U>,
+}
+impl<U: HasUnit> Measure<U> {
+    /// The unit shared by a typed measure and a channel that reads its dimension.
+    /// ```compile_fail,E0599
+    /// use ng_contract::{Measure, Rate, Sodium};
+    /// let _ = Measure::<Rate<Sodium>>::UNIT;
+    /// ```
+    /// ```
+    /// use ng_contract::{CanonicalUnit, Measure, Pressure};
+    /// assert_eq!(Measure::<Pressure>::UNIT, CanonicalUnit::MillimetreOfMercury);
+    /// ```
+    pub const UNIT: CanonicalUnit = U::UNIT;
 }
 impl<U> Measure<U> {
     pub fn new(canonical: f64) -> Result<Self, AdmissionError> {
@@ -376,5 +481,61 @@ impl<U> ValidityRange<U> {
     }
     pub(crate) fn parts(&self) -> (u64, u64, Basis) {
         (self.lower.bits(), self.upper.bits(), self.basis)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{AnatomyBuilder, ChannelSpec, Position, RateBand, RateClass, Schema, TissueSite, assemble};
+    use core::num::NonZeroU64;
+
+    pub(super) enum Fraction {}
+    pub(super) enum PressureDifference {}
+    named!(
+        Fraction = "synthetic fraction",
+        PressureDifference = "synthetic pressure difference"
+    );
+
+    #[test]
+    fn distinct_dimensions_can_share_one_unit() {
+        assert_eq!(Measure::<Fraction>::UNIT, Measure::<Dimensionless>::UNIT);
+        let name = dimension::<Fraction>();
+        assert_ne!(name, dimension::<Dimensionless>());
+        assert_eq!(CanonicalUnit::for_dimension(&name), Some(CanonicalUnit::One));
+    }
+
+    #[test]
+    fn a_shared_unit_does_not_make_another_dimensions_error_admissible() -> Result<(), AdmissionError> {
+        let zero = || Measure::new(0.0);
+        let mut anatomy = AnatomyBuilder::new();
+        anatomy.site::<TissueSite>("body", Position::new(zero()?, zero()?, zero()?));
+        let body = assemble(Schema::new(anatomy.finish()?)?, |mut assembly| {
+            let (mut laws, _) = assembly.nervous()?.parts();
+            let slot = laws.algebraic::<PressureDifference>("difference", Admissible::finite());
+            let class = RateClass::new(RateBand::Reflex, 1)?;
+            let residual = laws.kernel(|mut k| {
+                let difference = k.algebraic(&slot);
+                k.finish(difference, laws.every_mode(), class)
+            });
+            laws.residual(&slot, residual);
+            assembly.add(laws.finish());
+            assembly.compile()
+        })?;
+        let [row] = body.rows() else {
+            panic!("one pressure difference")
+        };
+        let spec = || ChannelSpec::new("synthetic gauge", row.kind());
+        let lens = body.lens(
+            vec![spec().erring(Measure::<PressureDifference>::new(2.0)?)],
+            NonZeroU64::MIN,
+        )?;
+        assert_eq!(lens.channels()[0].unit(), Some(Measure::<Pressure>::UNIT));
+        let wrong = spec().erring(Measure::<Pressure>::new(2.0)?);
+        assert_eq!(
+            body.lens(vec![wrong], NonZeroU64::MIN).err(),
+            Some(AdmissionError::ChannelDimension { row: row.kind() })
+        );
+        Ok(())
     }
 }

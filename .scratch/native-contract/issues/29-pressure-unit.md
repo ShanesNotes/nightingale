@@ -4,7 +4,7 @@ Spec: [solver contract](../../../docs/architecture/solver-contract.md), and `cra
 
 Type: task
 
-Status: open
+Status: resolved
 
 Blocked by: none
 
@@ -16,8 +16,16 @@ A `Measure<U>` is "a finite value of dimension `U` in its canonical unit" (`crat
 - An SI unit (kPa or Pa). The contract keeps one unit system, and every client converts for display.
 - A unit carried by each lens channel, so each reading names its own. The most general, and it adds a field to every channel.
 
-- [ ] The contract's lines that define `Measure` state the chosen units, and the edit stays small.
-- [ ] A client can read a sensed reading's unit from the contract or its channel instead of assuming it.
-- [ ] `GLOSSARY.md` changes in the same PR if a term does.
+- [x] The contract's lines that define `Measure` state the chosen units, and the edit stays small.
+- [x] A client can read a sensed reading's unit from the contract or its channel instead of assuming it.
+- [x] `GLOSSARY.md` changes in the same PR if a term does.
 
 **Non-goals:** changing any fixture value; reviewed clinical values; how a client displays a unit.
+
+## Answer
+
+The six `Sensed` dimensions use 1 for dimensionless values, mmHg for pressure, mL for volume, K for absolute temperature, m for length and mol/s for the rate of water. Water amounts use mol. Multiplying a liquid water amount by the schema's partial-volume coefficient gives its volume in mL. Heart rate uses 1/s.
+
+`HasUnit` supplies `Measure::<U>::UNIT`, a `CanonicalUnit` with a printable `symbol()`. The separate `Sensed` bound restricts guards and set points to the six sensed dimensions. A reader looks up `lens.channels()[seen.channel()].unit()` in the originating lens. `Channel::unit()` gives `None` for an unmapped row.
+
+The compiler derives the unit from the row dimension after sealing the channel's key. The slice and whole-body model hashes and lens digests retain their pins, as do the teacher's packet and replay seal.

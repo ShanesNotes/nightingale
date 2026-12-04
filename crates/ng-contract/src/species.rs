@@ -1,4 +1,4 @@
-use crate::quantity::{dimensions, identities, plain};
+use crate::quantity::{dimensions, identities, named, plain};
 use crate::{Charge, Concentration, Dimension, Element, Makeup, Osmoles, Plain, SameDimension, Space};
 
 mod substances {
@@ -138,14 +138,7 @@ macro_rules! species {
     )*) => {
         $(
             species!(@marker [$(#[$doc])*] $name $after($($charge)*));
-            impl dimensions::Sealed for $name {
-                fn name() -> String {
-                    String::from($text)
-                }
-            }
-            impl Dimension for $name {}
-            impl plain::Sealed for $name {}
-            impl Plain for $name {}
+            named!($name = $text);
             impl substances::Sealed for $name {}
             impl Substance for $name {
                 const SPECIES: Species = Species::$name;
@@ -194,7 +187,7 @@ macro_rules! species {
             }
             pub(crate) fn dimension(self) -> String {
                 match self {
-                    $(Species::$name => String::from($text),)*
+                    $(Species::$name => <$name as dimensions::Sealed>::name(),)*
                 }
             }
             pub(crate) const fn water_borne(self) -> bool {
@@ -224,7 +217,8 @@ macro_rules! species {
 }
 
 species! {
-    /// Water, whose amount is in the canonical amount unit; its volume derives from it. In a gas space it is vapor.
+    /// Water in moles (mol), including vapor in a gas space. Its liquid volume is its amount times the schema's
+    /// partial-volume coefficient.
     Water = "water" => atoms(H 2, O 1), water_borne, [watery, gas], uncharged(), inert;
     Sodium = "sodium" => carried(1), water_borne, [watery], fixed(), osmotic;
     Potassium = "potassium" => carried(1), water_borne, [watery], fixed(), osmotic;
