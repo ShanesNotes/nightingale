@@ -2429,11 +2429,9 @@ fn the_lining_moves_its_feed_and_its_draw_over_the_first_minute(
     line
 }
 
-/// Twice what the awake minute's whole breaths give, rounded up to one figure. The lung's interstitial water a
-/// second: +2.5967e-4 once the lining draws the gas toward its vapour limit, where the lining that read no gas gave
-/// +7.6078e-5 and the lymph that read the whole tissue pressure -4.5507e-3. The pulmonary lymph's mean off its
-/// admitted rate: +2.8094e-4 on the head that reads each lymph over its enclosure, and +8.349e-1 where the lymph read
-/// the whole tissue pressure.
+/// Twice what the awake minute's whole breaths give, rounded up to one figure: the lung's interstitial water a
+/// second, +2.5967e-4 under the lining's draw, and the pulmonary lymph's mean off its admitted rate, +2.8094e-4 on
+/// the head that reads each lymph over its enclosure.
 const LUNG_POOL_RATE: f64 = 6e-4;
 const LUNG_LYMPH_SHARE: f64 = 6e-4;
 
@@ -2500,8 +2498,6 @@ fn the_lungs_interstitial_water_and_lymph_keep_their_admitted_rates_over_the_awa
     )
 }
 
-/// The lung's interstitial water a second over the whole breaths between two of a watch's breath edges, from the
-/// run's extents there, with the edges' times in seconds.
 fn lung_water_rate(
     start: &Start,
     run: &Session<'_, Running>,

@@ -323,7 +323,6 @@ fn coefficients(unit: Case) -> (f64, f64) {
     (g * smooth(head) + m, g * smooth(-head) + m)
 }
 
-/// The alveolar unit's dry volume where its head carries the net uptake.
 fn alveolar_volume(unit: Case) -> f64 {
     let [vo, vc, _] = unit.molar_volume;
     let net = unit.oxygen_use * vo - unit.carbon_dioxide_made * vc;
@@ -335,7 +334,6 @@ fn room_share(unit: Case) -> f64 {
     HUMIDITY * unit.room_vapour / (ROOM - HUMIDITY * unit.room_vapour)
 }
 
-/// The lining's feed, `q = (M / 2)(σ - i)` of vapour's volume a second, with `σ = P_H2O / (P_B - P_H2O)`.
 fn fed(unit: Case) -> f64 {
     unit.mixing * unit.ventilation / 2.0 * (VAPOUR / DRY - room_share(unit))
 }
@@ -1099,9 +1097,9 @@ fn in_a_room_wetter_than_the_lung_the_lining_returns_water_to_the_interstitium()
     Ok(())
 }
 
-/// With the breath running, the draw takes the alveolar gas's water toward its limit at 10 a second, so the water no
-/// longer settles at the wash-out's time constant, `17,000 / 194.5` = 87 s here, but with the dry gas, whose slowest
-/// mode `BREATHING_SETTLED` puts near seventy seconds. After 900 s the room's take meets the lining's extent to 1e-3.
+/// With the breath running, the draw takes the alveolar gas's water toward its limit at 10 a second, so the water
+/// settles with the dry gas, whose slowest mode `BREATHING_SETTLED` puts near seventy seconds. After 900 s the room's
+/// take meets the lining's extent to 1e-3.
 #[test]
 fn once_settled_the_room_takes_what_the_lining_moves_over_whole_breaths() -> Result<(), InitializationFailure>
 {
