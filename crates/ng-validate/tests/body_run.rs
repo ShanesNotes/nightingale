@@ -2524,9 +2524,7 @@ fn lung_water_rate(
 /// at.
 const LUNG_POOL_LATE_SHARE: f64 = 0.5;
 
-/// What makes the minute's bound on the lung's interstitial water honest: the pool settles after admission, so over
-/// as many whole breaths as the awake minute's window holds, the last the reference run holds, it moves at most
-/// `LUNG_POOL_LATE_SHARE` of its rate over that window.
+/// What makes the minute's bound on the lung's interstitial water honest.
 fn the_lungs_interstitial_water_settles_after_admission_over_the_reference_run(
     start: &Start,
     (minute, watch): (&Session<'_, Running>, &Watch),
