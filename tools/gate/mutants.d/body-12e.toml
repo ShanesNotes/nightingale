@@ -53,4 +53,5 @@ new = '''            let airway = (k.read(&held.0), k.read(&held.1), k.read(&hel
             let [inward, _] = self.parts(&mut k, head);
             let room_share = self.room_water(&mut k, &room);
             let water = self.at_the_room(&mut k, inward, room_share, &per);'''
-test = "-p ng-validate --test elimination_order joining_rows_to_the_largest_block_stays_within_the_factoring_price"
+test = "-p ng-validate --test body_run the_admitted_body_holds_its_breath_heat_and_thermostat_forms"
+budget = 1000

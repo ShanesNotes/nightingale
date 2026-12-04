@@ -618,6 +618,7 @@ fn packet(body: &CompiledBody, unit: Case) -> Result<ParameterPacket<SyntheticFi
     set::<Rate<Volume>>(p, "rs.airway-mixing", m)?;
     set::<Quotient<Volume, Water>>(p, "rs.water-volume", WATER_VOLUME)?;
     set::<Rate<Volume>>(p, "rs.alveolar-ventilation", m / 2.0)?;
+    set::<Rate<Dimensionless>>(p, "rs.lining-speed", 10.0)?;
     set::<Pressure>(p, "rs.vapour-reference", ROOM_VAPOUR)?;
     set::<Dimensionless>(p, "rs.vapour-a", VAPOUR_B / AIR)?;
     set::<Temperature>(p, "rs.vapour-b", VAPOUR_B)?;

@@ -978,10 +978,10 @@ fn the_whole_body_holds_its_rows_columns_and_digests() -> Result<(), AdmissionEr
         hex(stated),
     );
     expect![[r#"
-        rows 1479 {"algebraic": 206, "amount": 1254, "memory": 19}, columns 1467, jacobian nonzeros 10245, blocks 415, largest block 684, parameter slots 820, conserved combinations 397, held pools 318, held route columns 80
-        model hash 6f4bdc7930c5f20de2f55ac5800716789e7c39ad1da7f7e4745a2ccec7264639
+        rows 1479 {"algebraic": 206, "amount": 1254, "memory": 19}, columns 1467, jacobian nonzeros 10249, blocks 415, largest block 684, parameter slots 821, conserved combinations 397, held pools 318, held route columns 80
+        model hash ff555f10aca83176d859f9214ba506348bf99775aec7dbe7e4956b9223767dcb
         conserved basis 02e124038ff982ed095bbd65e46b53b21d6c198aa27e828b1efeb328bedb666f
-        stated packet c7ce23f16b71c934af3b35df6954441cf597f2fcff7ad9a3cb5161614552f503
+        stated packet c47349167bff8aa82bac6842d5dcc1a2c33028af1cb6c695f947dee603da8292
     "#]].assert_eq(&pin);
     Ok(())
 }
@@ -1120,10 +1120,10 @@ fn the_bodys_own_drift_bounds_are_its_stated_ones() -> Result<(), AdmissionError
     };
     let stated = Stated {
         species: [
-            (Species::Energy, 3e6),
-            (Species::Water, 2e-1),
+            (Species::Energy, 2e6),
+            (Species::Water, 1e-1),
             (Species::Sodium, 9e-3),
-            (Species::Chloride, 1e-2),
+            (Species::Chloride, 9e-3),
             (Species::Potassium, 3e-4),
             (Species::Vasopressin, 6e-2),
             (Species::NitrogenGas, 2e4),

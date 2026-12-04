@@ -1,0 +1,49 @@
+[[mutant]]
+name = "the-lining-draws-nothing"
+path = "crates/ng-respiratory/src/airway.rs"
+old = '''            let drawn = k.relax(limit, held, pace);'''
+new = '''            let _ = limit;
+            let drawn = k.relax(held, held, pace);'''
+test = "-p ng-validate --test body_run the_sleeping_branch_wakes_and_holds_the_reference_runs_pins"
+
+[[mutant]]
+name = "the-lining-draws-toward-the-rooms-share"
+path = "crates/ng-respiratory/src/airway.rs"
+old = '''            let limit = k.scale(volume, saturated);'''
+new = '''            let limit = k.scale(volume, given);'''
+test = "-p ng-validate --test body_run the_sleeping_branch_wakes_and_holds_the_reference_runs_pins"
+
+[[mutant]]
+name = "lung-pool-late-share-loosened"
+path = "crates/ng-validate/tests/body_run.rs"
+old = '''const LUNG_POOL_LATE_SHARE: f64 = 0.5;'''
+new = '''const LUNG_POOL_LATE_SHARE: f64 = 1.0;'''
+test = "-p ng-validate --test body_run the_sleeping_branch_wakes_and_holds_the_reference_runs_pins"
+
+[[mutant]]
+name = "lung-pool-late-share-compared-loosely"
+path = "crates/ng-validate/tests/body_run.rs"
+old = '''    let settles = |minute: f64, late: f64| late.abs() / minute.abs() <= LUNG_POOL_LATE_SHARE;'''
+new = '''    let settles = |minute: f64, late: f64| late.abs() / minute.abs() <= 1.0;'''
+test = "-p ng-validate --test body_run the_sleeping_branch_wakes_and_holds_the_reference_runs_pins"
+
+[[mutant]]
+name = "chloride-drift-bound-loosened"
+path = "crates/ng-validate/src/body/packet.rs"
+old = '''(Species::Chloride, 9e-3, 9e-4, 5e-5),'''
+new = '''(Species::Chloride, 1e-2, 9e-4, 5e-5),'''
+test = "-p ng-validate --test body the_bodys_own_drift_bounds_are_its_stated_ones"
+
+[[mutant]]
+name = "chloride-edge-rate-loosened"
+path = "crates/ng-validate/src/body/packet.rs"
+old = '''(Species::Chloride, 9e-3, 9e-4, 5e-5),'''
+new = '''(Species::Chloride, 9e-3, 1e-3, 5e-5),'''
+test = "-p ng-validate --test body_policy each_figure_of_rule_is_the_bodys_policy_bit_for_bit"
+
+[[mutant]]
+name = "vasopressin-edge-rate-loosened"
+path = "crates/ng-validate/src/body/packet.rs"
+old = '''(Species::Vasopressin, 6e-2, 4e-3, 4e-4),'''
+new = '''(Species::Vasopressin, 6e-2, 5e-3, 4e-4),'''
+test = "-p ng-validate --test body_policy each_figure_of_rule_is_the_bodys_policy_bit_for_bit"

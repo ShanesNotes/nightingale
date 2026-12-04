@@ -74,7 +74,7 @@ pub fn over_ceilings(counts: Counts, ceilings: Counts) -> Vec<&'static str> {
 pub type Figure = (f64, f64);
 
 pub const RULE: [(Book, bool, [Figure; 3]); 11] = [
-    (Book::Energy, false, [(2e6, 3e6), (1e5, 2e5), (7e4, 8e4)]),
+    (Book::Energy, false, [(1e6, 2e6), (1e5, 2e5), (7e4, 8e4)]),
     (
         Book::Element(Element::Carbon),
         false,
@@ -103,7 +103,7 @@ pub const RULE: [(Book, bool, [Figure; 3]); 11] = [
     (
         Book::Of(Species::Water),
         false,
-        [(1e-1, 2e-1), (6e-3, 7e-3), (3e-3, 4e-3)],
+        [(9e-2, 1e-1), (5e-3, 6e-3), (3e-3, 4e-3)],
     ),
     (
         Book::Of(Species::Sodium),
@@ -113,7 +113,7 @@ pub const RULE: [(Book, bool, [Figure; 3]); 11] = [
     (
         Book::Of(Species::Chloride),
         false,
-        [(9e-3, 1e-2), (9e-4, 1e-3), (4e-5, 5e-5)],
+        [(8e-3, 9e-3), (8e-4, 9e-4), (4e-5, 5e-5)],
     ),
     (
         Book::Of(Species::Potassium),
@@ -123,7 +123,7 @@ pub const RULE: [(Book, bool, [Figure; 3]); 11] = [
     (
         Book::Of(Species::Vasopressin),
         false,
-        [(5e-2, 6e-2), (4e-3, 5e-3), (3e-4, 4e-4)],
+        [(5e-2, 6e-2), (3e-3, 4e-3), (3e-4, 4e-4)],
     ),
 ];
 pub const WIDEST: Figure = (1e1, 2e1);
