@@ -699,7 +699,7 @@ _Avoid_: finding
 A compiled set of readings (channels and an output grid), hashed apart from the body, so a new lens applies to any replay without changing physiology (I7).
 
 **Channel**:
-One reading in a lens: the method that takes it, the produced quantity and site it reads, its window and delay, and its measurement error.
+One reading in a lens, defined by the method that takes it, the produced quantity and site it reads, its window and delay, and its measurement error. The channel reports the canonical unit of its row when the contract names one.
 
 **Output grid**:
 The instants a lens reads: every whole multiple of one period. No law reads it and it never cuts a step.

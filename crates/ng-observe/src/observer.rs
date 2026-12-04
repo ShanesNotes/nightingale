@@ -11,7 +11,14 @@ pub struct Observation {
     value: ObservedValue,
 }
 impl Observation {
-    /// Its place in the lens's channels.
+    /// Its place in the originating lens, including for a reading released after a delay.
+    /// ```
+    /// use ng_contract::{CanonicalUnit, ObservationLens};
+    /// use ng_observe::Observation;
+    /// fn unit(lens: &ObservationLens, seen: &Observation) -> Option<CanonicalUnit> {
+    ///     lens.channels()[seen.channel()].unit()
+    /// }
+    /// ```
     pub fn channel(&self) -> usize {
         self.channel
     }

@@ -6,8 +6,8 @@ use crate::law::{Op, Validity};
 use crate::problem::Jacobian;
 use crate::sources::{RefusalSource, refusal_sources};
 use crate::{
-    AdmissibleSet, Class, ConservedBasis, Crossing, Digest, Lasting, LawName, Network, ParameterKey,
-    Predicate, RateClass, Schema, SiteId, Space, Species,
+    AdmissibleSet, CanonicalUnit, Class, ConservedBasis, Crossing, Digest, Lasting, LawName, Network,
+    ParameterKey, Predicate, RateClass, Schema, SiteId, Space, Species,
 };
 use core::num::NonZeroU32;
 
@@ -320,6 +320,9 @@ impl Row {
     }
     pub fn admissible(&self) -> AdmissibleSet {
         self.admissible
+    }
+    pub(crate) fn unit(&self) -> Option<CanonicalUnit> {
+        CanonicalUnit::for_dimension(&self.dimension)
     }
 }
 impl Seal for Row {
