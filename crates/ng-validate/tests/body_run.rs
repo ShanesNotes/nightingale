@@ -2518,9 +2518,15 @@ fn lung_water_rate(
     (moved / (seconds[1] - seconds[0]), seconds)
 }
 
+/// A pool drifting steadily at the awake minute's rate reads near 1, and the reference run reads 0.30. Windows of 11
+/// whole breaths scatter by a standard deviation of 1.4e-5 to 2.9e-5 a second, so half sits 4.5 to 9.0 of them under
+/// a steady drift and 1.8 to 3.6 over the run, whose 12 latest windows read 0.26 to 0.47 whichever breath each starts
+/// at.
+const LUNG_POOL_LATE_SHARE: f64 = 0.5;
+
 /// What makes the minute's bound on the lung's interstitial water honest: the pool settles after admission, so over
-/// as many whole breaths as the awake minute's window holds, the last the reference run holds, it moves slower than
-/// over that window.
+/// as many whole breaths as the awake minute's window holds, the last the reference run holds, it moves at most
+/// `LUNG_POOL_LATE_SHARE` of its rate over that window.
 fn the_lungs_interstitial_water_settles_after_admission_over_the_reference_run(
     start: &Start,
     (minute, watch): (&Session<'_, Running>, &Watch),
@@ -2531,12 +2537,14 @@ fn the_lungs_interstitial_water_settles_after_admission_over_the_reference_run(
     let (first, [from, to]) = lung_water_rate(start, minute, watch, [early[0], early[breaths]]);
     let window = [late[late.len() - 1 - breaths], late[late.len() - 1]];
     let (last, [after, ends]) = lung_water_rate(start, reference, followed, window);
+    let share = last.abs() / first.abs();
     let line = format!(
         "the lung's interstitial water over {breaths} whole breaths: {first:+.4e} a second from {from:.3} s to {to:.3} s, \
-         {last:+.4e} on the reference run from {after:.3} s to {ends:.3} s\n"
+         {last:+.4e} on the reference run from {after:.3} s to {ends:.3} s, {share:.4} of it against \
+         {LUNG_POOL_LATE_SHARE}\n"
     );
     assert!(
-        last.abs() < first.abs(),
+        share <= LUNG_POOL_LATE_SHARE,
         "{line}the lung's interstitial water does not settle after admission"
     );
     line
@@ -3484,7 +3492,7 @@ fn the_sleeping_branch_wakes_and_holds_the_reference_runs_pins() {
         asleep Of(Vasopressin): worst 1.5457e-2 from 44.221 s to 54.221 s; from 30 s any ten seconds 1.5421e-2, inside a breath 2.7107e-2
         the last whole breath from 293.977 s to 298.739 s: alveolar water 1.000140 of the saturated vapour share
         awake again from 150 s to 300 s; over whole breaths from 160 s, 29 breaths, the drive scale 1.057576 and the breath 4.7278 s, against 1.024475 and 4.8805 s awake and 0.874353 and 5.7185 s asleep
-        the lung's interstitial water over 11 whole breaths: +2.5967e-4 a second from 5.006 s to 59.427 s, +7.8092e-5 on the reference run from 246.394 s to 298.739 s
+        the lung's interstitial water over 11 whole breaths: +2.5967e-4 a second from 5.006 s to 59.427 s, +7.8092e-5 on the reference run from 246.394 s to 298.739 s, 0.3007 of it against 0.5
         the set point asleep at 06:55 from 35.000 s to 55.000 s: moves -4.992505468e-5 a second, its form -4.997500594e-5 to -4.987515522e-5
         the set point asleep at 06:56 from 65.001 s to 115.002 s: moves -4.951995093e-5 a second, its form -4.964386608e-5 to -4.939626059e-5
         the set point asleep at 06:57 from 125.001 s to 145.001 s: moves -4.911534404e-5 a second, its form -4.916448700e-5 to -4.906625213e-5
