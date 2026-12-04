@@ -34,3 +34,4 @@ Each feature file starts with an H1 title and one paragraph on what a person see
 - [Chart a note](chart-a-note.md): a note charted late, a refused blank note, an amendment in place, earlier versions inside the note, all read back from the chart service.
 - [A chart service outage](outage.md): the monitor holds with the workspace closed and the service stopped, then its readings arrive late (moment 2).
 - [Device messages](device-messages.md): a resend changes nothing, a sequence gap shows as missing, Postgres refuses changes (moment 6).
+- [The chart as a text tree](tree.md): export the chart as a plain text tree, round-trip it back into the read model, and check its index, entry versions, no source and missing words.

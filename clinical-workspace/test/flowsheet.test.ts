@@ -42,7 +42,7 @@ function model(overrides: Readonly<Record<string, unknown>>): ReadModel {
 
 test('the flowsheet has one column per minute, from the earlier of the run start and the earliest care time, to now', () => {
   assert.deepEqual(flowsheet(model({})).minutes.map(formatClock), ['06:55:00', '06:56:00', '06:57:00'])
-  const early = { entry: 'test-entry', patient: 'test-patient', kind: 'vital' as const, content: { vital: 'RR' as const, value: 18 }, number: 1,  care: at('06:53:10'), charted: at('06:55:20'), author: nurse, versions: 1 }
+  const early = { entry: 'test-entry', patient: 'test-patient', kind: 'vital' as const, content: { vital: 'RR' as const, value: 18 }, number: 1,  care: at('06:53:10'), charted: at('06:55:20'), author: nurse, versions: 1, earlier: [] }
   assert.deepEqual(flowsheet(model({ entries: [early] })).minutes.map(formatClock), ['06:53:00', '06:54:00', '06:55:00', '06:56:00', '06:57:00'])
 })
 
@@ -78,17 +78,15 @@ test('a monitor cell before any device statement says so, which is not no source
 })
 
 test('a charted cell shows the current version of each entry whose care time falls in its minute, how late it was charted and whether it was edited', () => {
-  const entry = (id: string, vital: 'RR' | 'HR', care: string, charted: string, versions: number) => ({
-    entry: id,
-    patient: 'test-patient',
-    kind: 'vital',
-    number: versions,
-    content: { vital, value: 18 },
-    care: at(care),
-    charted: at(charted),
-    author: nurse,
-    versions,
-  })
+  const entry = (id: string, vital: 'RR' | 'HR', care: string, charted: string, versions: number) => {
+    const base = { entry: id, patient: 'test-patient', kind: 'vital' as const, content: { vital, value: 18 }, care: at(care), charted: at(charted), author: nurse }
+    return {
+      ...base,
+      number: versions,
+      versions,
+      earlier: Array.from({ length: versions - 1 }, (_, i) => ({ ...base, number: i + 1 })),
+    }
+  }
   const onTime = entry('test-entry-1', 'RR', '06:56:10', '06:56:10', 1)
   const late = entry('test-entry-2', 'RR', '06:56:30', '06:57:15', 2)
   const other = entry('test-entry-3', 'HR', '06:55:05', '06:55:05', 1)

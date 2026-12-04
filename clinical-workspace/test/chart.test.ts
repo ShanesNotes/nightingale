@@ -132,6 +132,7 @@ for (const [name, connect] of databases) {
             charted: at('06:57:10'),
             author: nurse,
             versions: 1,
+            earlier: [],
           })
           const blank = taken(await chart.write(newEntry(kind, second), at('06:58:00')))
           assert.equal(blank.care, at('06:58:00'), 'a blank care time is now, read when the chart takes the write')
@@ -153,7 +154,8 @@ for (const [name, connect] of databases) {
         withChart(async (chart) => {
           const original = taken(await chart.write(newEntry(kind, first, { care: at('06:56:00') }), at('06:56:10')))
           const amended = taken(await chart.write(amendment(kind, original.entry, second, { author: physician.id, care: at('06:56:05') }), at('06:57:00')))
-          assert.deepEqual(amended, { ...original, number: 2, versions: 2, content: second, care: at('06:56:05'), charted: at('06:57:00'), author: physician })
+          const { versions: _v, earlier: _e, ...v1 } = original
+          assert.deepEqual(amended, { ...original, number: 2, versions: 2, content: second, care: at('06:56:05'), charted: at('06:57:00'), author: physician, earlier: [v1] })
           assert.deepEqual((await chart.readModel(at('06:57:05'))).entries, [amended])
           assert.deepEqual(
             (await chart.versions(original.entry))?.map((v) => [v.number, v.kind, v.content, v.author.id, v.charted]),
