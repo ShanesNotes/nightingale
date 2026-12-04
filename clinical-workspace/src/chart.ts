@@ -224,19 +224,20 @@ CREATE OR REPLACE VIEW current_entry AS
     ON counts.entry = v.id AND counts.current = v.number;
 `
 
-const VERSION_FIELDS = `'entry', id, 'patient', patient, 'kind', kind, 'content', content, 'number', number, 'care', care_ns,
-  'charted', charted_ns, 'author', json_build_object('id', author, 'name', author_name, 'discipline', author_discipline)`
-const ENTRY_JSON = `json_build_object(${VERSION_FIELDS}, 'versions', versions)`
-const VERSION_JSON = `json_build_object(${VERSION_FIELDS})`
+const versionFields = (prefix = '') =>
+  `'entry', ${prefix}id, 'patient', ${prefix}patient, 'kind', ${prefix}kind, 'content', ${prefix}content, 'number', ${prefix}number, 'care', ${prefix}care_ns, 'charted', ${prefix}charted_ns, 'author', json_build_object('id', ${prefix}author, 'name', ${prefix}author_name, 'discipline', ${prefix}author_discipline)`
+const EARLIER_JSON = `(SELECT coalesce(json_agg(json_build_object(${versionFields('ev.')}) ORDER BY ev.number), '[]'::json) FROM chart_entry_version ev WHERE ev.id = current_entry.id AND ev.number < current_entry.number)`
+const ENTRY_JSON = `json_build_object(${versionFields()}, 'versions', versions, 'earlier', ${EARLIER_JSON})`
+const VERSION_JSON = `json_build_object(${versionFields()})`
 const NUMBERED = `'device', device, 'boot', boot, 'sequence', sequence`
 const CHART_JSON = `SELECT
-  (SELECT coalesce(json_agg(${ENTRY_JSON} ORDER BY care_ns, inserted_at, id), '[]'::json) FROM current_entry) AS entries,
+  (SELECT coalesce(json_agg(${ENTRY_JSON} ORDER BY care_ns, charted_ns, id), '[]'::json) FROM current_entry) AS entries,
   (SELECT coalesce(json_agg(json_build_object(${NUMBERED}, 'vital', message->'vital', 'collected', message->'collected',
       'available', message->'available', 'arrived', arrived_ns, 'value', message->'value')
-    ORDER BY (message->>'collected')::bigint, inserted_at, device, boot, sequence), '[]'::json)
+    ORDER BY (message->>'collected')::bigint, arrived_ns, device COLLATE "C", boot COLLATE "C", sequence), '[]'::json)
     FROM device_message WHERE message->>'kind' = 'reading') AS readings,
   (SELECT coalesce(json_agg(json_build_object(${NUMBERED}, 'at', message->'at', 'arrived', arrived_ns, 'channels', message->'channels')
-    ORDER BY (message->>'at')::bigint, inserted_at, device, boot, sequence), '[]'::json)
+    ORDER BY (message->>'at')::bigint, arrived_ns, device COLLATE "C", boot COLLATE "C", sequence), '[]'::json)
     FROM device_message WHERE message->>'kind' = 'statement') AS statements`
 
 export type Chart = {
@@ -254,7 +255,7 @@ const trusted = <T>(parsed: Parsed<T>): T => {
 
 async function entries(sql: Sql, where = 'true', params: readonly unknown[] = []): Promise<readonly EntryView[]> {
   const [row] = await sql.query(
-    `SELECT coalesce(json_agg(${ENTRY_JSON} ORDER BY care_ns, inserted_at, id), '[]'::json) AS entries FROM current_entry WHERE ${where}`,
+    `SELECT coalesce(json_agg(${ENTRY_JSON} ORDER BY care_ns, charted_ns, id), '[]'::json) AS entries FROM current_entry WHERE ${where}`,
     params,
   )
   return trusted(parseEntries(row?.['entries']))

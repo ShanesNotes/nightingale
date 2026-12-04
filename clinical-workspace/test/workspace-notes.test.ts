@@ -6,8 +6,9 @@ import { view } from '../src/workspace/view.ts'
 import { wallTime } from '../src/time.ts'
 import { at, entry, NURSE, PHYSICIAN, readModel, versions, written } from './fixtures.ts'
 
-const first = { entry: 'synthetic-note-1', patient: 'test-patient', kind: 'note', content: { text: 'Synthetic note alpha.' }, author: NURSE, care: at('06:55:00'), charted: at('06:56:00'), number: 1, versions: 1 }
-const second = { ...first, content: { text: 'Synthetic note beta.' }, author: PHYSICIAN, number: 2, versions: 2, charted: at('06:57:00') }
+const v1 = { entry: 'synthetic-note-1', patient: 'test-patient', kind: 'note', content: { text: 'Synthetic note alpha.' }, author: NURSE, care: at('06:55:00'), charted: at('06:56:00'), number: 1 }
+const first = { ...v1, versions: 1, earlier: [] }
+const second = { ...first, content: { text: 'Synthetic note beta.' }, author: PHYSICIAN, number: 2, versions: 2, charted: at('06:57:00'), earlier: [v1] }
 const loaded = (entries: readonly object[] = []): Model => update(init().model, Message.GotChart({ chart: readModel({ entries }), at: wallTime(1_000_000) })).model
 const note = (id: string) => `#note-list li[data-entry="${id}"]`
 
