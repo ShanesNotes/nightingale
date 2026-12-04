@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto'
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, parse, resolve, sep } from 'node:path'
 import { parseReadModel } from '../src/chart-api.ts'
 import { tree } from '../src/tree.ts'
@@ -109,6 +109,39 @@ function validateFolder(folderArg: string): string {
   return resolved
 }
 
+function canonicalPath(resolvedPath: string): string {
+  const tail: string[] = []
+  let current = resolvedPath
+  while (!existsSync(current)) {
+    const parent = dirname(current)
+    if (parent === current) return resolvedPath
+    tail.unshift(basename(current))
+    current = parent
+  }
+  return join(realpathSync(current), ...tail)
+}
+
+function pathsOverlap(a: string, b: string): boolean {
+  return a === b || a.startsWith(`${b}${sep}`) || b.startsWith(`${a}${sep}`)
+}
+
+function validateSaveChartPath(saveChartArg: string, resolvedFolder: string): string {
+  if (saveChartArg.length === 0 || saveChartArg.includes('\0')) {
+    fail('invalid --save-chart file path')
+  }
+  const resolvedSave = resolve(saveChartArg)
+  if (resolvedSave === parse(resolvedSave).root) {
+    fail(`refusing to write chart snapshot at filesystem root ${resolvedSave}`)
+  }
+  if (
+    pathsOverlap(resolvedSave, resolvedFolder) ||
+    pathsOverlap(canonicalPath(resolvedSave), canonicalPath(resolvedFolder))
+  ) {
+    fail(`--save-chart path ${resolvedSave} overlaps target folder ${resolvedFolder}`)
+  }
+  return resolvedSave
+}
+
 function writeAtomicFile(targetPath: string, content: string): void {
   if (targetPath.includes('\0')) fail('invalid file path')
   const resolved = resolve(targetPath)
@@ -210,6 +243,7 @@ async function fetchChartText(serviceUrl: string): Promise<string> {
 async function main(): Promise<void> {
   const { folder, serviceUrlArg, saveChartPath } = parseCliArgs(process.argv.slice(2))
   const resolvedFolder = validateFolder(folder)
+  const resolvedSaveChart = saveChartPath === undefined ? undefined : validateSaveChartPath(saveChartPath, resolvedFolder)
   const serviceUrl = resolveServiceUrl(serviceUrlArg)
   const rawText = await fetchChartText(serviceUrl)
 
@@ -225,8 +259,8 @@ async function main(): Promise<void> {
     fail(`chart service returned malformed chart data: ${parsed.reason}`)
   }
 
-  if (saveChartPath !== undefined) {
-    writeAtomicFile(saveChartPath, rawText)
+  if (resolvedSaveChart !== undefined) {
+    writeAtomicFile(resolvedSaveChart, rawText)
   }
 
   const files = tree(parsed.value)

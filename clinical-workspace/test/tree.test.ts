@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, resolve } from 'node:path'
 import { test } from 'node:test'
@@ -1100,6 +1100,19 @@ test('CLI scripts/tree.ts exports atomically, removes stale files, and round-tri
         encoding: 'utf8',
       })
       assert.deepStrictEqual([...readTree(outDirEnv).entries()], [...files.entries()])
+
+      const linkDir = resolve(dir, 'tree-link')
+      symlinkSync(outDir, linkDir)
+      for (const badArgs of [
+        ['scripts/tree.ts', outDir, service.url, '--save-chart', resolve(outDir, 'chart.json')],
+        ['scripts/tree.ts', outDir, service.url, '--save-chart', resolve(outDir, 'nested/chart.json')],
+        ['scripts/tree.ts', outDir, service.url, '--save-chart', outDir],
+        ['scripts/tree.ts', resolve(outDir, 'sub'), service.url, '--save-chart', outDir],
+        ['scripts/tree.ts', outDir, service.url, '--save-chart', resolve(linkDir, 'chart.json')],
+      ]) {
+        await assert.rejects(runExecFile(process.execPath, badArgs, { cwd: PKG_ROOT, encoding: 'utf8' }))
+      }
+      assert.deepStrictEqual([...readTree(outDir).entries()], [...files.entries()])
 
       await assert.rejects(
         runExecFile(process.execPath, ['scripts/tree.ts', '/', service.url], { cwd: PKG_ROOT, encoding: 'utf8' }),
