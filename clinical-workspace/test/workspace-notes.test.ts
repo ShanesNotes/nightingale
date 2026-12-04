@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { Scene, Story } from 'foldkit'
-import { FetchChart, FetchVersions, init, Message, type Model, PostAmendment, PostEntry, update } from '../src/workspace/program.ts'
+import { FetchChart, init, Message, type Model, PostAmendment, PostEntry, update } from '../src/workspace/program.ts'
 import { view } from '../src/workspace/view.ts'
 import { wallTime } from '../src/time.ts'
-import { at, entry, NURSE, PHYSICIAN, readModel, versions, written } from './fixtures.ts'
+import { at, entry, NURSE, PHYSICIAN, readModel, written } from './fixtures.ts'
 
 const v1 = { entry: 'synthetic-note-1', patient: 'test-patient', kind: 'note', content: { text: 'Synthetic note alpha.' }, author: NURSE, care: at('06:55:00'), charted: at('06:56:00'), number: 1 }
 const first = { ...v1, versions: 1, earlier: [] }
@@ -80,20 +80,27 @@ test('a note is edited in place, says which version is late, and shows its earli
     Scene.expect(Scene.selector(note(first.entry))).toContainText('Version 2 charted 06:57:00, late by 2 min 0 s.'),
     Scene.expect(Scene.selector('#versions')).toBeAbsent(),
     Scene.click(`${note(first.entry)} [data-action="versions"]`),
-    Scene.Command.resolve(FetchVersions, Message.GotVersions({ entry: first.entry, versions: versions([first, second]) })),
+    Scene.Command.expectNone(),
     Scene.expect(Scene.selector(`${note(first.entry)} #versions`)).toContainText('Version 1 · Synthetic Nurse A, nurse · care time 06:55:00 · charted 06:56:00'),
     Scene.expect(Scene.selector(`${note(first.entry)} #versions`)).toContainText('Synthetic note alpha.'),
     Scene.expect(Scene.selector(`${note(first.entry)} #versions`)).not.toContainText('Synthetic note beta.'),
     Scene.click(`${note(first.entry)} [data-action="versions"]`),
+    Scene.Command.expectNone(),
     Scene.expect(Scene.selector('#versions')).toBeAbsent(),
   )
 })
 
-test('earlier versions the service does not send say so beside the note form', () => {
-  Story.story(update,
-    Story.given(loaded([second])),
-    Story.message(Message.ClickedVersions({ entry: second.entry })),
-    Story.Command.resolve(FetchVersions, Message.VersionsUnanswered({ entry: second.entry })),
-    Story.model((m: Model) => assert.deepEqual(m.notice, { about: 'note', text: 'The chart service did not answer; the earlier versions are not shown.' })),
+test('when the chart service stops answering, earlier versions of an amended note still open without asking the service', () => {
+  Scene.scene({ update, view },
+    Scene.given(loaded([second])),
+    Scene.Subscription.emit(Message.Polled({ at: wallTime(1_001_000) })),
+    Scene.Command.resolve(FetchChart, Message.ChartUnanswered({ at: wallTime(1_001_200) })),
+    Scene.expect(Scene.selector('#service')).toContainText('The chart service is not answering.'),
+    Scene.click(`${note(second.entry)} [data-action="versions"]`),
+    Scene.Command.expectNone(),
+    Scene.expect(Scene.selector(`${note(second.entry)} #versions`)).toContainText('Version 1 · Synthetic Nurse A, nurse · care time 06:55:00 · charted 06:56:00'),
+    Scene.expect(Scene.selector(`${note(second.entry)} #versions`)).toContainText('Synthetic note alpha.'),
+    Scene.expect(Scene.selector('#note-notice')).toHaveText(''),
+    Scene.expect(Scene.selector('#notice')).toHaveText(''),
   )
 })

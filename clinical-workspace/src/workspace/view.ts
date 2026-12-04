@@ -126,13 +126,14 @@ function editor(model: Model, h: H, vitals: readonly VitalRow[]): Html {
   ])
 }
 
-const versionsOf = (model: Model, entry: string) => (model.versions?.entry === entry ? model.versions.list : undefined)
+const showingVersions = (model: Model, entry: string) => model.showingVersions === entry
 
 function details(model: Model, h: H, vitals: readonly VitalRow[]): Html {
   const current = selectedEntry(model)
   if (current === undefined) return h.empty
   const late = current.charted > current.care ? `Late by ${formatDuration(since(current.charted, current.care))}` : 'Charted on time'
-  const versions = versionsOf(model, current.entry)
+  const hasEarlier = current.earlier.length > 0
+  const shown = hasEarlier && showingVersions(model, current.entry)
   return h.section([h.Id('details')], [
     h.h2([], [contentText(current)]),
     h.p([], [`By ${current.author.name}, ${current.author.discipline}`]),
@@ -144,13 +145,15 @@ function details(model: Model, h: H, vitals: readonly VitalRow[]): Html {
     model.editing?.entry === current.entry
       ? editor(model, h, vitals)
       : h.button([h.Id('edit'), h.Type('button'), h.Disabled(model.writing !== null), h.OnClick(Message.ClickedEdit({ entry: current.entry }))], ['Edit']),
-    h.button([h.Id('versions-button'), h.Type('button'), h.OnClick(Message.ClickedVersions({ entry: current.entry }))], [versions === undefined ? 'Show earlier versions' : 'Hide earlier versions']),
-    versions === undefined
-      ? h.empty
-      : h.ul(
+    hasEarlier
+      ? h.button([h.Id('versions-button'), h.Type('button'), h.OnClick(Message.ClickedVersions({ entry: current.entry }))], [shown ? 'Hide earlier versions' : 'Show earlier versions'])
+      : h.empty,
+    shown
+      ? h.ul(
           [h.Id('versions')],
-          versions.map((v) => h.li([], [`Version ${v.number}: ${contentText(v)} by ${v.author.name}, care ${formatClock(v.care)}, charted ${formatClock(v.charted)}`])),
-        ),
+          [...current.earlier, current].map((v) => h.li([], [`Version ${v.number}: ${contentText(v)} by ${v.author.name}, care ${formatClock(v.care)}, charted ${formatClock(v.charted)}`])),
+        )
+      : h.empty,
   ])
 }
 
@@ -165,24 +168,22 @@ function noteForm(model: Model, h: H, vitals: readonly VitalRow[]): Html {
   ])
 }
 
-function earlierVersions(h: H, versions: readonly EntryVersion[], current: number): Html {
+function earlierVersions(h: H, versions: readonly EntryVersion[]): Html {
   return h.ol(
     [h.Id('versions')],
-    versions
-      .filter((v) => v.number < current)
-      .map((v) =>
-        h.li([], [
-          h.p([h.Class('note-head')], [`Version ${v.number} · ${v.author.name}, ${v.author.discipline} · care time ${formatClock(v.care)} · charted ${formatClock(v.charted)}`]),
-          h.p([h.Class('note-text')], [v.kind === 'note' ? v.content.text : contentText(v)]),
-        ]),
-      ),
+    versions.map((v) =>
+      h.li([], [
+        h.p([h.Class('note-head')], [`Version ${v.number} · ${v.author.name}, ${v.author.discipline} · care time ${formatClock(v.care)} · charted ${formatClock(v.charted)}`]),
+        h.p([h.Class('note-text')], [v.kind === 'note' ? v.content.text : contentText(v)]),
+      ]),
+    ),
   )
 }
 
 function noteItem(model: Model, h: H, row: NoteRow, vitals: readonly VitalRow[]): Html {
   const { entry, lateBy, edited } = row
   const editing = model.editing?.entry === entry.entry
-  const shown = versionsOf(model, entry.entry)
+  const shown = edited && showingVersions(model, entry.entry)
   const head = [`Care time ${formatClock(entry.care)}`, `${entry.author.name}, ${entry.author.discipline}`]
   if (edited) head.push(`edited, version ${entry.number} of ${entry.versions}`)
   return h.li([h.DataAttribute('entry', entry.entry), h.Class('note')], [
@@ -192,10 +193,10 @@ function noteItem(model: Model, h: H, row: NoteRow, vitals: readonly VitalRow[])
     h.div([], [
       editing ? h.empty : h.button([h.Type('button'), h.DataAttribute('action', 'edit'), h.Disabled(model.writing !== null), h.OnClick(Message.ClickedEdit({ entry: entry.entry }))], ['Edit']),
       edited
-        ? h.button([h.Type('button'), h.DataAttribute('action', 'versions'), h.OnClick(Message.ClickedVersions({ entry: entry.entry }))], [shown === undefined ? 'Show earlier versions' : 'Hide earlier versions'])
+        ? h.button([h.Type('button'), h.DataAttribute('action', 'versions'), h.OnClick(Message.ClickedVersions({ entry: entry.entry }))], [shown ? 'Hide earlier versions' : 'Show earlier versions'])
         : h.empty,
     ]),
-    shown === undefined ? h.empty : earlierVersions(h, shown, entry.number),
+    shown ? earlierVersions(h, entry.earlier) : h.empty,
   ])
 }
 

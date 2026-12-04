@@ -1,10 +1,7 @@
 import {
   type AmendmentRequest,
-  type EntryId,
-  type EntryVersion,
   type NewEntryRequest,
   parseReadModel,
-  parseVersions,
   parseWriteResult,
   type ReadModel,
   type WriteResult,
@@ -24,9 +21,6 @@ async function call(path: string, init: RequestInit = {}): Promise<unknown> {
 const parsed = <T>(result: { readonly ok: true; readonly value: T } | { readonly ok: false }): T | undefined => (result.ok ? result.value : undefined)
 
 export const chart = async (): Promise<ReadModel | undefined> => parsed(parseReadModel(await call('/api/chart')))
-
-export const versions = async (entry: EntryId): Promise<readonly EntryVersion[] | undefined> =>
-  parsed(parseVersions(await call(`/api/entries/${encodeURIComponent(entry)}/versions`)))
 
 export const write = async (path: '/api/entries' | '/api/amendments', request: NewEntryRequest | AmendmentRequest): Promise<WriteResult | undefined> =>
   parsed(parseWriteResult(await call(path, { method: 'POST', body: JSON.stringify(request) })))
