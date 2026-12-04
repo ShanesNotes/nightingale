@@ -5077,6 +5077,7 @@ fn the_skin_arteriole_opens_with_the_dilator_and_the_skins_warmth_and_no_other_e
 #[test]
 fn the_admitted_body_holds_its_breath_heat_and_thermostat_forms() -> Result<(), InitializationFailure> {
     let start = Start::admitted();
+    the_airway_loses_the_latent_heat_of_its_net_water_and_the_lining_reads_the_room_in_two_rooms(&start);
     each_tissue_heat_store_publishes_the_thermal_zero_plus_its_heat_over_its_own_capacity(&start);
     the_shiver_drive_meets_its_form_at_the_admitted_start(&start);
     the_skin_arteriole_opens_with_the_dilator_and_the_skins_warmth_and_no_other_edge_reads_either(&start);
@@ -5085,7 +5086,6 @@ fn the_admitted_body_holds_its_breath_heat_and_thermostat_forms() -> Result<(), 
     the_skin_junction_releases_by_its_shares_and_the_sinoatrial_junction_as_on_the_base(&start);
     blood_carries_heat_from_the_core_store_to_the_skin_store_at_the_skin_beds_inflow(&start);
     evaporation_bears_its_forcing_on_the_diffusion_term_alone_where_the_sweat_term_outweighs_it(&start);
-    the_airway_loses_the_latent_heat_of_its_net_water_and_the_lining_reads_the_room_in_two_rooms(&start);
     the_whole_body_breathes_from_its_rest_and_its_beat_heat_report_counts_what_the_core_receives(&start);
     Ok(())
 }
