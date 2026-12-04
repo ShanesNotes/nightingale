@@ -1,5 +1,5 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
-import { isEntryId, parseAmendment, parseNewEntry, type WriteResult } from './chart-api.ts'
+import { parseAmendment, parseNewEntry, type WriteResult } from './chart-api.ts'
 import type { Chart } from './chart.ts'
 import { parseBatch } from './device.ts'
 import type { PatientTime } from './time.ts'
@@ -14,7 +14,6 @@ export type ServiceOptions = {
 }
 
 const BODY_LIMIT = 8 * 1024 * 1024
-const VERSIONS = /^\/api\/entries\/([^/]+)\/versions$/
 
 type Answer = { readonly status: number; readonly json: unknown }
 
@@ -46,12 +45,6 @@ async function route(options: ServiceOptions, request: IncomingMessage): Promise
   }
   if (request.method === 'GET' && path === '/api/run') return { status: 200, json: chart.run }
   if (request.method === 'GET' && path === '/api/chart') return { status: 200, json: await chart.readModel(now()) }
-  const versions = VERSIONS.exec(path)
-  if (request.method === 'GET' && versions !== null) {
-    const id = decodeURIComponent(versions[1] ?? '')
-    const held = isEntryId(id) ? await chart.versions(id) : undefined
-    return held === undefined ? { status: 404, json: { error: 'no such entry' } } : { status: 200, json: held }
-  }
   if (request.method === 'POST' && path === '/api/entries') {
     return post(async (json) => {
       const parsed = parseNewEntry(json)

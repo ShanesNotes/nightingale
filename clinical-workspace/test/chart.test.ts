@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { isEntryId, parseAmendment, parseNewEntry, ROSTER, type WriteResult } from '../src/chart-api.ts'
+import { parseAmendment, parseNewEntry, ROSTER, type WriteResult } from '../src/chart-api.ts'
 import { type Chart, openChart, pgliteSql, pgSql, type Sql } from '../src/chart.ts'
 import { isPatientId, parseBatch } from '../src/device.ts'
 import { type EntryContent, type EntryKind, isEntryKind } from '../src/entry-kinds.ts'
@@ -150,15 +150,17 @@ for (const [name, connect] of databases) {
           assert.deepEqual((await chart.readModel(now)).entries, [], 'a refused write charts nothing')
         }))
 
-      test(`${kind}: an amendment adds a version naming its author; the read model shows the current one, and the earlier ones come on request`, () =>
+      test(`${kind}: an amendment adds a version naming its author; the read model holds the current version and every earlier version`, () =>
         withChart(async (chart) => {
           const original = taken(await chart.write(newEntry(kind, first, { care: at('06:56:00') }), at('06:56:10')))
           const amended = taken(await chart.write(amendment(kind, original.entry, second, { author: physician.id, care: at('06:56:05') }), at('06:57:00')))
           const { versions: _v, earlier: _e, ...v1 } = original
           assert.deepEqual(amended, { ...original, number: 2, versions: 2, content: second, care: at('06:56:05'), charted: at('06:57:00'), author: physician, earlier: [v1] })
-          assert.deepEqual((await chart.readModel(at('06:57:05'))).entries, [amended])
+          const held = (await chart.readModel(at('06:57:05'))).entries
+          assert.deepEqual(held, [amended])
+          assert.equal(held[0]?.versions, 2)
           assert.deepEqual(
-            (await chart.versions(original.entry))?.map((v) => [v.number, v.kind, v.content, v.author.id, v.charted]),
+            [...held[0]!.earlier, held[0]!].map((v) => [v.number, v.kind, v.content, v.author.id, v.charted]),
             [
               [1, kind, first, nurse.id, at('06:56:10')],
               [2, kind, second, physician.id, at('06:57:00')],
@@ -176,8 +178,10 @@ for (const [name, connect] of databases) {
           assert.deepEqual(await chart.write(amendment(kind, original.entry, third, { replaces: 2, care: at('06:58:01') }), now), refused('care time after now'))
           const other = KINDS.find((k) => k !== kind) ?? kind
           assert.deepEqual(await chart.write(amendment(other, original.entry, SAMPLES[other][0], { replaces: 2 }), now), refused('entry kind differs'))
-          assert.equal((await chart.versions(original.entry))?.length, 2, 'a refused amendment adds no version')
-          assert.equal(await chart.versions(branded('00000000-0000-4000-8000-000000000000', isEntryId)), undefined)
+          const held = (await chart.readModel(now)).entries
+          assert.equal(held.length, 1, 'a refused amendment adds no version')
+          assert.equal(held[0]?.versions, 2, 'a refused amendment adds no version')
+          assert.deepEqual([...held[0]!.earlier, held[0]!].map((v) => v.number), [1, 2])
         }))
 
       test(`${kind}: when another amendment takes the version first, the database refuses this one and the chart answers not the current version`, async () => {
@@ -210,8 +214,9 @@ for (const [name, connect] of databases) {
           const amended = taken(await chart.write(amend, at('06:56:30')))
           assert.deepEqual(await chart.write(amend, at('06:56:40')), { kind: 'taken', entry: amended }, 'an amendment sent again is not refused as stale')
           assert.deepEqual(await chart.write(write, at('06:56:50')), { kind: 'taken', entry: amended }, 'the entry as it now stands')
-          assert.deepEqual((await chart.readModel(at('06:57:00'))).entries, [amended])
-          assert.equal((await chart.versions(original.entry))?.length, 2)
+          const held = (await chart.readModel(at('06:57:00'))).entries
+          assert.deepEqual(held, [amended])
+          assert.equal(held[0]?.versions, 2)
         }))
 
       test(`${kind}: a write id the chart already holds is refused when it comes with other content, and charts nothing`, () =>
@@ -220,8 +225,9 @@ for (const [name, connect] of databases) {
           const original = taken(await chart.write(newEntry(kind, first, { writeId: `test-${kind}-reused` }), at('06:56:10')))
           assert.deepEqual(await chart.write(newEntry(kind, second, { writeId: `test-${kind}-reused` }), at('06:56:20')), reused)
           assert.deepEqual(await chart.write(amendment(kind, original.entry, second, { writeId: `test-${kind}-reused` }), at('06:56:30')), reused)
-          assert.deepEqual((await chart.readModel(at('06:56:40'))).entries, [original])
-          assert.equal((await chart.versions(original.entry))?.length, 1)
+          const held = (await chart.readModel(at('06:56:40'))).entries
+          assert.deepEqual(held, [original])
+          assert.equal(held[0]?.versions, 1)
         }))
 
       test(`${kind}: when two copies of one write race, the copy that loses on the write id is answered taken, as the other was`, async () => {

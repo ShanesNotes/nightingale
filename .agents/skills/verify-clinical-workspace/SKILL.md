@@ -52,7 +52,6 @@ The evidence folder is the one you pass, outside the repo. Use `~/lanes/logs/<la
 - `chart-tree.json`, the read model JSON kept by `scripts/tree.ts` when exporting `tree/`;
 - `tree/`, the exported plain text tree of the running chart (`index.txt`, `entries/`, `monitor/`);
 - `device-first.json`, `device-again.json`, `postgres-refusals.txt` and `postgres-fixed-field.txt`, the chart service's answers and Postgres's own refusals;
-- `note-versions.json`, the note's versions as `GET /api/entries/<id>/versions` gave them;
 - `dev.log` and `service-again.log`, the launcher's and the restarted chart service's output.
 
 A proof drives the real user path and reads the chart back. A screenshot alone proves nothing about the chart: pair it with the rows.

@@ -1,6 +1,6 @@
 # Chart a note
 
-Below the flowsheet, a clinician charts a note of free text through the same chart as the vitals. The note shows its care time, author and discipline, its text, and when it was charted and how late. A refusal shows in words beside the note form, says why, and keeps the draft. **Edit** opens the editor inside the note, and saving writes a new version as the clinician chosen in **Charting as**. An amended note says which version is shown and how late that version was charted, and its earlier versions come from the chart service, inside the note, on request.
+Below the flowsheet, a clinician charts a note of free text through the same chart as the vitals. The note shows its care time, author and discipline, its text, and when it was charted and how late. A refusal shows in words beside the note form, says why, and keeps the draft. **Edit** opens the editor inside the note, and saving writes a new version as the clinician chosen in **Charting as**. An amended note says which version is shown and how late that version was charted, and its earlier versions show inside the note on request from the chart's read model.
 
 ## Sub-features
 
@@ -26,7 +26,7 @@ Preconditions:
 - **Read back.** `curl -s <service url>/api/chart` lists one entry of kind `note` at version 1 by `synthetic-nurse`, charted at least 89 s after its care time. Take its `entry` id.
 - **Amend.** Choose `synthetic-physician`, click `#note-list li[data-entry="<id>"] [data-action="edit"]`, fill `#edit-text` with `Synthetic walk note, second version.` and click `#save-edit`. `#note-notice` reads `Amended note as Synthetic Physician B.`, and the note reads `Synthetic Physician B, physician · edited, version 2 of 2` and `Version 2 charted …, late by …`.
 - **Versions.** `#versions` is absent until `npm run drive -- click workspace '#note-list li[data-entry="<id>"] [data-action="versions"]'`. Then the note's `#versions` lists `Version 1 · Synthetic Nurse A, nurse · care time … · charted …` and the first text.
-- **Proof.** Shoot the page after the refusal and after the versions show. Keep `curl -s <service url>/api/entries/<id>/versions`, which gives both versions with their text and author, and `GET /api/chart`, which holds the note at version 2 beside the RR entry at 20 /min.
+- **Proof.** Shoot the page after the refusal and after the versions show. Keep `GET /api/chart`, which holds both versions of the note (`earlier` and current) beside the RR entry at 20 /min.
 
 ## Gotchas
 

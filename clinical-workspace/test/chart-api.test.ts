@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { parseAmendment, parseNewEntry, parseReadModel, parseVersions, parseWriteResult, ROSTER } from '../src/chart-api.ts'
+import { parseAmendment, parseNewEntry, parseReadModel, parseWriteResult, ROSTER } from '../src/chart-api.ts'
 
 const nurse = ROSTER.find((c) => c.discipline === 'nurse')!
 const at = (seconds: number) => 24_900_000_000_000 + seconds * 1_000_000_000
@@ -81,9 +81,8 @@ test('empty or invalid value text is refused at the boundary, never parsed as ze
   }
 })
 
-test('the read model, the versions of an entry and a write result parse back unchanged', () => {
+test('the read model and a write result parse back unchanged', () => {
   assert.deepEqual(parseReadModel(JSON.parse(JSON.stringify(readModel))), { ok: true, value: readModel })
-  assert.deepEqual(parseVersions([version, { ...version, number: 1, content: { ...version.content, value: 17 } }]), { ok: true, value: [version, { ...version, number: 1, content: { ...version.content, value: 17 } }] })
   const taken = { kind: 'taken', entry: { ...version, versions: 2, earlier: [v1] } }
   assert.deepEqual(parseWriteResult(taken), { ok: true, value: taken })
   for (const kind of ['care time after now', 'write id reused with other content']) {
@@ -117,6 +116,7 @@ test('a content the workspace could not have sent is refused as malformed at the
   const v3 = { ...version, number: 3 }
   const badEntries: Record<string, unknown> = {
     'charted before care': { ...v1, versions: 1, earlier: [], charted: at(59) },
+    'charted before care in earlier': { ...validEntry, earlier: [{ ...v1, charted: at(59) }] },
     'current number differs from versions': { ...validEntry, versions: 3 },
     'missing earlier': { ...version, versions: 2 },
     'wrong earlier length': { ...validEntry, earlier: [] },
@@ -130,5 +130,4 @@ test('a content the workspace could not have sent is refused as malformed at the
   for (const [name, bad] of Object.entries(badEntries)) {
     assert.equal(parseReadModel({ ...readModel, entries: [bad] }).ok, false, name)
   }
-  assert.equal(parseVersions([{ ...v1, charted: at(59) }]).ok, false, 'parseVersions refuses charted before care')
 })

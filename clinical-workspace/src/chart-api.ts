@@ -391,8 +391,6 @@ export const parseWriteResult = (value: unknown): Parsed<WriteResult> =>
 
 export const parseEntries = (value: unknown): Parsed<readonly EntryView[]> => parsing(() => list(value, 'entries').map(entryView))
 
-export const parseVersions = (value: unknown): Parsed<readonly EntryVersion[]> => parsing(() => list(value, 'versions').map(entryVersion))
-
 export const parseRun = (value: unknown): Parsed<RunView> => parsing(() => run(value))
 
 export const parseReadModel = (value: unknown): Parsed<ReadModel> =>

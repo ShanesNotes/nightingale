@@ -84,7 +84,9 @@ for (const [name, connect] of databases) {
           FROM entry_version WHERE entry = $1 AND number = 2`, [first.entry, `sql-${++serial}`])
         await tx.query('INSERT INTO content_vital (entry, number, vital, value) VALUES ($1, 3, $2, $3)', [first.entry, 'RR', 1.5])
       }), /foreign key/, 'version 3 of an HR entry cannot be about RR')
-      assert.deepEqual((await chart.versions(first.entry))?.map((v) => v.content), [{ vital: 'HR', value: 1.25 }, { vital: 'HR', value: 1.5 }])
+      const held = (await chart.readModel(at('06:56:20'))).entries
+      assert.equal(held.length, 1)
+      assert.deepEqual([...held[0]!.earlier, held[0]!].map((v) => v.content), [{ vital: 'HR', value: 1.25 }, { vital: 'HR', value: 1.5 }])
     }))
 
     test('SQL itself refuses a missing content, a wrong-kind content, a skipped version, future care and a changed content', () => withChart(async (chart, sql) => {
