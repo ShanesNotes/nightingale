@@ -1,6 +1,6 @@
 # 20: A split is measured from accepted history
 
-Spec: [First build slice](../../../docs/architecture/solver-contract.md#first-build-slice-spec)
+Spec: [the solver contract](../../../docs/architecture/solver-contract.md)
 
 **What to build:** The crates build split measurement as the contract lays it out: `PatientRecord::split_trace` draws a trace from accepted history, and `SplitMeasurement::qualify` is the only producer of a `SplitQualification`. It scores the four-family metric (state, exchange integral, observable, event time) against the reference integrator. §7's split gate then reads it, and runs under measurement are never scored.
 

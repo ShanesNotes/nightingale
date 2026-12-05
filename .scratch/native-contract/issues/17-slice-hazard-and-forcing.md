@@ -1,6 +1,6 @@
 # 17: The slice carries a hazard and a forcing
 
-Spec: [First build slice](../../../docs/architecture/solver-contract.md#first-build-slice-spec)
+Spec: [the solver contract](../../../docs/architecture/solver-contract.md)
 
 **What to build:** The slice gets the stochastic fixture that §7 asks for: one declared hazard law with its own stream, and one forcing, both synthetic and both model defaults. Ticket 18 runs them through the pace and resume gates, so replay with variability is proven before a core is chosen.
 

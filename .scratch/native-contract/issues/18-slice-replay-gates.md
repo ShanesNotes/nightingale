@@ -1,6 +1,6 @@
 # 18: The slice passes the replay gates
 
-Spec: [First build slice](../../../docs/architecture/solver-contract.md#first-build-slice-spec)
+Spec: [the solver contract](../../../docs/architecture/solver-contract.md)
 
 **What to build:** The slice becomes a `ReplayCase`, and a short slice window passes every replay gate with the reference core. The gates are pace (unbounded, live and chunked), resume, late admission, rewind, extra evaluation, step policy and non-perturbation. The case admits once and resumes each run from a checkpoint of the start, as `crates/ng-validate/tests/arena_body.rs` does.
 

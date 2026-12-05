@@ -1,6 +1,6 @@
 # 15: The accuracy gate runs every manufactured case
 
-Spec: [First build slice](../../../docs/architecture/solver-contract.md#first-build-slice-spec)
+Spec: [the solver contract](../../../docs/architecture/solver-contract.md)
 
 **What to build:** `accuracy` runs every manufactured case that §7 lists, not only `AccuracyCase::TwoReservoir`. The new cases are drain and refill to the admissible bound, zero flow and restore, controlled removal with every removed amount in its receipt, and evaluation independence, where one stage gives identical residual and Jacobian bits before and after refused evaluations. Each case has a closed form or an exact identity, and each ships with a core built to fail it.
 

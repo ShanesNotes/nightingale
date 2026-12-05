@@ -1,6 +1,6 @@
 # 16: A slice window meets the reference integrator
 
-Spec: [First build slice](../../../docs/architecture/solver-contract.md#first-build-slice-spec)
+Spec: [the solver contract](../../../docs/architecture/solver-contract.md)
 
 **What to build:** The accuracy gate measures a window of the slice against `ReferenceIntegrator` at three refinements, which give the reference's own error and a core's observed order. The window is §7's first: admission through the first posture change and meal. The metrics cover states, exchanges, outputs and event times. A core is never compared with itself.
 

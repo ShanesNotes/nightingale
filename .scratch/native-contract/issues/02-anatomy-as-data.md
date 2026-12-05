@@ -1,6 +1,6 @@
 # 02: Anatomy as data, with its graph checks
 
-Spec: [First build slice](../../../docs/architecture/solver-contract.md#first-build-slice-spec)
+Spec: [the solver contract](../../../docs/architecture/solver-contract.md)
 
 **What to build:** An author declares sites of the six site classes with positions, containment, vascular edges (beds in series and a loop), an enclosure with its compliance, a served-by edge and a region, and gets a checked `Anatomy` and a `Schema` whose pool registry is derived from it.
 

@@ -1,6 +1,6 @@
 # BC. Blood and acid-base chemistry
 
-Speciation in every compartment. Not a clinical claim. Numbers and thresholds arrive only in a reviewed packet.
+Speciation in every compartment.
 
 ## What it must get right first
 
@@ -10,14 +10,10 @@ The Stewart physicochemical balance per compartment from actual ion sums, with O
 
 Speciation only: pH, ionized fractions, PO2, SO2, PCO2 from totals, hemoglobin and temperature. Cell membrane pumps and shifts. Protein binding of drugs.
 
-Under both contract drafts a system owns laws, never a shared pool. The pools (S1 to S10) belong to the body, or to the patient record in contract candidate B.
-
 ## Shared substrates
 
 - **Posts flux to:** S2 and S3 (speciation only, mass conserving), S4 (membrane shifts, speciation), S8 (tonicity-driven cell water, with FL).
 - **Reads:** S1, S5, S6, S7, S9.
-
-Substrate ids are defined in the [coupling map](coupling-map.md#shared-substrates).
 
 ## Direct couplings
 
@@ -32,13 +28,9 @@ Solutes: BC owns speciation as a pure derived block that writes no inventory, pl
 
 BC is a medium, not an organ. Its disturbances (gap and non-gap acidosis, alkalosis, potassium, sodium, calcium, magnesium and phosphate disorders) come from other cards. **Demise:** hyperkalemia and severe acidemia feed CV rhythm and arrest hazards.
 
-[pulse 0004](https://github.com/ShanesNotes/nightingale-pulse/blob/bdc01c567f6cadacbd96728c0600a2e052882a59/docs/decisions/0004-demise-is-modeled-physiology.md) applies: a numerical failure is an engine fault, never a death.
-
 ## Timescales
 
 Milliseconds (CO2 hydration) inside the fast speciation solve, to hours (intracellular buffering) and days (renal compensation).
-
-Both contract drafts drop Pulse's fixed rate lanes; the coupled solve is the default and a split must be measured first.
 
 ## Where it lives
 
@@ -54,6 +46,5 @@ Speciation never creates or destroys mass. Strong ion difference comes from ion 
 
 ## Sources
 
-- Arena atlas ("Nightingale Organ System Architecture Atlas", sha256 `4eb9fa7c`), card BC at line 1063; injury table at line 1114; timescales at line 1128. The card's sections 2 to 7 and 10 to 12 hold compartments, laws, control, energy, hooks, parameter sources and validation cases.
+- Arena atlas ("Nightingale Organ System Architecture Atlas", sha256 `4eb9fa7c`), card BC at line 1063; injury table at line 1114; timescales at line 1128.
 - DAE atlas ("Version 1.0, Native Rust first", sha256 `cb4ecaa5`), blood chemistry section at line 459.
-- Contract pass 1: [synthesis](https://github.com/ShanesNotes/nightingale-pulse/blob/bdc01c567f6cadacbd96728c0600a2e052882a59/docs/council/2026-10-26-contract-pass-1/2026-10-26-contract-pass-1-synthesis.md); candidate A ownership table in [DESIGN.md section 3](https://github.com/ShanesNotes/nightingale-pulse/blob/bdc01c567f6cadacbd96728c0600a2e052882a59/docs/council/2026-10-26-contract-pass-1/raw/a-unknown-model/ng-contract/DESIGN.md).

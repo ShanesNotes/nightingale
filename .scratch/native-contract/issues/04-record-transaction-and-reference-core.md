@@ -1,6 +1,6 @@
 # 04: Record transaction with a backward Euler reference core
 
-Spec: [First build slice](../../../docs/architecture/solver-contract.md#first-build-slice-spec)
+Spec: [the solver contract](../../../docs/architecture/solver-contract.md)
 
 **What to build:** A session steps the two-reservoir body: the reference core solves, the quadrature and stage witness build the proposal, the record validates and publishes or refuses, and the certificate closes over the run.
 

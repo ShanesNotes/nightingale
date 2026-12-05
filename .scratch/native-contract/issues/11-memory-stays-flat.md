@@ -1,6 +1,6 @@
 # 11: A run's memory stays flat as it grows
 
-Spec: [First build slice](../../../docs/architecture/solver-contract.md#first-build-slice-spec)
+Spec: [the solver contract](../../../docs/architecture/solver-contract.md)
 
 **What to build:** A run's resident memory stops growing with its accepted steps, and the history that a 48 h slice run writes has a measured size. Today `History::push` (`crates/ng-record/src/history.rs:279`) keeps one `Link` per accepted step in memory: a ledger chunk, an image digest and a seal. Nothing drops a link. The validation crate's `MemoryStore` (`crates/ng-validate/src/replay.rs:435`) keeps every link that a checkpoint hands it. The slice's links go to a history store as each step is accepted, and the record keeps in memory only what the next step needs. The certificate and a resume read the rest through the store.
 

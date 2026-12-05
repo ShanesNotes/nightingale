@@ -22,6 +22,6 @@ Today's forms, on main as body 11 built them:
 - [ ] The steady change in arterial carbon dioxide a healthy adult shows for a stated change in carbon dioxide production or in inspired carbon dioxide, with the population and the method, so that once [body 38](../../body/issues/38-the-drive-moves-the-breaths-depth.md) has built depth, the whole loop, depth and rate together, can be sized against a cited figure and not by its slopes alone
 - [ ] The wake drive the cited values give stays below the drive scale's rest, so the sleeping baseline, the scale with no deviation at either sensor, stays above zero. It does not keep the scale above zero, since the arms still move it. The check of nightingale#214 showed the fault on a fixture admitted awake that slept at one second: a wake drive that reaches the rest admitted and faulted at sleep's onset. A body can also be admitted asleep, which that check did not run
 
-The form of the sleep law that the cited gains land in is in body ticket 11's 11c bullet "The law's form", and [body 38](../../body/issues/38-the-drive-moves-the-breaths-depth.md) takes it.
+The form of the sleep law that the cited gains land in is in [body 38](../../body/issues/38-the-drive-moves-the-breaths-depth.md)'s box from ticket 11.
 
 **Non-goals:** REM sleep, the transport delays research 11 dropped, and how the drive splits into rate and depth ([research 23](23-how-the-drive-splits-into-rate-and-depth.md)).

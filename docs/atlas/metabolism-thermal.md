@@ -1,6 +1,6 @@
 # MT. Metabolism and thermoregulation
 
-Per-bed energy, oxygen debt and the thermal network. Not a clinical claim. Numbers and thresholds arrive only in a reviewed packet.
+Per-bed energy, oxygen debt and the thermal network.
 
 ## What it must get right first
 
@@ -10,14 +10,10 @@ Per-bed oxygen supply against demand with a real tissue PO2, then the thermal ne
 
 One consumption and production reaction per bed, tissue O2 and oxygen debt, lactate production, fuel uptake, the thermal network and heat effectors, the energy and work ledger.
 
-Under both contract drafts a system owns laws, never a shared pool. The pools (S1 to S10) belong to the body, or to the patient record in contract candidate B.
-
 ## Shared substrates
 
 - **Posts flux to:** S2 (consumption), S3 (production), S4 (lactate), S5 (uptake, lipolysis, catabolism), S6 (owns the thermal network), S8 (sweat).
 - **Reads:** S1, S7, S10.
-
-Substrate ids are defined in the [coupling map](coupling-map.md#shared-substrates).
 
 ## Direct couplings
 
@@ -32,13 +28,9 @@ Gases: MT owns one consumption and production reaction per bed. Heat: MT owns he
 
 Type A and B lactic acidosis, hypothermia, hyperthermia and heat stroke, malignant hyperthermia, starvation. **Demise:** MT's oxygen debt is the input to every injury integral, including NS hypoxic-ischemic injury and CV ischemic rhythm hazards. Brain O2 stores last about 10 s.
 
-[pulse 0004](https://github.com/ShanesNotes/nightingale-pulse/blob/bdc01c567f6cadacbd96728c0600a2e052882a59/docs/decisions/0004-demise-is-modeled-physiology.md) applies: a numerical failure is an engine fault, never a death.
-
 ## Timescales
 
 Tissue PO2 in seconds, O2 stores gone in 1 to 3 min, thermal responses over minutes to hours, basal rate adaptation over days.
-
-Both contract drafts drop Pulse's fixed rate lanes; the coupled solve is the default and a split must be measured first.
 
 ## Where it lives
 
@@ -53,6 +45,5 @@ Work is charged once per work id. Heat is a species, so energy conservation is c
 
 ## Sources
 
-- Arena atlas ("Nightingale Organ System Architecture Atlas", sha256 `4eb9fa7c`), card MT at line 1553; injury table at line 1630; timescales at line 1643. The card's sections 2 to 7 and 10 to 12 hold compartments, laws, control, energy, hooks, parameter sources and validation cases.
+- Arena atlas ("Nightingale Organ System Architecture Atlas", sha256 `4eb9fa7c`), card MT at line 1553; injury table at line 1630; timescales at line 1643.
 - DAE atlas ("Version 1.0, Native Rust first", sha256 `cb4ecaa5`), metabolism section at line 673.
-- Contract pass 1: [synthesis](https://github.com/ShanesNotes/nightingale-pulse/blob/bdc01c567f6cadacbd96728c0600a2e052882a59/docs/council/2026-10-26-contract-pass-1/2026-10-26-contract-pass-1-synthesis.md); candidate A ownership table in [DESIGN.md section 3](https://github.com/ShanesNotes/nightingale-pulse/blob/bdc01c567f6cadacbd96728c0600a2e052882a59/docs/council/2026-10-26-contract-pass-1/raw/a-unknown-model/ng-contract/DESIGN.md).

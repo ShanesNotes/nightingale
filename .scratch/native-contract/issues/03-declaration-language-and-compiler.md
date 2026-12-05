@@ -1,6 +1,6 @@
 # 03: Declaration language and compiler for a two-reservoir body
 
-Spec: [First build slice](../../../docs/architecture/solver-contract.md#first-build-slice-spec)
+Spec: [the solver contract](../../../docs/architecture/solver-contract.md)
 
 **What to build:** An organ author writes whole-body and site-class kernels with instruction set v1, transfers and site transfers, memory rates, set points and modes, and `Assembly::compile` turns them into one hashed body with incidence, the conserved basis, sparsity and blocks.
 

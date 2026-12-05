@@ -1,6 +1,6 @@
 # 05: Replay gates: pace, resume, late admission, rewind
 
-Spec: [First build slice](../../../docs/architecture/solver-contract.md#first-build-slice-spec)
+Spec: [the solver contract](../../../docs/architecture/solver-contract.md)
 
 **What to build:** The validation crate runs the manufactured body under each replay gate and reports digests. The gates are pace (unbounded, wall clock, chunked), resume into a freshly built core through stored checkpoint bytes and a history store, an input admitted mid-run, and an in-process rewind after the parent ran ahead.
 

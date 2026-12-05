@@ -22,7 +22,7 @@ Below its unstressed volume a vein's stressed volume is held at zero, so its pre
 
 **Non-goals:** a bed's collapse and a waterfall outlet, which trunk -1.0 would need: there the leg veins hold and pull the leg bed's plasma dry. The healthy figure for head-down tilt, which no source on hand gives.
 
-The foundation map's route says when this lands against the arena pick, because it moves what the pick is scored on.
+This moves what the arena pick is scored on, and [foundation 01](../../foundation/issues/01-arena-and-milestone.md)'s Comments name the slice's model hash the pick was scored on, `42c60687`, which part 3 gives.
 
 ## Part 1 of 3: the vein set
 

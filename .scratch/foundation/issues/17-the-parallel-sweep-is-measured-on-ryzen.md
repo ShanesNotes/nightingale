@@ -4,7 +4,7 @@ Type: prototype
 Status: resolved
 Blocked by: none
 
-**Question.** Does running mutant rows in lanes, in the seed shape [ticket 13](13-mutant-rows-in-parallel.md) recommends, halve the sweep's wall time on ryzen? Ticket 13 is parked on a beelink measurement, and its own hazards say "The halving is not shown on ryzen."
+**Question.** Does running mutant rows in lanes, in the seed shape [ticket 13](13-mutant-rows-in-parallel.md) recommends (nightingale#163), halve the sweep's wall time on ryzen? Ticket 13 is parked on a beelink measurement, and its own hazards in nightingale#163 say "The halving is not shown on ryzen."
 
 **Why now.** Proof time bounds how many tickets land on the way to the first milestone (SRS invariant I19). Every code proof now runs on ryzen, and the sweep is most of it. Three recent proofs took 7,212 to 7,575 s, and their `40-mutants` step took 5,528 to 5,886 s, about 77% of the wall, by each proof's `time:` lines. The table holds 601 rows on main `446e29f9`. One proof hit the old 7,200 s wall inside the sweep with 515 of 546 rows caught (nightingale#183). The serial order is forced in `tools/mutate.py`. One extract and one target serve every row (lines 67, 68 and 320 to 326). Each row edits that extract in place, then restores it (lines 368 to 376). A `for` loop runs the rows one at a time (lines 378 to 388), and a lock refuses a second sweep in the same checkout (lines 315 to 319). `tools/gate/gate.py`'s `first_stop` reads one child's lines in order and stops at the first row that is not caught (lines 2911 to 2939).
 

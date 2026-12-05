@@ -274,7 +274,7 @@ For every accepted amount, `x_next = x_base + B·J + S·ξ`; exterior columns al
 Shared substrates are a separate denominator, not extra arrows: S1 one vascular registry with RN bed routes and FL Starling and lymph; S4 registered Na, K, Cl, Ca, Mg, P and weak acids with RN reclamation; S5 renal glucose and nitrogen cargo; S6 paired heat advection, with blood's carriage at a bed posted by CV between the core store and the bed's store, and mechanical work with the thermal network held external; S7 ligand pools, one PK register and the receptor layer; S8 water and osmoles per space with one ledger; S9 fixed carriers; S10 NE and ACh release → junction pools → receptors → CV, RN and MT laws, MT reading the acetylcholine effect at the junction supplying the skin's beds (MAP:11–20). That read is an effect reader's row (`catalog::EFFECT_READERS`, MAP's "Read grants"), and compile refuses MT's read of another quantity, a read that accepts no nerve, and a read off the junction or off the skin's beds (`UnwiredRead`). Speciation's readers are that denominator's first audited table (`catalog::SPECIATION_READERS`, MAP's "Speciation's readers"): blood chemistry states speciation once at each speciated site, and another card reads a quantity only where a row wires it to that card on a set holding the site (`UnwiredRead`), with every other read held by its reader with a reason. `ng-receptor` declares per site what is dynamic and what is approximated: binding is a dynamic transfer of one ligand to its bound pool, transduction from occupancy to effect is algebraic (a declared approximation), and desensitization is declared absent at rung 0. Six boundary route groups are new relative to MAP and not counted among the 38: intake delivery, urine exit, evaporative loss, posture geometry, room conditions and clock-and-sleep, all on one timeline.
 
 Conflicts stay visible, not settled: MAP:11 gives each card its bed's edges while the CV card claims every vascular edge but the liver bed's own, which the hepatic card's `Sinusoids` family holds, and RN the arterioles (provisional: RN owns renal bed laws, CV the assembled hemodynamic closure; TGF is a typed contribution, not a second writer). CV and EN both claim natriuretic secretion (the slice exports wall stress to the held EN). MAP:111 puts ICP on FL→NS while NS owns ICP: the slice keeps the arrow unresolved, and the whole body holds ICP with NS as its holder and brain water with FL. FL owns an I&O ledger while pulse 0006:31–33 requires one body ledger. BC and FL overlap cell-water shifts.
-
+**Networks as owners** (CV owns the vascular graph, FL owns Starling everywhere, NS the neural graph) with organ cards only as views. It is the right ownership rule once the conflicts in §2 resolve by mechanism, but as types now it doubles the owner set before the milestone; site-class laws give the same "one rule everywhere" without it. Kept as the rule to write before the milestone build.
 ### 3. One numerical seam, two cores, no adapter
 
 Contract-B's `CoupledSolver` remains the seam (CB/src/numerics.rs:31), revised: `CoupledProblem` holds the compiled body and **bound parameter values**, not `&[&dyn Organ]`; every trait method is required, with no default bodies to hide a gap; both cores implement them in `ng_solver.rs`, importing only the contract. Every value a core produces or consumes has a public producer and consumer; `src/signature_walk.rs` proves it from outside the crate. It walks the anatomy, a set point, a guarded mode with seeded chance, one law for every capillary bed, compile, a boundary timeline and initialize. It then walks a Newton stage, a block stage, quadrature, proposal, validation, step and latch, checkpoint and resume, split measurement, certificate queries, the accuracy gate and observation through a lens.
@@ -495,7 +495,7 @@ A gate counts only if it rejects a core built to fail it. Each one below is part
 
 ### 8. Diagram source
 
-The Mermaid source below is the single source. [solver-contract.svg](solver-contract.svg) and [solver-contract.png](solver-contract.png) are rendered from it with `@mermaid-js/mermaid-cli` 11.17.0 (`-w 3200`, and `-b white` for the PNG); re-render both whenever it changes.
+The Mermaid source below is the single source. [solver-contract.svg](solver-contract.svg) is rendered from it with `@mermaid-js/mermaid-cli` 11.17.0 (`-w 3200`); re-render it whenever it changes.
 
 ```mermaid
 flowchart LR
@@ -702,89 +702,3 @@ Rejected: rejecting algebraic loops, and a quasi-steady reflex. An i64 ledger wi
 - We accept refusing a set of pools whose conserved quantities miss a combination its columns conserve, in exchange for every certified quantity having a name a healthy-range set can bound.
 - We accept a reaction whose terms sit in one space of its site, in exchange for each crossing's one owner showing in the routes alone. The wider rule, a reaction that spans spaces and that `CrossedTwice` counts as a crossing of each species it moves, is harder to read. A later rung that needs chemistry coupled across a wall widens this rule by a reviewed change with its source.
 - We accept one owner for a reaction at one site, in exchange for who owns each chemistry showing in the declarations alone, as each crossing's owner shows in the routes. The alternative, two cards sharing one reaction with their rates summed, needs every card's rate to read the owner.
-
-## Alternatives considered
-
-1. **Live organ objects with gated contexts.** A declare/bind/evaluate lifecycle (CA/src/organ.rs:28; CB/src/manifest.rs:202) keeps each organ an executable object inside every solve, including derivative sweeps, and makes manifests a second list to keep in sync with callbacks. The surface is wider and its guarantees are conventions: an organ can hold mutable state outside the checkpoint that changes the next evaluation after a refused attempt. Rejected for laws as data.
-2. **Monolithic generated Rust body per solver.** Fast, but it duplicates equations, ownership and hashes across Newton and beat code, so one organ change needs coordinated codegen and solver edits. Rejected because it undermines the controlled arena seam.
-3. **Actor or message organs with local stores.** Small local interfaces, but consistency, rollback, lagged coupling and conservation leak to the coordinator, and simultaneous physical loops are not message queues. Rejected.
-4. **Networks as owners** (CV owns the vascular graph, FL owns Starling everywhere, NS the neural graph) with organ cards only as views. It is the right ownership rule once the conflicts in §2 resolve by mechanism, but as types now it doubles the owner set before the milestone; site-class laws give the same "one rule everywhere" without it. Kept as the rule to write before the milestone build.
-5. **Untyped site sets** checked at assembly instead of site classes in the type. A smaller type surface, but a bed law that reads a junction entry would fail at compile of the body instead of in the Rust compiler, and an agent copying a law would not see the mistake.
-6. **Cut every ticket when it is issued, and fence off the furthest attempt.** The smallest change, and every ticket is capped. An honest core then has a cut pass where the uncut ticket would be refused, so a run with a waiting input and one without land on different heads, and the fence has to refuse every stamp a refused attempt reached: on one corpus 19% of accepted steps left a fence past the head and 10% of stamps drawn after a head were refused, against none in 14,500 steps here. A core still reads the next breakpoint by asking for a huge span and refusing the ticket. Rejected for hiding less behind the same surface (record 0006).
-7. **Roll back to the base when a late input lands inside a step.** It needs no fence, and it changes accepted history after an observer read it, against I17.
-8. **One assembly-wide expression arena with global node ids** instead of a per-kernel brand. Signatures get simpler and subexpression sharing becomes legal, but a shared node then belongs to kernels with different modes, domains and rate classes, so block partitioning, per-kernel hashing and differentiation order stop being local to one law. Rejected for self-contained kernels with a fresh brand.
-
-9. **A core locates its own events**, through `transitions` and a claim on its proposal. It keeps event location in the solver crate, and a core could use its stages for less. A core then learns guards, and the record must recheck every claim with the same two tickets, so the check is the search. Rejected (record 0007).
-10. **Cut at a waiting input, then land inside the cut.** The natural reading of "stop at the next breakpoint". A run that knows an input past the crossing then lands somewhere a run that does not know it never would: at least 110 of 120 random cases broke I5. Rejected (record 0007).
-11. **Shoot through a core, or run in until the cycle settles.** Fewer unknowns and no second grid. The start then depends on the core, and `admit` would need a core to recheck it. Run-in also takes about a million cycles where a slow total moves, against three Newton updates. Rejected for a ring on the stages' own surface.
-
-## First build slice: spec
-
-Tickets: `.scratch/native-contract/issues/` in this repository, one file per ticket, numbered in dependency order.
-
-### Problem statement
-
-The contract exists only as a type sketch. Neither solver core can be compared until a real `ng-contract` compiles a real body, a real record accepts and refuses steps, and the replay gates can reject a core built to fail them. Every later choice (the core, the ledger, the first 13 systems) rests on that harness, and the arena would otherwise benchmark the organ code instead of the solvers.
-
-### Solution
-
-Build the contract, record, observer and validation crates against one manufactured body small enough to know exactly. It has two capillary beds in series on a vascular loop, one enclosure, one junction, a baroreflex filter with a set point, one hazard stream and one forcing, all with synthetic numbers. The body runs through validate and publish with a backward Euler reference core, and every gate in §7 that does not need the full slice runs on it. Then the arena slice's anatomy and fragments (pulsatile CV with valve modes, FL Starling at every bed, RN filtration and feedback, NS baroreflex release at five junctions, the receptor layer and the boundary) compile on the same crates.
-
-### User stories
-
-1. As an organ author, I want to declare a law once for a site class, so that adding a bed or a junction never means editing my crate.
-2. As an organ author, I want the compiler to refuse a law that reads another site class's entry, so that a copied example cannot read the wrong place.
-3. As an organ author, I want limits, saturations and products with checked dimensions, so that a baroreflex sigmoid or a waterfall is one expression, not an opcode.
-4. As an organ author, I want a set point that cannot be mistaken for the variable it guards, so that a resetting reflex cannot write a pressure.
-5. As an organ author, I want to declare a hazard and its stream in my law, so that chance follows physiology and the solver never holds dice.
-6. As an anatomy author, I want sites, containment, networks, enclosures, nerve edges and heights as data, so that a finer map changes the data, not the laws.
-7. As an anatomy author, I want the anatomy refused when a bed is unreachable, undrained or enclosed twice, so that the topology errors surface before any solve.
-8. As a solver core author, I want to commit to my own span and have the contract end the step at the next breakpoint, so that my step controller cannot depend on a later order.
-9. As a solver core author, I want a refused step to leave the record untouched and hand me a smaller ticket, so that I can retry without cleanup.
-10. As a solver core author, I want a fault that names the law and row that failed, so that a structural defect is fixed instead of retried.
-11. As the record, I want to rebuild amounts from paired extents and re-evaluate the stage witness, so that a step is accepted only when its method and books both check.
-12. As the runtime host, I want a mid-run order to give the same bits as the same order known at admission, so that pace and click timing never change the patient.
-13. As the runtime host, I want an in-process rewind to equal a loaded save, so that "try again from here" replays the same course.
-14. As the runtime host, I want checkpoint bytes I can store and reload, checked before any body byte is read, so that a corrupt save is refused, not decoded.
-15. As a chart or monitor author, I want a lens I can compile and apply to any replay, so that a new reading never invalidates old runs.
-16. As a chart or monitor author, I want an observer that reads each revision once and refuses a gap, so that no sample repeats or drops.
-17. As a chart or monitor author, I want measurement error from its own seed namespace, so that adding a monitor never changes the physiology.
-18. As a packet author, I want every value to carry its population, evidence or fixture note, so that a reviewer can trace each number to its source.
-19. As a packet author, I want anchors to state their statistic, so that a pulsatile output is fitted as a cycle mean, not an instant.
-20. As the arena orchestrator, I want each gate to reject a core built to fail it, so that a pass means something.
-21. As the arena orchestrator, I want the certificate, the accuracy evidence and the replay evidence as separate results, so that a closed ledger is never mistaken for an accurate one.
-22. As a reviewer, I want region totals that are exact sums of site totals, so that a split can be checked to keep every regional total exact (I11).
-23. As a reviewer, I want held stand-ins to declare what they supply, so that stability bought with held support shows in the report.
-
-### Implementation decisions
-
-- Four crates enter the workspace under `ng-*` purity rules first: the contract (anatomy, declaration language, compiler, seam, admission, evidence records, lenses), the record (accepted image, session latch, history, checkpoint, observation view), the observer, and validation (manufactured bodies, stand-ins, certificate, accuracy and replay gates). Organ crates and solver cores come after, each depending on the contract only.
-- The public surface is the sketch's: the signature walk is the acceptance test for the API, and its compile-fail doctests carry over as compile-fail tests.
-- The anatomy builder runs its graph checks at `finish`; the compiler derives the pool registry, incidence, conserved basis, sparsity and blocks from the anatomy and the fragments, and hashes the normalized model with the anatomy in it.
-- Site-class kernels compile to one program instantiated per site; parameters bind per site by key, with a class default.
-- The instruction set is v1: add, subtract, multiply, divide, the dimension-identity table, scale, smooth max and min, logistic, exp, expm1, ln and deviation, each from correctly rounded operations and the contract's own routines.
-- Amounts and cumulative exchanges are compensated pairs; solver workspaces are f64.
-- The reference core is fully coupled backward Euler at three refinements; it doubles as the accuracy reference.
-- Streams, forcings and hazard guards are compiled law data; stream positions live in the accepted image.
-- Lenses are compiled against the body and hashed apart from it; observers live outside the session.
-- Policy values (tolerances, minimum intervals, the certificate's closure floor and its count of last places for one row update) are model defaults set in the validation crate and reported with every result. The certificate's drift bounds are not policy values: they come from the healthy-range set, except charge's, which is the closure floor (record 0004).
-
-### Testing decisions
-
-- Test external behavior through the highest seam: a manufactured body declared through the public API, run through the session, scored by the gates. No test reaches into compiler or record internals.
-- Every gate ships with its must-fail core or model from the §7 table, and a gate counts only when it rejects that core.
-- The manufactured two-reservoir case and drain-and-refill are checked against closed forms; the slice windows against the reference integrator.
-- Replay gates compare digests of accepted state, ledger, events and observations: pace, resume, late admission, rewind and non-perturbation.
-- Prior art: the sketch's signature walk and compile-fail doctests, and the evidence scripts beside the sketch (`evidence/census-check.py`, the ledger rounding experiment).
-
-### Out of scope
-
-- Running either 48 h core or picking one: the arena's job, after this slice.
-- The 13 systems beyond the slice, the condition owner and disease layer, new intervention payloads.
-- A reviewed packet, source admission and evidence attestation (`ready-for-human`).
-- The chart and monitor UI, pain laws and the port-equivalence gate for refinement.
-
-### Further notes
-
-- Purity rules come first.
-- The numbers are synthetic by type: the validation crate accepts only a fixture packet.

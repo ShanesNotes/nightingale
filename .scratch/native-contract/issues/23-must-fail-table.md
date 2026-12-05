@@ -1,6 +1,6 @@
 # 23: Every must-fail row has its gate
 
-Spec: [First build slice](../../../docs/architecture/solver-contract.md#first-build-slice-spec)
+Spec: [the solver contract](../../../docs/architecture/solver-contract.md)
 
 **What to build:** Every row of §7's must-fail table maps to a test that builds that core or model and shows its named gate rejecting it. Each gate's ticket wires its own rows. This ticket lists every row with its test and wires any row that no ticket owns.
 
