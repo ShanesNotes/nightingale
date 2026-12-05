@@ -18,3 +18,9 @@ Blocks: ../../body/issues/38-the-drive-moves-the-breaths-depth.md
 - [ ] A compile-fail test for the misuse the form refuses, with the error code it declares
 
 **Non-goals:** how the drive splits into rate and depth, which [research 23](../../research/issues/23-how-the-drive-splits-into-rate-and-depth.md) asks, and moving the body onto depth, which is [body 38](../../body/issues/38-the-drive-moves-the-breaths-depth.md)'s work.
+
+## Answer
+
+[ADR 0012](../../../docs/adr/0012-a-firing-latches-a-memory-from-a-kernel.md) chooses `LatchedSlot` (opt3). A firing samples the kernel at the step end and the latch holds its bits until the next write.
+
+In the full synthetic assembly, the largest solver block had the same 684 rows in the rate-only base and all three prototypes (493 amount rows, 182 algebraic rows and 9 memory rows). The compiled elimination plan's structural count for factorization across all blocks was 41,576 MACs in each case. The paired totals in million instructions per simulated second were base 1,837.8, opt1 1,838.0, opt2 1,838.3, opt3 1,837.0 and base-end 1,837.8. With two breath setters the measured change in compact-link storage was +32.00 B/step and +439,417 B/min (+0.05698%) over the simulated minute.
