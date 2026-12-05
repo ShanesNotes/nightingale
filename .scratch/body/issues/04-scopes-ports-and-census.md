@@ -31,7 +31,7 @@ From [ticket 03](03-whole-body-lists.md)'s Answer:
 
   [Record 0010](../../../docs/adr/0010-a-reaction-counts-its-reference-n-times.md)'s forms replace that plan of a storage reaction beside a separate burn for tickets 14 and 16, and the Answer below says why.
 - Four ports exist already and are given: `CardiovascularPorts::heat_carried`, `FluidsPorts::cell_membrane`, `FluidsPorts::pump_work` and `RenalPorts::secretion`. That is one for each route family, and one for the heat route whose far end is a receipt. This ticket adds the rest.
-- Each new hormone enters and leaves at sites ticket 01 already names (its lines 602 to 613), and leaves by a first-order clearance, as vasopressin does. This ticket's ports and boundary routes carry each one in and out.
+- Each new hormone enters and leaves at sites ticket 01 already names (its lines 603 to 614), and leaves by a first-order clearance, as vasopressin does. This ticket's ports and boundary routes carry each one in and out.
 
 ## Answer
 
@@ -75,7 +75,7 @@ Model defaults, open to review:
 | Default | Alternative |
 |---|---|
 | Every port and coupling field is read at the instant at rung 0, and a law that needs an average holds it in its own memory (`docs/architecture/solver-contract.md`, section 2, the paragraph "The coupling catalog is generated") | A time basis on each port, instantaneous, a beat mean or a breath mean, which both designs drew |
-| Each held field has one holder. IM holds 106, 107 and 109, the sender at zero flux, and FL, HC and MT keep their healthy values as parameters | Body 01's second holders, FL, HC and MT (01:647-650) |
+| Each held field has one holder. IM holds 106, 107 and 109, the sender at zero flux, and FL, HC and MT keep their healthy values as parameters | Body 01's second holders, FL, HC and MT (01:648-651) |
 | The liver bed's edges are the family `Sinusoids` under HP, and `Circulation` reaches every other plain vascular edge | A `Circulation` restricted to leave the liver bed, the judge's pick |
 | MS reacts at `Beds<Muscle>` only | Muscle and liver beds, as 01:207 places protein turnover |
 | A reaction's terms sit in one space of its site, apart from the heat `energy_into` sends | A reaction that spans spaces and that `CrossedTwice` counts as a crossing of each species it moves |
@@ -90,7 +90,7 @@ Model defaults, open to review:
 | Renin's secretion is EN's process, and RN sets its rate on arrow 98 | RN secretes renin (01:388) |
 | `Compliance::Held` stays free text | A typed constructor, which would move the slice's composition root |
 
-**Departures from body 01.** Arrows 106, 107 and 109 have one holder, where body 01's hold table lists two (01:647-650). MS reacts at the muscle bed only, where 01:207 and 233 put protein turnover in the liver bed's cells too. HC's iron crossing is granted at every capillary bed, where 01:38 names the liver and gut beds. MT moves triglyceride across both of the fat bed's walls in one step, which 01:38 splits between FL and MT. The pleural fluid is held while the abdomen is held, where body 01 leaves it out (01:362, 491, 713). One airway heat process serves two rows (01:171, 172). Renin's secretion is EN's, by 01:710, where 01:388 lists it under RN.
+**Departures from body 01.** Arrows 106, 107 and 109 have one holder, where body 01's hold table lists two (01:648-651). MS reacts at the muscle bed only, where 01:207 and 233 put protein turnover in the liver bed's cells too. HC's iron crossing is granted at every capillary bed, where 01:38 names the liver and gut beds. MT moves triglyceride across both of the fat bed's walls in one step, which 01:38 splits between FL and MT. The pleural fluid is held while the abdomen is held, where body 01 leaves it out (01:362, 492, 714). One airway heat process serves two rows (01:171, 172). Renin's secretion is EN's, by 01:711, where 01:388 lists it under RN.
 
 Each ask that ticket 03 and research 13 and 14 put on this ticket landed: the reference counted N times (record 0010), the `ReactsAt` grants at the liver, muscle and peritubular beds, the fixed acid's synthesis route as an HP process, the ports beside the four that ticket 03 gave, and each new hormone's secretion and first-order clearance as EN's processes. Four things stay out, each on the ticket that owns it: the liver's share of protein turnover (16), glucagon's first pass, which body 01 has no row for (14), the diet base's fecal exit (18) and inspired water (10).
 
