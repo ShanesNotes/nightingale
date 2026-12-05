@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { parseReadModel, parseRun, parseVersions, parseWriteResult, ROSTER } from '../src/chart-api.ts'
+import { parseReadModel, parseRun, parseWriteResult, ROSTER } from '../src/chart-api.ts'
 import { openChart, pgliteSql } from '../src/chart.ts'
 import { isPatientId, OUTBOX_CAP, parseAnswers } from '../src/device.ts'
 import { startService } from '../src/service.ts'
@@ -50,10 +50,7 @@ test('the chart service answers the chart API and the device protocol over HTTP'
     now = at('06:57:00')
     const amended = await call('POST', '/api/amendments', { ...entry, writeId: 'test-write-4', entry: taken.value.entry.entry, replaces: 1, content: { ...entry.content, value: '19' } })
     assert.equal(amended.status, 200)
-    const versions = await call('GET', `/api/entries/${taken.value.entry.entry}/versions`)
-    const parsedVersions = parseVersions(versions.json)
-    assert.ok(parsedVersions.ok)
-    assert.deepEqual(parsedVersions.value.map((v) => v.kind === 'vital' ? v.content.value : undefined), [18, 19])
+    assert.equal((await call('GET', `/api/entries/${taken.value.entry.entry}/versions`)).status, 404)
     assert.equal((await call('GET', '/api/entries/00000000-0000-4000-8000-000000000000/versions')).status, 404)
 
     const statement = {
@@ -74,6 +71,8 @@ test('the chart service answers the chart API and the device protocol over HTTP'
     assert.ok(model.ok)
     assert.equal(model.value.now, at('06:57:03'))
     assert.deepEqual(model.value.entries.map((e) => [e.kind === 'vital' ? e.content.value : undefined, e.versions]), [[19, 2]])
+    const vitalEntry = model.value.entries[0]!
+    assert.deepEqual([...vitalEntry.earlier, vitalEntry].map((v) => (v.kind === 'vital' ? v.content.value : undefined)), [18, 19])
     assert.deepEqual(model.value.statements.map((s) => s.arrived), [at('06:57:00')], 'the service stamps arrival from the patient clock')
 
     const note = { ...entry, writeId: 'synthetic-note-write', kind: 'note', content: { text: 'Synthetic note over HTTP.' }, care: at('06:55:30') }
@@ -85,9 +84,7 @@ test('the chart service answers the chart API and the device protocol over HTTP'
     assert.deepEqual(await call('POST', '/api/entries', note), noteAnswer)
     const amendedNote = await call('POST', '/api/amendments', { ...note, writeId: 'synthetic-note-amendment', entry: noteTaken.value.entry.entry, replaces: 1, content: { text: 'Synthetic amended note over HTTP.' } })
     assert.equal(amendedNote.status, 200)
-    const noteVersions = parseVersions((await call('GET', `/api/entries/${noteTaken.value.entry.entry}/versions`)).json)
-    assert.ok(noteVersions.ok)
-    assert.deepEqual(noteVersions.value.map((v) => v.content), [note.content, { text: 'Synthetic amended note over HTTP.' }])
+    assert.equal((await call('GET', `/api/entries/${noteTaken.value.entry.entry}/versions`)).status, 404)
     const unknownKind = await call('POST', '/api/entries', { ...note, kind: 'unknown' })
     assert.deepEqual([unknownKind.status, unknownKind.json], [400, { kind: 'refused', refusal: { kind: 'unknown entry kind' } }])
     const badContent = await call('POST', '/api/entries', { ...note, content: { value: 1.25 } })
@@ -95,6 +92,8 @@ test('the chart service answers the chart API and the device protocol over HTTP'
     const withNote = parseReadModel((await call('GET', '/api/chart')).json)
     assert.ok(withNote.ok)
     assert.deepEqual(withNote.value.entries.map((entry) => entry.kind), ['note', 'vital'])
+    const noteEntry = withNote.value.entries[0]!
+    assert.deepEqual([...noteEntry.earlier, noteEntry].map((v) => v.content), [note.content, { text: 'Synthetic amended note over HTTP.' }])
     assert.equal(withNote.value.readings.length, 0)
     assert.equal((await call('GET', '/api/nothing')).status, 404)
   } finally {

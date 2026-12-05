@@ -147,7 +147,7 @@ for feature in "${features[@]}"; do
       expect workspace 'tr[data-vital="RR"][data-source="charted"]' '20 /min by Synthetic Physician B.*edited' 'amend: the flowsheet shows the new value, marked edited'
       [ "$(drive eval workspace "document.querySelector('#versions') === null")" = true ] && pass 'amend: earlier versions stay hidden until asked for' || fail 'amend: earlier versions show unasked'
       drive click workspace '#versions-button'
-      expect workspace '#versions' 'Version 1: RR 18 /min.*Version 2: RR 20 /min' 'amend: the earlier version comes from the chart service on request, with its own vital and unit'
+      expect workspace '#versions' 'Version 1: RR 18 /min.*Version 2: RR 20 /min' 'amend: the earlier version shows on request, with its own vital and unit'
       [ "$(drive eval workspace "document.querySelector('#edit-vital') === null && document.querySelector('#edit') !== null")" = true ] && pass 'amend: the editor offers the value but never the vital' || fail 'amend: the editor offers the vital'
       shot workspace 05-amended
       ;;
@@ -174,12 +174,10 @@ for feature in "${features[@]}"; do
       expect workspace "#note-list li[data-entry=\"$id\"]" 'Synthetic Physician B, physician · edited, version 2 of 2.*Synthetic walk note, second version\..*Version 2 charted [0-9:]+, late by' 'note: the note shows the new text, its author, version 2 of 2 and how late version 2 was charted'
       [ "$(drive eval workspace "document.querySelector('#versions') === null")" = true ] && pass 'note: earlier versions stay hidden until asked for' || fail 'note: earlier versions show unasked'
       drive click workspace "#note-list li[data-entry=\"$id\"] [data-action=\"versions\"]"
-      expect workspace "#note-list li[data-entry=\"$id\"] #versions" '^Version 1 · Synthetic Nurse A, nurse · care time [0-9:]+ · charted [0-9:]+ +Synthetic walk note, first version\.$' 'note: the earlier version comes from the chart service on request, inside the note'
+      expect workspace "#note-list li[data-entry=\"$id\"] #versions" '^Version 1 · Synthetic Nurse A, nurse · care time [0-9:]+ · charted [0-9:]+ +Synthetic walk note, first version\.$' 'note: the earlier version shows on request, inside the note'
       shot workspace 07-note-amended
-      curl -sf "$service/api/entries/$id/versions" >"$evidence/note-versions.json" && note "rows $evidence/note-versions.json"
-      node -e "const v=JSON.parse(require('fs').readFileSync(process.argv[1]));const s=v.map(x=>[x.number,x.kind,x.content.text,x.author.id].join('|')).join(';');if(s!=='1|note|Synthetic walk note, first version.|synthetic-nurse;2|note|Synthetic walk note, second version.|synthetic-physician')process.exit(1)" "$evidence/note-versions.json" && pass 'note: the chart service gives both versions, each with its text and author' || fail 'note: the chart service does not give both versions'
       chart note-amended
-      node -e "const m=JSON.parse(require('fs').readFileSync(process.argv[1]));const n=m.entries.filter(e=>e.kind==='note');const r=m.entries.filter(e=>e.kind==='vital'&&e.content.vital==='RR');if(n.length!==1||n[0].versions!==2||n[0].content.text!=='Synthetic walk note, second version.'||r.length!==1||r[0].content.value!==20)process.exit(1)" "$evidence/chart-note-amended.json" && pass 'note: the chart holds the amended note beside the amended RR entry, one read model for both kinds' || fail 'note: the chart does not hold the amended note beside the vitals'
+      node -e "const m=JSON.parse(require('fs').readFileSync(process.argv[1]));const n=m.entries.filter(e=>e.kind==='note');const r=m.entries.filter(e=>e.kind==='vital'&&e.content.vital==='RR');if(n.length!==1||n[0].versions!==2||n[0].earlier.length!==1||r.length!==1||r[0].content.value!==20)process.exit(1);const s=[...n[0].earlier,n[0]].map(x=>[x.number,x.kind,x.content.text,x.author.id].join('|')).join(';');if(s!=='1|note|Synthetic walk note, first version.|synthetic-nurse;2|note|Synthetic walk note, second version.|synthetic-physician')process.exit(1)" "$evidence/chart-note-amended.json" && pass 'note: the chart holds both note versions beside the amended RR entry, one read model for both kinds' || fail 'note: the chart does not hold both note versions beside the vitals'
       expect workspace 'tr[data-vital="RR"][data-source="charted"]' '20 /min by Synthetic Physician B' 'note: the flowsheet still shows the vitals alone'
       ;;
     outage)
@@ -261,8 +259,9 @@ for feature in "${features[@]}"; do
       ;;
     tree)
       if node scripts/tree.ts "$evidence/tree" "$service" --save-chart "$evidence/chart-tree.json" >>"$report" 2>&1 \
-        && [ -f "$evidence/tree/index.txt" ] && [ -f "$evidence/tree/monitor/statements.txt" ] && [ -f "$evidence/chart-tree.json" ]; then
-        pass 'tree: exported the running chart as a text tree with index.txt and monitor/statements.txt'
+        && [ -f "$evidence/tree/index.txt" ] && [ -f "$evidence/tree/monitor/statements.txt" ] && [ -f "$evidence/chart-tree.json" ] \
+        && ! [ -f "$evidence/tree/monitor/HR/status.txt" ] && ! [ -d "$evidence/tree/monitor/SpO2" ]; then
+        pass 'tree: exported the running chart as a text tree with index.txt and monitor/statements.txt, and no status.txt or empty vital folders'
       else
         fail 'tree: failed to export the running chart as a text tree'
       fi
@@ -279,11 +278,32 @@ for feature in "${features[@]}"; do
         const parsed = parseTree(files)
         assert.deepStrictEqual(parsed, expected.value)
         const indexText = files.get('index.txt') ?? ''
-        if (!indexText.includes('no source') || !indexText.includes('missing')) throw new Error('index.txt lacks no source or missing')
-        const hasTxt = (dir) => existsSync(dir) && readdirSync(dir).some((f) => f.endsWith('.txt'))
-        if (!hasTxt(join(treeDir, 'entries', 'vital')) || !hasTxt(join(treeDir, 'entries', 'note'))) throw new Error('missing vital or note entry files')
+        assert.ok(indexText.includes('Synthetic: yes\n'))
+        assert.ok(indexText.includes('Missing monitor seconds (from statement at through the second before now)'))
+        assert.ok(indexText.includes('no source') && indexText.includes('missing'))
+        for (const kind of ['vital', 'note']) {
+          const dir = join(treeDir, 'entries', kind)
+          const txts = existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith('.txt')) : []
+          assert.ok(txts.length > 0, 'missing entry files for ' + kind)
+          for (const f of txts) {
+            const lines = (files.get('entries/' + kind + '/' + f) ?? '').split('\n')
+            assert.strictEqual(lines[1], 'Provenance: clinician chart entry')
+          }
+        }
+        const hrDir = join(treeDir, 'monitor', 'HR')
+        const hrMinutes = existsSync(hrDir) ? readdirSync(hrDir).filter((f) => f.endsWith('.txt')) : []
+        assert.ok(hrMinutes.length > 0, 'missing HR minute files')
+        let sawLegend = false
+        for (const f of hrMinutes) {
+          const text = files.get('monitor/HR/' + f) ?? ''
+          if (text.includes('Readings (')) {
+            assert.ok(text.includes('Legend: = in available means collected; = in arrived means available'))
+            sawLegend = true
+          }
+        }
+        assert.ok(sawLegend, 'expected at least one HR minute file with readings and Legend')
       " "$evidence/tree" "$evidence/chart-tree.json" >>"$report" 2>&1; then
-        pass 'tree: round-trip parse matches chart-tree.json, index.txt mentions no source and missing, and vital and note entry files exist'
+        pass 'tree: round-trip parse matches chart-tree.json, index.txt and entries carry Provenance and no source/missing words, and HR minute files carry the Legend'
       else
         fail 'tree: round-trip parse or tree contents check failed'
       fi

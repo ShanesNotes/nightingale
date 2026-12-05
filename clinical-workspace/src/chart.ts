@@ -2,14 +2,11 @@ import { createHash, randomBytes } from 'node:crypto'
 import { PGlite } from '@electric-sql/pglite'
 import pg from 'pg'
 import {
-  type EntryId,
-  type EntryVersion,
   type EntryView,
   type EntryWrite,
   type MissingSpan,
   parseEntries,
   parseReadModel,
-  parseVersions,
   type ReadModel,
   type Refusal,
   ROSTER,
@@ -228,7 +225,6 @@ const versionFields = (prefix = '') =>
   `'entry', ${prefix}id, 'patient', ${prefix}patient, 'kind', ${prefix}kind, 'content', ${prefix}content, 'number', ${prefix}number, 'care', ${prefix}care_ns, 'charted', ${prefix}charted_ns, 'author', json_build_object('id', ${prefix}author, 'name', ${prefix}author_name, 'discipline', ${prefix}author_discipline)`
 const EARLIER_JSON = `(SELECT coalesce(json_agg(json_build_object(${versionFields('ev.')}) ORDER BY ev.number), '[]'::json) FROM chart_entry_version ev WHERE ev.id = current_entry.id AND ev.number < current_entry.number)`
 const ENTRY_JSON = `json_build_object(${versionFields()}, 'versions', versions, 'earlier', ${EARLIER_JSON})`
-const VERSION_JSON = `json_build_object(${versionFields()})`
 const NUMBERED = `'device', device, 'boot', boot, 'sequence', sequence`
 const CHART_JSON = `SELECT
   (SELECT coalesce(json_agg(${ENTRY_JSON} ORDER BY care_ns, charted_ns, id), '[]'::json) FROM current_entry) AS entries,
@@ -245,7 +241,6 @@ export type Chart = {
   write(write: EntryWrite, now: PatientTime): Promise<WriteResult>
   writeDeviceBatch(messages: readonly DeviceMessage[], now: PatientTime): Promise<readonly MessageAnswer[]>
   readModel(now: PatientTime): Promise<ReadModel>
-  versions(entry: EntryId): Promise<readonly EntryVersion[] | undefined>
 }
 
 const trusted = <T>(parsed: Parsed<T>): T => {
@@ -400,15 +395,6 @@ export async function openChart(sql: Sql, run: Omit<RunView, 'anchor'>, anchor: 
         if (!lostAWriteIdOrVersionRace(error)) throw error
         return (await answerByWriteId(sql, write)) ?? refused({ kind: 'not the current version' })
       }
-    },
-    async versions(entry) {
-      const [row] = await sql.query(
-        `SELECT coalesce(json_agg(${VERSION_JSON} ORDER BY number), '[]'::json) AS versions
-         FROM chart_entry_version WHERE id::text = $1`,
-        [entry],
-      )
-      const versions = trusted(parseVersions(row?.['versions']))
-      return versions.length > 0 ? versions : undefined
     },
     writeDeviceBatch(messages, now) {
       return sql.transaction(async (tx) => {
