@@ -15,3 +15,4 @@ One series from 0001, one decision per file (`NNNN-slug.md`). An agent reads the
 | [0009](0009-a-step-reads-its-error-from-its-two-half-stages.md) | A step reads its error from its two half stages, and after a breakpoint from the doubled set |
 | [0010](0010-a-reaction-counts-its-reference-n-times.md) | A reaction counts its reference species N times, used or made, and the contract divides its rate by N |
 | [0011](0011-blood-carries-heat-into-the-store-a-bed-sits-in-and-each-card-reads-through-a-grant.md) | Blood carries heat into the store a bed sits in, and each card reads a store's temperature through a grant |
+| [0012](0012-a-firing-latches-a-memory-from-a-kernel.md) | A firing latches a memory from a kernel, and the memory holds its value between firings |
