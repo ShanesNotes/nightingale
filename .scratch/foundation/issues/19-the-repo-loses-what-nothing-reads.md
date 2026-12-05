@@ -8,7 +8,7 @@ Blocked by: none
 
 - [ ] The split-qualification pipeline leaves the crates, with the six items no code reads, the four functions the slice and the body each hold, the mutant rows that repeat a cheaper row's mutation, and the legacy `mutants.toml` reader
 - [ ] A citation into [body ticket 01](../../body/issues/01-rung-0-specification.md) names a row by an ID that does not move, and a docs check refuses a line-number citation
-- [ ] Docs checks refuse a pull request report inside a ticket, a status note in a wayfinder map, and a new Markdown line over 2,000 characters, with the lines over it when the check lands as its baseline. The four test comments that cite [body ticket 12](../../body/issues/12-heat-balance.md)'s "What 12c showed" and "What 12f showed" cite the pull requests first
+- [ ] Docs checks refuse a pull request report inside a ticket, a status note in a wayfinder map, and a new Markdown line over 2,000 characters, with the lines over it when the check lands as its baseline. The test comments that cite [body ticket 12](../../body/issues/12-heat-balance.md)'s "What 12c showed" and "What 12f showed" cite the pull requests first
 - [ ] The sketch's Rust is read against the crates, and a ruling says what of it stays
 
 **Non-goals.** The generative-physiology line's files, which are that line's own.

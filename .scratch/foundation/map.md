@@ -29,6 +29,8 @@
 - [The certificate's windows end on breath edges](../native-contract/issues/85-the-certificates-windows-end-on-breath-edges.md): the whole body's certificate judges windows between breath edges, with an edge rate for each conserved quantity the breath moves and for the salts. Every bound is sized on a 300 s suite run that sleeps and wakes, as `RULE` holds them, and a steady leak of each restated size is refused by name between edges. The old leak sizes wait on body ticket 24's measured day.
 - [The parallel sweep is measured on the proof worker](issues/17-the-parallel-sweep-is-measured-on-ryzen.md): at one head before the mutant table moved, lanes alone did not halve the sweep at three or four lanes, and four lanes did when every row had a 1,000 s budget, in 5,075 and 5,128 s against the cutoff of 5,847 s. Serial and two lanes did not run.
 - [The full run's skip is held by what the harness lists](issues/18-the-full-runs-skip-is-held-by-what-the-harness-lists.md): the merge and full runs of `10-rust` take three listings from the test harness, about 8 s, and pass only if the full run's skip leaves out each entry's ignored test alone. The source scan `seam.full-skip` is gone, and the changed run checks nothing.
+- [The solver pick](issues/01-arena-and-milestone.md#comments): `ng_solver::Core::new`, scored alone, passed the pick protocol on the slice, and the developer reviewer confirmed the pick (SRS rule 8).
+- [Speed on the slice and the body](../body/issues/27-step-plan.md#answer): body ticket 27's Answer measures the slice on the halved step, [body ticket 26](../body/issues/26-cost-budget.md#the-budgets)'s budgets measure the whole body, and the [body map](../body/map.md)'s speed plan states the aim.
 
 ## Not yet specified
 
