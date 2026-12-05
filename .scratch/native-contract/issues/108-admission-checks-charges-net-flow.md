@@ -12,7 +12,7 @@ Blocked by: none
 
 Blocks: none
 
-**What it holds.** Admission's final check reads every conserved total's net flow over the cycle but charge's, and the ring Newton stops at its stall rule, so the admitted fluids keep an excess of sodium plus potassium over chloride that filtration carries to the urine. Across four admissions of two bodies, main's whole body and the one body ticket 13 builds, this left charge's margin, its allowance over the worst window's charge, at 5.5 to 33 on a steady pass and at 2.6 and 5.4 on a fasting pass, set by the admission's path. Every value is synthetic, and each figure is one run.
+**What it holds.** Admission's final check reads every conserved total's net flow over the cycle but charge's, so the admitted fluids keep an excess of sodium plus potassium over chloride that filtration carries to the urine. The excess is a few last bits, far under the move at which the ring Newton's stall rule stops; that it is rounding is inferred, not measured. Across four admissions of two bodies, main's whole body and the one body ticket 13 builds, the excess left charge's margin, its allowance over the worst window's charge, at 5.5 to 33 on a steady pass and at 2.6 and 5.4 on a fasting pass, set by the admission's path. Every value is synthetic, and each figure is one run.
 
 A milestone risk until built.
 

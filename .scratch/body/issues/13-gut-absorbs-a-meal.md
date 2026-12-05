@@ -16,7 +16,7 @@ Blocked by: 05, 06, 26, `.scratch/research/issues/13-law-forms-gut-and-fuels.md`
 
 The third box's morning clause, "After the day's three meals the lumen is empty by morning", left this ticket for [ticket 24](24-the-synthetic-day.md): on this body no day of three meals was shown to reach the morning with the sinusoid share off (two faulted, and the third was not run past 43,200 s), and a fed day needs a kidney that answers volume ([ticket 17](17-volume-hormones.md)).
 
-**Non-goals:** the colon, motility under nervous control, vomiting, and any loss in feces beyond a balanced exit.
+**Non-goals:** the colon, motility under nervous control, vomiting, and any loss in feces beyond a declared share of what the stomach empties of water, sodium and potassium, with chloride one for one with them; the fuels' fecal exits stay held at zero for [ticket 16](16-fuel-stores.md).
 
 From [research 13](../../research/issues/13-law-forms-gut-and-fuels.md): emptying keeps its default form: at the packet's synthetic constants its half-time is 1.01 to 1.17 times eqn 2's over research 13's range of meals, and the fallback, right only at its reference volume, is not built. The fecal exit takes a declared share `1 - f_i` of what the stomach empties of water, sodium and potassium out of the small intestine's lumen, and chloride leaves with those cations one for one, so the run's balance counts that exit beside portal blood and lymph. The glucose, amino acid and triglyceride exits stay held at zero and move to ticket 16: an exit that reads state takes its species' total away from the packet, and nothing else here sets a fuel's total. That tickets 14 to 16 set them is inferred from their text.
 

@@ -52,7 +52,7 @@ Pass 1. Vasopressin on the collecting duct controls it, answering osmolality, vo
 | food water | enters | stomach lumen | the meal's water, in the meal's delivery | boundary | 05 |
 | metabolic water | made | cells of every bed | the bed's oxidation reaction | MT | 09 |
 | absorption | moves | small intestine lumen to portal blood | absorption against the lumen's content | GI | 13 |
-| gut secretion and reabsorption | moves | gut wall and lumen | one balanced held flow | GI | kept |
+| gut secretion and reabsorption | moves | gut wall and lumen | no law; a declared reference water sets the small intestine's resting volume (ticket 13) | GI | kept |
 | circulation | moves | every vessel and bed | advection along the solved flow | CV | slice |
 | capillary exchange and lymph | moves | plasma, interstitium | Starling exchange and lymph return | FL | slice |
 | cell water | moves | interstitium and cells of every bed | water follows tonicity across the cell membrane | FL | 17 |
@@ -308,7 +308,7 @@ Pass 2. No controller acts. Each store loses mass in proportion to its size, wit
 | iron out of the store | moves | liver bed cells to liver bed interstitium | release in proportion to the store | HC | 21 |
 | iron into the gut's cells | moves | gut bed interstitium to gut bed cells | uptake by the cells that line the gut | HC | 21 |
 | iron shed | moves | gut bed cells to the small intestine lumen | the gut's cells shed, carrying their iron in proportion to what they hold | GI | 21 |
-| feces iron | leaves | small intestine lumen | the balanced fecal exit, carrying the unabsorbed share and the shed iron | GI | 21 |
+| feces iron | leaves | small intestine lumen | the unabsorbed share and the shed iron, by a fecal exit whose form ticket 21 states | GI | 21 |
 | albumin synthesis | made | liver bed plasma | constant synthesis, then production to match a first-order loss | HP | 14, 21 |
 | albumin exchange | moves | every bed | Starling exchange with albumin's reflection, and lymph | FL | slice |
 | albumin loss | used | liver bed plasma | a held loss equal to the constant synthesis, then first-order loss in proportion to the store | HP | 14, 21 |
@@ -420,7 +420,7 @@ Each row is one law or one stand-in. **Ticket** names the ticket that makes a dy
 |---|---|---|---|
 | dynamic | Stomach and small intestine lumens on the gut network, with gastric emptying | | 13 |
 | dynamic | Absorption of water, sodium, potassium, chloride, glucose and amino acids into portal blood, and of fat by the lymph route | arrow 104, an anatomy relation | 13 |
-| dynamic | The fecal exit of water, sodium, potassium and chloride, a declared share of what the stomach empties | | 13 |
+| dynamic | The fecal exit of water, sodium and potassium, a declared share of what the stomach empties, and of chloride, paired one for one with sodium and potassium | | 13 |
 | dynamic | The fecal exit of glucose, amino acids and triglyceride, held at zero until then | | 16 |
 | dynamic | Absorption of the diet's organic anion | | 18 |
 | dynamic | Absorption of calcium, phosphate and magnesium | | 19 |
@@ -729,7 +729,7 @@ The ticket lists the bladder and the body map lists intracranial pressure, so bo
 | NS | NS owns intracranial pressure once a skull enclosure exists, so line 27's open ownership closes, and arrow 111 becomes that enclosure's pressure. Its sensors are landmarks, and the thermostat reads core temperature through arrow 91. It sends no circadian phase at rung 0 | 11 |
 | RN | RN owns the bladder and its void, and makes ammonium. Rung 0's tubular detail is one tubule and one collecting duct (line 28). Erythropoietin and calcitriol are not moving hormones at rung 0 | 17 |
 | HP | Zones within the liver are absent (line 63). HP's conversions post their own heat, and HP posts the fixed acid. Urea is an uncharged osmole carrying nitrogen, not an S4 ion. Albumin synthesis is constant with a matching held loss, then matches a first-order loss. HP owns the liver bed's edges and its cells' fuel routes | 14 |
-| GI | Enteric control is absent at rung 0 (line 55). Stomach and small intestine only, with secretion as one balanced held flow and a balanced fecal exit | 13 |
+| GI | Enteric control is absent at rung 0 (line 55). Stomach and small intestine only. Secretion is held with no law, and a declared reference water sets the small intestine's resting volume. The fecal exit takes a declared share of what the stomach empties of water, sodium and potassium, chloride leaves one for one with them, and the fuels' exits are held at zero until ticket 16 | 13 |
 | EN | The axes at rung 0 (line 47): insulin and glucagon, the renin chain, vasopressin and the natriuretic peptide in pass 1, then parathyroid hormone and cortisol in pass 2. Epinephrine, thyroid hormones, growth hormone, incretins, erythropoietin and calcitriol are absent. Insulin's portal-to-peripheral gradient is the liver's first-pass clearance (15) | 17 or 15, whichever lands first |
 | BC | Speciation only, writing no amount: the cell's pumps and shifts, and tonicity-driven cell water, go to FL | 08 |
 | HC | The reduced coagulation model is cut (line 22): coagulation at rest has zero flux. Red cell mass is the hemoglobin amount | 08, 21 |
