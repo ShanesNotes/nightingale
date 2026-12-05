@@ -1,12 +1,13 @@
+use crate::lens::{arterial_pressure, heart_rate, observation_words, site};
 use crate::npy::NpyWriter;
-use crate::spec::{PostureEvent, Stamp, hex};
-use core::fmt;
+use crate::spec::{PostureEvent, RunSpec, Stamp, hex};
+use core::fmt::{self, Write};
 use ng_contract::{
-    AcceptedStateView, AnatomyBuilder, Book, CapillaryBed, Column, ColumnId, Compensated, CompiledBody,
-    Context, Digest, InputId, LawName, Measure, ObservationLens, Position, QuantityId, Row, RowId, RowKind,
-    SimTime, SiteClass, SiteId, Slot, Species, Target, ValueName, ValueRecord, VesselSegment,
+    AcceptedStateView, Book, CapillaryBed, Column, ColumnId, Compensated, CompiledBody, Context, Digest,
+    InputId, LawName, ObservationLens, QuantityId, Row, RowId, RowKind, SimTime, Slot, Species, Target,
+    ValueName, ValueRecord, VesselSegment,
 };
-use ng_observe::{Observation, ObservedValue};
+use ng_observe::Observation;
 use ng_record::{Curve, Running, Session, StepReceipt};
 use ng_validate::anchor_moment;
 use std::collections::{BTreeMap, BTreeSet};
@@ -37,13 +38,6 @@ impl fmt::Display for CatalogueError {
     }
 }
 
-fn site<C: SiteClass>(key: &'static str) -> SiteId {
-    let origin = || Measure::new(0.0).expect("zero is finite");
-    AnatomyBuilder::new()
-        .site::<C>(key, Position::new(origin(), origin(), origin()))
-        .id()
-}
-
 fn place(context: Context) -> String {
     match context {
         Context::Body => "body".to_string(),
@@ -58,6 +52,53 @@ fn row_name(kind: RowKind) -> String {
         RowKind::Memory(slot) => slot_name("memory", slot),
         RowKind::Algebraic(slot) => slot_name("algebraic", slot),
     }
+}
+
+pub(crate) fn quoted(value: &str) -> String {
+    let mut text = String::from("\"");
+    for ch in value.chars() {
+        match ch {
+            '"' | '\\' => {
+                text.push('\\');
+                text.push(ch);
+            }
+            '\0'..='\u{1f}' => write!(text, "\\u{:04x}", u32::from(ch)).unwrap(),
+            _ => text.push(ch),
+        }
+    }
+    text.push('"');
+    text
+}
+
+pub(crate) fn lens_metadata_fields(body: &CompiledBody, spec: &RunSpec, lens: &ObservationLens) -> String {
+    let channels: Vec<_> = lens
+        .channels()
+        .iter()
+        .enumerate()
+        .map(|(index, channel)| {
+            let row = quoted(&row_name(body.rows()[channel.row().index()].kind()));
+            let method = quoted(channel.method());
+            let unit = channel
+                .unit()
+                .map_or_else(|| "null".to_owned(), |unit| quoted(unit.symbol()));
+            let window = channel.window_ns();
+            let statistic = match (channel.integrated(), channel.window()) {
+                (true, _) => "time_mean",
+                (false, 1) => "sample",
+                (false, _) => "sample_mean",
+            };
+            format!(
+                r#"{{"channel":{index},"row":{row},"method":{method},"unit":{unit},"window_ns":"{window}","statistic":"{statistic}"}}"#
+            )
+        })
+        .collect();
+    format!(
+        r#""version":1,"spec_id":"{}","lens":"{}","period_ns":"{}","channels":[{}]"#,
+        spec.id(),
+        spec.lens().name(),
+        lens.period_ns(),
+        channels.join(",")
+    )
 }
 
 fn slot_name(kind: &str, Slot { law, at }: Slot) -> String {
@@ -176,14 +217,8 @@ impl Catalogue {
                 RowKind::Memory(slot("CV", "phase", Context::Body)),
                 "CV phase row",
             )?,
-            heart_rate: find(
-                RowKind::Algebraic(slot("CV", "rate", Context::Body)),
-                "CV rate row",
-            )?,
-            pressure: find(
-                RowKind::Algebraic(slot("CV", "blood pressure", Context::Site(arteries))),
-                "CV arterial pressure row",
-            )?,
+            heart_rate: find(heart_rate(), "CV rate row")?,
+            pressure: find(arterial_pressure(), "CV arterial pressure row")?,
             filtration: find(
                 RowKind::Algebraic(slot("RN", "filtration", glomerulus)),
                 "RN filtration row",
@@ -514,21 +549,7 @@ impl<'c> Capture<'c> {
     }
     pub fn observed(&mut self, observations: &[Observation]) -> io::Result<()> {
         for observation in observations {
-            let (tag, [hi, lo]) = match observation.value() {
-                ObservedValue::Present(value) => (0, value.bits()),
-                ObservedValue::NotCollected => (1, [0, 0]),
-                ObservedValue::Pending => (2, [0, 0]),
-                ObservedValue::InvalidSignal => (3, [0, 0]),
-            };
-            let row = [
-                observation.channel() as u64,
-                observation.collected().nanoseconds(),
-                observation.available().nanoseconds(),
-                tag,
-                hi,
-                lo,
-            ];
-            self.lens.push(&row)?;
+            self.lens.push(&observation_words(observation))?;
         }
         Ok(())
     }

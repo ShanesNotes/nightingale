@@ -1,3 +1,4 @@
+use crate::LensChoice;
 use core::fmt;
 use core::num::{NonZeroU32, NonZeroU64};
 use core::str::{FromStr, SplitWhitespace};
@@ -293,6 +294,7 @@ enum Line {
     End(Stamp),
     Event(PostureEvent),
     ClosedLoop(String),
+    Lens(LensChoice),
     Variant(Variant),
 }
 
@@ -309,7 +311,7 @@ struct Kind {
     parse: fn(Words<'_>) -> Result<Line, SpecError>,
 }
 
-const LINES_IN_ORDER: [Kind; 6] = [
+const LINES_IN_ORDER: [Kind; 7] = [
     Kind {
         keyword: "gp-run",
         count: Count::One,
@@ -334,6 +336,14 @@ const LINES_IN_ORDER: [Kind; 6] = [
         keyword: "closed-loop",
         count: Count::Optional,
         parse: closed_loop,
+    },
+    Kind {
+        keyword: "lens",
+        count: Count::Optional,
+        parse: |mut words| {
+            let lens = words.word()?.parse().map_err(|_| words.malformed())?;
+            words.finish(Line::Lens(lens))
+        },
     },
     Kind {
         keyword: "variant",
@@ -465,6 +475,7 @@ fn render(
     end: Stamp,
     events: &[PostureEvent],
     closed_loop: Option<&str>,
+    lens: LensChoice,
     variant: &Variant,
 ) -> String {
     let mut text = format!("gp-run {GRAMMAR}\ncore {}\nend-ms {}\n", core.words(), end.0);
@@ -474,6 +485,9 @@ fn render(
     }
     if let Some(rule) = closed_loop {
         text.push_str(&format!("closed-loop {rule}\n"));
+    }
+    if lens != LensChoice::Arena {
+        text.push_str(&format!("lens {}\n", lens.name()));
     }
     text.push_str(&format!("variant {}\n", variant.words()));
     text
@@ -485,6 +499,7 @@ pub struct RunSpec {
     end: Stamp,
     events: Vec<PostureEvent>,
     closed_loop: Option<String>,
+    lens: LensChoice,
     variant: Variant,
 }
 impl RunSpec {
@@ -494,6 +509,7 @@ impl RunSpec {
         let mut last = 0;
         let (mut core, mut end, mut closed_loop, mut variant) = (None, None, None, None);
         let mut events: Vec<(PostureEvent, usize)> = Vec::new();
+        let mut lens = LensChoice::Arena;
         let mut lines = [0usize; LINES_IN_ORDER.len()];
         for (at, text) in body.split('\n').enumerate() {
             let line = at + 1;
@@ -515,6 +531,7 @@ impl RunSpec {
                 Line::End(at) => end = Some(at),
                 Line::Event(event) => events.push((event, line)),
                 Line::ClosedLoop(rule) => closed_loop = Some(rule),
+                Line::Lens(choice) => lens = choice,
                 Line::Variant(chosen) => variant = Some(chosen),
             }
         }
@@ -558,6 +575,7 @@ impl RunSpec {
             end,
             events: events.into_iter().map(|(event, _)| event).collect(),
             closed_loop,
+            lens,
             variant,
         };
         let canonical = spec.canonical();
@@ -575,9 +593,10 @@ impl RunSpec {
             end,
             events,
             closed_loop,
+            lens,
             variant,
         } = self;
-        render(core, *end, events, closed_loop.as_deref(), variant)
+        render(core, *end, events, closed_loop.as_deref(), *lens, variant)
     }
     pub fn id(&self) -> SpecId {
         let text = format!("gp-run-id\n{CAPTURE_VERSION}\n{}", self.canonical());
@@ -585,6 +604,12 @@ impl RunSpec {
     }
     pub fn core(&self) -> &CoreChoice {
         &self.core
+    }
+    pub fn lens(&self) -> LensChoice {
+        self.lens
+    }
+    pub fn with_lens(self, lens: LensChoice) -> Self {
+        Self { lens, ..self }
     }
     pub fn end(&self) -> Stamp {
         self.end
@@ -601,6 +626,13 @@ impl RunSpec {
     pub fn realized(&self, actions: &[PostureEvent]) -> Result<Self, SpecError> {
         let mut events: Vec<PostureEvent> = self.events.iter().chain(actions).copied().collect();
         events.sort_by_key(|event| event.at);
-        Self::parse(&render(&self.core, self.end, &events, None, &Variant::None))
+        Self::parse(&render(
+            &self.core,
+            self.end,
+            &events,
+            None,
+            self.lens,
+            &Variant::None,
+        ))
     }
 }

@@ -1,6 +1,6 @@
 use gp_driver::{
-    IdentityDigests, LineLink, MemoryCap, Options, Outcome, RunSpec, RunState, SMOKE_SPEC, SpecId,
-    TeachError, Teacher, check_smoke,
+    IdentityDigests, LensChoice, LineLink, MemoryCap, Options, Outcome, Pace, RunSpec, RunState, SMOKE_SPEC,
+    SpecId, TeachError, Teacher, check_smoke, stream,
 };
 use std::collections::BTreeMap;
 use std::fs;
@@ -9,9 +9,13 @@ use std::process::ExitCode;
 
 const USAGE: &str = "usage:
   gp-driver smoke --out DIR [--source-commit SHA]
-  gp-driver run SPEC --out DIR [--memory-cap-gb N] [--source-commit SHA]
+  gp-driver run SPEC --out DIR [--lens arena|bedside] [--memory-cap-gb N] [--source-commit SHA]
+  gp-driver stream SPEC [--lens bedside|arena] [--port N] [--pace RATE|pause|unbounded] [--wait-for-client]
   gp-driver interact SPEC --out DIR [--memory-cap-gb N] [--source-commit SHA]
-  gp-driver status --out DIR --identity A0-SUMMARY SPEC...
+  gp-driver status --out DIR --identity A0-SUMMARY [--lens arena|bedside] SPEC...
+stream serves GET /events and POST /pace (a rate, pause, resume or unbounded) on 127.0.0.1.
+The default port is 8787 and the default pace is 1. Port 0 prints the assigned port.
+Stream uses the bedside lens by default. Run and status use the lens in the saved spec.
 interact writes one JSON line per beat on stdout and takes one answer line on stdin, none or an event line,
 and reports on stderr. Exit 0: written or present. 1: an error or a live partial. 2: usage or a spec. 3: a fault.";
 
@@ -42,11 +46,20 @@ enum Command {
         out: PathBuf,
         options: Options,
         closed: bool,
+        lens: Option<LensChoice>,
+    },
+    Stream {
+        spec: PathBuf,
+        port: u16,
+        pace: Pace,
+        lens: LensChoice,
+        wait_for_client: bool,
     },
     Status {
         out: PathBuf,
         identity: PathBuf,
         specs: Vec<PathBuf>,
+        lens: Option<LensChoice>,
     },
 }
 
@@ -58,8 +71,12 @@ fn command(arguments: &[String]) -> Result<Command, String> {
     while let Some(word) = words.next() {
         match word.strip_prefix("--") {
             Some(flag) => {
-                let value = words.next().ok_or(format!("--{flag} takes a value"))?;
-                if flags.insert(flag.to_string(), value.clone()).is_some() {
+                let value = if flag == "wait-for-client" {
+                    String::new()
+                } else {
+                    words.next().ok_or(format!("--{flag} takes a value"))?.clone()
+                };
+                if flags.insert(flag.to_string(), value).is_some() {
                     return Err(format!("--{flag} given twice"));
                 }
             }
@@ -68,12 +85,35 @@ fn command(arguments: &[String]) -> Result<Command, String> {
     }
     let allowed: &[&str] = match verb.as_str() {
         "smoke" => &["out", "source-commit"],
-        "run" | "interact" => &["out", "memory-cap-gb", "source-commit"],
-        "status" => &["out", "identity"],
+        "run" => &["out", "lens", "memory-cap-gb", "source-commit"],
+        "interact" => &["out", "memory-cap-gb", "source-commit"],
+        "stream" => &["lens", "port", "pace", "wait-for-client"],
+        "status" => &["out", "identity", "lens"],
         other => return Err(format!("no command {other}")),
     };
     if let Some(flag) = flags.keys().find(|flag| !allowed.contains(&flag.as_str())) {
         return Err(format!("{verb} takes no --{flag}"));
+    }
+    let lens = flags.get("lens").map(|word| word.parse()).transpose()?;
+    if verb == "stream" {
+        let [spec] = positional.as_slice() else {
+            return Err("stream takes one spec".to_string());
+        };
+        return Ok(Command::Stream {
+            spec: spec.clone(),
+            port: flags
+                .get("port")
+                .map(|port| port.parse().map_err(|_| format!("invalid port {port}")))
+                .transpose()?
+                .unwrap_or(8787),
+            pace: flags
+                .get("pace")
+                .map(|word| word.parse())
+                .transpose()?
+                .unwrap_or(Pace::REAL_TIME),
+            lens: lens.unwrap_or(LensChoice::Bedside),
+            wait_for_client: flags.contains_key("wait-for-client"),
+        });
     }
     let out = PathBuf::from(flags.get("out").ok_or("--out DIR is required")?);
     let cap = match flags.get("memory-cap-gb") {
@@ -93,8 +133,10 @@ fn command(arguments: &[String]) -> Result<Command, String> {
             out,
             options,
             closed,
+            lens,
         }),
         ("status", 1..) => Ok(Command::Status {
+            lens,
             out,
             identity: PathBuf::from(flags.get("identity").ok_or("--identity A0-SUMMARY is required")?),
             specs: positional,
@@ -103,10 +145,15 @@ fn command(arguments: &[String]) -> Result<Command, String> {
     }
 }
 
-fn spec_at(path: &Path) -> Result<RunSpec, Failure> {
+fn spec_at(path: &Path, lens: Option<LensChoice>) -> Result<RunSpec, Failure> {
     let text =
         fs::read_to_string(path).map_err(|error| Failure::Usage(format!("{}: {error}", path.display())))?;
-    RunSpec::parse(&text).map_err(|error| Failure::Usage(format!("{}: {error}", path.display())))
+    let spec =
+        RunSpec::parse(&text).map_err(|error| Failure::Usage(format!("{}: {error}", path.display())))?;
+    Ok(match lens {
+        Some(choice) => spec.with_lens(choice),
+        None => spec,
+    })
 }
 
 fn outcome(id: SpecId, outcome: &Outcome) -> (String, u8) {
@@ -118,8 +165,14 @@ fn outcome(id: SpecId, outcome: &Outcome) -> (String, u8) {
     (format!("{word} {id} {}", path.display()), code)
 }
 
-fn run(spec: &Path, out: &Path, options: &Options, closed: bool) -> Result<u8, Failure> {
-    let spec = spec_at(spec)?;
+fn run(
+    spec: &Path,
+    out: &Path,
+    options: &Options,
+    closed: bool,
+    lens: Option<LensChoice>,
+) -> Result<u8, Failure> {
+    let spec = spec_at(spec, lens)?;
     let teacher = Teacher::new(spec.core())?;
     let result = if closed {
         teacher.interact(&spec, &mut LineLink::stdio(), options, out)?
@@ -165,11 +218,11 @@ fn smoke(out: &Path, options: &Options) -> Result<u8, Failure> {
     }
 }
 
-fn status(out: &Path, identity: &Path, specs: &[PathBuf]) -> Result<u8, Failure> {
+fn status(out: &Path, identity: &Path, specs: &[PathBuf], lens: Option<LensChoice>) -> Result<u8, Failure> {
     let identity = IdentityDigests::read(identity)?;
     let mut code = 0;
     for path in specs {
-        let spec = match spec_at(path) {
+        let spec = match spec_at(path, lens) {
             Ok(spec) => spec,
             Err(Failure::Usage(error)) => {
                 println!("invalid {error}");
@@ -201,8 +254,24 @@ fn main() -> ExitCode {
             out,
             options,
             closed,
-        }) => run(&spec, &out, &options, closed),
-        Ok(Command::Status { out, identity, specs }) => status(&out, &identity, &specs),
+            lens,
+        }) => run(&spec, &out, &options, closed, lens),
+        Ok(Command::Stream {
+            spec,
+            port,
+            pace,
+            lens,
+            wait_for_client,
+        }) => spec_at(&spec, Some(lens)).and_then(|spec| {
+            stream(&spec, port, pace, wait_for_client)?;
+            Ok(0)
+        }),
+        Ok(Command::Status {
+            out,
+            identity,
+            specs,
+            lens,
+        }) => status(&out, &identity, &specs, lens),
     };
     match result {
         Ok(code) => ExitCode::from(code),
@@ -211,8 +280,13 @@ fn main() -> ExitCode {
             ExitCode::from(2)
         }
         Err(Failure::Teach(error)) => {
+            let code = match error {
+                TeachError::StreamFault(_) => 3,
+                TeachError::StreamSpec => 2,
+                _ => 1,
+            };
             eprintln!("gp-driver: {error}");
-            ExitCode::from(1)
+            ExitCode::from(code)
         }
     }
 }
