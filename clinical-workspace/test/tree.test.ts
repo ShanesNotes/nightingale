@@ -9,6 +9,7 @@ import { promisify } from 'node:util'
 import { parseAmendment, parseNewEntry, parseReadModel, ROSTER, type ReadModel } from '../src/chart-api.ts'
 import { openChart, pgliteSql } from '../src/chart.ts'
 import { isBootId, isDeviceId, isPatientId, isSequence } from '../src/device.ts'
+import { flowsheet } from '../src/flowsheet.ts'
 import { Message, monitor } from '../src/monitor/monitor.ts'
 import { availableBetween, decodeRun } from '../src/run.ts'
 import { startService } from '../src/service.ts'
@@ -469,6 +470,60 @@ test('CLI scripts/tree.ts exports atomically, removes stale files, and refuses u
     })
   } finally {
     await service.close()
+    await sql.close()
+  }
+})
+
+test('bedside capture c273a94e feeds flowsheet and round-trips losslessly through tree and parseTree with all four sourced vitals', async () => {
+  const dir = new URL('../capture/c273a94e/', import.meta.url)
+  const decoded = decodeRun({
+    lens: readFileSync(new URL('lens.npy', dir)),
+    catalogue: readFileSync(new URL('catalogue.txt', dir), 'utf8'),
+    summary: readFileSync(new URL('summary.txt', dir), 'utf8'),
+    lensMetadata: readFileSync(new URL('lens.json', dir), 'utf8'),
+  })
+  assert.equal(decoded.kind, 'decoded')
+  const { run } = decoded
+  const boot = 'synthetic-bedside-tree'
+  assert.ok(isPatientId(run.packet) && isBootId(boot))
+  const page = monitor({
+    patient: run.packet,
+    boot,
+    feed: { ...run, between: (after, through) => availableBetween(run, after, through) },
+    link: { send: async () => ({ kind: 'unanswered' }) },
+  })
+  const sql = await pgliteSql()
+  try {
+    const chart = await openChart(sql, { specId: run.specId, patient: run.packet, start: run.start, end: run.end }, wallTime(1_000_000))
+    let device = page.init().model
+    for (const clock of ['06:55:00', '06:55:10', '06:56:10']) {
+      const now = at(clock)
+      device = page.update(device, Message.SecondPassed({ now })).model
+      device = page.update(device, Message.BatchAnswered({ answers: await chart.writeDeviceBatch(device.outbox, now) })).model
+    }
+    const read = await chart.readModel(at('06:56:10'))
+    const grid = flowsheet(read)
+    for (const vital of ['HR', 'ABP sys', 'ABP dia', 'ABP mean']) {
+      const row = grid.rows.find((r) => r.source === 'monitor' && r.vital.vital === vital)
+      assert.ok(row?.source === 'monitor', vital)
+      assert.equal(row.cells[1]?.kind, 'readings', vital)
+      assert.ok(row.cells[1]?.kind === 'readings' && row.cells[1].latest !== undefined, vital)
+    }
+    for (const vital of ['SpO2', 'RR', 'Temp']) {
+      const row = grid.rows.find((r) => r.source === 'monitor' && r.vital.vital === vital)
+      assert.ok(row?.source === 'monitor', vital)
+      assert.equal(row.cells[1]?.kind, 'no source', vital)
+    }
+    const files = tree(read)
+    assertCanonicalTree(files)
+    for (const slug of ['HR', 'ABP-sys', 'ABP-dia', 'ABP-mean']) {
+      assert.ok(files.has(`monitor/${slug}/06-56.txt`), `expected monitor/${slug}/06-56.txt`)
+    }
+    for (const slug of ['SpO2', 'RR', 'Temp']) {
+      assert.ok(![...files.keys()].some((k) => k.startsWith(`monitor/${slug}/`)), `unexpected folder for ${slug}`)
+    }
+    assert.deepStrictEqual(parseTree(files), read)
+  } finally {
     await sql.close()
   }
 })

@@ -18,8 +18,8 @@ Preconditions:
 
 - The chart-a-vital recipe has charted HR 64 as Synthetic Nurse A.
 
-- **Monitor row.** Run `npm run drive -- text workspace 'tr[data-vital="HR"][data-source="monitor"]'`. It prints whole numbers in /min by minute.
-- **No source.** Run `npm run drive -- text workspace 'tr[data-vital="SpO2"][data-source="monitor"]'`. Each minute reads `no source`.
+- **Monitor rows.** Run `npm run drive -- text workspace 'tr[data-vital="HR"][data-source="monitor"]'` (whole numbers in `/min`), and check `ABP sys`, `ABP dia` and `ABP mean` monitor rows (whole numbers in `mmHg`).
+- **No source.** Run `npm run drive -- text workspace 'tr[data-vital="SpO2"][data-source="monitor"]'`, and the same for `RR` and `Temp`. Each minute reads `no source`.
 - **Charted row.** Run `npm run drive -- text workspace 'tr[data-vital="HR"][data-source="charted"]'`. It holds `64 /min by Synthetic Nurse A`, apart from the monitor row.
 - **Proof.** Run `npm run drive -- shot workspace <evidence>/04-flowsheet.png`.
 

@@ -10,13 +10,14 @@ const fail = (reason: string): never => {
   process.exit(1)
 }
 
-const capture = new URL('../capture/307caf19/', import.meta.url)
+const capture = new URL('../capture/c273a94e/', import.meta.url)
 const url = process.env['CHART_DATABASE_URL'] ?? fail('CHART_DATABASE_URL names no database')
 const port = Number(process.env['PORT'] ?? '0')
 const decoded = decodeRun({
   lens: readFileSync(new URL('lens.npy', capture)),
   catalogue: readFileSync(new URL('catalogue.txt', capture), 'utf8'),
   summary: readFileSync(new URL('summary.txt', capture), 'utf8'),
+  lensMetadata: readFileSync(new URL('lens.json', capture), 'utf8'),
 })
 if (decoded.kind === 'refused') fail(`the recorded run does not decode: ${decoded.reason}`)
 const run = decoded.kind === 'decoded' ? decoded.run : fail('no run')

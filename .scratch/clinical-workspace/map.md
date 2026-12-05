@@ -20,10 +20,12 @@ One chart holds every kind of entry a care team writes about one patient, in one
 
 - [The prototype](../../clinical-workspace/src/chart.ts): one append-only chart in Postgres behind a small chart service, a monitor that replays the recorded run `307caf19` through an outbox that survives an outage, and a flowsheet that reads only the chart. The monitor's link is model-checked in `docs/statecharts/monitor.tla`.
 - [One entry shape](issues/01-one-entry-shape.md): every entry shares a spine (patient, author, care time, charted time, write id, versions), and each kind keeps its content in a typed Postgres table of its own, drawn with its parser, forms and checks from one catalog in `clinical-workspace/src/entry-kinds.ts`. A third kind costs its catalog entry and three test samples, plus a draft and a section if the screen shows it, and it adds a table, so a developer's database needs `npm run reset`. Typed columns beat jsonb and text content because Postgres and the parser then refuse the same rows, with no check written twice.
+- [The chart as a tree of text files](issues/02-chart-as-text-tree.md): `tree(readModel)` projects the chart to deterministic plain-text files (`index.txt`, `entries/<kind>/<id>.txt`, `monitor/statements.txt`, and active vital minute files) with lossless round-trip and no legacy `/versions` route (`nightingale#270`, `nightingale#273`, `nightingale#275`).
+- [Systolic and diastolic pressure](issues/03-systolic-and-diastolic.md): `decodeRun` validates `lens.json` canonical units (`nightingale#274`), `src/monitor/arterial.ts` derives beat systolic, diastolic and mean pressure from the 10 ms bedside capture (`c273a94e`, `nightingale#276`), and the monitor shows plain-word absence before beat 1 and across interruptions.
 
 ## Not yet specified
 
-- **Which vitals have a source.** Heart rate and mean arterial pressure do. Systolic and diastolic wait for [ticket 03](issues/03-systolic-and-diastolic.md). SpO2 and respiratory rate wait for the body's gas loop, and temperature for its heat loop ([body map](../body/map.md)).
+- **Which vitals have a source.** Heart rate and arterial pressure (systolic, diastolic and mean) do. SpO2 and respiratory rate wait for the body's gas loop, and temperature for its heat loop ([body map](../body/map.md)) through a whole-body bedside lens.
 - **The ECG.** [SRS section 6](../../docs/srs.md#6-fidelity-aims) requires the waveform on the monitor, and no ticket plans one ([body map](../body/map.md), "Not yet specified").
 - **Waveforms.** The monitor shows numbers only. A waveform needs the stream of native-contract 30 and a place to keep strips.
 - **A live feed.** The monitor replays a recorded run until native-contract 30 lands.

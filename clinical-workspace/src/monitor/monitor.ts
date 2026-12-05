@@ -14,27 +14,47 @@ import {
   type PatientId,
   parseAnswers,
   parseDeviceMessage,
+  parseDeviceValue,
 } from '../device.ts'
 import type { Observation } from '../observation.ts'
 import {
   add,
+  floorTo,
   formatClock,
   isPatientTime,
   type PatientClock,
   type PatientTime,
   patientTimeAt,
+  SECOND,
   seconds,
   msUntilNextSecond,
   type WallTime,
   wallTime,
 } from '../time.ts'
 import { isVital, perVital, VITALS, type Vital, type VitalRow } from '../vitals.ts'
+import {
+  type ArterialState,
+  arterialStatusAt,
+  initialArterialState,
+  isArterialState,
+  maxStepFor,
+  stepArterial,
+} from './arterial.ts'
 import type { Link, LinkResult } from './link.ts'
+
+export type FeedChannel = {
+  readonly row: string
+  readonly windowNs: number
+  readonly statistic: 'sample' | 'sample_mean' | 'time_mean'
+  readonly unit: string | null
+}
 
 export type Feed = {
   readonly start: PatientTime
   readonly end: PatientTime
   readonly channels: readonly string[]
+  readonly lens?: readonly FeedChannel[]
+  readonly periodNs?: number
   readonly between: (after: PatientTime | undefined, through: PatientTime) => readonly Observation[]
 }
 
@@ -53,16 +73,23 @@ function branded<T>(value: unknown, is: (v: unknown) => v is T, what: string): T
 }
 
 const DEVICE = branded('synthetic-bedside-monitor', isDeviceId, 'a device id')
+const HR_ROW = 'algebraic/CV/rate/body'
+const ABP_ROW = 'algebraic/CV/blood pressure/systemic arteries'
+const ABP_VITALS: readonly ('ABP sys' | 'ABP dia' | 'ABP mean')[] = ['ABP sys', 'ABP dia', 'ABP mean']
 
-// Mean pressure is taken as mmHg, as native-contract 29 records.
-const DEVICE_TABLE: Readonly<Partial<Record<Vital, { readonly row: string; readonly convert: (value: number) => number }>>> = {
-  HR: { row: 'algebraic/CV/rate/body', convert: (perSecond) => perSecond * 60 },
-  'ABP mean': { row: 'algebraic/CV/blood pressure/systemic arteries', convert: (mmHg) => mmHg },
-}
+type DirectTiles = Readonly<Record<string, DeviceValue>>
+
+const isDirectTiles = (value: unknown): value is DirectTiles =>
+  typeof value === 'object' &&
+  value !== null &&
+  !Array.isArray(value) &&
+  Object.values(value).every((item) => parseDeviceValue(item).ok)
 
 const PatientTimeSchema = Schema.declare(isPatientTime)
 const DeviceMessageSchema = Schema.declare((value: unknown): value is DeviceMessage => parseDeviceMessage(value).ok)
 const AnswersSchema = Schema.declare((value: unknown): value is readonly MessageAnswer[] => parseAnswers({ answers: value }).ok)
+const ArterialStateSchema = Schema.declare(isArterialState)
+const DirectTilesSchema = Schema.declare(isDirectTiles)
 
 export const Model = Schema.Struct({
   now: Schema.NullOr(PatientTimeSchema),
@@ -74,6 +101,8 @@ export const Model = Schema.Struct({
   answeredAt: Schema.NullOr(PatientTimeSchema),
   refused: Schema.Number,
   dropped: Schema.Number,
+  arterial: ArterialStateSchema,
+  direct: DirectTilesSchema,
 })
 export type Model = typeof Model.Type
 
@@ -103,15 +132,52 @@ function linkWords(model: Model): string {
   return `${held}${refused}${dropped}`
 }
 
+function hrConverter(unit: string | null): ((value: number) => number) | null {
+  if (unit === null || unit === '1/s') return (perSecond) => perSecond * 60
+  if (unit === '/min') return (perMinute) => perMinute
+  return null
+}
+
+function stepTimes(taken: PatientTime | null, now: PatientTime): readonly PatientTime[] {
+  if (taken === null) return [now]
+  if (now <= taken) return []
+  const ticks: PatientTime[] = []
+  let s = add(floorTo(taken, SECOND), SECOND)
+  while (s <= now) {
+    ticks.push(s)
+    s = add(s, SECOND)
+  }
+  if (ticks.at(-1) !== now) ticks.push(now)
+  return ticks
+}
+
 export function monitor(options: MonitorOptions) {
   const { feed, link, boot, patient, cap = OUTBOX_CAP, vitals = VITALS } = options
-  const deviceRow = (vital: string) => (isVital(vital) ? DEVICE_TABLE[vital] : undefined)
-  const sourced = (vital: string) => {
-    const entry = deviceRow(vital)
-    return entry !== undefined && feed.channels.includes(entry.row)
+  const hrChannel = feed.channels.indexOf(HR_ROW)
+  const hrMeta = hrChannel >= 0 ? feed.lens?.[hrChannel] : undefined
+  const hrConvert = hrChannel >= 0 ? hrConverter(hrMeta?.unit ?? null) : null
+  const hrSourced = hrConvert !== null
+
+  const abpChannel = feed.channels.indexOf(ABP_ROW)
+  const abpMeta = abpChannel >= 0 ? feed.lens?.[abpChannel] : undefined
+  const abpUnit = abpMeta?.unit ?? null
+  const abpUnitKnown = abpUnit === 'mmHg'
+  const abpUnitAllowed = abpUnitKnown || abpUnit === null
+  const abpWaveform =
+    abpChannel >= 0 && abpUnitAllowed && abpMeta !== undefined && abpMeta.statistic === 'sample' && abpMeta.windowNs < SECOND
+  const abpMeanDirect = abpChannel >= 0 && abpUnitAllowed && !abpWaveform
+  const assumedPressureUnit = (abpWaveform || abpMeanDirect) && !abpUnitKnown
+
+  const periodNs = feed.periodNs ?? abpMeta?.windowNs ?? hrMeta?.windowNs ?? SECOND
+  const highRate = abpWaveform || periodNs < SECOND
+  const maxStepNs = maxStepFor(abpMeta?.windowNs ?? periodNs)
+
+  const sourced = (vital: string): boolean => {
+    if (vital === 'HR') return hrSourced
+    if (vital === 'ABP sys' || vital === 'ABP dia') return abpWaveform
+    if (vital === 'ABP mean') return abpWaveform || abpMeanDirect
+    return false
   }
-  const vitalOf = (channel: number): Vital | undefined =>
-    VITALS.map((row) => row.vital).find((vital) => DEVICE_TABLE[vital]?.row === feed.channels[channel] && sourced(vital))
 
   const messageFor = (result: LinkResult) =>
     result.kind === 'answered' ? Message.BatchAnswered({ answers: result.answers }) : Message.BatchUnanswered()
@@ -133,39 +199,103 @@ export function monitor(options: MonitorOptions) {
   })
 
   const init = (): Return => ({
-    model: { now: null, startedAt: null, taken: null, sequence: 1, outbox: [], inFlight: false, answeredAt: null, refused: 0, dropped: 0 },
+    model: {
+      now: null,
+      startedAt: null,
+      taken: null,
+      sequence: 1,
+      outbox: [],
+      inFlight: false,
+      answeredAt: null,
+      refused: 0,
+      dropped: 0,
+      arterial: initialArterialState(),
+      direct: {},
+    },
   })
 
-  const valueOf = (vital: Vital, observation: Observation): DeviceValue => {
+  const convertDirect = (vital: 'HR' | 'ABP mean', observation: Observation): DeviceValue => {
     const { value } = observation
-    return value.kind === 'present'
-      ? { kind: 'present', value: DEVICE_TABLE[vital]?.convert(value.value) ?? value.value }
-      : { kind: 'absent', reason: value.kind }
+    if (value.kind !== 'present') return { kind: 'absent', reason: value.kind }
+    const converted = vital === 'HR' && hrConvert !== null ? hrConvert(value.value) : value.value
+    return { kind: 'present', value: converted }
   }
 
   const update = (model: Model, message: Message): Return =>
     Message.match<Return>(message, {
       SecondPassed: ({ now }) => {
-        const after = model.taken ?? (now >= seconds(1) ? add(now, seconds(-1)) : undefined)
-        const fresh = model.taken === null || now > model.taken ? feed.between(after, now) : []
         let sequence = model.sequence
+        let arterial = model.arterial
+        const direct: Record<string, DeviceValue> = { ...model.direct }
         const readings: DeviceMessage[] = model.taken === null ? [statementAt(sequence++, now)] : []
-        for (const observation of fresh) {
-          const vital = vitalOf(observation.channel)
-          if (vital === undefined) continue
+
+        const emit = (vital: Vital, collected: PatientTime, available: PatientTime, value: DeviceValue) => {
           readings.push({
             kind: 'reading',
             device: DEVICE,
             boot,
             patient,
-            sequence: branded(sequence, isSequence, 'a sequence number'),
+            sequence: branded(sequence++, isSequence, 'a sequence number'),
             vital,
-            collected: observation.collected,
-            available: observation.available,
-            value: valueOf(vital, observation),
+            collected,
+            available,
+            value,
           })
-          sequence += 1
         }
+
+        if (highRate) {
+          let cursor = model.taken ?? (now >= seconds(1) ? add(now, seconds(-1)) : undefined)
+          for (const tick of stepTimes(model.taken, now)) {
+            const slice = feed.between(cursor, tick)
+            cursor = tick
+            let latestHr: Observation | undefined
+            for (const obs of slice) {
+              if (hrSourced && obs.channel === hrChannel) latestHr = obs
+              if (abpWaveform && obs.channel === abpChannel) arterial = stepArterial(arterial, obs, maxStepNs)
+            }
+            if (latestHr !== undefined) {
+              const hrValue = convertDirect('HR', latestHr)
+              direct['HR'] = hrValue
+              emit('HR', latestHr.collected, latestHr.available, hrValue)
+            }
+            if (abpWaveform) {
+              const status = arterialStatusAt(arterial, tick, maxStepNs)
+              for (const vital of ABP_VITALS) {
+                const value: DeviceValue =
+                  status.kind === 'beat'
+                    ? {
+                        kind: 'present',
+                        value: vital === 'ABP sys' ? status.beat.systolic : vital === 'ABP dia' ? status.beat.diastolic : status.beat.mean,
+                      }
+                    : { kind: 'absent', reason: status.reason }
+                emit(vital, tick, tick, value)
+              }
+            } else if (abpMeanDirect) {
+              const latestAbp = slice.filter((o) => o.channel === abpChannel).at(-1)
+              if (latestAbp !== undefined) {
+                const val = convertDirect('ABP mean', latestAbp)
+                direct['ABP mean'] = val
+                emit('ABP mean', latestAbp.collected, latestAbp.available, val)
+              }
+            }
+          }
+        } else {
+          const after = model.taken ?? (now >= seconds(1) ? add(now, seconds(-1)) : undefined)
+          const fresh = model.taken === null || now > model.taken ? feed.between(after, now) : []
+          for (const observation of fresh) {
+            const vital: 'HR' | 'ABP mean' | undefined =
+              hrSourced && observation.channel === hrChannel
+                ? 'HR'
+                : abpMeanDirect && observation.channel === abpChannel
+                  ? 'ABP mean'
+                  : undefined
+            if (vital === undefined) continue
+            const val = convertDirect(vital, observation)
+            direct[vital] = val
+            emit(vital, observation.collected, observation.available, val)
+          }
+        }
+
         const held = [...model.outbox, ...readings]
         const drop = Math.max(0, held.length - cap)
         const outbox = held.slice(drop)
@@ -180,6 +310,8 @@ export function monitor(options: MonitorOptions) {
             outbox,
             inFlight: model.inFlight || send,
             dropped: model.dropped + drop,
+            arterial,
+            direct,
           },
           commands: send ? [SendBatch({ batch: outbox })] : [],
         }
@@ -199,14 +331,19 @@ export function monitor(options: MonitorOptions) {
       BatchUnanswered: () => ({ model: { ...model, inFlight: false } }),
     })
 
-  const tileText = (row: VitalRow, now: PatientTime): string => {
+  const tileText = (model: Model, row: VitalRow): string => {
     const { vital } = row
+    if (model.now === null) return ''
     if (!isVital(vital) || !sourced(vital)) return 'no source'
-    const channel = feed.channels.indexOf(DEVICE_TABLE[vital]?.row ?? '')
-    const latest = feed.between(undefined, now).filter((o) => o.channel === channel).at(-1)
+    if (abpWaveform && (vital === 'ABP sys' || vital === 'ABP dia' || vital === 'ABP mean')) {
+      const status = arterialStatusAt(model.arterial, model.now, maxStepNs)
+      if (status.kind === 'absent') return status.words
+      const number = vital === 'ABP sys' ? status.beat.systolic : vital === 'ABP dia' ? status.beat.diastolic : status.beat.mean
+      return `${whole(number)} ${row.unit}`
+    }
+    const latest = model.direct[vital]
     if (latest === undefined) return 'no reading yet'
-    const value = valueOf(vital, latest)
-    return value.kind === 'present' ? `${whole(value.value)} ${row.unit}` : value.reason
+    return latest.kind === 'present' ? `${whole(latest.value)} ${row.unit}` : latest.reason
   }
 
   const view = (model: Model, h: HtmlBuilder<Message>): Html =>
@@ -215,6 +352,7 @@ export function monitor(options: MonitorOptions) {
       h.p([h.Id('clock')], [model.now === null ? 'Starting.' : `Patient time ${formatClock(model.now)}`]),
       h.p([h.Id('feed')], [
         `Fed a recorded synthetic run, patient ${patient}.`,
+        assumedPressureUnit ? ' Pressure unit assumed mmHg.' : '',
         model.now !== null && model.now >= feed.end ? ` The recorded feed ended at ${formatClock(feed.end)}.` : '',
       ]),
       h.p([h.Id('link')], [linkWords(model)]),
@@ -224,7 +362,7 @@ export function monitor(options: MonitorOptions) {
           vitals.map((row) =>
             h.tr([h.DataAttribute('vital', row.vital)], [
               h.th([], [`${row.label} (${row.unit})`]),
-              h.td([h.DataAttribute('tile', row.vital)], [model.now === null ? '' : tileText(row, model.now)]),
+              h.td([h.DataAttribute('tile', row.vital)], [tileText(model, row)]),
             ]),
           ),
         ),
