@@ -1,6 +1,6 @@
 # RN. Renal
 
-Kidneys and urinary tract. Not a clinical claim. Numbers and thresholds arrive only in a reviewed packet.
+Kidneys and urinary tract.
 
 ## What it must get right first
 
@@ -10,14 +10,10 @@ Filtration is a Starling balance across a glomerulus whose perfusion is autoregu
 
 Glomerular filtration on the afferent and efferent edges, tubular transport by segment, urine, renin, EPO and calcitriol secretion, tubuloglomerular feedback, dialysis edges.
 
-Under both contract drafts a system owns laws, never a shared pool. The pools (S1 to S10) belong to the body, or to the patient record in contract candidate B.
-
 ## Shared substrates
 
 - **Posts flux to:** S1 (afferent and efferent edges, dialysis edges), S4 (excretion, reclamation, acid), S5 (glucose spill, small gluconeogenesis), S7 (renin, EPO, calcitriol), S8 (water excretion), S9 (EPO flux to HC).
 - **Reads:** S2 (tissue PO2 for EPO), S10.
-
-Substrate ids are defined in the [coupling map](coupling-map.md#shared-substrates).
 
 ## Direct couplings
 
@@ -32,13 +28,9 @@ Blood volume: RN owns glomerular filtration edges. Solutes: RN owns tubule membr
 
 Pre-renal, ATN, obstruction, glomerular injury, chronic nephron loss, cardiorenal and hepatorenal states, pigment injury. **Demise:** renal failure kills through what it retains (potassium, acid, water), which reach CV rhythm hazards and RS through BC and FL; RN has no death state of its own.
 
-[pulse 0004](https://github.com/ShanesNotes/nightingale-pulse/blob/bdc01c567f6cadacbd96728c0600a2e052882a59/docs/decisions/0004-demise-is-modeled-physiology.md) applies: a numerical failure is an engine fault, never a death.
-
 ## Timescales
 
 Myogenic autoregulation in seconds, tubuloglomerular feedback within a minute, hormones over minutes to hours, new creatinine steady state over days, ATN course over weeks.
-
-Both contract drafts drop Pulse's fixed rate lanes; the coupled solve is the default and a split must be measured first.
 
 ## Where it lives
 
@@ -53,6 +45,5 @@ Nephron mass is the parameter CKD acts on. Both contract drafts use the kidney a
 
 ## Sources
 
-- Arena atlas ("Nightingale Organ System Architecture Atlas", sha256 `4eb9fa7c`), card RN at line 516; injury table at line 600; timescales at line 614. The card's sections 2 to 7 and 10 to 12 hold compartments, laws, control, energy, hooks, parameter sources and validation cases.
+- Arena atlas ("Nightingale Organ System Architecture Atlas", sha256 `4eb9fa7c`), card RN at line 516; injury table at line 600; timescales at line 614.
 - DAE atlas ("Version 1.0, Native Rust first", sha256 `cb4ecaa5`), renal section at line 231.
-- Contract pass 1: [synthesis](https://github.com/ShanesNotes/nightingale-pulse/blob/bdc01c567f6cadacbd96728c0600a2e052882a59/docs/council/2026-10-26-contract-pass-1/2026-10-26-contract-pass-1-synthesis.md); candidate A ownership table in [DESIGN.md section 3](https://github.com/ShanesNotes/nightingale-pulse/blob/bdc01c567f6cadacbd96728c0600a2e052882a59/docs/council/2026-10-26-contract-pass-1/raw/a-unknown-model/ng-contract/DESIGN.md).

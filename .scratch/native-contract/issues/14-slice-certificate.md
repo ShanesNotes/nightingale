@@ -1,6 +1,6 @@
 # 14: A short slice window passes the certificate
 
-Spec: [First build slice](../../../docs/architecture/solver-contract.md#first-build-slice-spec)
+Spec: [the solver contract](../../../docs/architecture/solver-contract.md)
 
 **What to build:** The certificate runs on a short slice window with the reference core and passes closure and drift. Its result states the window's coverage. The coverage report lists each held declaration's routes, spaces and validity, each held route's flow per window, and each held pool's conserved combination.
 

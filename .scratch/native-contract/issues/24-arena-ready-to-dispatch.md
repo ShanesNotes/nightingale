@@ -1,6 +1,6 @@
 # 24: Arena ready to dispatch
 
-Spec: [First build slice](../../../docs/architecture/solver-contract.md#first-build-slice-spec)
+Spec: [the solver contract](../../../docs/architecture/solver-contract.md)
 
 **What to build:** An arena seat contract can name the validation crate's entry point and the report it returns, so solver-A and solver-B are built and scored against one known interface. The report keeps the certificate, accuracy, replay, numerical health, throughput and day-check results apart.
 

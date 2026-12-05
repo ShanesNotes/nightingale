@@ -1,6 +1,6 @@
 # 09: Arena slice anatomy, held stand-ins and the census
 
-Spec: [First build slice](../../../docs/architecture/solver-contract.md#first-build-slice-spec)
+Spec: [the solver contract](../../../docs/architecture/solver-contract.md)
 
 **What to build:** The arena slice's anatomy is declared as data (its beds, five junctions, the pleural and abdominal enclosures, positions), every card outside the slice is held with a declaration of what it supplies, and the coupling census is counted by the compiler.
 

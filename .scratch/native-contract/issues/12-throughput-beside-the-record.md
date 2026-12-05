@@ -1,6 +1,6 @@
 # 12: The arena run reports throughput beside the record
 
-Spec: [First build slice](../../../docs/architecture/solver-contract.md#first-build-slice-spec)
+Spec: [the solver contract](../../../docs/architecture/solver-contract.md)
 
 **What to build:** The validation crate's `run` takes an `ArenaSpec`, which holds the slice's fixture packet, a boundary timeline and a seed. It runs the slice with the reference core for a short window, as the sketch's `run` does (`docs/architecture/solver-contract-sketch/src/ng_validate.rs:408`). It returns the record with `ThroughputEvidence` beside it: the wall time read from a `WallClock` that a host outside the workspace passes in, and the waveform samples the run produced. Compilation and admission are timed apart from the run, and every repeated run is kept. No throughput number enters the certificate.
 

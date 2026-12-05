@@ -1,6 +1,6 @@
 # 25: History on disk fits a full arena run
 
-Spec: [First build slice](../../../docs/architecture/solver-contract.md#first-build-slice-spec), section 5 and **Checkpoint**
+Spec: [the solver contract](../../../docs/architecture/solver-contract.md), section 5 and **Checkpoint**
 
 Type: task
 

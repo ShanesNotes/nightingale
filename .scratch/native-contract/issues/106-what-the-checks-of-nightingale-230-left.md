@@ -30,7 +30,7 @@ Blocks: none
 - A check of duplicate temperature declarations observed `NamedTwice` in all three duplicate cases, but its single-declaration control also refused, with `OrphanPool`.
 - Record 0011's consequence 29 and native-contract 102 require exact lookup for the new temperature reads. nightingale#230 also changed the older plain read of `MT.core_temperature` to look for a defined row at `Context::Body`. Consequence 9 places the core scalar there, and both shipped assemblies compiled with that lookup. In `the_core_read_finds_only_the_bodys_row_and_a_store_read_only_its_stores_row`, MT defines the field only at tissue sites and reads it from a site kernel. That read returns `UnemittedField`. Restoring the body-then-context lookup let the same fixture compile.
 
-**Non-goals:** what the fix rounds of nightingale#230 closed, which [native-contract 102](102-the-skins-reads-a-design-round.md)'s "What the PR built" records.
+**Non-goals:** what the fix rounds of nightingale#230 closed, which that pull request records.
 
 ## Answer
 

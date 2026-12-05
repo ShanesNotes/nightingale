@@ -1,6 +1,6 @@
 # EN. Endocrine
 
-Glands and hormone axes. Not a clinical claim. Numbers and thresholds arrive only in a reviewed packet.
+Glands and hormone axes.
 
 ## What it must get right first
 
@@ -10,14 +10,10 @@ The glucose, insulin, glucagon and catecholamine axis, then RAAS and vasopressin
 
 Secretion of every hormone and its conversions (pancreas, adrenal, pituitary, thyroid, parathyroid), RAAS conversion steps.
 
-Under both contract drafts a system owns laws, never a shared pool. The pools (S1 to S10) belong to the body, or to the patient record in contract candidate B.
-
 ## Shared substrates
 
 - **Posts flux to:** S7 (secretion of every hormone; conversions).
 - **Reads:** S1, S2, S4 (K, Ca, glucose, osmolality), S5, S8, S10 (adrenal medulla input).
-
-Substrate ids are defined in the [coupling map](coupling-map.md#shared-substrates).
 
 ## Direct couplings
 
@@ -32,13 +28,9 @@ Hormones: EN owns secretion from glands and free fractions where binding is fast
 
 Type 1 and type 2 diabetes, hypoglycemia unawareness, adrenal insufficiency, Cushing state, SIADH and diabetes insipidus, thyroid disease. **Demise:** through extremes such as DKA, adrenal crisis or thyroid storm, which act on other cards.
 
-[pulse 0004](https://github.com/ShanesNotes/nightingale-pulse/blob/bdc01c567f6cadacbd96728c0600a2e052882a59/docs/decisions/0004-demise-is-modeled-physiology.md) applies: a numerical failure is an engine fault, never a death.
-
 ## Timescales
 
 Under a minute (angiotensin II, epinephrine) to minutes (insulin, vasopressin), hours (aldosterone, cortisol effects), weeks (T4 pool, HPA suppression).
-
-Both contract drafts drop Pulse's fixed rate lanes; the coupled solve is the default and a split must be measured first.
 
 ## Where it lives
 
@@ -53,6 +45,5 @@ Hormones are species with receptor tables; nothing reaches a target except throu
 
 ## Sources
 
-- Arena atlas ("Nightingale Organ System Architecture Atlas", sha256 `4eb9fa7c`), card EN at line 927; injury table at line 1006; timescales at line 1020. The card's sections 2 to 7 and 10 to 12 hold compartments, laws, control, energy, hooks, parameter sources and validation cases.
+- Arena atlas ("Nightingale Organ System Architecture Atlas", sha256 `4eb9fa7c`), card EN at line 927; injury table at line 1006; timescales at line 1020.
 - DAE atlas ("Version 1.0, Native Rust first", sha256 `cb4ecaa5`), endocrine section at line 407.
-- Contract pass 1: [synthesis](https://github.com/ShanesNotes/nightingale-pulse/blob/bdc01c567f6cadacbd96728c0600a2e052882a59/docs/council/2026-10-26-contract-pass-1/2026-10-26-contract-pass-1-synthesis.md); candidate A ownership table in [DESIGN.md section 3](https://github.com/ShanesNotes/nightingale-pulse/blob/bdc01c567f6cadacbd96728c0600a2e052882a59/docs/council/2026-10-26-contract-pass-1/raw/a-unknown-model/ng-contract/DESIGN.md).

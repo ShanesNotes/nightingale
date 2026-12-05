@@ -1,6 +1,6 @@
 # 21: The day's checks read the trace
 
-Spec: [First build slice](../../../docs/architecture/solver-contract.md#first-build-slice-spec)
+Spec: [the solver contract](../../../docs/architecture/solver-contract.md)
 
 **What to build:** The validation crate runs checks drawn from the contract's day table (§6, `docs/architecture/solver-contract.md:329`) on a run's trace, as deterministic tests with no judge opinion. Each check reads one quantity around one event. It compares the mean over a window after the event with the mean over a baseline before it, and reports pass, fail or "not available yet". The rows, which of them score, and how each one is computed are in the comments below.
 

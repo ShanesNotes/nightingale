@@ -1,6 +1,6 @@
 # 01: Admit the ng-* crates under purity rules
 
-Spec: [First build slice](../../../docs/architecture/solver-contract.md#first-build-slice-spec)
+Spec: [the solver contract](../../../docs/architecture/solver-contract.md)
 
 **What to build:** Four empty crates (`ng-contract`, `ng-record`, `ng-observe`, `ng-validate`) join the workspace, and this repository's seam check knows them. Each may depend only on what the contract's module table allows. Nothing in the physiology closure may pull in an oracle, pulse-io, prost, a provider SDK, I/O, threads, a clock, unsafe or host libm.
 

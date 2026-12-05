@@ -1,6 +1,6 @@
 # <ID>. <System name>
 
-<Scope in one line>. Not a clinical claim. Numbers and thresholds arrive only in a reviewed packet.
+<Scope in one line>.
 
 ## What it must get right first
 
@@ -8,7 +8,7 @@ The one behavior the system must get right before anything else, in one or two s
 
 ## What it owns
 
-The laws and compartments it owns. A system owns laws, never a shared pool.
+The laws and compartments it owns.
 
 ## Shared substrates
 
@@ -26,7 +26,7 @@ The rows of the core contract's ownership table where this system owns a process
 
 ## Injury, failure and demise
 
-Its failure stages, and its role in dying: rhythm modes, injury integrals, or what it passes to the cards that own them. A numerical failure is an engine fault, never a death ([pulse 0004](https://github.com/ShanesNotes/nightingale-pulse/blob/bdc01c567f6cadacbd96728c0600a2e052882a59/docs/decisions/0004-demise-is-modeled-physiology.md)).
+Its failure stages, and its role in dying: rhythm modes, injury integrals, or what it passes to the cards that own them.
 
 ## Timescales
 

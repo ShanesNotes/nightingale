@@ -1,6 +1,6 @@
 # 22: The score binds one run's evidence
 
-Spec: [First build slice](../../../docs/architecture/solver-contract.md#first-build-slice-spec)
+Spec: [the solver contract](../../../docs/architecture/solver-contract.md)
 
 **What to build:** `score` takes one run's certificate, accuracy evidence, run evidence and replay evidence and returns an `ArenaScore`, as the sketch's `score` does (`docs/architecture/solver-contract-sketch/src/ng_validate.rs:428`). Evidence from another run, or from a gate that did not run, is `ArenaFailure::MissingEvidence`, never a pass. `replay_gates` returns evidence bound to the run's identity. The score reports every policy value that its parts rest on.
 

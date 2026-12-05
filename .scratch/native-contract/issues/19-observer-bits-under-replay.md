@@ -1,6 +1,6 @@
 # 19: Replay gates compare observer bits
 
-Spec: [First build slice](../../../docs/architecture/solver-contract.md#first-build-slice-spec)
+Spec: [the solver contract](../../../docs/architecture/solver-contract.md)
 
 **What to build:** Pace, resume, late admission and rewind compare observer digests as well as accepted state, ledger and events, as §7's pace and resume gate asks. The gates thread an observer through `advance`, `step_to`, `revision_to` and `traced`, and each gate's digests go in `GateEvidence::observed`.
 
