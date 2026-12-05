@@ -3,22 +3,24 @@ use crate::archive::{
     SUMMARY, Settled, write_synced,
 };
 use crate::capture::{
-    Arrival, BeatReading, Capture, Catalogue, CatalogueError, EventIndex, STEP_COLUMNS, step_row,
+    Arrival, BeatReading, Capture, Catalogue, CatalogueError, EventIndex, STEP_COLUMNS, lens_metadata_fields,
+    step_row,
 };
+use crate::lens::{LensChoice, observer};
 use crate::link_file::LinkFile;
 use crate::npy::NpyWriter;
 use crate::spec::{CAPTURE_VERSION, CoreChoice, PostureEvent, RunSpec, SpecError, Stamp, Variant};
 use core::fmt;
 use ng_contract::{
-    AdmissionError, BoundaryPort, CompiledBody, CoupledSolver, Digest, InitializationFailure,
-    ObservationLens, ObservationSeed, SimTime,
+    AdmissionError, BoundaryPort, CompiledBody, CoupledSolver, Digest, EngineFaultKind,
+    InitializationFailure, ObservationLens, ParameterPacket, SimTime, SyntheticFixture,
 };
-use ng_observe::Observer;
+use ng_observe::{Observation, Observer};
 use ng_record::{
-    AuthorizedInput, BranchId, Checkpoint, CheckpointError, Faulted, ObservationRefusal, RecordDigests,
-    Running, Session, Step, StepReceipt,
+    AuthorizedInput, BranchId, Checkpoint, CheckpointError, Faulted, HistoryStore, ObservationRefusal,
+    RecordDigests, Running, Session, Step, StepReceipt,
 };
-use ng_validate::{Admitted, admit_at, anchor_moment, arena_body, arena_lens, arena_packet};
+use ng_validate::{Admitted, KeepsNothing, admit_at, anchor_moment, arena_body, arena_lens, arena_packet};
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::{self, BufRead, Write};
@@ -26,7 +28,6 @@ use std::path::{Path, PathBuf};
 
 const NS_PER_MS: u64 = 1_000_000;
 const STEPS_BETWEEN_READS: u64 = 10_000;
-const OBSERVATION_SEED: [u64; 4] = [5, 5, 5, 5];
 
 #[allow(
     clippy::disallowed_types,
@@ -88,6 +89,8 @@ pub enum TeachError {
         longest_step_ns: u64,
     },
     Loop,
+    StreamSpec,
+    StreamFault(EngineFaultKind),
     OtherCore,
     NoCheckpoint,
 }
@@ -111,6 +114,8 @@ impl fmt::Display for TeachError {
                 "a late lead of {lead_ns} ns is shorter than the longest step, {longest_step_ns} ns"
             ),
             Self::Loop => write!(f, "run takes a spec without closed-loop, interact one with it"),
+            Self::StreamSpec => write!(f, "stream takes an open-loop spec with variant none or replica"),
+            Self::StreamFault(kind) => write!(f, "stream ended on engine fault {kind:?}"),
             Self::OtherCore => write!(f, "the spec names another core than the teacher's"),
             Self::NoCheckpoint => write!(f, "the run ended without its checkpoint"),
         }
@@ -546,8 +551,9 @@ impl Original<'_, '_> {
         let Some(observer) = &mut self.observer else {
             return Ok(());
         };
-        let observations = observer.advance(&session.observation(self.lens)?)?;
-        self.capture.observed(&observations)?;
+        observe_head(session, self.lens, observer, |_, _, rows| {
+            self.capture.observed(rows)
+        })?;
         Ok(())
     }
     fn stopped<'m, S>(
@@ -637,6 +643,108 @@ fn follow(
         refusals,
         fault: None,
     })
+}
+
+struct SliceAdmission<'m> {
+    body: &'m CompiledBody,
+    packet: ParameterPacket<SyntheticFixture>,
+    port: BoundaryPort,
+    anchors: ObservationLens,
+}
+
+impl<'m> SliceAdmission<'m> {
+    fn prepare(body: &'m CompiledBody, events: &[PostureEvent]) -> Result<Self, AdmissionError> {
+        let events = events
+            .iter()
+            .map(PostureEvent::boundary_event)
+            .collect::<Result<_, _>>()?;
+        Ok(Self {
+            body,
+            packet: arena_packet(body)?,
+            port: BoundaryPort::new(events)?,
+            anchors: arena_lens(body)?,
+        })
+    }
+
+    fn start(
+        self,
+        core: &'m dyn CoupledSolver,
+        store: &'m dyn HistoryStore,
+        selected: LensChoice,
+    ) -> Result<(Admitted<'m>, ObservationLens), TeachError> {
+        let admitted = admit_at(
+            self.body,
+            self.packet,
+            self.port,
+            core,
+            &self.anchors,
+            anchor_moment(),
+            store,
+        )?;
+        Ok((admitted, selected.for_observer(self.body, self.anchors)?))
+    }
+}
+
+fn observe_head(
+    session: &Session<'_, Running>,
+    lens: &ObservationLens,
+    reader: &mut Observer<'_>,
+    publish: impl FnOnce(SimTime, Digest, &[Observation]) -> io::Result<()>,
+) -> Result<(SimTime, Digest), TeachError> {
+    let view = session.observation(lens)?;
+    let rows = reader.advance(&view)?;
+    publish(view.time(), view.seal(), &rows)?;
+    Ok((view.time(), view.seal()))
+}
+
+pub(crate) struct ObservedRun<'m> {
+    session: Session<'m, Running>,
+    end: SimTime,
+    pub lens: ObservationLens,
+    pub start: SimTime,
+    pub identity: Digest,
+}
+
+impl<'m> ObservedRun<'m> {
+    pub fn admit(
+        spec: &RunSpec,
+        body: &'m CompiledBody,
+        core: &'m dyn CoupledSolver,
+    ) -> Result<Self, TeachError> {
+        if spec.closed_loop().is_some() || !matches!(spec.variant(), Variant::None | Variant::Replica(_)) {
+            return Err(TeachError::StreamSpec);
+        }
+        let (admitted, lens) =
+            SliceAdmission::prepare(body, spec.events())?.start(core, &KeepsNothing, spec.lens())?;
+        let session = admitted.session;
+        Ok(Self {
+            start: session.observation(&lens)?.time(),
+            identity: session.record().identity().digest(),
+            session,
+            lens,
+            end: spec.end().sim_time(),
+        })
+    }
+
+    pub fn observe(
+        self,
+        mut publish: impl FnMut(SimTime, Digest, &[Observation]) -> io::Result<()>,
+    ) -> Result<Digest, TeachError> {
+        let mut session = self.session;
+        let mut reader = observer(&self.lens);
+        loop {
+            let (time, seal) = observe_head(&session, &self.lens, &mut reader, &mut publish)?;
+            if time >= self.end {
+                return Ok(seal);
+            }
+            session = match step(session) {
+                Stepped::Accepted { session, .. } => session,
+                Stepped::Faulted { session, .. } => {
+                    return Err(TeachError::StreamFault(session.fault().kind()));
+                }
+            };
+        }
+    }
 }
 
 pub struct Teacher {
@@ -731,22 +839,9 @@ impl Teacher {
         partial: &PartialRun,
         links: &LinkFile,
     ) -> Result<RunSummary, TeachError> {
-        let lens = arena_lens(&self.body)?;
-        let port: Result<Vec<_>, _> = (feed.port(spec.events()).iter())
-            .map(PostureEvent::boundary_event)
-            .collect();
-        let port = BoundaryPort::new(port?)?;
-        let packet = arena_packet(&self.body)?;
+        let admission = SliceAdmission::prepare(&self.body, feed.port(spec.events()))?;
         let clock = Stopwatch::start();
-        let admitted = admit_at(
-            &self.body,
-            packet,
-            port,
-            self.core.as_ref(),
-            &lens,
-            anchor_moment(),
-            links,
-        )?;
+        let (admitted, lens) = admission.start(self.core.as_ref(), links, spec.lens())?;
         let admission_s = clock.seconds();
         let Admitted { session, provenance } = admitted;
         let names = self.catalogue.text(&self.body, &lens, provenance.values());
@@ -772,7 +867,7 @@ impl Teacher {
             feed,
             capture,
             lens: &lens,
-            observer: observe.then(|| Observer::new(&lens, ObservationSeed::new(OBSERVATION_SEED))),
+            observer: observe.then(|| observer(&lens)),
             refusals: 0,
         };
         let clock = Stopwatch::start();
@@ -851,6 +946,11 @@ impl Teacher {
         ];
         if branch.is_some() {
             files.push("branch-steps.npy");
+        }
+        if spec.lens() == LensChoice::Bedside {
+            let fields = lens_metadata_fields(&self.body, spec, &lens);
+            write_synced(&partial.file("lens.json"), &format!("{{{fields}}}\n"))?;
+            files.push("lens.json");
         }
         if let Some(realized) = &realized {
             write_synced(&partial.file("realized.txt"), &realized.canonical())?;
