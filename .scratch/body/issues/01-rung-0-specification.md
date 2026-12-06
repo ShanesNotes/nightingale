@@ -29,14 +29,14 @@ Rung 0 is the whole body at the body map's destination. Each system has the smal
 
 ### How to read the tables
 
-- The ticket says "books". The glossary's word is conserved quantity, which this Answer uses.
-- Each row names a law and the system whose laws hold it. No system owns a pool, because the state holds every amount (SRS section 2).
-- Ticket 06 builds the whole body with every row on a held stand-in. The **Ticket** column names the ticket that replaces that stand-in with the row's law. "slice" means the slice already has the law and ticket 06 carries it over. "05" means a boundary input. "kept" means rung 0 keeps the hold, for the reason given.
-- In a system table, **dynamic** rows are laws the system declares at rung 0. **Held** rows are stores or values a held stand-in keeps at rung 0, with their reason. **Absent** rows are not in the body at all. **Cannot show** lists the behaviors record 0002 asks a grouped region to state.
-- Sites are the slice's (`crates/ng-validate/src/slice.rs`), on the site classes of the [solver contract](../../../docs/architecture/solver-contract.md) section 1, plus the sites listed for ticket 03 below. The slice's splanchnic bed is the gut bed, its splanchnic veins are the portal vein, and its leg bed is the muscle bed.
-- "Every watery space" means the plasma, interstitium and cells of each bed and the lumen of each vessel on the blood network. The gut and urinary lumens are named apart.
-- Each bed has two walls, and each route family across them has one owner. FL owns every crossing of the capillary wall and the cell membrane by water, ions and other solutes, and the fuels' crossings of the capillary wall. MT owns the crossings of both walls by oxygen and carbon dioxide, and the crossings of the cell membrane by fuels, except at the liver bed, where HP's glucose hub owns them. Two cargoes have another owner at the cell membrane. MS owns the minerals' crossings at the bone bed (19), and HC owns iron's crossings at the liver and gut beds (21). The shedding of the gut's cells into the lumen, with their iron, is GI's.
-- Where a row states acidity from ticket 08, it follows the default for a choice that waits on a ruling (see what this changes in the plan).
+- RD-01. The ticket says "books". The glossary's word is conserved quantity, which this Answer uses.
+- RD-02. Each row names a law and the system whose laws hold it. No system owns a pool, because the state holds every amount (SRS section 2). A table that tickets cite has an ID column, and a cited list item or paragraph starts with its ID, such as `WA-04` or `RD-07`. An ID never changes, a new row takes the next free number of its table, and a citation names a row as `01:WA-04` and consecutive rows as `01:NA-01..NA-08`.
+- RD-03. Ticket 06 builds the whole body with every row on a held stand-in. The **Ticket** column names the ticket that replaces that stand-in with the row's law. "slice" means the slice already has the law and ticket 06 carries it over. "05" means a boundary input. "kept" means rung 0 keeps the hold, for the reason given.
+- RD-04. In a system table, **dynamic** rows are laws the system declares at rung 0. **Held** rows are stores or values a held stand-in keeps at rung 0, with their reason. **Absent** rows are not in the body at all. **Cannot show** lists the behaviors record 0002 asks a grouped region to state.
+- RD-05. Sites are the slice's (`crates/ng-validate/src/slice.rs`), on the site classes of the [solver contract](../../../docs/architecture/solver-contract.md) section 1, plus the sites listed for ticket 03 below. The slice's splanchnic bed is the gut bed, its splanchnic veins are the portal vein, and its leg bed is the muscle bed.
+- RD-06. "Every watery space" means the plasma, interstitium and cells of each bed and the lumen of each vessel on the blood network. The gut and urinary lumens are named apart.
+- RD-07. Each bed has two walls, and each route family across them has one owner. FL owns every crossing of the capillary wall and the cell membrane by water, ions and other solutes, and the fuels' crossings of the capillary wall. MT owns the crossings of both walls by oxygen and carbon dioxide, and the crossings of the cell membrane by fuels, except at the liver bed, where HP's glucose hub owns them. Two cargoes have another owner at the cell membrane. MS owns the minerals' crossings at the bone bed (19), and HC owns iron's crossings at the liver and gut beds (21). The shedding of the gut's cells into the lumen, with their iron, is GI's.
+- RD-08. Where a row states acidity from ticket 08, it follows the default for a choice that waits on a ruling (see what this changes in the plan).
 
 ### The day's conserved quantities
 
@@ -46,41 +46,41 @@ Each table closes on paper for the reference man's day. Its closure line sums ev
 
 Pass 1. Vasopressin on the collecting duct controls it, answering osmolality, volume and the night (17), and so does the kidney's pressure answer (17). Thirst is absent, because the day's drinks are scheduled (record 0004).
 
-| Term | Kind | Where | Law | Owner | Ticket |
-|---|---|---|---|---|---|
-| drinks | enters | stomach lumen | a drink delivered on the boundary port | boundary | 05 |
-| food water | enters | stomach lumen | the meal's water, in the meal's delivery | boundary | 05 |
-| metabolic water | made | cells of every bed | the bed's oxidation reaction | MT | 09 |
-| absorption | moves | small intestine lumen to portal blood | absorption against the lumen's content | GI | 13 |
-| gut secretion and reabsorption | moves | gut wall and lumen | no law; a declared reference water sets the small intestine's resting volume (ticket 13) | GI | kept |
-| circulation | moves | every vessel and bed | advection along the solved flow | CV | slice |
-| capillary exchange and lymph | moves | plasma, interstitium | Starling exchange and lymph return | FL | slice |
-| cell water | moves | interstitium and cells of every bed | water follows tonicity across the cell membrane | FL | 17 |
-| filtration and reclaim | moves | glomerular bed, tubule, collecting duct | filtration, and reclaim under vasopressin | RN | slice |
-| urine | leaves | bladder | voiding: the slice's drain, then a void event | RN | slice, 22 |
-| skin evaporation | leaves | skin bed | evaporation, which takes water and its latent heat, one rate posting both through two routes in a fixed proportion as [ticket 12](12-heat-balance.md)'s ruling on evaporation states | MT | 12 |
-| sweat | leaves | skin bed | sweat under the thermostat's sweat drive | MT | 12 |
-| airway evaporation | leaves | pulmonary bed interstitium, out through the airway gas | water drawn from the pulmonary bed's interstitium humidifies inspired gas as vapor, which leaves in expired gas | RS | 10 |
-| feces water | leaves | small intestine lumen | the fecal exit, a declared share of what the stomach empties | GI | 13 |
+| ID | Term | Kind | Where | Law | Owner | Ticket |
+|---|---|---|---|---|---|---|
+| WA-01 | drinks | enters | stomach lumen | a drink delivered on the boundary port | boundary | 05 |
+| WA-02 | food water | enters | stomach lumen | the meal's water, in the meal's delivery | boundary | 05 |
+| WA-03 | metabolic water | made | cells of every bed | the bed's oxidation reaction | MT | 09 |
+| WA-04 | absorption | moves | small intestine lumen to portal blood | absorption against the lumen's content | GI | 13 |
+| WA-05 | gut secretion and reabsorption | moves | gut wall and lumen | no law; a declared reference water sets the small intestine's resting volume (ticket 13) | GI | kept |
+| WA-06 | circulation | moves | every vessel and bed | advection along the solved flow | CV | slice |
+| WA-07 | capillary exchange and lymph | moves | plasma, interstitium | Starling exchange and lymph return | FL | slice |
+| WA-08 | cell water | moves | interstitium and cells of every bed | water follows tonicity across the cell membrane | FL | 17 |
+| WA-09 | filtration and reclaim | moves | glomerular bed, tubule, collecting duct | filtration, and reclaim under vasopressin | RN | slice |
+| WA-10 | urine | leaves | bladder | voiding: the slice's drain, then a void event | RN | slice, 22 |
+| WA-11 | skin evaporation | leaves | skin bed | evaporation, which takes water and its latent heat, one rate posting both through two routes in a fixed proportion as [ticket 12](12-heat-balance.md)'s ruling on evaporation states | MT | 12 |
+| WA-12 | sweat | leaves | skin bed | sweat under the thermostat's sweat drive | MT | 12 |
+| WA-13 | airway evaporation | leaves | pulmonary bed interstitium, out through the airway gas | water drawn from the pulmonary bed's interstitium humidifies inspired gas as vapor, which leaves in expired gas | RS | 10 |
+| WA-14 | feces water | leaves | small intestine lumen | the fecal exit, a declared share of what the stomach empties | GI | 13 |
 
 Closes on paper: drinks + food water + metabolic water = urine + skin evaporation + sweat + airway evaporation + feces water + change in stores.
 
-Water is stored in every watery space, cells included. Metabolic water needs ticket 02's reaction, because a transfer never changes a species today (`crates/ng-contract/src/conservation.rs`).
+NT-01. Water is stored in every watery space, cells included. Metabolic water needs ticket 02's reaction, because a transfer never changes a species today (`crates/ng-contract/src/conservation.rs`).
 
 #### Sodium
 
 Pass 1. Aldosterone through renin and angiotensin II, the natriuretic peptide, and pressure natriuresis control it (17). The store integrates intake less excretion, which gives the loop its integral action (a model proposal in the healthy-body draft, section 2.2, for research 14 to source).
 
-| Term | Kind | Where | Law | Owner | Ticket |
-|---|---|---|---|---|---|
-| meal sodium | enters | stomach lumen | the meal's delivery | boundary | 05 |
-| absorption | moves | small intestine lumen to portal blood | absorption | GI | 13 |
-| circulation and capillary exchange | moves | blood and interstitium | advection, Starling exchange and lymph | CV, FL | slice |
-| cell sodium | moves | interstitium and cells | the sodium pump against a leak | FL | 17 |
-| filtration and reclaim | moves | glomerular bed, tubule, collecting duct | filtration, and saturable reclaim under aldosterone, the peptide and arterial pressure | RN | slice, 17 |
-| urine sodium | leaves | bladder | voiding | RN | slice, 22 |
-| sweat sodium | leaves | skin bed | sweat carries sodium with its water | MT | 12 |
-| feces sodium | leaves | small intestine lumen | the fecal exit, a declared share of what the stomach empties | GI | 13 |
+| ID | Term | Kind | Where | Law | Owner | Ticket |
+|---|---|---|---|---|---|---|
+| NA-01 | meal sodium | enters | stomach lumen | the meal's delivery | boundary | 05 |
+| NA-02 | absorption | moves | small intestine lumen to portal blood | absorption | GI | 13 |
+| NA-03 | circulation and capillary exchange | moves | blood and interstitium | advection, Starling exchange and lymph | CV, FL | slice |
+| NA-04 | cell sodium | moves | interstitium and cells | the sodium pump against a leak | FL | 17 |
+| NA-05 | filtration and reclaim | moves | glomerular bed, tubule, collecting duct | filtration, and saturable reclaim under aldosterone, the peptide and arterial pressure | RN | slice, 17 |
+| NA-06 | urine sodium | leaves | bladder | voiding | RN | slice, 22 |
+| NA-07 | sweat sodium | leaves | skin bed | sweat carries sodium with its water | MT | 12 |
+| NA-08 | feces sodium | leaves | small intestine lumen | the fecal exit, a declared share of what the stomach empties | GI | 13 |
 
 Closes on paper: meal sodium = urine sodium + sweat sodium + feces sodium + change in stores.
 
@@ -88,16 +88,16 @@ Closes on paper: meal sodium = urine sodium + sweat sodium + feces sodium + chan
 
 Pass 1. Insulin moves a meal's potassium into cells within minutes (15), and aldosterone raises its excretion over hours (17). A meal carries a large share of the extracellular store, so the shift into cells is dynamic at rung 0 (a model proposal in the frame follow-up, section 3a, for research 13 to source).
 
-| Term | Kind | Where | Law | Owner | Ticket |
-|---|---|---|---|---|---|
-| meal potassium | enters | stomach lumen | the meal's delivery | boundary | 05 |
-| absorption | moves | small intestine lumen to portal blood | absorption | GI | 13 |
-| circulation and capillary exchange | moves | blood and interstitium | advection, Starling exchange and lymph | CV, FL | slice |
-| shift into cells | moves | interstitium to cells of the muscle and fat beds | uptake that insulin drives through the receptor layer | FL | 15 |
-| pump and leak | moves | cells and interstitium of every bed | the sodium pump against a leak, so what insulin moves in can return | FL | 17 |
-| filtration, reclaim and secretion | moves | glomerular bed, tubule, collecting duct | filtration, saturable reclaim, and secretion under aldosterone | RN | slice, 17 |
-| urine potassium | leaves | bladder | voiding | RN | slice, 22 |
-| feces potassium | leaves | small intestine lumen | the fecal exit, a declared share of what the stomach empties | GI | 13 |
+| ID | Term | Kind | Where | Law | Owner | Ticket |
+|---|---|---|---|---|---|---|
+| KA-01 | meal potassium | enters | stomach lumen | the meal's delivery | boundary | 05 |
+| KA-02 | absorption | moves | small intestine lumen to portal blood | absorption | GI | 13 |
+| KA-03 | circulation and capillary exchange | moves | blood and interstitium | advection, Starling exchange and lymph | CV, FL | slice |
+| KA-04 | shift into cells | moves | interstitium to cells of the muscle and fat beds | uptake that insulin drives through the receptor layer | FL | 15 |
+| KA-05 | pump and leak | moves | cells and interstitium of every bed | the sodium pump against a leak, so what insulin moves in can return | FL | 17 |
+| KA-06 | filtration, reclaim and secretion | moves | glomerular bed, tubule, collecting duct | filtration, saturable reclaim, and secretion under aldosterone | RN | slice, 17 |
+| KA-07 | urine potassium | leaves | bladder | voiding | RN | slice, 22 |
+| KA-08 | feces potassium | leaves | small intestine lumen | the fecal exit, a declared share of what the stomach empties | GI | 13 |
 
 Closes on paper: meal potassium = urine potassium + feces potassium + change in stores.
 
@@ -105,32 +105,32 @@ Closes on paper: meal potassium = urine potassium + feces potassium + change in 
 
 Pass 1. Chloride has no controller of its own. Its reclaim follows sodium's, as in the slice, and the kidney's feedback on the strong ion difference sets how much chloride leaves beside sodium (18).
 
-| Term | Kind | Where | Law | Owner | Ticket |
-|---|---|---|---|---|---|
-| meal chloride | enters | stomach lumen | the meal's delivery | boundary | 05 |
-| absorption | moves | small intestine lumen to portal blood | absorption | GI | 13 |
-| circulation and capillary exchange | moves | blood and interstitium | advection, Starling exchange and lymph | CV, FL | slice |
-| filtration and reclaim | moves | glomerular bed, tubule, collecting duct | reclaim follows sodium's, and the acid loop's feedback on the strong ion difference | RN | slice, 18 |
-| urine chloride | leaves | bladder | voiding | RN | slice, 22 |
-| sweat chloride | leaves | skin bed | sweat carries chloride with its water | MT | 12 |
-| feces chloride | leaves | small intestine lumen | the fecal exit, with the cations one for one | GI | 13 |
+| ID | Term | Kind | Where | Law | Owner | Ticket |
+|---|---|---|---|---|---|---|
+| CL-01 | meal chloride | enters | stomach lumen | the meal's delivery | boundary | 05 |
+| CL-02 | absorption | moves | small intestine lumen to portal blood | absorption | GI | 13 |
+| CL-03 | circulation and capillary exchange | moves | blood and interstitium | advection, Starling exchange and lymph | CV, FL | slice |
+| CL-04 | filtration and reclaim | moves | glomerular bed, tubule, collecting duct | reclaim follows sodium's, and the acid loop's feedback on the strong ion difference | RN | slice, 18 |
+| CL-05 | urine chloride | leaves | bladder | voiding | RN | slice, 22 |
+| CL-06 | sweat chloride | leaves | skin bed | sweat carries chloride with its water | MT | 12 |
+| CL-07 | feces chloride | leaves | small intestine lumen | the fecal exit, with the cations one for one | GI | 13 |
 
 Closes on paper: meal chloride = urine chloride + sweat chloride + feces chloride + change in stores.
 
-Cells hold no chloride at rung 0. The cell anion, a species that never crosses the cell membrane, stands for the cells' anions (see the species list).
+NT-02. Cells hold no chloride at rung 0. The cell anion, a species that never crosses the cell membrane, stands for the cells' anions (see the species list).
 
 #### Oxygen
 
 Pass 1. Ventilation under the chemoreflex controls it, through a peripheral sensor on arterial saturation (11), and so does each bed's flow under its oxygen debt (09).
 
-| Term | Kind | Where | Law | Owner | Ticket |
-|---|---|---|---|---|---|
-| inspired oxygen | enters | conducting airway | inspiration of the room's gas | RS | 10 |
-| alveolar uptake | moves | alveolar gas to pulmonary bed plasma | diffusion across the gas-exchange surface, with a shunt | RS | 10 |
-| carriage | moves | blood | advection, with binding to hemoglobin as speciation | CV, BC | 08 |
-| tissue delivery | moves | bed plasma, interstitium, cells | diffusion across the capillary wall and the cell membrane | MT | 08 |
-| oxygen use | used | cells of every bed | the bed's oxidation reaction | MT | 09 |
-| expired oxygen | leaves | conducting airway | expiration | RS | 10 |
+| ID | Term | Kind | Where | Law | Owner | Ticket |
+|---|---|---|---|---|---|---|
+| OX-01 | inspired oxygen | enters | conducting airway | inspiration of the room's gas | RS | 10 |
+| OX-02 | alveolar uptake | moves | alveolar gas to pulmonary bed plasma | diffusion across the gas-exchange surface, with a shunt | RS | 10 |
+| OX-03 | carriage | moves | blood | advection, with binding to hemoglobin as speciation | CV, BC | 08 |
+| OX-04 | tissue delivery | moves | bed plasma, interstitium, cells | diffusion across the capillary wall and the cell membrane | MT | 08 |
+| OX-05 | oxygen use | used | cells of every bed | the bed's oxidation reaction | MT | 09 |
+| OX-06 | expired oxygen | leaves | conducting airway | expiration | RS | 10 |
 
 Closes on paper: inspired oxygen = expired oxygen + oxygen use + change in stores.
 
@@ -140,15 +140,15 @@ Oxygen is stored in alveolar gas, in blood (dissolved and bound) and in tissue. 
 
 Pass 1. Ventilation under the central chemoreflex controls it, reading the acidity of a brain space (11).
 
-| Term | Kind | Where | Law | Owner | Ticket |
-|---|---|---|---|---|---|
-| carbon dioxide made | made | cells of every bed | the bed's oxidation reaction | MT | 09 |
-| tissue store | moves | cells and interstitium of every bed | the carbon dioxide a bed makes fills the bed's tissue water, and diffusion across both walls empties it into blood | MT | 08, 09 |
-| carriage | moves | blood | advection, with dissolved, bicarbonate and bound forms as speciation in the strong-ion frame | CV, BC | 08 |
-| alveolar elimination | moves | pulmonary bed plasma to alveolar gas | diffusion across the gas-exchange surface | RS | 10 |
-| inspired carbon dioxide | enters | conducting airway | the room's inspired gas | RS | 10 |
-| expired carbon dioxide | leaves | conducting airway | expiration | RS | 10 |
-| urine carbon dioxide | leaves | bladder | total carbon dioxide filtered and not reclaimed | RN | 18 |
+| ID | Term | Kind | Where | Law | Owner | Ticket |
+|---|---|---|---|---|---|---|
+| CD-01 | carbon dioxide made | made | cells of every bed | the bed's oxidation reaction | MT | 09 |
+| CD-02 | tissue store | moves | cells and interstitium of every bed | the carbon dioxide a bed makes fills the bed's tissue water, and diffusion across both walls empties it into blood | MT | 08, 09 |
+| CD-03 | carriage | moves | blood | advection, with dissolved, bicarbonate and bound forms as speciation in the strong-ion frame | CV, BC | 08 |
+| CD-04 | alveolar elimination | moves | pulmonary bed plasma to alveolar gas | diffusion across the gas-exchange surface | RS | 10 |
+| CD-05 | inspired carbon dioxide | enters | conducting airway | the room's inspired gas | RS | 10 |
+| CD-06 | expired carbon dioxide | leaves | conducting airway | expiration | RS | 10 |
+| CD-07 | urine carbon dioxide | leaves | bladder | total carbon dioxide filtered and not reclaimed | RN | 18 |
 
 Closes on paper: carbon dioxide made + inspired carbon dioxide = expired carbon dioxide + urine carbon dioxide + change in stores.
 
@@ -158,20 +158,20 @@ The species is total carbon dioxide in each space. Bicarbonate is a speciation o
 
 Pass 1. The thermostat controls it, with a set point that follows the clock and steps down in sleep, acting through skin vessel tone, sweat and shivering (12). The metabolic rate's fall in sleep (25) and the heat a meal adds (16) move it too.
 
-| Term | Kind | Where | Law | Owner | Ticket |
-|---|---|---|---|---|---|
-| food energy | enters | stomach lumen | the energy each fuel species carries in the meal's delivery | boundary | 05 |
-| gravity's work | enters | every vessel segment | posture's work, a receipt that nets over the day | CV | slice |
-| fuel energy to heat | moves | cells of every bed | the oxidation reaction gives each fuel's energy as heat, less the work it pays | MT | 09 |
-| heat of conversion | moves | liver bed cells | each conversion (glycogen, gluconeogenesis, urea, ketones) gives its energy difference as heat | HP | 14, 16 |
-| work to heat | moves | heart, vessel walls, respiratory pump | the walls' and the pump's work, paid by fuel at a bed, dissipates as heat | CV, MT | slice, 09, 10 |
-| heat carried by blood | moves | core and skin heat stores | blood carries heat between the two stores | CV | 12 |
-| conduction | moves | core to skin | conduction between the two stores | MT | 12 |
-| dry heat loss | leaves | skin heat store | radiation and convection to the room | MT | 12 |
-| evaporative heat | leaves | skin heat store, and the core heat store through the airway gas | latent heat with skin evaporation and sweat (MT), and with airway water (RS) | MT, RS | 12, 10 |
-| warming inspired gas | leaves | core heat store, out through the airway gas | heat drawn from the core heat store warms inspired gas, which leaves warmer than it came in | RS | 10 |
-| feces energy | leaves | small intestine lumen | unabsorbed fuel in the fecal exit, held at zero until then | GI | 16 |
-| urine energy | leaves | bladder | the energy urea and creatinine carry out | RN | 14, 16 |
+| ID | Term | Kind | Where | Law | Owner | Ticket |
+|---|---|---|---|---|---|---|
+| HE-01 | food energy | enters | stomach lumen | the energy each fuel species carries in the meal's delivery | boundary | 05 |
+| HE-02 | gravity's work | enters | every vessel segment | posture's work, a receipt that nets over the day | CV | slice |
+| HE-03 | fuel energy to heat | moves | cells of every bed | the oxidation reaction gives each fuel's energy as heat, less the work it pays | MT | 09 |
+| HE-04 | heat of conversion | moves | liver bed cells | each conversion (glycogen, gluconeogenesis, urea, ketones) gives its energy difference as heat | HP | 14, 16 |
+| HE-05 | work to heat | moves | heart, vessel walls, respiratory pump | the walls' and the pump's work, paid by fuel at a bed, dissipates as heat | CV, MT | slice, 09, 10 |
+| HE-06 | heat carried by blood | moves | core and skin heat stores | blood carries heat between the two stores | CV | 12 |
+| HE-07 | conduction | moves | core to skin | conduction between the two stores | MT | 12 |
+| HE-08 | dry heat loss | leaves | skin heat store | radiation and convection to the room | MT | 12 |
+| HE-09 | evaporative heat | leaves | skin heat store, and the core heat store through the airway gas | latent heat with skin evaporation and sweat (MT), and with airway water (RS) | MT, RS | 12, 10 |
+| HE-10 | warming inspired gas | leaves | core heat store, out through the airway gas | heat drawn from the core heat store warms inspired gas, which leaves warmer than it came in | RS | 10 |
+| HE-11 | feces energy | leaves | small intestine lumen | unabsorbed fuel in the fecal exit, held at zero until then | GI | 16 |
+| HE-12 | urine energy | leaves | bladder | the energy urea and creatinine carry out | RN | 14, 16 |
 
 Closes on paper: food energy + gravity's work = dry heat loss + evaporative heat + warming inspired gas + feces energy + urine energy + change in stores.
 
@@ -181,34 +181,34 @@ Energy is stored as heat in the core and skin stores, as chemical energy in ever
 
 Pass 1. Insulin and glucagon control them (15). No loop holds the stores within hours. Over the day the stores close because intake equals what the body spends (record 0004), and the respiratory quotient follows the fuel burned (16).
 
-| Term | Kind | Where | Law | Owner | Ticket |
-|---|---|---|---|---|---|
-| meal glucose | enters | stomach lumen | the meal's carbohydrate, delivered as glucose | boundary | 05 |
-| glucose absorption | moves | small intestine lumen to portal blood | absorption | GI | 13 |
-| liver glycogen | moves | liver bed cells | glycogen made and broken down under portal insulin and glucagon | HP | 14 |
-| gluconeogenesis | made | liver bed cells | glucose from lactate, amino acids and glycerol, as reactions | HP | 14 |
-| glucose uptake | moves | cells of every bed | uptake without insulin in every bed, and more with insulin in muscle and fat | MT | 09, 15 |
-| muscle glycogen | moves | muscle bed cells | glycogen made and used in muscle | MS | 16 |
-| renal glucose reclaim | moves | glomerular bed, tubule | filtration, and reclaim up to its limit | RN | 15 |
-| glucose oxidation | used | cells of every bed | the oxidation reaction, with fatty acids in a fixed proportion until ticket 16 | MT | 09, 16 |
-| glycolysis to lactate | used | cells of every bed | glycolysis wherever supply falls short, as research 11's form makes it | MT | 09 |
-| lactate made | made | cells of every bed | the product of glycolysis | MT | 09 |
-| lactate use | used | cells of the beds that burn it, and liver bed cells | oxidation (09), and gluconeogenesis (14) | MT, HP | 09, 14 |
-| meal fat | enters | stomach lumen | the meal's fat | boundary | 05 |
-| fat absorption | moves | small intestine lumen to the gut bed's interstitium, then by lymph | fat by the lymph route, since the gut bed's capillary wall keeps it back | GI | 13 |
-| fat storage and release | moves | fat bed cells | triglyceride stored after meals, and fatty acids and glycerol released under low insulin | MT | 16 |
-| fatty acid oxidation | used | cells of every bed but the brain's | the oxidation reaction | MT | 09, 16 |
-| ketones made | made | liver bed cells | ketones from fatty acids, overnight | HP | 16 |
-| ketogenesis | used | liver bed cells | fatty acids turned into ketones | HP | 16 |
-| ketone oxidation | used | cells of every bed | the oxidation reaction | MT | 16 |
-| glycerol to glucose | used | liver bed cells | glycerol taken into gluconeogenesis | HP | 14 |
-| meal protein | enters | stomach lumen | the meal's protein, delivered as amino acids | boundary | 05 |
-| amino acid absorption | moves | small intestine lumen to portal blood | absorption | GI | 13 |
-| protein turnover | moves | muscle and liver bed cells | body protein made and broken down at its smallest | MS | 16 |
-| amino acid use | used | liver bed cells | deamination into urea, with the sulfur posted as fixed acid and the carbon made into glucose | HP | 14, 18 |
-| amino acids to ammonium | used | peritubular bed cells | ammonium made for acid excretion | RN | 18 |
-| protein to creatinine | used | muscle bed cells | creatinine made from muscle | MS | 16 |
-| feces fuel | leaves | small intestine lumen | unabsorbed fuel in the fecal exit, held at zero until then | GI | 16 |
+| ID | Term | Kind | Where | Law | Owner | Ticket |
+|---|---|---|---|---|---|---|
+| FU-01 | meal glucose | enters | stomach lumen | the meal's carbohydrate, delivered as glucose | boundary | 05 |
+| FU-02 | glucose absorption | moves | small intestine lumen to portal blood | absorption | GI | 13 |
+| FU-03 | liver glycogen | moves | liver bed cells | glycogen made and broken down under portal insulin and glucagon | HP | 14 |
+| FU-04 | gluconeogenesis | made | liver bed cells | glucose from lactate, amino acids and glycerol, as reactions | HP | 14 |
+| FU-05 | glucose uptake | moves | cells of every bed | uptake without insulin in every bed, and more with insulin in muscle and fat | MT | 09, 15 |
+| FU-06 | muscle glycogen | moves | muscle bed cells | glycogen made and used in muscle | MS | 16 |
+| FU-07 | renal glucose reclaim | moves | glomerular bed, tubule | filtration, and reclaim up to its limit | RN | 15 |
+| FU-08 | glucose oxidation | used | cells of every bed | the oxidation reaction, with fatty acids in a fixed proportion until ticket 16 | MT | 09, 16 |
+| FU-09 | glycolysis to lactate | used | cells of every bed | glycolysis wherever supply falls short, as research 11's form makes it | MT | 09 |
+| FU-10 | lactate made | made | cells of every bed | the product of glycolysis | MT | 09 |
+| FU-11 | lactate use | used | cells of the beds that burn it, and liver bed cells | oxidation (09), and gluconeogenesis (14) | MT, HP | 09, 14 |
+| FU-12 | meal fat | enters | stomach lumen | the meal's fat | boundary | 05 |
+| FU-13 | fat absorption | moves | small intestine lumen to the gut bed's interstitium, then by lymph | fat by the lymph route, since the gut bed's capillary wall keeps it back | GI | 13 |
+| FU-14 | fat storage and release | moves | fat bed cells | triglyceride stored after meals, and fatty acids and glycerol released under low insulin | MT | 16 |
+| FU-15 | fatty acid oxidation | used | cells of every bed but the brain's | the oxidation reaction | MT | 09, 16 |
+| FU-16 | ketones made | made | liver bed cells | ketones from fatty acids, overnight | HP | 16 |
+| FU-17 | ketogenesis | used | liver bed cells | fatty acids turned into ketones | HP | 16 |
+| FU-18 | ketone oxidation | used | cells of every bed | the oxidation reaction | MT | 16 |
+| FU-19 | glycerol to glucose | used | liver bed cells | glycerol taken into gluconeogenesis | HP | 14 |
+| FU-20 | meal protein | enters | stomach lumen | the meal's protein, delivered as amino acids | boundary | 05 |
+| FU-21 | amino acid absorption | moves | small intestine lumen to portal blood | absorption | GI | 13 |
+| FU-22 | protein turnover | moves | muscle and liver bed cells | body protein made and broken down at its smallest | MS | 16 |
+| FU-23 | amino acid use | used | liver bed cells | deamination into urea, with the sulfur posted as fixed acid and the carbon made into glucose | HP | 14, 18 |
+| FU-24 | amino acids to ammonium | used | peritubular bed cells | ammonium made for acid excretion | RN | 18 |
+| FU-25 | protein to creatinine | used | muscle bed cells | creatinine made from muscle | MS | 16 |
+| FU-26 | feces fuel | leaves | small intestine lumen | unabsorbed fuel in the fecal exit, held at zero until then | GI | 16 |
 
 Closes on paper (glucose and glycogen): meal glucose + gluconeogenesis = glucose oxidation + glycolysis to lactate + feces fuel + change in stores.
 
@@ -226,18 +226,18 @@ Ticket 09 burns glucose and fatty acids in a fixed proportion, which fixes the r
 
 Pass 1. No controller acts within a day, and enzyme induction acts over days (a model proposal in the healthy-body draft, section 2.8). Amino acid use rises with supply, so urea's making and excretion follow intake.
 
-| Term | Kind | Where | Law | Owner | Ticket |
-|---|---|---|---|---|---|
-| meal nitrogen | enters | stomach lumen | the meal's amino acids | boundary | 05 |
-| amino acid absorption | moves | small intestine lumen to portal blood | absorption | GI | 13 |
-| protein turnover | moves | muscle and liver bed cells | body protein made and broken down | MS | 16 |
-| urea synthesis | moves | liver bed cells | urea from amino acids, as a reaction | HP | 14 |
-| ammonium made | moves | peritubular bed cells, then the tubule lumen | ammonium made from amino acids in the kidney's cells and secreted, for acid excretion | RN | 18 |
-| creatinine made | moves | muscle bed cells | creatinine made from muscle | MS | 16 |
-| urine urea | leaves | bladder | filtration, with part reclaimed | RN | 14 |
-| urine ammonium | leaves | bladder | ammonium excretion | RN | 18 |
-| urine creatinine | leaves | bladder | filtration, with none reclaimed | RN | 16 |
-| feces nitrogen | leaves | small intestine lumen | the fecal exit, held at zero until then | GI | 16 |
+| ID | Term | Kind | Where | Law | Owner | Ticket |
+|---|---|---|---|---|---|---|
+| NI-01 | meal nitrogen | enters | stomach lumen | the meal's amino acids | boundary | 05 |
+| NI-02 | amino acid absorption | moves | small intestine lumen to portal blood | absorption | GI | 13 |
+| NI-03 | protein turnover | moves | muscle and liver bed cells | body protein made and broken down | MS | 16 |
+| NI-04 | urea synthesis | moves | liver bed cells | urea from amino acids, as a reaction | HP | 14 |
+| NI-05 | ammonium made | moves | peritubular bed cells, then the tubule lumen | ammonium made from amino acids in the kidney's cells and secreted, for acid excretion | RN | 18 |
+| NI-06 | creatinine made | moves | muscle bed cells | creatinine made from muscle | MS | 16 |
+| NI-07 | urine urea | leaves | bladder | filtration, with part reclaimed | RN | 14 |
+| NI-08 | urine ammonium | leaves | bladder | ammonium excretion | RN | 18 |
+| NI-09 | urine creatinine | leaves | bladder | filtration, with none reclaimed | RN | 16 |
+| NI-10 | feces nitrogen | leaves | small intestine lumen | the fecal exit, held at zero until then | GI | 16 |
 
 Closes on paper: meal nitrogen = urine urea + urine ammonium + urine creatinine + feces nitrogen + change in stores.
 
@@ -247,19 +247,19 @@ Ammonia has no pool at rung 0, because urea is made from amino acids in one reac
 
 Pass 1. The kidney's feedback on the strong ion difference controls it over hours (18), and the chemoreflex answers through carbon dioxide within minutes (11). The draft's "net acid excretion" becomes, in the strong-ion frame, the kidney excreting chloride and the lumped anion with ammonium instead of with sodium. The diet's organic anions are its base: tissues burn them to total carbon dioxide.
 
-| Term | Kind | Where | Law | Owner | Ticket |
-|---|---|---|---|---|---|
-| fixed acid made | made | liver bed cells | the liver's amino acid use posts the sulfur of the diet's protein as the lumped strong anion | HP | 18 |
-| fixed acid out of the liver's cells | moves | liver bed cells to liver bed interstitium | crossing of the cell membrane | FL | 18 |
-| diet base | enters | stomach lumen | the meal's organic anions, delivered with its cations | boundary | 05 |
-| diet base absorption | moves | small intestine lumen to portal blood | absorption | GI | 18 |
-| diet base burned | used | cells of every bed | the oxidation reaction burns the organic anion to total carbon dioxide | MT | 18 |
-| speciation | moves | every watery space | acidity stated from the strong ion difference, the weak acids and carbon dioxide | BC | 08 |
-| fixed acid excreted | leaves | bladder | the kidney's excretion of the lumped anion with ammonium, as a feedback on the strong ion difference | RN | 18 |
+| ID | Term | Kind | Where | Law | Owner | Ticket |
+|---|---|---|---|---|---|---|
+| FA-01 | fixed acid made | made | liver bed cells | the liver's amino acid use posts the sulfur of the diet's protein as the lumped strong anion | HP | 18 |
+| FA-02 | fixed acid out of the liver's cells | moves | liver bed cells to liver bed interstitium | crossing of the cell membrane | FL | 18 |
+| FA-03 | diet base | enters | stomach lumen | the meal's organic anions, delivered with its cations | boundary | 05 |
+| FA-04 | diet base absorption | moves | small intestine lumen to portal blood | absorption | GI | 18 |
+| FA-05 | diet base burned | used | cells of every bed | the oxidation reaction burns the organic anion to total carbon dioxide | MT | 18 |
+| FA-06 | speciation | moves | every watery space | acidity stated from the strong ion difference, the weak acids and carbon dioxide | BC | 08 |
+| FA-07 | fixed acid excreted | leaves | bladder | the kidney's excretion of the lumped anion with ammonium, as a feedback on the strong ion difference | RN | 18 |
 
 Closes on paper (fixed acid): fixed acid made = fixed acid excreted + change in stores.
 
-Closes on paper (diet base): diet base = diet base burned + change in stores.
+NT-03. Closes on paper (diet base): diet base = diet base burned + change in stores.
 
 The lumped anion is made in the liver bed's cells, crosses out of them, and moves through every watery space outside cells. The cells' own anions are a separate species that never crosses the cell membrane. Lactate and ketones are strong anions after speciation too, and they close in the fuels table. Hydrogen ion and bicarbonate are never amounts. Until ticket 18 the synthetic meal pairs its cations with chloride, as the slice's does.
 
@@ -267,22 +267,22 @@ The lumped anion is made in the liver bed's cells, crosses out of them, and move
 
 Pass 2. If research 06 keeps total calcium and phosphate in the lens, they are pass 1 (see what this changes in the plan). Parathyroid hormone holds calcium, and the kidney's saturable reclaim returns phosphate and magnesium after a load (19).
 
-| Term | Kind | Where | Law | Owner | Ticket |
-|---|---|---|---|---|---|
-| meal calcium | enters | stomach lumen | the meal's delivery | boundary | 05 |
-| meal phosphate | enters | stomach lumen | the meal's delivery | boundary | 05 |
-| meal magnesium | enters | stomach lumen | the meal's delivery | boundary | 05 |
-| mineral absorption | moves | small intestine lumen to portal blood | absorption of a share of each mineral | GI | 19 |
-| circulation, then capillary exchange | moves | blood, then interstitium | advection; Starling exchange and lymph | CV, FL | 06, 19 |
-| bone partner pool | moves | bone bed cells | fast exchange with bone's partner pool | MS | 19 |
-| cell phosphate and magnesium | moves | cells of every bed | phosphate moves into cells with insulin, and magnesium with the cells' content | FL | 19 |
-| filtration and reclaim | moves | glomerular bed, tubule | filtration, reclaim under parathyroid hormone for calcium, saturable reclaim for phosphate and magnesium | RN | 19 |
-| urine calcium | leaves | bladder | voiding | RN | 19 |
-| urine phosphate | leaves | bladder | voiding | RN | 19 |
-| urine magnesium | leaves | bladder | voiding | RN | 19 |
-| feces calcium | leaves | small intestine lumen | the unabsorbed share | GI | 19 |
-| feces phosphate | leaves | small intestine lumen | the unabsorbed share | GI | 19 |
-| feces magnesium | leaves | small intestine lumen | the unabsorbed share | GI | 19 |
+| ID | Term | Kind | Where | Law | Owner | Ticket |
+|---|---|---|---|---|---|---|
+| MI-01 | meal calcium | enters | stomach lumen | the meal's delivery | boundary | 05 |
+| MI-02 | meal phosphate | enters | stomach lumen | the meal's delivery | boundary | 05 |
+| MI-03 | meal magnesium | enters | stomach lumen | the meal's delivery | boundary | 05 |
+| MI-04 | mineral absorption | moves | small intestine lumen to portal blood | absorption of a share of each mineral | GI | 19 |
+| MI-05 | circulation, then capillary exchange | moves | blood, then interstitium | advection; Starling exchange and lymph | CV, FL | 06, 19 |
+| MI-06 | bone partner pool | moves | bone bed cells | fast exchange with bone's partner pool | MS | 19 |
+| MI-07 | cell phosphate and magnesium | moves | cells of every bed | phosphate moves into cells with insulin, and magnesium with the cells' content | FL | 19 |
+| MI-08 | filtration and reclaim | moves | glomerular bed, tubule | filtration, reclaim under parathyroid hormone for calcium, saturable reclaim for phosphate and magnesium | RN | 19 |
+| MI-09 | urine calcium | leaves | bladder | voiding | RN | 19 |
+| MI-10 | urine phosphate | leaves | bladder | voiding | RN | 19 |
+| MI-11 | urine magnesium | leaves | bladder | voiding | RN | 19 |
+| MI-12 | feces calcium | leaves | small intestine lumen | the unabsorbed share | GI | 19 |
+| MI-13 | feces phosphate | leaves | small intestine lumen | the unabsorbed share | GI | 19 |
+| MI-14 | feces magnesium | leaves | small intestine lumen | the unabsorbed share | GI | 19 |
 
 Closes on paper (calcium): meal calcium = urine calcium + feces calcium + change in stores.
 
@@ -290,28 +290,28 @@ Closes on paper (phosphate): meal phosphate = urine phosphate + feces phosphate 
 
 Closes on paper (magnesium): meal magnesium = urine magnesium + feces magnesium + change in stores.
 
-Until ticket 19 each mineral is a held store with balanced flows. Absorption in and excretion out run at equal synthetic rates, and bone and cell exchange are held. Phosphate is a weak acid in the strong-ion frame, so ticket 18 reads its total.
+NT-04. Until ticket 19 each mineral is a held store with balanced flows. Absorption in and excretion out run at equal synthetic rates, and bone and cell exchange are held. Phosphate is a weak acid in the strong-ion frame, so ticket 18 reads its total.
 
 #### The blood's cells and proteins
 
 Pass 2. No controller acts. Each store loses mass in proportion to its size, with production to match, so it returns to balance by itself (21).
 
-| Term | Kind | Where | Law | Owner | Ticket |
-|---|---|---|---|---|---|
-| hemoglobin production | made | central veins | red cell production to match the loss, entering the blood | HC | 21 |
-| hemoglobin carriage | moves | blood | advection; hemoglobin crosses no capillary wall | CV | 06 |
-| hemoglobin destruction | used | gut bed blood | first-order loss in proportion to the red cell mass | HC | 21 |
-| meal iron | enters | stomach lumen | the meal's delivery | boundary | 05 |
-| iron absorption | moves | small intestine lumen to portal blood | absorption, to match the loss | GI | 21 |
-| iron carriage | moves | blood and interstitium | advection, and exchange across the capillary wall | CV, FL | 21 |
-| iron into the store | moves | liver bed interstitium to liver bed cells | uptake into the store | HC | 21 |
-| iron out of the store | moves | liver bed cells to liver bed interstitium | release in proportion to the store | HC | 21 |
-| iron into the gut's cells | moves | gut bed interstitium to gut bed cells | uptake by the cells that line the gut | HC | 21 |
-| iron shed | moves | gut bed cells to the small intestine lumen | the gut's cells shed, carrying their iron in proportion to what they hold | GI | 21 |
-| feces iron | leaves | small intestine lumen | the unabsorbed share and the shed iron, by a fecal exit whose form ticket 21 states | GI | 21 |
-| albumin synthesis | made | liver bed plasma | constant synthesis, then production to match a first-order loss | HP | 14, 21 |
-| albumin exchange | moves | every bed | Starling exchange with albumin's reflection, and lymph | FL | slice |
-| albumin loss | used | liver bed plasma | a held loss equal to the constant synthesis, then first-order loss in proportion to the store | HP | 14, 21 |
+| ID | Term | Kind | Where | Law | Owner | Ticket |
+|---|---|---|---|---|---|---|
+| BP-01 | hemoglobin production | made | central veins | red cell production to match the loss, entering the blood | HC | 21 |
+| BP-02 | hemoglobin carriage | moves | blood | advection; hemoglobin crosses no capillary wall | CV | 06 |
+| BP-03 | hemoglobin destruction | used | gut bed blood | first-order loss in proportion to the red cell mass | HC | 21 |
+| BP-04 | meal iron | enters | stomach lumen | the meal's delivery | boundary | 05 |
+| BP-05 | iron absorption | moves | small intestine lumen to portal blood | absorption, to match the loss | GI | 21 |
+| BP-06 | iron carriage | moves | blood and interstitium | advection, and exchange across the capillary wall | CV, FL | 21 |
+| BP-07 | iron into the store | moves | liver bed interstitium to liver bed cells | uptake into the store | HC | 21 |
+| BP-08 | iron out of the store | moves | liver bed cells to liver bed interstitium | release in proportion to the store | HC | 21 |
+| BP-09 | iron into the gut's cells | moves | gut bed interstitium to gut bed cells | uptake by the cells that line the gut | HC | 21 |
+| BP-10 | iron shed | moves | gut bed cells to the small intestine lumen | the gut's cells shed, carrying their iron in proportion to what they hold | GI | 21 |
+| BP-11 | feces iron | leaves | small intestine lumen | the unabsorbed share and the shed iron, by a fecal exit whose form ticket 21 states | GI | 21 |
+| BP-12 | albumin synthesis | made | liver bed plasma | constant synthesis, then production to match a first-order loss | HP | 14, 21 |
+| BP-13 | albumin exchange | moves | every bed | Starling exchange with albumin's reflection, and lymph | FL | slice |
+| BP-14 | albumin loss | used | liver bed plasma | a held loss equal to the constant synthesis, then first-order loss in proportion to the store | HP | 14, 21 |
 
 Closes on paper (hemoglobin): hemoglobin production = hemoglobin destruction + change in stores.
 
@@ -319,7 +319,7 @@ Closes on paper (iron): meal iron = feces iron + change in stores.
 
 Closes on paper (albumin): albumin synthesis = albumin loss + change in stores.
 
-Hemoglobin is the red cell mass at rung 0, one amount whose partial volume stands for the red cells' volume (08, 21). Its making and loss are balanced flows that draw no iron from the store and return none. Platelets, leukocytes, globulins and clotting factors are absent, as coagulation and immunity at rest have zero flux (21).
+NT-05. Hemoglobin is the red cell mass at rung 0, one amount whose partial volume stands for the red cells' volume (08, 21). Its making and loss are balanced flows that draw no iron from the store and return none. Platelets, leukocytes, globulins and clotting factors are absent, as coagulation and immunity at rest have zero flux (21).
 
 ### The 13 systems at rung 0
 
@@ -327,147 +327,147 @@ Each row is one law or one stand-in. **Ticket** names the ticket that makes a dy
 
 #### CV. Cardiovascular
 
-| Kind | What | Law or reason | Ticket |
-|---|---|---|---|
-| dynamic | The pulsatile heart: four chambers with time-varying elastance, valves as modes, the rhythm's phase | the slice's laws (map default: pulsatile at rung 0) | slice |
-| dynamic | Compliance and resistance on every vascular edge of the whole body's map, except the liver bed's, which HP's sinusoidal law holds | the slice's edge laws on the new beds | 06 |
-| dynamic | Advection of every species the blood carries, hemoglobin included | the slice's advection, extended to each species a route carries | 06 |
-| dynamic | Hydrostatic head from site positions under posture | arrow 96, an anatomy relation | slice |
-| dynamic | Rate, contractility and vessel tone from receptor occupancy | the receptor layer | slice |
-| dynamic | Local flow that answers each bed's oxygen debt | arrow 90 | 09 |
-| dynamic | Viscosity from hematocrit, read by every vessel law | arrow 114 | 08 |
-| dynamic | Skin vessel tone under the thermostat's release at the skin junction | the receptor layer at the skin bed | 12 |
-| dynamic | Heat carried by blood between the core and skin heat stores | a heat advection law | 12 |
-| held | Every CV law runs at a reference temperature | no rung 0 CV law reads temperature (arrow 90's temperature field) | kept |
-| held | Ventricular wall stress as a field | one natriuretic peptide is secreted, on atrial stretch (arrow 79) | kept |
-| absent | The arrest rhythms, their hazard, and cardiac conduction | no healthy day enters them | none |
-| absent | The ECG waveform | open: whether a law or an observer makes it, and no ticket plans it (body map, Not yet specified) | none |
-| absent | Coronary territories, collaterals and watershed zones | one coronary bed stands for the heart's tissue (record 0002) | none |
-| cannot show | Arrhythmia, arrest, ischemia by coronary territory, tamponade, and pooling within one limb | the map holds none of the structure these need | none |
+| ID | Kind | What | Law or reason | Ticket |
+|---|---|---|---|---|
+| CV-01 | dynamic | The pulsatile heart: four chambers with time-varying elastance, valves as modes, the rhythm's phase | the slice's laws (map default: pulsatile at rung 0) | slice |
+| CV-02 | dynamic | Compliance and resistance on every vascular edge of the whole body's map, except the liver bed's, which HP's sinusoidal law holds | the slice's edge laws on the new beds | 06 |
+| CV-03 | dynamic | Advection of every species the blood carries, hemoglobin included | the slice's advection, extended to each species a route carries | 06 |
+| CV-04 | dynamic | Hydrostatic head from site positions under posture | arrow 96, an anatomy relation | slice |
+| CV-05 | dynamic | Rate, contractility and vessel tone from receptor occupancy | the receptor layer | slice |
+| CV-06 | dynamic | Local flow that answers each bed's oxygen debt | arrow 90 | 09 |
+| CV-07 | dynamic | Viscosity from hematocrit, read by every vessel law | arrow 114 | 08 |
+| CV-08 | dynamic | Skin vessel tone under the thermostat's release at the skin junction | the receptor layer at the skin bed | 12 |
+| CV-09 | dynamic | Heat carried by blood between the core and skin heat stores | a heat advection law | 12 |
+| CV-10 | held | Every CV law runs at a reference temperature | no rung 0 CV law reads temperature (arrow 90's temperature field) | kept |
+| CV-11 | held | Ventricular wall stress as a field | one natriuretic peptide is secreted, on atrial stretch (arrow 79) | kept |
+| CV-12 | absent | The arrest rhythms, their hazard, and cardiac conduction | no healthy day enters them | none |
+| CV-13 | absent | The ECG waveform | open: whether a law or an observer makes it, and no ticket plans it (body map, Not yet specified) | none |
+| CV-14 | absent | Coronary territories, collaterals and watershed zones | one coronary bed stands for the heart's tissue (record 0002) | none |
+| CV-15 | cannot show | Arrhythmia, arrest, ischemia by coronary territory, tamponade, and pooling within one limb | the map holds none of the structure these need | none |
 
 #### RS. Respiratory
 
-| Kind | What | Law or reason | Ticket |
-|---|---|---|---|
-| dynamic | One alveolar unit with a shunt and a dead space, filled by a tidal breath | the equation of motion for a breath (map default; ticket 10 prototypes quasi-steady alveolar gas before it chooses) | 10 |
-| dynamic | Diffusion of oxygen and carbon dioxide across the gas-exchange surface | alveolar exchange, reading pulmonary capillary flow (arrow 81) | 10 |
-| dynamic | The pleural space's pressure, felt by every bed it encloses | the breath's pleural pressure replaces the slice's held constant (arrow 82) | 10 |
-| dynamic | The resting lung volume, which follows posture | the equation of motion's resting point | 10 |
-| dynamic | Water vapor and heat that leave in expired gas, drawn from the pulmonary bed's interstitium and the core heat store | airway heat and water loss | 10 |
-| dynamic | The work of breathing charged to metabolism, and the pump's load on MS | arrows 84 and 85 | 10 |
-| dynamic | Lung stretch reported to NS | arrow 83 | 11 |
-| held | Lung water | no rung 0 lung law reads it (arrow 110) | kept |
-| held | Intra-abdominal pressure on the diaphragm | a held constant on a healthy day (arrow 103) | kept |
-| absent | More than one alveolar unit, airway resistance by generation, hypoxic vasoconstriction, the bronchial circulation, cough | the first three are ticket 10's non-goals and cough is ticket 11's. The bronchial circulation is absent at rung 0, as one unit stands for the lungs (record 0002) | none |
-| absent | Pleural fluid as an amount | a left-out space: no law moves it on a healthy day | none |
-| cannot show | Ventilation and perfusion mismatch, regional disease, atelectasis, pneumothorax, effusion, bronchospasm | one unit cannot hold them | none |
+| ID | Kind | What | Law or reason | Ticket |
+|---|---|---|---|---|
+| RS-01 | dynamic | One alveolar unit with a shunt and a dead space, filled by a tidal breath | the equation of motion for a breath (map default; ticket 10 prototypes quasi-steady alveolar gas before it chooses) | 10 |
+| RS-02 | dynamic | Diffusion of oxygen and carbon dioxide across the gas-exchange surface | alveolar exchange, reading pulmonary capillary flow (arrow 81) | 10 |
+| RS-03 | dynamic | The pleural space's pressure, felt by every bed it encloses | the breath's pleural pressure replaces the slice's held constant (arrow 82) | 10 |
+| RS-04 | dynamic | The resting lung volume, which follows posture | the equation of motion's resting point | 10 |
+| RS-05 | dynamic | Water vapor and heat that leave in expired gas, drawn from the pulmonary bed's interstitium and the core heat store | airway heat and water loss | 10 |
+| RS-06 | dynamic | The work of breathing charged to metabolism, and the pump's load on MS | arrows 84 and 85 | 10 |
+| RS-07 | dynamic | Lung stretch reported to NS | arrow 83 | 11 |
+| RS-08 | held | Lung water | no rung 0 lung law reads it (arrow 110) | kept |
+| RS-09 | held | Intra-abdominal pressure on the diaphragm | a held constant on a healthy day (arrow 103) | kept |
+| RS-10 | absent | More than one alveolar unit, airway resistance by generation, hypoxic vasoconstriction, the bronchial circulation, cough | the first three are ticket 10's non-goals and cough is ticket 11's. The bronchial circulation is absent at rung 0, as one unit stands for the lungs (record 0002) | none |
+| RS-11 | absent | Pleural fluid as an amount | a left-out space: no law moves it on a healthy day | none |
+| RS-12 | cannot show | Ventilation and perfusion mismatch, regional disease, atelectasis, pneumothorax, effusion, bronchospasm | one unit cannot hold them | none |
 
 #### NS. Nervous
 
-| Kind | What | Law or reason | Ticket |
-|---|---|---|---|
-| dynamic | The baroreflex: stretch afferents, and norepinephrine and acetylcholine release, reuptake and clearance at every junction | the slice's laws (arrow 77) | slice |
-| dynamic | The chemoreflex: a central sensor on the brain bed's acidity, which BC states from ticket 08, and a peripheral sensor on arterial saturation and carbon dioxide at the sampled systemic arteries, driving the pump's junction. Sleep shifts its set point and lowers its gain | arrows 86 and 88 | 11 |
-| dynamic | The thermostat: core temperature (arrow 91) and skin temperature against a set point that follows the clock and steps down in sleep, driving release on skin vessels and sweat glands at the skin junction, and the shiver drive | arrows 87 and 91 | 12 |
-| dynamic | The osmoreceptor and the volume drive to vasopressin | arrow 89's vasopressin field | 17 |
-| dynamic | Sleep's gain on sympathetic traffic | the sleep state input (05) | 25 |
-| held | The circadian phase and the CRH drive to EN | the clock reaches every law as a boundary input (05), as foundation 06 says for arrow 89, so NS relays neither | kept |
-| held | The thermostat's set point and its sweat drive as fields of arrow 87 | the set point is NS memory, and sweat answers release at the skin junction | kept |
-| held | Brain water and intracranial pressure | no skull enclosure at rung 0 (arrow 111) | kept |
-| held | Ammonia's effect on the brain, and the fever set point shift | no ammonia pool, and immunity at rest (arrows 100 and 108) | kept |
-| absent | A clock oscillator, REM sleep, and sleep the body decides | the non-goals of tickets 05 and 25 | none |
-| absent | Consciousness, pain, voluntary movement and breathing, thirst, cerebral autoregulation, transport delays | no conserved quantity or lens reading needs them on a healthy day | none |
-| cannot show | Orthostatic syncope, raised intracranial pressure, stroke, sedation, delirium, seizure, pain, periodic breathing | the laws they need are absent | none |
+| ID | Kind | What | Law or reason | Ticket |
+|---|---|---|---|---|
+| NS-01 | dynamic | The baroreflex: stretch afferents, and norepinephrine and acetylcholine release, reuptake and clearance at every junction | the slice's laws (arrow 77) | slice |
+| NS-02 | dynamic | The chemoreflex: a central sensor on the brain bed's acidity, which BC states from ticket 08, and a peripheral sensor on arterial saturation and carbon dioxide at the sampled systemic arteries, driving the pump's junction. Sleep shifts its set point and lowers its gain | arrows 86 and 88 | 11 |
+| NS-03 | dynamic | The thermostat: core temperature (arrow 91) and skin temperature against a set point that follows the clock and steps down in sleep, driving release on skin vessels and sweat glands at the skin junction, and the shiver drive | arrows 87 and 91 | 12 |
+| NS-04 | dynamic | The osmoreceptor and the volume drive to vasopressin | arrow 89's vasopressin field | 17 |
+| NS-05 | dynamic | Sleep's gain on sympathetic traffic | the sleep state input (05) | 25 |
+| NS-06 | held | The circadian phase and the CRH drive to EN | the clock reaches every law as a boundary input (05), as foundation 06 says for arrow 89, so NS relays neither | kept |
+| NS-07 | held | The thermostat's set point and its sweat drive as fields of arrow 87 | the set point is NS memory, and sweat answers release at the skin junction | kept |
+| NS-08 | held | Brain water and intracranial pressure | no skull enclosure at rung 0 (arrow 111) | kept |
+| NS-09 | held | Ammonia's effect on the brain, and the fever set point shift | no ammonia pool, and immunity at rest (arrows 100 and 108) | kept |
+| NS-10 | absent | A clock oscillator, REM sleep, and sleep the body decides | the non-goals of tickets 05 and 25 | none |
+| NS-11 | absent | Consciousness, pain, voluntary movement and breathing, thirst, cerebral autoregulation, transport delays | no conserved quantity or lens reading needs them on a healthy day | none |
+| NS-12 | cannot show | Orthostatic syncope, raised intracranial pressure, stroke, sedation, delirium, seizure, pain, periodic breathing | the laws they need are absent | none |
 
 #### RN. Renal
 
-| Kind | What | Law or reason | Ticket |
-|---|---|---|---|
-| dynamic | Filtration, one grouped tubule and collecting duct, water reclaim under vasopressin, saturable sodium and potassium reclaim, and tubuloglomerular feedback | the slice's laws (arrow 97) | slice |
-| dynamic | Filtration and reclaim of each new small solute: glucose up to its limit, urea in part, creatinine not at all, total carbon dioxide | tubular laws per species | 14, 15, 16, 18 |
-| dynamic | Renin secretion | arrow 98 | 17 |
-| dynamic | Sodium reclaim that answers aldosterone, the peptide and the renal bed's own pressure, so pressure natriuresis shows as a check | the kidney's pressure answer (curation study, need RN-L04: a check, never a law) | 17 |
-| dynamic | Potassium secretion under aldosterone, and the clock's gain on filtration | the clock input (05) | 17 |
-| dynamic | Ammonium made from amino acids in the peritubular bed's cells, which stand for the tubule's cells, and secreted with chloride and the lumped anion, as the feedback on the strong ion difference | | 18 |
-| dynamic | Calcium reclaim under parathyroid hormone, and saturable phosphate and magnesium reclaim | | 19 |
-| dynamic | The bladder: urine collects, and leaves at a void that is an event of the day | | 22 |
-| held | Intra-abdominal pressure on the kidney | a held constant on a healthy day (arrow 102) | kept |
-| absent | Erythropoietin and calcitriol as moving hormones | the non-goals of tickets 19 and 21 | none |
-| absent | Nephrons by type, the medulla's gradient, renal nerves beyond the slice's, drug excretion, dialysis | one grouped nephron stands for all (record 0002), and renal nerves beyond the slice's are ticket 17's non-goal. Drugs and dialysis are absent at rung 0 | none |
-| cannot show | Acute kidney injury, obstruction, a concentrating defect from the medulla, the urge to void, bladder pressure | one grouped nephron and no bladder wall | none |
+| ID | Kind | What | Law or reason | Ticket |
+|---|---|---|---|---|
+| RN-01 | dynamic | Filtration, one grouped tubule and collecting duct, water reclaim under vasopressin, saturable sodium and potassium reclaim, and tubuloglomerular feedback | the slice's laws (arrow 97) | slice |
+| RN-02 | dynamic | Filtration and reclaim of each new small solute: glucose up to its limit, urea in part, creatinine not at all, total carbon dioxide | tubular laws per species | 14, 15, 16, 18 |
+| RN-03 | dynamic | Renin secretion | arrow 98 | 17 |
+| RN-04 | dynamic | Sodium reclaim that answers aldosterone, the peptide and the renal bed's own pressure, so pressure natriuresis shows as a check | the kidney's pressure answer (curation study, need RN-L04: a check, never a law) | 17 |
+| RN-05 | dynamic | Potassium secretion under aldosterone, and the clock's gain on filtration | the clock input (05) | 17 |
+| RN-06 | dynamic | Ammonium made from amino acids in the peritubular bed's cells, which stand for the tubule's cells, and secreted with chloride and the lumped anion, as the feedback on the strong ion difference | | 18 |
+| RN-07 | dynamic | Calcium reclaim under parathyroid hormone, and saturable phosphate and magnesium reclaim | | 19 |
+| RN-08 | dynamic | The bladder: urine collects, and leaves at a void that is an event of the day | | 22 |
+| RN-09 | held | Intra-abdominal pressure on the kidney | a held constant on a healthy day (arrow 102) | kept |
+| RN-10 | absent | Erythropoietin and calcitriol as moving hormones | the non-goals of tickets 19 and 21 | none |
+| RN-11 | absent | Nephrons by type, the medulla's gradient, renal nerves beyond the slice's, drug excretion, dialysis | one grouped nephron stands for all (record 0002), and renal nerves beyond the slice's are ticket 17's non-goal. Drugs and dialysis are absent at rung 0 | none |
+| RN-12 | cannot show | Acute kidney injury, obstruction, a concentrating defect from the medulla, the urge to void, bladder pressure | one grouped nephron and no bladder wall | none |
 
 #### HP. Hepatic
 
-| Kind | What | Law or reason | Ticket |
-|---|---|---|---|
-| dynamic | The liver bed on the portal circuit, taking portal and arterial blood through its sinusoidal edge law | arrow 99, an anatomy relation | 14 |
-| dynamic | Glycogen made and broken down under portal insulin and glucagon | | 14 |
-| dynamic | Gluconeogenesis from lactate, amino acids and glycerol, and urea from amino acids, each reaction giving its energy difference as heat | reactions (ticket 02) | 14 |
-| dynamic | The sulfur of the diet's protein posted as fixed acid by the amino acid reaction | | 18 |
-| dynamic | Albumin synthesis: constant with a matching held loss, then production to match a first-order loss | | 14, 21 |
-| dynamic | First-pass clearance of insulin | | 15 |
-| dynamic | Ketones from fatty acids overnight | | 16 |
-| dynamic | Cortisol's action on the glucose output | the receptor layer | 20 |
-| held | Every HP law runs at a reference temperature | arrow 93 | kept |
-| held | Ammonia | urea is made with no ammonia pool, so arrow 100 carries nothing | kept |
-| absent | Angiotensinogen as an amount | its supply is a parameter of angiotensin II's making (17) | none |
-| absent | Bile, the enterohepatic circulation, drug metabolism, clotting factors, hepcidin, zones within the liver | bile, drug clearance and zones are ticket 14's non-goals, and clotting factors go with coagulation at rest (21). The enterohepatic circulation and hepcidin are absent at rung 0 | none |
-| cannot show | Liver failure, cholestasis, encephalopathy, coagulopathy, first-pass drug metabolism | the laws they need are absent | none |
+| ID | Kind | What | Law or reason | Ticket |
+|---|---|---|---|---|
+| HP-01 | dynamic | The liver bed on the portal circuit, taking portal and arterial blood through its sinusoidal edge law | arrow 99, an anatomy relation | 14 |
+| HP-02 | dynamic | Glycogen made and broken down under portal insulin and glucagon | | 14 |
+| HP-03 | dynamic | Gluconeogenesis from lactate, amino acids and glycerol, and urea from amino acids, each reaction giving its energy difference as heat | reactions (ticket 02) | 14 |
+| HP-04 | dynamic | The sulfur of the diet's protein posted as fixed acid by the amino acid reaction | | 18 |
+| HP-05 | dynamic | Albumin synthesis: constant with a matching held loss, then production to match a first-order loss | | 14, 21 |
+| HP-06 | dynamic | First-pass clearance of insulin | | 15 |
+| HP-07 | dynamic | Ketones from fatty acids overnight | | 16 |
+| HP-08 | dynamic | Cortisol's action on the glucose output | the receptor layer | 20 |
+| HP-09 | held | Every HP law runs at a reference temperature | arrow 93 | kept |
+| HP-10 | held | Ammonia | urea is made with no ammonia pool, so arrow 100 carries nothing | kept |
+| HP-11 | absent | Angiotensinogen as an amount | its supply is a parameter of angiotensin II's making (17) | none |
+| HP-12 | absent | Bile, the enterohepatic circulation, drug metabolism, clotting factors, hepcidin, zones within the liver | bile, drug clearance and zones are ticket 14's non-goals, and clotting factors go with coagulation at rest (21). The enterohepatic circulation and hepcidin are absent at rung 0 | none |
+| HP-13 | cannot show | Liver failure, cholestasis, encephalopathy, coagulopathy, first-pass drug metabolism | the laws they need are absent | none |
 
 #### GI. Gastrointestinal
 
-| Kind | What | Law or reason | Ticket |
-|---|---|---|---|
-| dynamic | Stomach and small intestine lumens on the gut network, with gastric emptying | | 13 |
-| dynamic | Absorption of water, sodium, potassium, chloride, glucose and amino acids into portal blood, and of fat by the lymph route | arrow 104, an anatomy relation | 13 |
-| dynamic | The fecal exit of water, sodium and potassium, a declared share of what the stomach empties, and of chloride, paired one for one with sodium and potassium | | 13 |
-| dynamic | The fecal exit of glucose, amino acids and triglyceride, held at zero until then | | 16 |
-| dynamic | Absorption of the diet's organic anion | | 18 |
-| dynamic | Absorption of calcium, phosphate and magnesium | | 19 |
-| dynamic | Absorption of iron to match its loss, and the shedding that carries the gut's cells and their iron into the lumen | | 21 |
-| held | Gut secretion and its reabsorption | no law; a declared reference water sets the small intestine's resting volume (ticket 13) | kept |
-| held | Abdominal pressure | GI's held compliance on the abdominal space, felt by every bed it encloses (arrows 101 to 103) | kept |
-| held | Gut wall water | no rung 0 gut law reads it (arrow 112) | kept |
-| absent | The colon, motility under nervous control, the enteric nervous system, gut hormones, bleeding into the lumen | the colon and motility under nervous control are ticket 13's non-goals, and gut hormones ticket 15's. The enteric nervous system and bleeding into the lumen are absent at rung 0 | none |
-| cannot show | Vomiting, diarrhea and their losses, ileus, gut bleeding, the incretin effect | the laws they need are absent | none |
+| ID | Kind | What | Law or reason | Ticket |
+|---|---|---|---|---|
+| GI-01 | dynamic | Stomach and small intestine lumens on the gut network, with gastric emptying | | 13 |
+| GI-02 | dynamic | Absorption of water, sodium, potassium, chloride, glucose and amino acids into portal blood, and of fat by the lymph route | arrow 104, an anatomy relation | 13 |
+| GI-03 | dynamic | The fecal exit of water, sodium and potassium, a declared share of what the stomach empties, and of chloride, paired one for one with sodium and potassium | | 13 |
+| GI-04 | dynamic | The fecal exit of glucose, amino acids and triglyceride, held at zero until then | | 16 |
+| GI-05 | dynamic | Absorption of the diet's organic anion | | 18 |
+| GI-06 | dynamic | Absorption of calcium, phosphate and magnesium | | 19 |
+| GI-07 | dynamic | Absorption of iron to match its loss, and the shedding that carries the gut's cells and their iron into the lumen | | 21 |
+| GI-08 | held | Gut secretion and its reabsorption | no law; a declared reference water sets the small intestine's resting volume (ticket 13) | kept |
+| GI-09 | held | Abdominal pressure | GI's held compliance on the abdominal space, felt by every bed it encloses (arrows 101 to 103) | kept |
+| GI-10 | held | Gut wall water | no rung 0 gut law reads it (arrow 112) | kept |
+| GI-11 | absent | The colon, motility under nervous control, the enteric nervous system, gut hormones, bleeding into the lumen | the colon and motility under nervous control are ticket 13's non-goals, and gut hormones ticket 15's. The enteric nervous system and bleeding into the lumen are absent at rung 0 | none |
+| GI-12 | cannot show | Vomiting, diarrhea and their losses, ileus, gut bleeding, the incretin effect | the laws they need are absent | none |
 
 #### EN. Endocrine
 
-| Kind | What | Law or reason | Ticket |
-|---|---|---|---|
-| dynamic | Insulin and glucagon secreted into portal blood against glucose | | 15 |
-| dynamic | Vasopressin secreted against NS's osmotic and volume drive, rising at night, with first-order clearance | arrow 89's vasopressin field | 17 |
-| dynamic | Renin to angiotensin II to aldosterone, with aldosterone also answering potassium | arrow 98 | 17 |
-| dynamic | The natriuretic peptide secreted against atrial wall stress | arrow 79; EN owns the secretion (fork owners) | 17 |
-| dynamic | Parathyroid hormone holding calcium | | 19 |
-| dynamic | Cortisol secreted on a daily profile the clock drives, with its clearance | the clock input (05) | 20 |
-| held | The circadian phase and the CRH drive from NS | EN reads the clock input directly (arrow 89) | kept |
-| absent | Epinephrine, thyroid hormones, growth hormone, incretins, and erythropoietin and calcitriol as moving hormones | no conserved quantity, controller or lens reading of a healthy day needs them. This answers ticket 15's question on epinephrine | none |
-| cannot show | The stress response, counter-regulation of a low glucose beyond glucagon, thyroid disease, the incretin effect, pulsed secretion | the hormones are absent | none |
+| ID | Kind | What | Law or reason | Ticket |
+|---|---|---|---|---|
+| EN-01 | dynamic | Insulin and glucagon secreted into portal blood against glucose | | 15 |
+| EN-02 | dynamic | Vasopressin secreted against NS's osmotic and volume drive, rising at night, with first-order clearance | arrow 89's vasopressin field | 17 |
+| EN-03 | dynamic | Renin to angiotensin II to aldosterone, with aldosterone also answering potassium | arrow 98 | 17 |
+| EN-04 | dynamic | The natriuretic peptide secreted against atrial wall stress | arrow 79; EN owns the secretion (fork owners) | 17 |
+| EN-05 | dynamic | Parathyroid hormone holding calcium | | 19 |
+| EN-06 | dynamic | Cortisol secreted on a daily profile the clock drives, with its clearance | the clock input (05) | 20 |
+| EN-07 | held | The circadian phase and the CRH drive from NS | EN reads the clock input directly (arrow 89) | kept |
+| EN-08 | absent | Epinephrine, thyroid hormones, growth hormone, incretins, and erythropoietin and calcitriol as moving hormones | no conserved quantity, controller or lens reading of a healthy day needs them. This answers ticket 15's question on epinephrine | none |
+| EN-09 | cannot show | The stress response, counter-regulation of a low glucose beyond glucagon, thyroid disease, the incretin effect, pulsed secretion | the hormones are absent | none |
 
 #### BC. Blood chemistry
 
-| Kind | What | Law or reason | Ticket |
-|---|---|---|---|
-| dynamic | Oxygen's saturation and partial pressure from its content and hemoglobin | algebraic rows that write no amount | 08 |
-| dynamic | Acidity in every watery space from the strong ion difference, the weak acids and total carbon dioxide, with carbon dioxide's dissolved, bicarbonate and bound forms | algebraic rows (map default). By default ticket 08 states them with the lumped anion and the diet's organic anion held, and ticket 18 adds their making and excretion. Which ticket states them waits on a ruling (what this changes in the plan) | 08 |
-| dynamic | Ionized calcium | an algebraic row | 19 |
-| held | Every speciation runs at a reference temperature | arrow 94 | kept |
-| absent | Transfers across the cell membrane | FL and MT own the membrane's routes, so BC writes no amount | none |
-| absent | Red cell chemistry, buffering inside cells and bone, drug binding | buffering inside cells and bone are ticket 18's non-goals. Red cells have no space, because hemoglobin is a mass in blood (08), and there are no drugs | none |
-| cannot show | The oxygen curve's adaptation, intracellular acidosis, bone's buffering in chronic acidosis, the alkaline tide after a meal unless research 14 sources its size | the laws they need are absent | none |
+| ID | Kind | What | Law or reason | Ticket |
+|---|---|---|---|---|
+| BC-01 | dynamic | Oxygen's saturation and partial pressure from its content and hemoglobin | algebraic rows that write no amount | 08 |
+| BC-02 | dynamic | Acidity in every watery space from the strong ion difference, the weak acids and total carbon dioxide, with carbon dioxide's dissolved, bicarbonate and bound forms | algebraic rows (map default). By default ticket 08 states them with the lumped anion and the diet's organic anion held, and ticket 18 adds their making and excretion. Which ticket states them waits on a ruling (what this changes in the plan) | 08 |
+| BC-03 | dynamic | Ionized calcium | an algebraic row | 19 |
+| BC-04 | held | Every speciation runs at a reference temperature | arrow 94 | kept |
+| BC-05 | absent | Transfers across the cell membrane | FL and MT own the membrane's routes, so BC writes no amount | none |
+| BC-06 | absent | Red cell chemistry, buffering inside cells and bone, drug binding | buffering inside cells and bone are ticket 18's non-goals. Red cells have no space, because hemoglobin is a mass in blood (08), and there are no drugs | none |
+| BC-07 | cannot show | The oxygen curve's adaptation, intracellular acidosis, bone's buffering in chronic acidosis, the alkaline tide after a meal unless research 14 sources its size | the laws they need are absent | none |
 
 #### HC. Hematology and coagulation
 
-| Kind | What | Law or reason | Ticket |
-|---|---|---|---|
-| dynamic | Hemoglobin as a mass in blood, so its concentration follows dilution and hematocrit sets viscosity | arrow 114's viscosity field | 08 |
-| dynamic | Red cell mass lost in proportion to its size, with production to match | | 21 |
-| dynamic | Iron's store in the liver bed's cells, filled from blood and released to it in proportion to its size, and iron's uptake by the gut's cells | | 21 |
-| held | Coagulation's fields | held at zero, and ticket 21 declares coagulation at zero flux with its cannot-show list (arrow 114's bleeding competence and thrombosis fields) | kept |
-| held | Every HC law runs at a reference temperature | arrow 92 | kept |
-| absent | Platelets, leukocytes, clotting factors, red cell age, erythropoietin as a moving hormone | ticket 21's non-goals | none |
-| cannot show | Bleeding, clotting, thrombosis, erythropoietin's answer to hypoxia or bleeding, iron limiting red cell production, polycythemia, a white cell response | the laws they need are absent | none |
+| ID | Kind | What | Law or reason | Ticket |
+|---|---|---|---|---|
+| HC-01 | dynamic | Hemoglobin as a mass in blood, so its concentration follows dilution and hematocrit sets viscosity | arrow 114's viscosity field | 08 |
+| HC-02 | dynamic | Red cell mass lost in proportion to its size, with production to match | | 21 |
+| HC-03 | dynamic | Iron's store in the liver bed's cells, filled from blood and released to it in proportion to its size, and iron's uptake by the gut's cells | | 21 |
+| HC-04 | held | Coagulation's fields | held at zero, and ticket 21 declares coagulation at zero flux with its cannot-show list (arrow 114's bleeding competence and thrombosis fields) | kept |
+| HC-05 | held | Every HC law runs at a reference temperature | arrow 92 | kept |
+| HC-06 | absent | Platelets, leukocytes, clotting factors, red cell age, erythropoietin as a moving hormone | ticket 21's non-goals | none |
+| HC-07 | cannot show | Bleeding, clotting, thrombosis, erythropoietin's answer to hypoxia or bleeding, iron limiting red cell production, polycythemia, a white cell response | the laws they need are absent | none |
 
 #### IM. Immune
 
@@ -480,113 +480,113 @@ Each row is one law or one stand-in. **Ticket** names the ticket that makes a dy
 
 #### FL. Fluids and endothelium
 
-| Kind | What | Law or reason | Ticket |
-|---|---|---|---|
-| dynamic | Starling exchange at every bed, interstitial pressure, and lymph return | the slice's laws (arrow 80) | slice |
-| dynamic | Each new solute's crossing of the capillary wall, gases excepted | the slice's exchange law per species, or a keep-back until the species' ticket | 06 |
-| dynamic | Potassium moved into cells by insulin | the receptor layer | 15 |
-| dynamic | Water across the cell membrane by tonicity, and the sodium pump against a leak, with the pump's energy charged to metabolism | | 17 |
-| dynamic | Phosphate moved into cells with insulin | | 19 |
-| held | The vessel wall's permeability and glycocalyx | the healthy values (arrow 106) | kept |
-| held | Lung, brain, gut wall, skin and compartment water as coupling fields | no rung 0 law reads them (arrows 110 to 113) | kept |
-| absent | Pleural, peritoneal and joint fluid, and the cerebrospinal fluid | left-out spaces: no law moves them on a healthy day | none |
-| absent | A two-pore wall, and exchange in lymph nodes | record 0002 | none |
-| cannot show | Edema inside a grouped region, capillary leak, effusion, cerebral edema, third spacing | the structure and laws they need are absent | none |
+| ID | Kind | What | Law or reason | Ticket |
+|---|---|---|---|---|
+| FL-01 | dynamic | Starling exchange at every bed, interstitial pressure, and lymph return | the slice's laws (arrow 80) | slice |
+| FL-02 | dynamic | Each new solute's crossing of the capillary wall, gases excepted | the slice's exchange law per species, or a keep-back until the species' ticket | 06 |
+| FL-03 | dynamic | Potassium moved into cells by insulin | the receptor layer | 15 |
+| FL-04 | dynamic | Water across the cell membrane by tonicity, and the sodium pump against a leak, with the pump's energy charged to metabolism | | 17 |
+| FL-05 | dynamic | Phosphate moved into cells with insulin | | 19 |
+| FL-06 | held | The vessel wall's permeability and glycocalyx | the healthy values (arrow 106) | kept |
+| FL-07 | held | Lung, brain, gut wall, skin and compartment water as coupling fields | no rung 0 law reads them (arrows 110 to 113) | kept |
+| FL-08 | absent | Pleural, peritoneal and joint fluid, and the cerebrospinal fluid | left-out spaces: no law moves them on a healthy day | none |
+| FL-09 | absent | A two-pore wall, and exchange in lymph nodes | record 0002 | none |
+| FL-10 | cannot show | Edema inside a grouped region, capillary leak, effusion, cerebral edema, third spacing | the structure and laws they need are absent | none |
 
 #### MT. Metabolism and thermal
 
-| Kind | What | Law or reason | Ticket |
-|---|---|---|---|
-| dynamic | Oxygen and carbon dioxide across the capillary wall and the cell membrane, and the tissue carbon dioxide store | diffusion | 08, 09 |
-| dynamic | Each bed burns fuel with oxygen into carbon dioxide, water and heat: glucose and fatty acids in a fixed proportion with lactate's oxidation, then each bed's own mix | a reaction (ticket 02); arrow 78 | 09, 16 |
-| dynamic | Oxygen debt and lactate when supply falls short | arrow 90 | 09 |
-| dynamic | Fuels across the cell membrane: glucose without insulin in every bed and with insulin in muscle and fat, and the other fuels | the receptor layer | 09, 15, 16 |
-| dynamic | Fat stored after meals and released overnight, fatty acid and ketone oxidation, and the heat a meal adds | | 16 |
-| dynamic | The diet's organic anion burned to total carbon dioxide | | 18 |
-| dynamic | Two heat stores, core and skin, with conduction between them, radiation, convection, evaporation and sweat to the room, sweat answering release at the skin junction, and shivering's heat in the muscle bed | arrows 87 and 91 | 12 |
-| dynamic | Sleep's gain on each bed's metabolic rate | the sleep state input (05) | 25 |
-| held | Mitochondrial efficiency | the healthy value (arrow 109) | kept |
-| absent | More than two heat stores, exercise and fever (ticket 12's non-goals), and temperature's effect on rate (ticket 09's) | | none |
-| cannot show | Heat illness, regional temperature differences, starvation | the structure and laws they need are absent | none |
+| ID | Kind | What | Law or reason | Ticket |
+|---|---|---|---|---|
+| MT-01 | dynamic | Oxygen and carbon dioxide across the capillary wall and the cell membrane, and the tissue carbon dioxide store | diffusion | 08, 09 |
+| MT-02 | dynamic | Each bed burns fuel with oxygen into carbon dioxide, water and heat: glucose and fatty acids in a fixed proportion with lactate's oxidation, then each bed's own mix | a reaction (ticket 02); arrow 78 | 09, 16 |
+| MT-03 | dynamic | Oxygen debt and lactate when supply falls short | arrow 90 | 09 |
+| MT-04 | dynamic | Fuels across the cell membrane: glucose without insulin in every bed and with insulin in muscle and fat, and the other fuels | the receptor layer | 09, 15, 16 |
+| MT-05 | dynamic | Fat stored after meals and released overnight, fatty acid and ketone oxidation, and the heat a meal adds | | 16 |
+| MT-06 | dynamic | The diet's organic anion burned to total carbon dioxide | | 18 |
+| MT-07 | dynamic | Two heat stores, core and skin, with conduction between them, radiation, convection, evaporation and sweat to the room, sweat answering release at the skin junction, and shivering's heat in the muscle bed | arrows 87 and 91 | 12 |
+| MT-08 | dynamic | Sleep's gain on each bed's metabolic rate | the sleep state input (05) | 25 |
+| MT-09 | held | Mitochondrial efficiency | the healthy value (arrow 109) | kept |
+| MT-10 | absent | More than two heat stores, exercise and fever (ticket 12's non-goals), and temperature's effect on rate (ticket 09's) | | none |
+| MT-11 | cannot show | Heat illness, regional temperature differences, starvation | the structure and laws they need are absent | none |
 
 #### MS. Musculoskeletal and skin
 
-| Kind | What | Law or reason | Ticket |
-|---|---|---|---|
-| dynamic | The respiratory pump's force, which RS reads, and its junction, where NS's drive arrives as release | arrows 85, 88 and 95 | 10, 11 |
-| dynamic | Muscle glycogen and body protein turning over at their smallest, and creatinine made from muscle | | 16 |
-| dynamic | Bone's partner pool for calcium, phosphate and magnesium | | 19 |
-| held | Respiratory muscle fatigue | a resting day has no fatigue law (arrow 95) | kept |
-| held | Skin and compartment water | arrow 113 | kept |
-| absent | Voluntary movement, posture as muscle work, junctions other than the pump's, bone remodeling, pressure injury | posture is a boundary input; no healthy day needs the rest | none |
-| cannot show | Weakness, fatigue, rhabdomyolysis, compartment syndrome, fracture, pressure injury | the laws they need are absent | none |
+| ID | Kind | What | Law or reason | Ticket |
+|---|---|---|---|---|
+| MS-01 | dynamic | The respiratory pump's force, which RS reads, and its junction, where NS's drive arrives as release | arrows 85, 88 and 95 | 10, 11 |
+| MS-02 | dynamic | Muscle glycogen and body protein turning over at their smallest, and creatinine made from muscle | | 16 |
+| MS-03 | dynamic | Bone's partner pool for calcium, phosphate and magnesium | | 19 |
+| MS-04 | held | Respiratory muscle fatigue | a resting day has no fatigue law (arrow 95) | kept |
+| MS-05 | held | Skin and compartment water | arrow 113 | kept |
+| MS-06 | absent | Voluntary movement, posture as muscle work, junctions other than the pump's, bone remodeling, pressure injury | posture is a boundary input; no healthy day needs the rest | none |
+| MS-07 | cannot show | Weakness, fatigue, rhabdomyolysis, compartment syndrome, fracture, pressure injury | the laws they need are absent | none |
 
 ### The species, spaces and sites ticket 03 builds from
 
-Ticket 03 adds these once, so no loop ticket edits a closed list. "Blood" means each vessel lumen and each bed's plasma.
+NT-06. Ticket 03 adds these once, so no loop ticket edits a closed list. "Blood" means each vessel lumen and each bed's plasma.
 
-| Species | Measure | Charge | Conserved quantities | Spaces | First moved by |
-|---|---|---|---|---|---|
-| oxygen | amount | 0 | oxygen | every watery space, alveolar gas, airway gas | 08 |
-| carbon dioxide, total | amount | a neutral moiety; speciation gives bicarbonate's charge | carbon dioxide | every watery space, urinary lumens, alveolar gas, airway gas | 08 |
-| nitrogen gas | amount | 0 | its own: it enters and leaves with each breath and crosses no wall | alveolar gas, airway gas | 10 |
-| water (exists) | volume | 0 | water | adds vapor in the alveolar and airway gas | 10 |
-| glucose | amount | 0 | the fuels, energy | every watery space, gut and urinary lumens | 09 |
-| glycogen | mass | 0 | the fuels, energy | cells of the liver and muscle beds | 14 |
-| triglyceride | mass | 0 | the fuels, energy | gut lumen, every capillary bed's interstitium, blood, cells of the fat bed | 13 |
-| fatty acids | amount | 0 at rung 0 | the fuels, energy | every watery space | 09 |
-| glycerol | amount | 0 | the fuels, energy | every watery space | 14 |
-| amino acids, one lumped species | amount | 0 | the fuels, nitrogen, energy | every watery space, gut and urinary lumens | 13 |
-| body protein | mass | 0 | the fuels, nitrogen, energy | cells of the muscle and liver beds | 16 |
-| lactate | amount | a neutral moiety; -1 after speciation | the fuels, energy | every watery space | 09 |
-| ketones, one species | amount | a neutral moiety; -1 after speciation | the fuels, energy | every watery space | 16 |
-| urea | amount | 0 | nitrogen, energy | every watery space, urinary lumens | 14 |
-| ammonium | amount | a neutral moiety; +1 after speciation | nitrogen | peritubular bed cells, urinary lumens | 18 |
-| creatinine | amount | 0 | nitrogen, energy | every watery space, urinary lumens | 16 |
-| other strong anion, lumped: the fixed acid | amount | a neutral moiety; -1 after speciation | fixed acid | liver bed cells, every watery space outside cells, urinary lumens | 18 |
-| diet organic anion, lumped: the diet's base | amount | a neutral moiety; -1 after speciation | fixed acid, energy | gut lumen, every watery space | 18 |
-| cell anion | amount | -1 | charge | cells of every bed; it crosses no membrane, held or a site parameter as ticket 03 picks | 17 reads it |
-| calcium | amount | +2 | the minerals, charge | every watery space, gut and urinary lumens, bone bed cells | 19 |
-| magnesium | amount | +2 | the minerals, charge | every watery space, gut and urinary lumens | 19 |
-| phosphate | amount | a weak acid, charged by speciation | the minerals | every watery space, gut and urinary lumens, bone bed cells | 19 |
-| hemoglobin | mass | a weak acid, charged by speciation | the blood's cells and proteins | blood only | 06 |
-| iron | amount | 0 | the blood's cells and proteins | gut lumen, blood, the interstitium and cells of the liver and gut beds | 21 |
-| insulin, glucagon | amount | 0 | each its own | blood, interstitium, bound | 15 |
-| renin, angiotensin II, aldosterone, the natriuretic peptide | amount | 0 | each its own | blood, interstitium, bound; renin in blood only | 17 |
-| parathyroid hormone | amount | 0 | its own | blood, interstitium, bound | 19 |
-| cortisol | amount | 0 | its own | blood, interstitium, bound | 20 |
-| albumin (exists) | mass | a weak acid, charged by speciation | the blood's cells and proteins | as in the slice | 08 |
+| ID | Species | Measure | Charge | Conserved quantities | Spaces | First moved by |
+|---|---|---|---|---|---|---|
+| SP-01 | oxygen | amount | 0 | oxygen | every watery space, alveolar gas, airway gas | 08 |
+| SP-02 | carbon dioxide, total | amount | a neutral moiety; speciation gives bicarbonate's charge | carbon dioxide | every watery space, urinary lumens, alveolar gas, airway gas | 08 |
+| SP-03 | nitrogen gas | amount | 0 | its own: it enters and leaves with each breath and crosses no wall | alveolar gas, airway gas | 10 |
+| SP-04 | water (exists) | volume | 0 | water | adds vapor in the alveolar and airway gas | 10 |
+| SP-05 | glucose | amount | 0 | the fuels, energy | every watery space, gut and urinary lumens | 09 |
+| SP-06 | glycogen | mass | 0 | the fuels, energy | cells of the liver and muscle beds | 14 |
+| SP-07 | triglyceride | mass | 0 | the fuels, energy | gut lumen, every capillary bed's interstitium, blood, cells of the fat bed | 13 |
+| SP-08 | fatty acids | amount | 0 at rung 0 | the fuels, energy | every watery space | 09 |
+| SP-09 | glycerol | amount | 0 | the fuels, energy | every watery space | 14 |
+| SP-10 | amino acids, one lumped species | amount | 0 | the fuels, nitrogen, energy | every watery space, gut and urinary lumens | 13 |
+| SP-11 | body protein | mass | 0 | the fuels, nitrogen, energy | cells of the muscle and liver beds | 16 |
+| SP-12 | lactate | amount | a neutral moiety; -1 after speciation | the fuels, energy | every watery space | 09 |
+| SP-13 | ketones, one species | amount | a neutral moiety; -1 after speciation | the fuels, energy | every watery space | 16 |
+| SP-14 | urea | amount | 0 | nitrogen, energy | every watery space, urinary lumens | 14 |
+| SP-15 | ammonium | amount | a neutral moiety; +1 after speciation | nitrogen | peritubular bed cells, urinary lumens | 18 |
+| SP-16 | creatinine | amount | 0 | nitrogen, energy | every watery space, urinary lumens | 16 |
+| SP-17 | other strong anion, lumped: the fixed acid | amount | a neutral moiety; -1 after speciation | fixed acid | liver bed cells, every watery space outside cells, urinary lumens | 18 |
+| SP-18 | diet organic anion, lumped: the diet's base | amount | a neutral moiety; -1 after speciation | fixed acid, energy | gut lumen, every watery space | 18 |
+| SP-19 | cell anion | amount | -1 | charge | cells of every bed; it crosses no membrane, held or a site parameter as ticket 03 picks | 17 reads it |
+| SP-20 | calcium | amount | +2 | the minerals, charge | every watery space, gut and urinary lumens, bone bed cells | 19 |
+| SP-21 | magnesium | amount | +2 | the minerals, charge | every watery space, gut and urinary lumens | 19 |
+| SP-22 | phosphate | amount | a weak acid, charged by speciation | the minerals | every watery space, gut and urinary lumens, bone bed cells | 19 |
+| SP-23 | hemoglobin | mass | a weak acid, charged by speciation | the blood's cells and proteins | blood only | 06 |
+| SP-24 | iron | amount | 0 | the blood's cells and proteins | gut lumen, blood, the interstitium and cells of the liver and gut beds | 21 |
+| SP-25 | insulin, glucagon | amount | 0 | each its own | blood, interstitium, bound | 15 |
+| SP-26 | renin, angiotensin II, aldosterone, the natriuretic peptide | amount | 0 | each its own | blood, interstitium, bound; renin in blood only | 17 |
+| SP-27 | parathyroid hormone | amount | 0 | its own | blood, interstitium, bound | 19 |
+| SP-28 | cortisol | amount | 0 | its own | blood, interstitium, bound | 20 |
+| SP-29 | albumin (exists) | mass | a weak acid, charged by speciation | the blood's cells and proteins | as in the slice | 08 |
 
 No species is added for hydrogen ion, bicarbonate, ammonia, angiotensinogen, epinephrine or thyroid hormone. The first two are speciation, ammonia has no pool, and the rest are absent at rung 0. The lymph route is one route family, so every capillary bed's interstitium holds a place for triglyceride and only the gut bed's fills.
 
 Charge is a default for tickets 02 and 03 (see hard parts). A reaction that makes lactate, ketones, the fixed acid or ammonium would change the sum of fixed charges, and hydrogen ion is never an amount in the strong-ion frame. So each acid or base is a neutral moiety whose charge BC's speciation gives, and every reaction balances charge. Each space's charge after speciation is zero, which electroneutrality holds. A meal delivers its cations with chloride, phosphate and the diet's organic anion, so each delivery is neutral after speciation only. In fixed charges a potassium meal paired with the organic anion adds positive charge, while the certificate holds charge's drift at zero (SRS section 2, and the solver contract's certificate section). Ticket 02's prototype tests which way charge closes. By default the certificate reads charge after speciation, so the sum of fixed charges may move when a cation enters or leaves with an anion counted as a neutral moiety. The alternative gives each strong anion a fixed charge and pairs each reaction that makes or burns one with a counter-charge.
 
-| Space | At | Earned by |
-|---|---|---|
-| alveolar gas: not watery, its volume follows the gas law, and it holds oxygen, carbon dioxide, nitrogen gas and water vapor | the pulmonary bed | ticket 10's exchange, and the lens's arterial and end-tidal gas readings |
-| airway gas: not watery, holding the same gases | the conducting airway | ticket 10's dead space, and the airway's water and heat loss |
-| gut lumen: watery, a lumen as the renal tubule's is | the stomach and the small intestine | ticket 13's emptying and absorption |
-| heat store | the skin heat site; the core's heat stays at the slice's body site | ticket 12's two heat stores |
+| ID | Space | At | Earned by |
+|---|---|---|---|
+| SC-01 | alveolar gas: not watery, its volume follows the gas law, and it holds oxygen, carbon dioxide, nitrogen gas and water vapor | the pulmonary bed | ticket 10's exchange, and the lens's arterial and end-tidal gas readings |
+| SC-02 | airway gas: not watery, holding the same gases | the conducting airway | ticket 10's dead space, and the airway's water and heat loss |
+| SC-03 | gut lumen: watery, a lumen as the renal tubule's is | the stomach and the small intestine | ticket 13's emptying and absorption |
+| SC-04 | heat store | the skin heat site; the core's heat stays at the slice's body site | ticket 12's two heat stores |
 
 Red cells get no space, because hemoglobin is a mass in blood (ticket 08). The skull has no space at rung 0.
 
-| Site | Class | Earned by |
-|---|---|---|
-| brain bed | capillary bed | the central chemoreceptor reads a brain space's acidity (11), and the brain takes glucose without insulin (15) |
-| coronary bed | capillary bed, inside the pleural space | Model default, as no reading names it. The check that would earn it is the slice's posture checks once ticket 09 wires arrow 90, if paying the heart's work at the muscle bed lets the heart's demand open the leg's vessels as the body stands. If they pass without it, the heart's work is paid at the muscle bed. Ticket 09 ran it: the checks give the same verdict with the bed and without it, so the bed is not earned, and [ticket 35](35-the-coronary-bed-leaves-the-map.md) removes it |
-| liver bed | capillary bed inside the abdominal space, fed by the portal vein and the systemic arteries | the glycogen store and portal concentrations (14), first-pass insulin (15), arrows 99 and 104 |
-| muscle bed | capillary bed: the slice's leg bed, standing for all skeletal muscle and the tissue no other bed names | insulin-driven uptake (15), muscle glycogen, body protein and creatinine (16), shivering (12), and the posture checks that earned the leg bed |
-| fat bed | capillary bed | Model default, as no reading names fat. The check that would earn it is ticket 16's run in which the respiratory quotient rises after meals and falls overnight, if it fails with the triglyceride store in the muscle bed's cells. If it passes, the store and its laws move to the muscle bed |
-| skin bed | capillary bed | skin vessel tone, evaporation and sweat (12) |
-| skin heat site | tissue site | the skin heat store and the skin thermoreceptor (12) |
-| bone bed | capillary bed | Model default. The readings that would earn it are total calcium and phosphate, which the healthy-range set holds (`data/healthy-range-set.jsonl`), if ticket 19 finds them leaving their ranges after a meal with the kidney's reclaim alone. If they stay in range, bone's partner pool stays a held store |
-| stomach | vessel segment on the gut network | emptying (13) |
-| small intestine | vessel segment on the gut network | absorption and the fecal exit (13) |
-| conducting airway | vessel segment on the airway network | dead space, and the airway's water and heat loss (10) |
-| respiratory pump junction | junction | the drive reaches the pump as release (11) |
-| skin junction | junction | the thermostat's release on skin vessels and sweat glands (12) |
+| ID | Site | Class | Earned by |
+|---|---|---|---|
+| ST-01 | brain bed | capillary bed | the central chemoreceptor reads a brain space's acidity (11), and the brain takes glucose without insulin (15) |
+| ST-02 | coronary bed | capillary bed, inside the pleural space | Model default, as no reading names it. The check that would earn it is the slice's posture checks once ticket 09 wires arrow 90, if paying the heart's work at the muscle bed lets the heart's demand open the leg's vessels as the body stands. If they pass without it, the heart's work is paid at the muscle bed. Ticket 09 ran it: the checks give the same verdict with the bed and without it, so the bed is not earned, and [ticket 35](35-the-coronary-bed-leaves-the-map.md) removes it |
+| ST-03 | liver bed | capillary bed inside the abdominal space, fed by the portal vein and the systemic arteries | the glycogen store and portal concentrations (14), first-pass insulin (15), arrows 99 and 104 |
+| ST-04 | muscle bed | capillary bed: the slice's leg bed, standing for all skeletal muscle and the tissue no other bed names | insulin-driven uptake (15), muscle glycogen, body protein and creatinine (16), shivering (12), and the posture checks that earned the leg bed |
+| ST-05 | fat bed | capillary bed | Model default, as no reading names fat. The check that would earn it is ticket 16's run in which the respiratory quotient rises after meals and falls overnight, if it fails with the triglyceride store in the muscle bed's cells. If it passes, the store and its laws move to the muscle bed |
+| ST-06 | skin bed | capillary bed | skin vessel tone, evaporation and sweat (12) |
+| ST-07 | skin heat site | tissue site | the skin heat store and the skin thermoreceptor (12) |
+| ST-08 | bone bed | capillary bed | Model default. The readings that would earn it are total calcium and phosphate, which the healthy-range set holds (`data/healthy-range-set.jsonl`), if ticket 19 finds them leaving their ranges after a meal with the kidney's reclaim alone. If they stay in range, bone's partner pool stays a held store |
+| ST-09 | stomach | vessel segment on the gut network | emptying (13) |
+| ST-10 | small intestine | vessel segment on the gut network | absorption and the fecal exit (13) |
+| ST-11 | conducting airway | vessel segment on the airway network | dead space, and the airway's water and heat loss (10) |
+| ST-12 | respiratory pump junction | junction | the drive reaches the pump as release (11) |
+| ST-13 | skin junction | junction | the thermostat's release on skin vessels and sweat glands (12) |
 
-The gut bed and the portal vein are the slice's splanchnic bed and veins, which now drain into the liver bed. The peritubular bed's cells stand for the tubule's cells.
+NT-07. The gut bed and the portal vein are the slice's splanchnic bed and veins, which now drain into the liver bed. The peritubular bed's cells stand for the tubule's cells.
 
 | Landmark | At | Read by |
 |---|---|---|
@@ -600,19 +600,19 @@ The gut bed and the portal vein are the slice's splanchnic bed and veins, which 
 | islets | systemic arteries, reading glucose | 15 |
 | parathyroid | systemic arteries | 19 |
 
-The thermostat reads core temperature through arrow 91, so it needs no landmark of its own.
+NT-08. The thermostat reads core temperature through arrow 91, so it needs no landmark of its own.
 
-| Hormone | Enters at | Leaves at | Ticket |
-|---|---|---|---|
-| insulin, glucagon | the portal vein, from the islets | the liver bed for insulin's first pass, and the central veins | 15 |
-| renin | the glomerular bed's plasma | the central veins | 17 |
-| angiotensin II | the pulmonary bed's plasma, made at a rate renin sets | the central veins | 17 |
-| aldosterone, the natriuretic peptide | the central veins | the central veins | 17 |
-| parathyroid hormone | the central veins | the central veins | 19 |
-| cortisol | the central veins | the central veins | 20 |
-| vasopressin (exists) | the central veins | the central veins | slice, 17 |
+| ID | Hormone | Enters at | Leaves at | Ticket |
+|---|---|---|---|---|
+| HO-01 | insulin, glucagon | the portal vein, from the islets | the liver bed for insulin's first pass, and the central veins | 15 |
+| HO-02 | renin | the glomerular bed's plasma | the central veins | 17 |
+| HO-03 | angiotensin II | the pulmonary bed's plasma, made at a rate renin sets | the central veins | 17 |
+| HO-04 | aldosterone, the natriuretic peptide | the central veins | the central veins | 17 |
+| HO-05 | parathyroid hormone | the central veins | the central veins | 19 |
+| HO-06 | cortisol | the central veins | the central veins | 20 |
+| HO-07 | vasopressin (exists) | the central veins | the central veins | slice, 17 |
 
-Each hormone leaves by a first-order clearance, as vasopressin does in the slice.
+NT-09. Each hormone leaves by a first-order clearance, as vasopressin does in the slice.
 
 Three networks are new. The airway runs from the room through the conducting airway to the alveolar gas. The gut runs from the stomach through the small intestine to the fecal exit. The portal circuit on the vascular network runs from the gut bed through the portal vein to the liver bed and the central veins. The pleural space also encloses the coronary bed, and the abdominal space the liver bed.
 
@@ -632,25 +632,25 @@ Until its ticket lands, a pass 2 amount is a held store with balanced flows. Nit
 
 Every other hold of ticket 06's table has a releasing ticket. These stay at the destination, so ticket 28's hold table lists exactly these. Some belong to cards that have a crate by then, which needs the contract change listed under hard parts.
 
-| Hold | Card | Reason | Where it shows |
-|---|---|---|---|
-| Abdominal pressure | GI | A healthy day barely moves it, no rung 0 check reads it, and a compliance law would need the volume of the abdominal contents, which rung 0 does not hold | the abdominal space; arrows 101 to 103 |
-| Gut secretion and its reabsorption | GI | They balance over the day, and the losses they would show are disease (ticket 13); a declared reference water sets the small intestine's resting volume | the gut lumen |
-| Laws at a reference temperature | CV, HP, HC, BC | The healthy day's swing in temperature is small, and ticket 12 keeps these readers at a reference temperature | arrows 90 (temperature), 92, 93, 94 |
-| Ammonia | HP | Urea is made in one reaction, and ammonia matters for the brain only in liver failure (ticket 14) | arrow 100 |
-| Lung water | FL | No rung 0 lung law reads it, and a healthy lung's water barely moves (ticket 10's non-goal) | arrow 110 |
-| Brain water and intracranial pressure | FL, NS | No skull enclosure at rung 0, and no check of a healthy day reads either | arrow 111 |
-| Gut wall, skin and compartment water | FL | No rung 0 law reads them | arrows 112 and 113 |
-| Intra-abdominal pressure on the kidney and the diaphragm | GI | The same held constant as the abdominal space's pressure | arrows 102 and 103 |
-| Ventricular wall stress | CV | One natriuretic peptide is secreted, on atrial stretch | arrow 79 |
-| The circadian phase and the CRH drive | NS | The clock is a boundary input every law reads (ticket 05), and cortisol follows it directly (ticket 20) | arrow 89 |
-| The thermostat's set point and its sweat drive as fields | NS | The set point is NS memory, compared inside NS, and sweat answers release at the skin junction | arrow 87 |
-| Respiratory muscle fatigue | MS | A resting day has no fatigue | arrow 95 |
-| IM's coupling fields | IM | Held at zero or at the healthy value (map default). Ticket 21 replaces IM's held card with a declaration of zero flux and its cannot-show list, and the fields stay held | arrows 105 to 109 |
-| Coagulation's fields | HC | Held at zero (map default), as ticket 21 declares coagulation at zero flux | arrow 107, arrow 114's bleeding and thrombosis fields |
-| The vessel wall's permeability and glycocalyx | FL | Their healthy values, since immunity is at rest | arrow 106 |
-| Mitochondrial efficiency | MT | Its healthy value, since immunity is at rest | arrow 109 |
-| The chance fixture | none: the composition root | The replay gates need a hazard on the body until a physiological law draws chance. The slice's stir moves no law. The slice's forcing on skin water loss moves with that loss to MT's evaporation (12) | the stir's stream and hazard |
+| ID | Hold | Card | Reason | Where it shows |
+|---|---|---|---|---|
+| KE-01 | Abdominal pressure | GI | A healthy day barely moves it, no rung 0 check reads it, and a compliance law would need the volume of the abdominal contents, which rung 0 does not hold | the abdominal space; arrows 101 to 103 |
+| KE-02 | Gut secretion and its reabsorption | GI | They balance over the day, and the losses they would show are disease (ticket 13); a declared reference water sets the small intestine's resting volume | the gut lumen |
+| KE-03 | Laws at a reference temperature | CV, HP, HC, BC | The healthy day's swing in temperature is small, and ticket 12 keeps these readers at a reference temperature | arrows 90 (temperature), 92, 93, 94 |
+| KE-04 | Ammonia | HP | Urea is made in one reaction, and ammonia matters for the brain only in liver failure (ticket 14) | arrow 100 |
+| KE-05 | Lung water | FL | No rung 0 lung law reads it, and a healthy lung's water barely moves (ticket 10's non-goal) | arrow 110 |
+| KE-06 | Brain water and intracranial pressure | FL, NS | No skull enclosure at rung 0, and no check of a healthy day reads either | arrow 111 |
+| KE-07 | Gut wall, skin and compartment water | FL | No rung 0 law reads them | arrows 112 and 113 |
+| KE-08 | Intra-abdominal pressure on the kidney and the diaphragm | GI | The same held constant as the abdominal space's pressure | arrows 102 and 103 |
+| KE-09 | Ventricular wall stress | CV | One natriuretic peptide is secreted, on atrial stretch | arrow 79 |
+| KE-10 | The circadian phase and the CRH drive | NS | The clock is a boundary input every law reads (ticket 05), and cortisol follows it directly (ticket 20) | arrow 89 |
+| KE-11 | The thermostat's set point and its sweat drive as fields | NS | The set point is NS memory, compared inside NS, and sweat answers release at the skin junction | arrow 87 |
+| KE-12 | Respiratory muscle fatigue | MS | A resting day has no fatigue | arrow 95 |
+| KE-13 | IM's coupling fields | IM | Held at zero or at the healthy value (map default). Ticket 21 replaces IM's held card with a declaration of zero flux and its cannot-show list, and the fields stay held | arrows 105 to 109 |
+| KE-14 | Coagulation's fields | HC | Held at zero (map default), as ticket 21 declares coagulation at zero flux | arrow 107, arrow 114's bleeding and thrombosis fields |
+| KE-15 | The vessel wall's permeability and glycocalyx | FL | Their healthy values, since immunity is at rest | arrow 106 |
+| KE-16 | Mitochondrial efficiency | MT | Its healthy value, since immunity is at rest | arrow 109 |
+| KE-17 | The chance fixture | none: the composition root | The replay gates need a hazard on the body until a physiological law draws chance. The slice's stir moves no law. The slice's forcing on skin water loss moves with that loss to MT's evaporation (12) | the stir's stream and hazard |
 
 ### The 38 arrows
 
@@ -703,18 +703,18 @@ Totals at rung 0: 14 arrows wire at least one field, 6 are anatomy relations, an
 
 Owning a fork means writing the laws that fill the gap it names. The ledger stays the body's, and no system owns a pool.
 
-| Fork | Owner | Why | Built by |
-|---|---|---|---|
-| nitrogen ledger | HP | The gap is urea's making, which closes nitrogen's table (ticket 14). MS turns protein over and makes creatinine (16), and RN makes ammonium and excretes urea, ammonium and creatinine, each by its own laws | 03, 14 |
-| acid ledger | HP | The gap is the fixed acid's making, which no card posted. HP's amino acid use posts the sulfur of the diet's protein as the lumped anion. MT burns the diet's organic anion, RN's feedback excretes the fixed acid, and BC states acidity, each by its own laws | 03, 14, 18 |
-| carbon dioxide ledger | MT | The gap is the tissue store, which no card named. It is each bed's spaces, filled by MT's reaction and emptied by MT's diffusion to blood. Total carbon dioxide is one species, so the gas and acid loops move one amount | 03, 09 |
-| potassium shift into cells | FL | FL owns the water and ion routes across the cell membrane. Insulin's uptake (15) and the pump and leak (17) are its laws, read through the receptor layer. The atlas gave the shift to BC, whose speciation writes no amount | 03, 15, 17 |
-| natriuretic peptide's secretion | EN | EN secretes every hormone. Arrow 79 carries the atrial wall stress CV computes to EN's law, ticket 17 already releases that arrow, and the packet anchors the peptide in plasma | 17 |
-| cell water | FL | FL owns water and osmoles in every space. One membrane type (SRS section 5) puts the cell membrane beside the capillary wall, and FL owns water's routes across both | 03, 17 |
-| bone pools | MS | Bone is MS's tissue. Its partner pool is the bone bed's cells, moved by MS's exchange law (19). Until then the minerals are held stores | 03, 19 |
-| pleural space | RS | RS defines the pleural space's pressure from the breath (10). The pleural fluid is a left-out space at rung 0 | 03, 04, 10 |
-| bladder | RN | The urinary tract is RN's (atlas renal card). The slice's drain is a boundary law, and ticket 22's void moves it to RN | 22 |
-| intracranial pressure | NS | NS owns the intracranial pressure laws (atlas nervous card) once a skull enclosure is earned. Arrow 111 then becomes that enclosure's pressure, an anatomy relation. At rung 0 there is no skull enclosure, and arrow 111 is held | 04 |
+| ID | Fork | Owner | Why | Built by |
+|---|---|---|---|---|
+| FO-01 | nitrogen ledger | HP | The gap is urea's making, which closes nitrogen's table (ticket 14). MS turns protein over and makes creatinine (16), and RN makes ammonium and excretes urea, ammonium and creatinine, each by its own laws | 03, 14 |
+| FO-02 | acid ledger | HP | The gap is the fixed acid's making, which no card posted. HP's amino acid use posts the sulfur of the diet's protein as the lumped anion. MT burns the diet's organic anion, RN's feedback excretes the fixed acid, and BC states acidity, each by its own laws | 03, 14, 18 |
+| FO-03 | carbon dioxide ledger | MT | The gap is the tissue store, which no card named. It is each bed's spaces, filled by MT's reaction and emptied by MT's diffusion to blood. Total carbon dioxide is one species, so the gas and acid loops move one amount | 03, 09 |
+| FO-04 | potassium shift into cells | FL | FL owns the water and ion routes across the cell membrane. Insulin's uptake (15) and the pump and leak (17) are its laws, read through the receptor layer. The atlas gave the shift to BC, whose speciation writes no amount | 03, 15, 17 |
+| FO-05 | natriuretic peptide's secretion | EN | EN secretes every hormone. Arrow 79 carries the atrial wall stress CV computes to EN's law, ticket 17 already releases that arrow, and the packet anchors the peptide in plasma | 17 |
+| FO-06 | cell water | FL | FL owns water and osmoles in every space. One membrane type (SRS section 5) puts the cell membrane beside the capillary wall, and FL owns water's routes across both | 03, 17 |
+| FO-07 | bone pools | MS | Bone is MS's tissue. Its partner pool is the bone bed's cells, moved by MS's exchange law (19). Until then the minerals are held stores | 03, 19 |
+| FO-08 | pleural space | RS | RS defines the pleural space's pressure from the breath (10). The pleural fluid is a left-out space at rung 0 | 03, 04, 10 |
+| FO-09 | bladder | RN | The urinary tract is RN's (atlas renal card). The slice's drain is a boundary law, and ticket 22's void moves it to RN | 22 |
+| FO-10 | intracranial pressure | NS | NS owns the intracranial pressure laws (atlas nervous card) once a skull enclosure is earned. Arrow 111 then becomes that enclosure's pressure, an anatomy relation. At rung 0 there is no skull enclosure, and arrow 111 is held | 04 |
 
 The ticket lists the bladder and the body map lists intracranial pressure, so both are answered.
 
@@ -868,26 +868,26 @@ Posture is the graph's densest neighborhood. Venous pooling, hydrostatic pressur
 
 ### Which holds each later ticket releases
 
-| Ticket | Releases |
-|---|---|
-| 08 | The held gas in blood and tissue, the carrier's capacity, and arrow 114's viscosity. It adds a fixed exchange at the lung and a fixed use at each bed |
-| 09 | Ticket 08's fixed use at each bed, MT's held chemical energy that pays the heart's work in the slice, and arrows 78 and 90. It burns glucose and fatty acids in a fixed proportion with lactate's oxidation, held until ticket 16 |
-| 10 | RS's held pleural pressure, ticket 08's fixed exchange at the lung, ticket 06's held airway exit for water and heat, and arrows 81, 82, 84, 85 and 95's pump force. It adds a held drive |
-| 11 | Ticket 10's held drive, and arrows 83, 86 and 88 |
-| 12 | MS's held skin water loss, the slice's single heat exit, and arrows 87 (shiver and sweat) and 91 |
-| 13 | GI's absorption stand-in, which puts a meal straight into the veins, its basal rate, which becomes the standing intake, an input, GI's transit stand-in, the fecal exit of water and the three salts, and arrow 104, which the portal circuit realizes |
-| 14 | HP's held card: glycogen, gluconeogenesis and urea, the liver bed's held edges, and arrow 99, which the portal circuit realizes. It adds held insulin and glucagon values, and a constant albumin synthesis with a matching held loss |
-| 15 | EN's held insulin and glucagon with ticket 14's held values, the slice's external insulin-driven potassium shift, and the filter's keep-back of glucose |
-| 16 | MS's held stores (muscle glycogen, body protein and creatinine's source), MT's one mixed fuel, the fat store and ketones, and GI's fecal exits of glucose, amino acids and triglyceride, held at zero |
-| 17 | EN's held vasopressin logistic, its held renin chain and peptide, BC's held cell water, and arrows 79 (atrial stress), 89 (vasopressin drive) and 98 |
-| 18 | BC's held lumped anion and the diet's held organic anion, the filter's keep-back of total carbon dioxide, and the synthetic meal's pairing of its cations with chloride |
-| 19 | The minerals' held stores with balanced flows: absorption, bone and cell exchange, and excretion |
-| 20 | EN's held cortisol |
-| 21 | HC's held red cell mass and iron, ticket 14's constant albumin synthesis and its held loss, and IM's held card, replaced by a declaration of zero flux with its cannot-show list |
-| 22 | The slice's bladder drain, which has no void |
-| 23 | None. It builds the healthy-range and return checks in validation and no law, so no stand-in changes |
-| 24 | None. It runs the day on the body the earlier tickets built, and its check is that only pass 2 holds and the holds rung 0 keeps remain |
-| 25 | The constant gains that stand in for sleep: sympathetic traffic and each bed's metabolic rate keep their waking values through the night until it lands |
+| ID | Ticket | Releases |
+|---|---|---|
+| RL-08 | 08 | The held gas in blood and tissue, the carrier's capacity, and arrow 114's viscosity. It adds a fixed exchange at the lung and a fixed use at each bed |
+| RL-09 | 09 | Ticket 08's fixed use at each bed, MT's held chemical energy that pays the heart's work in the slice, and arrows 78 and 90. It burns glucose and fatty acids in a fixed proportion with lactate's oxidation, held until ticket 16 |
+| RL-10 | 10 | RS's held pleural pressure, ticket 08's fixed exchange at the lung, ticket 06's held airway exit for water and heat, and arrows 81, 82, 84, 85 and 95's pump force. It adds a held drive |
+| RL-11 | 11 | Ticket 10's held drive, and arrows 83, 86 and 88 |
+| RL-12 | 12 | MS's held skin water loss, the slice's single heat exit, and arrows 87 (shiver and sweat) and 91 |
+| RL-13 | 13 | GI's absorption stand-in, which puts a meal straight into the veins, its basal rate, which becomes the standing intake, an input, GI's transit stand-in, the fecal exit of water and the three salts, and arrow 104, which the portal circuit realizes |
+| RL-14 | 14 | HP's held card: glycogen, gluconeogenesis and urea, the liver bed's held edges, and arrow 99, which the portal circuit realizes. It adds held insulin and glucagon values, and a constant albumin synthesis with a matching held loss |
+| RL-15 | 15 | EN's held insulin and glucagon with ticket 14's held values, the slice's external insulin-driven potassium shift, and the filter's keep-back of glucose |
+| RL-16 | 16 | MS's held stores (muscle glycogen, body protein and creatinine's source), MT's one mixed fuel, the fat store and ketones, and GI's fecal exits of glucose, amino acids and triglyceride, held at zero |
+| RL-17 | 17 | EN's held vasopressin logistic, its held renin chain and peptide, BC's held cell water, and arrows 79 (atrial stress), 89 (vasopressin drive) and 98 |
+| RL-18 | 18 | BC's held lumped anion and the diet's held organic anion, the filter's keep-back of total carbon dioxide, and the synthetic meal's pairing of its cations with chloride |
+| RL-19 | 19 | The minerals' held stores with balanced flows: absorption, bone and cell exchange, and excretion |
+| RL-20 | 20 | EN's held cortisol |
+| RL-21 | 21 | HC's held red cell mass and iron, ticket 14's constant albumin synthesis and its held loss, and IM's held card, replaced by a declaration of zero flux with its cannot-show list |
+| RL-22 | 22 | The slice's bladder drain, which has no void |
+| RL-23 | 23 | None. It builds the healthy-range and return checks in validation and no law, so no stand-in changes |
+| RL-24 | 24 | None. It runs the day on the body the earlier tickets built, and its check is that only pass 2 holds and the holds rung 0 keeps remain |
+| RL-25 | 25 | The constant gains that stand in for sleep: sympathetic traffic and each bed's metabolic rate keep their waking values through the night until it lands |
 
 Rows 08 and 18 follow the default for when acidity is stated, which waits on a ruling (what this changes in the plan). Under the alternative, ticket 08 also holds a sourced buffer line, and ticket 18 releases it with NS's read of carbon dioxide alone.
 

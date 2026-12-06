@@ -14,4 +14,4 @@ Blocked by: 05, 06, 26, `.scratch/research/issues/15-law-forms-slow-books.md`
 
 **Non-goals:** the urge to void, and bladder pressure.
 
-From [ticket 06](06-whole-body-on-holds.md)'s plan: RN's `urine` process is placed here, not in ticket 06. It shares its name with the slice's boundary drain, and the scope refuses a second boundary of one name (`BoundaryNamedTwice`, `crates/ng-contract/src/scope.rs`). Body 01 keeps the slice's drain until this ticket (01:60), so ticket 06 places 49 processes, and this ticket replaces the drain with RN's `urine`.
+From [ticket 06](06-whole-body-on-holds.md)'s plan: RN's `urine` process is placed here, not in ticket 06. It shares its name with the slice's boundary drain, and the scope refuses a second boundary of one name (`BoundaryNamedTwice`, `crates/ng-contract/src/scope.rs`). Body 01 keeps the slice's drain until this ticket (01:WA-10), so ticket 06 places 49 processes, and this ticket replaces the drain with RN's `urine`.
