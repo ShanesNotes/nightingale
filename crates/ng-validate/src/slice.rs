@@ -1183,7 +1183,7 @@ pub trait CaseAssembly {
     fn compiled() -> Result<CompiledBody, AdmissionError>;
     fn packet(body: &CompiledBody) -> Result<ParameterPacket<SyntheticFixture>, AdmissionError>;
     fn lens(body: &CompiledBody) -> Result<ObservationLens, AdmissionError>;
-    /// The lasting inputs the assembly reads, stated at the anchor for every start.
+    /// The lasting inputs the assembly reads and any meal it carries, stated at the anchor for every start.
     fn anchored(_: SimTime) -> Vec<BoundaryEvent> {
         Vec::new()
     }
