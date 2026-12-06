@@ -34,10 +34,39 @@ impl CaseAssembly for WholeBody {
         body_lens(body)
     }
     fn anchored(at: SimTime) -> Vec<BoundaryEvent> {
-        vec![body_awake(at), body_room(at), body_clock(at)]
+        vec![
+            body_awake(at),
+            body_room(at),
+            body_clock(at),
+            body_standing_intake(at),
+        ]
     }
 }
 pub type BodyCase = AssemblyCase<WholeBody>;
+
+/// The standing intake's length: 2^18 s, about 72.8 hours from the anchor moment, past the 24-hour day and a 48-hour
+/// run. A run that outlasts it fasts from its end, and nothing refuses that.
+const STANDING_INTAKE_SECONDS: u64 = 1 << 18;
+
+/// The standing intake, synthetic: water 0.03, sodium 1, potassium 0.05 and chloride 1.05 a second, as one meal from
+/// the anchor moment over `STANDING_INTAKE_SECONDS`, so no input ends or starts at the fence. A delivery's drive is its
+/// amount over its length: over a power of two seconds it is each rate to the bit, and over some other lengths it is
+/// not (water's over 60 s is one ulp low).
+fn body_standing_intake(from: SimTime) -> BoundaryEvent {
+    let seconds = STANDING_INTAKE_SECONDS;
+    let span = seconds as f64;
+    let ends = SimTime::from_ns(from.nanoseconds() + seconds * 1_000_000_000);
+    let meal = Meal::new(ends)
+        .with(measure::<Water>(0.03 * span))
+        .with(measure::<Sodium>(span))
+        .with(measure::<Potassium>(0.05 * span))
+        .with(measure::<Chloride>(1.05 * span));
+    let mut name = b"the standing intake".to_vec();
+    name.extend_from_slice(&from.nanoseconds().to_le_bytes());
+    name.extend_from_slice(&seconds.to_le_bytes());
+    let id = InputId::new(Digest::of_canonical(&name));
+    BoundaryEvent::new(id, from, BoundaryInput::Meal(meal))
+}
 
 /// The body reads sleep, so every admission of it states sleep at the anchor, or admission refuses it as unstated.
 pub fn body_awake(at: SimTime) -> BoundaryEvent {
