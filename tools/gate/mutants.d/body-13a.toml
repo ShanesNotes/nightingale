@@ -1,0 +1,14 @@
+[[mutant]]
+name = "body-13a-basal-back"
+path = "crates/ng-validate/src/body/packet.rs"
+old = '''set::<Rate<Water>>(packet, "gi.basal-water", body, 0.0)?;'''
+new = '''set::<Rate<Water>>(packet, "gi.basal-water", body, 0.03)?;'''
+test = "-p ng-validate --test body the_whole_body_holds_its_rows_columns_and_digests"
+
+[[mutant]]
+name = "body-13a-intake-dropped"
+path = "crates/ng-validate/src/body/mod.rs"
+old = '''            body_clock(at),
+            body_standing_intake(at),'''
+new = '''            body_clock(at),'''
+test = "-p ng-validate --test body_run the_whole_body_admits_runs_its_first_minute_and_holds_its_pins"
