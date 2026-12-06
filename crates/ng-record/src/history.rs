@@ -348,19 +348,24 @@ impl LedgerChunk {
             latches: _,
         } = self;
         let mut finite = true;
-        for quantity in quantities {
-            finite &= AdmissibleSet::Finite.holds(quantity.inventory[0])
-                & AdmissibleSet::Finite.holds(quantity.inventory[1])
-                & AdmissibleSet::Finite.holds(quantity.inflow[0])
-                & AdmissibleSet::Finite.holds(quantity.inflow[1])
-                & AdmissibleSet::Finite.holds(quantity.outflow[0])
-                & AdmissibleSet::Finite.holds(quantity.outflow[1]);
+        for QuantityStep {
+            inventory,
+            inflow,
+            outflow,
+        } in quantities
+        {
+            finite &= AdmissibleSet::Finite.holds(inventory[0])
+                & AdmissibleSet::Finite.holds(inventory[1])
+                & AdmissibleSet::Finite.holds(inflow[0])
+                & AdmissibleSet::Finite.holds(inflow[1])
+                & AdmissibleSet::Finite.holds(outflow[0])
+                & AdmissibleSet::Finite.holds(outflow[1]);
         }
-        for column in columns {
-            finite &= AdmissibleSet::Finite.holds(column.forward[0])
-                & AdmissibleSet::Finite.holds(column.forward[1])
-                & AdmissibleSet::Finite.holds(column.reverse[0])
-                & AdmissibleSet::Finite.holds(column.reverse[1]);
+        for ColumnStep { forward, reverse } in columns {
+            finite &= AdmissibleSet::Finite.holds(forward[0])
+                & AdmissibleSet::Finite.holds(forward[1])
+                & AdmissibleSet::Finite.holds(reverse[0])
+                & AdmissibleSet::Finite.holds(reverse[1]);
         }
         finite
     }
@@ -404,22 +409,27 @@ impl LedgerChunk {
         put_u64(&mut head, 0, interval.start().nanoseconds());
         put_u64(&mut head, 8, interval.end().nanoseconds());
         bytes.extend_from_slice(&head);
-        for quantity in quantities {
+        for QuantityStep {
+            inventory,
+            inflow,
+            outflow,
+        } in quantities
+        {
             let mut buf = [0u8; 96];
-            put_pair(&mut buf, 0, quantity.inventory[0]);
-            put_pair(&mut buf, 16, quantity.inventory[1]);
-            put_pair(&mut buf, 32, quantity.inflow[0]);
-            put_pair(&mut buf, 48, quantity.inflow[1]);
-            put_pair(&mut buf, 64, quantity.outflow[0]);
-            put_pair(&mut buf, 80, quantity.outflow[1]);
+            put_pair(&mut buf, 0, inventory[0]);
+            put_pair(&mut buf, 16, inventory[1]);
+            put_pair(&mut buf, 32, inflow[0]);
+            put_pair(&mut buf, 48, inflow[1]);
+            put_pair(&mut buf, 64, outflow[0]);
+            put_pair(&mut buf, 80, outflow[1]);
             bytes.extend_from_slice(&buf);
         }
-        for column in columns {
+        for ColumnStep { forward, reverse } in columns {
             let mut buf = [0u8; 64];
-            put_pair(&mut buf, 0, column.forward[0]);
-            put_pair(&mut buf, 16, column.forward[1]);
-            put_pair(&mut buf, 32, column.reverse[0]);
-            put_pair(&mut buf, 48, column.reverse[1]);
+            put_pair(&mut buf, 0, forward[0]);
+            put_pair(&mut buf, 16, forward[1]);
+            put_pair(&mut buf, 32, reverse[0]);
+            put_pair(&mut buf, 48, reverse[1]);
             bytes.extend_from_slice(&buf);
         }
         for &[start_count, end_count] in edges {
@@ -2596,25 +2606,34 @@ mod tests {
         let v1 = exact(2.5);
         let v2 = exact(4.75);
         let v3 = exact(9.25);
-        let build_chunk = |t0, t1, s0, s1, step_idx: u64| LedgerChunk {
-            interval: Interval::new(SimTime::from_ns(t0), SimTime::from_ns(t1)).expect("interval"),
-            quantities: vec![QuantityStep {
-                inventory: [s0, s1],
-                inflow: [s0, s1],
-                outflow: [s0, s1],
-            }]
-            .into_boxed_slice(),
-            columns: vec![ColumnStep {
-                forward: [s0, s1],
-                reverse: [s0, s1],
-            }]
-            .into_boxed_slice(),
-            edges: vec![[step_idx, step_idx + 1]].into_boxed_slice(),
-            latches: vec![[
-                [step_idx, (step_idx as f64).to_bits()],
-                [step_idx + 1, ((step_idx + 1) as f64).to_bits()],
-            ]]
-            .into_boxed_slice(),
+        let build_chunk = |t0, t1, s0: Compensated, s1: Compensated, step_idx: u64| {
+            let shift = |base: Compensated, delta| {
+                if ng_contract::AdmissibleSet::Finite.holds(base) {
+                    base.plus(exact(delta))
+                } else {
+                    base
+                }
+            };
+            LedgerChunk {
+                interval: Interval::new(SimTime::from_ns(t0), SimTime::from_ns(t1)).expect("interval"),
+                quantities: vec![QuantityStep {
+                    inventory: [s0, s1],
+                    inflow: [shift(s0, 0.125), shift(s1, 0.125)],
+                    outflow: [shift(s0, 0.25), shift(s1, 0.25)],
+                }]
+                .into_boxed_slice(),
+                columns: vec![ColumnStep {
+                    forward: [shift(s0, 0.375), shift(s1, 0.375)],
+                    reverse: [shift(s0, 0.5), shift(s1, 0.5)],
+                }]
+                .into_boxed_slice(),
+                edges: vec![[step_idx, step_idx + 1]].into_boxed_slice(),
+                latches: vec![[
+                    [step_idx, (step_idx as f64).to_bits()],
+                    [step_idx + 1, ((step_idx + 1) as f64).to_bits()],
+                ]]
+                .into_boxed_slice(),
+            }
         };
         let make_link = |prev: Digest, image: Digest, chunk: &LedgerChunk| {
             let mut out = Vec::with_capacity(LINK_HEAD + chunk.byte_len());
@@ -2674,6 +2693,43 @@ mod tests {
             .as_deref(),
             Some(l3.as_slice())
         );
+        let assert_chunk_roundtrip = |link: &[u8], expected: &LedgerChunk| {
+            let mut reader = ng_contract::ByteReader::new(&link[LINK_HEAD..]);
+            let decoded = LedgerChunk::read(&mut reader, expected.shape()).expect("decode chunk");
+            reader.finish().expect("trailing bytes");
+            assert_eq!(decoded.interval, expected.interval);
+            assert_eq!(decoded.edges, expected.edges);
+            assert_eq!(decoded.latches, expected.latches);
+            assert_eq!(decoded.quantities.len(), expected.quantities.len());
+            for (actual, want) in decoded.quantities.iter().zip(expected.quantities.iter()) {
+                assert_eq!(
+                    actual.inventory.map(Compensated::bits),
+                    want.inventory.map(Compensated::bits)
+                );
+                assert_eq!(
+                    actual.inflow.map(Compensated::bits),
+                    want.inflow.map(Compensated::bits)
+                );
+                assert_eq!(
+                    actual.outflow.map(Compensated::bits),
+                    want.outflow.map(Compensated::bits)
+                );
+            }
+            assert_eq!(decoded.columns.len(), expected.columns.len());
+            for (actual, want) in decoded.columns.iter().zip(expected.columns.iter()) {
+                assert_eq!(
+                    actual.forward.map(Compensated::bits),
+                    want.forward.map(Compensated::bits)
+                );
+                assert_eq!(
+                    actual.reverse.map(Compensated::bits),
+                    want.reverse.map(Compensated::bits)
+                );
+            }
+        };
+        assert_chunk_roundtrip(&l1, &c1);
+        assert_chunk_roundtrip(&l2, &c2);
+        assert_chunk_roundtrip(&l3, &c3);
 
         let bad_prev = make_link(seal1, img2, &build_chunk(10, 20, v2, v2, 1));
         assert_eq!(

@@ -361,6 +361,9 @@ impl<'a, 'p> Stages<'a, 'p> {
         let length = ticket.length_ns();
         let mut workspace = problem.workspace();
         let start = workspace.unknowns_mut().to_vec();
+        if start.len() != problem.body().rows().len() {
+            return Err(ticket.mismatch().into());
+        }
         let trend = Trend::of(problem, ticket, midpoint);
         let mut scratch = Scratch::new(problem, start.len());
         let mut quadrature = problem.quadrature(ticket);

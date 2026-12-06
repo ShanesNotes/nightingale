@@ -818,3 +818,31 @@ fn an_estimate_of_stages_off_its_ticket_s_set_is_a_method_mismatch() {
         .expect("verified");
     assert_eq!(kind(other), Some(EngineFaultKind::BindingMismatch));
 }
+
+#[test]
+fn a_mismatched_workspace_shape_returns_binding_mismatch_without_panicking() {
+    let core = Core::new(SECOND / 10);
+    let (three_body, three_packet) = coupled_memory(false);
+    let three_row = Run::admit_body(&three_body, three_packet, Vec::new(), &core);
+    let (one_body, one_packet) = constant_rate(4.0, 0.0);
+    let one_row = Run::admit_body(&one_body, one_packet, Vec::new(), &core);
+    let base = Digest::of_canonical(&0_u64.to_be_bytes());
+    let problem = CoupledProblem::new(
+        &one_body,
+        one_row.parts.parameters(),
+        &one_row.identity,
+        three_row.accepted(),
+        base,
+    );
+    let attempt = Attempt::First { span_ns: SECOND / 10 };
+    let outcome = (one_row.parts.pending).attempt(&problem, attempt, |ticket| {
+        Ok((core.solve(&problem, ticket)?.verify(&problem)?, ()))
+    });
+    match outcome {
+        Err(TrialFailure::EngineFault(fault)) => {
+            assert_eq!(fault.kind(), EngineFaultKind::BindingMismatch);
+        }
+        Ok(_) => panic!("mismatched workspace shape solved without failing"),
+        Err(other) => panic!("expected BindingMismatch fault, got {other:?}"),
+    }
+}
