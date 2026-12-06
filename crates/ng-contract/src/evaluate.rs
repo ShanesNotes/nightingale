@@ -3731,11 +3731,10 @@ impl CompiledBody {
         partial_volume: f64,
         out: &mut StageValues,
     ) -> Result<bool, Undefined> {
-        let columns = &mut out.columns;
-        let rows = &mut out.rows;
-        let residuals = &mut out.residuals;
-        reset_zeros(columns, self.layout.columns.len());
-        reset_zeros(rows, self.layout.rows.len());
+        reset_zeros(&mut out.columns, self.layout.columns.len());
+        reset_zeros(&mut out.rows, self.layout.rows.len());
+        let columns = out.columns.as_mut_slice();
+        let rows = out.rows.as_mut_slice();
         if !fast.stage_quads.is_empty()
             && self
                 .eval_stage_quads(fast, inputs, partial_volume, columns, rows)
@@ -3755,16 +3754,18 @@ impl CompiledBody {
                 let value = self.eval_single_fast(fast, at, inst, inputs, partial_volume, &mut values)?;
                 self.store_target(fast.targets[at], value, columns, rows);
             }
-            residuals.clear();
-            residuals.reserve(rows.len());
-            residuals.extend_from_slice(&derivative[..self.tape.amounts_end]);
+            out.residuals.clear();
+            out.residuals.reserve(rows.len());
+            out.residuals
+                .extend_from_slice(&derivative[..self.tape.amounts_end]);
             for (&value, &tangent) in rows[self.tape.amounts_end..self.tape.memory_end]
                 .iter()
                 .zip(&derivative[self.tape.amounts_end..self.tape.memory_end])
             {
-                residuals.push(tangent - value);
+                out.residuals.push(tangent - value);
             }
-            residuals.extend_from_slice(&rows[self.tape.memory_end..]);
+            out.residuals.extend_from_slice(&rows[self.tape.memory_end..]);
+            let residuals = out.residuals.as_mut_slice();
             for &ColumnTerm {
                 column,
                 row,
@@ -3956,7 +3957,7 @@ impl CompiledBody {
                 }
             }
         }
-        self.residuals_into(columns, rows, derivative, residuals);
+        self.residuals_into(columns, rows, derivative, &mut out.residuals);
         Ok(true)
     }
     fn slopes(
