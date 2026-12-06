@@ -4,7 +4,7 @@ Type: task
 Status: open
 Blocked by: none
 
-**Why.** An agent loads the repo for each ticket on the way to the first milestone (SRS invariant I19), and an audit of main before this ticket measured what nothing needs: about 1,130 of 81,616 lines of source, about 2,170 of 105,500 lines of test and gate code, and 387,926 of 3,804,227 B of Markdown. Of the source figure, about 810 lines are the split-qualification pipeline, which stays. What goes is what no code, test, check or open ticket reads, and the docs checks below keep it from coming back.
+**Why.** An agent loads the repo for each ticket on the way to the first milestone (SRS invariant I19), and an audit of main before this ticket measured what nothing needs: about 1,130 of 81,616 lines of source, about 2,170 of 105,500 lines of test and gate code, and 387,926 of 3,804,227 B of Markdown. Of the source figure, about 900 lines (the audit's 810 and 92 lines of its unit tests) are the split-qualification pipeline, which stays. What goes is what no code, test, check or open ticket reads, and the docs checks below keep it from coming back.
 
 - [ ] The six items no code reads leave the crates, and so does one copy of each of the three private functions that the slice and the body both hold: `enclosure_law`, `arterial_pressure` and `filtration_flow`
 - [ ] A citation into [body ticket 01](../../body/issues/01-rung-0-specification.md) names a row by an ID that does not move, and a docs check refuses a line-number citation
