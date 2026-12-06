@@ -4,7 +4,7 @@ repo=$(cd "$(dirname "$0")/../../.." && pwd)
 pkg=$repo/clinical-workspace
 evidence=${1:?usage: walk.sh <evidence folder> [feature ...]}
 shift
-features=("${@:-monitor chart-a-vital flowsheet amend chart-a-note outage device-messages tree}")
+features=("${@:-monitor chart-a-vital flowsheet amend chart-a-note outage device-messages tree live-stream}")
 read -r -a features <<<"${features[*]}"
 mkdir -p "$evidence"
 evidence=$(cd "$evidence" && pwd)
@@ -43,6 +43,7 @@ cleanup() {
   note "cleanup"
   [ -f .dev/drive.json ] && drive stop >>"$report" 2>&1
   [ -n "${offline:-}" ] && kill "$offline" 2>/dev/null
+  if [ -s "$evidence/sse-fixture.pid" ]; then kill -TERM "$(cat "$evidence/sse-fixture.pid")" 2>/dev/null && note "stopped the SSE fixture server"; fi
   if [ -s "$evidence/service-again.pid" ]; then kill -TERM "$(cat "$evidence/service-again.pid")" 2>/dev/null && note "stopped the restarted chart service"; fi
   if [ -s "$evidence/launcher.pid" ]; then kill -TERM -- "-$(cat "$evidence/launcher.pid")" 2>/dev/null && note "stopped the launcher, its chart service and Vite"; fi
   sleep 2
@@ -129,6 +130,9 @@ for feature in "${features[@]}"; do
         if (!ok) process.exit(1)" "$seen" 2>&1) \
         && pass "monitor: HR, ABP sys, ABP dia and ABP mean match the bedside capture ($check)" \
         || fail "monitor: tiles did not match the bedside capture ($check)"
+      [ "$(drive eval monitor "Boolean(document.querySelector('#waveform[data-source=\"sourced\"]') && document.querySelector('#waveform-svg') && document.querySelectorAll('#waveform-svg path[data-waveform=\"segment\"]').length >= 1 && Number(document.querySelector('#waveform').getAttribute('data-samples')) > 0)")" = true ] \
+        && pass 'monitor: arterial waveform strip renders a live SVG trace with present samples' \
+        || fail 'monitor: arterial waveform strip missing or empty'
       shot monitor 01-monitor
       ;;
     chart-a-vital)
@@ -180,9 +184,10 @@ for feature in "${features[@]}"; do
       ;;
     chart-a-note)
       expect workspace '#service' '^The chart service is answering\.$' 'note: the chart service answers' 30
-      now=$(clock workspace '#now')
       drive choose workspace '#author' synthetic-nurse
-      drive fill workspace '#note-text' 'Synthetic walk note, first version.' && drive fill workspace '#note-care' "$(shift_clock "$now" -90)" && drive click workspace '#chart-note'
+      drive fill workspace '#note-text' 'Synthetic walk note, first version.'
+      now=$(clock workspace '#now')
+      drive fill workspace '#note-care' "$(shift_clock "$now" -90)" && drive click workspace '#chart-note'
       expect workspace '#note-notice' '^Charted note as Synthetic Nurse A\.$' 'note: a nurse charts a note 90 s after its care time, and the answer shows beside the note form'
       expect workspace '#note-list' 'Synthetic walk note, first version\..*Charted [0-9:]+, late by 1 min (29|30|31) s\.' 'note: the note shows its text and how late it was charted'
       drive fill workspace '#note-text' '   ' && drive fill workspace '#note-care' '' && drive click workspace '#chart-note'
@@ -394,6 +399,120 @@ for feature in "${features[@]}"; do
         pass 'tree: live chart service agrees with chart-tree.json on run, all 4 entries with earlier versions, statements and verify-walk-device missing span'
       else
         fail 'tree: live chart service check failed'
+      fi
+      ;;
+    live-stream)
+      (
+        exec 8>&-
+        node --input-type=module -e "
+          import { readFileSync } from 'node:fs'
+          import { createServer } from 'node:http'
+          import { decodeRun } from './src/run.ts'
+          const d = decodeRun({
+            lens: readFileSync('capture/c273a94e/lens.npy'),
+            catalogue: readFileSync('capture/c273a94e/catalogue.txt', 'utf8'),
+            summary: readFileSync('capture/c273a94e/summary.txt', 'utf8'),
+            lensMetadata: readFileSync('capture/c273a94e/lens.json', 'utf8'),
+          })
+          if (d.kind !== 'decoded') throw new Error(d.reason)
+          const { run } = d
+          const bits = (v) => { const dv = new DataView(new ArrayBuffer(8)); dv.setFloat64(0, v, true); return dv.getBigUint64(0, true).toString() }
+          const enc = (o) => o.value.kind === 'present'
+            ? [String(o.channel), String(o.collected), String(o.available), '0', bits(o.value.value), '0']
+            : [String(o.channel), String(o.collected), String(o.available), o.value.kind === 'not collected' ? '1' : o.value.kind === 'pending' ? '2' : '3', '0', '0']
+          let pace = 1
+          let resumePace = 1
+          let idx = 0
+          let timeNs = run.start
+          const clients = new Set()
+          const broadcast = (event, data) => {
+            const frame = 'event: ' + event + '\ndata: ' + JSON.stringify(data) + '\n\n'
+            for (const c of clients) { try { c.write(frame) } catch { clients.delete(c) } }
+          }
+          const headerFor = () => ({
+            version: 1, spec_id: run.specId, lens: 'bedside', period_ns: String(run.periodNs),
+            channels: run.lens.map((ch, i) => ({ channel: i, row: ch.row, method: ch.method ?? 'synthetic', unit: ch.unit, window_ns: String(ch.windowNs), statistic: ch.statistic })),
+            schema: 'gp-observations/1', synthetic: true, run_identity: run.packet, lens_digest: 'walk-fixture-lens',
+            columns: ['channel', 'collected_ns', 'available_ns', 'tag', 'hi', 'lo'], time_ns: String(timeNs), pace,
+          })
+          setInterval(() => {
+            if (clients.size === 0 || pace === 0) return
+            const stepMs = pace === 'unbounded' ? 500 : Math.max(10, Math.round(40 * pace))
+            const target = Math.min(run.end, timeNs + stepMs * 1_000_000)
+            while (idx < run.observations.length) {
+              const o = run.observations[idx]
+              const t = o.value.kind === 'pending' ? o.collected : o.available
+              if (t > target) break
+              timeNs = t
+              broadcast('observation', { time_ns: String(t), row: enc(o) })
+              idx += 1
+            }
+            timeNs = target
+          }, 40)
+          setInterval(() => broadcast('heartbeat', { time_ns: String(timeNs), pace }), 250)
+          const server = createServer((req, res) => {
+            const origin = req.headers.origin
+            const cors = origin && /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i.test(origin)
+              ? { 'access-control-allow-origin': origin, vary: 'Origin' } : {}
+            if (req.method === 'GET' && req.url === '/events') {
+              res.writeHead(200, { ...cors, 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
+              res.write('event: header\ndata: ' + JSON.stringify(headerFor()) + '\n\n')
+              clients.add(res)
+              req.on('close', () => clients.delete(res))
+              return
+            }
+            if (req.method === 'POST' && req.url === '/pace') {
+              const chunks = []
+              req.on('data', (c) => chunks.push(c))
+              req.on('end', () => {
+                const word = Buffer.concat(chunks).toString('utf8').trim()
+                if (word === 'pause') pace = 0
+                else if (word === 'resume') pace = resumePace
+                else if (word === 'unbounded') { pace = 'unbounded'; resumePace = 'unbounded' }
+                else if (/^\d+(\.\d+)?$/.test(word) && Number(word) > 0) { pace = Number(word); resumePace = pace }
+                else { res.writeHead(400, { ...cors, 'content-type': 'application/json' }).end('{\"error\":\"invalid pace\"}'); return }
+                broadcast('heartbeat', { time_ns: String(timeNs), pace })
+                res.writeHead(200, { ...cors, 'content-type': 'application/json' }).end(JSON.stringify({ time_ns: String(timeNs), pace }))
+              })
+              return
+            }
+            res.writeHead(404, cors).end()
+          })
+          server.listen(0, '127.0.0.1', () => {
+            const addr = server.address()
+            process.stdout.write('listening http://127.0.0.1:' + addr.port + '\n')
+          })
+        " >"$evidence/sse-fixture.log" 2>&1 &
+        echo $! >"$evidence/sse-fixture.pid"
+      )
+      stream_url=''
+      for _ in $(seq 1 40); do
+        stream_url=$(sed -n 's/^listening //p' "$evidence/sse-fixture.log" | head -1)
+        [ -n "$stream_url" ] && break
+        sleep 0.25
+      done
+      if [ -z "$stream_url" ]; then
+        fail "live-stream: SSE fixture server did not start (see $evidence/sse-fixture.log)"
+      else
+        pass "live-stream: loopback SSE fixture answers at $stream_url"
+        drive open live "${monitor}?stream=${stream_url}" >/dev/null
+        expect live '#feed' "live synthetic stream \(bedside lens, pace 1x\), patient $packet" 'live-stream: monitor connects to live SSE header at 1x pace' 30
+        expect live 'td[data-tile="HR"]' '^[0-9]+ /min$' 'live-stream: live HR tile shows a whole number per minute' 30
+        expect live 'td[data-tile="ABP sys"]' '^[0-9]+ mmHg$' 'live-stream: live ABP sys tile shows a whole number in mmHg' 30
+        expect live 'td[data-tile="ABP dia"]' '^[0-9]+ mmHg$' 'live-stream: live ABP dia tile shows a whole number in mmHg' 30
+        expect live 'td[data-tile="ABP mean"]' '^[0-9]+ mmHg$' 'live-stream: live ABP mean tile shows a whole number in mmHg' 30
+        for vital in SpO2 RR Temp; do expect live "td[data-tile=\"$vital\"]" '^no source$' "live-stream: $vital says no source"; done
+        [ "$(drive eval live "Boolean(document.querySelector('#waveform[data-source=\"sourced\"]') && document.querySelector('#waveform-svg') && document.querySelectorAll('#waveform-svg path[data-waveform=\"segment\"]').length >= 1 && Number(document.querySelector('#waveform').getAttribute('data-samples')) > 0)")" = true ] \
+          && pass 'live-stream: live arterial waveform strip renders SVG segments' \
+          || fail 'live-stream: live arterial waveform strip missing or empty'
+        expect live '#link' '^Everything delivered to the chart\.$' 'live-stream: live monitor delivers 1 Hz readings to the chart service' 20
+        drive click live '#pace-toggle'
+        expect live '#pace' '^Pace: paused$' 'live-stream: Pause sends POST /pace and pauses the stream' 15
+        expect live '#pace-toggle' '^Resume$' 'live-stream: toggle button switches to Resume while paused' 10
+        drive click live '#pace-4'
+        expect live '#pace' '^Pace: 4x$' 'live-stream: 4x button sends POST /pace and speeds playback to 4x' 15
+        shot live 12-live-monitor
+        drive close live >/dev/null 2>&1 || true
       fi
       ;;
     *) fail "no feature named $feature" ;;

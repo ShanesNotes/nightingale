@@ -14,7 +14,7 @@ The clinical workspace is two pages and a chart service in `clinical-workspace/`
 
     bash .agents/skills/verify-clinical-workspace/walk.sh <evidence folder> [feature ...]
 
-`walk.sh` is the whole recipe: launch, doctor, every mapped feature, evidence and cleanup. With no feature named it walks all of them in order: `monitor chart-a-vital flowsheet amend chart-a-note outage device-messages tree`. It prints one `PASS` or `FAIL` line per check into `walk.txt` in the evidence folder and exits 0 only when every check passed. A failed launch ends the walk at once.
+`walk.sh` is the whole recipe: launch, doctor, every mapped feature, evidence and cleanup. With no feature named it walks all of them in order: `monitor chart-a-vital flowsheet amend chart-a-note outage device-messages tree live-stream`. It prints one `PASS` or `FAIL` line per check into `walk.txt` in the evidence folder and exits 0 only when every check passed. A failed launch ends the walk at once.
 
 The walk starts a Postgres container, the chart service, Vite and Chromium together, so run it as one heavy step where the machine has a heavy-step lock. It takes about three minutes.
 
