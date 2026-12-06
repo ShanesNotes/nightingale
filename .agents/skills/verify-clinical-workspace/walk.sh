@@ -67,8 +67,8 @@ done
 service=$(state .service.url)
 workspace=$(state .pages.workspace)
 monitor=$(state .pages.monitor)
-spec=$(sed -n 's/^spec_id //p' capture/307caf19/summary.txt)
-packet=$(sed -n 's/^packet //p' capture/307caf19/summary.txt)
+spec=$(sed -n 's/^spec_id //p' capture/c273a94e/summary.txt)
+packet=$(sed -n 's/^packet //p' capture/c273a94e/summary.txt)
 if [ -z "$service" ] || ! curl -sf "$service/api/run" | grep -q "\"specId\":\"$spec\""; then
   fail "launch: the chart service never answered with its run row (see $evidence/dev.log)"
   exit 1
@@ -92,19 +92,43 @@ for feature in "${features[@]}"; do
   case $feature in
     monitor)
       expect monitor 'td[data-tile="HR"]' '^[0-9]+ /min$' 'monitor: heart rate shows a whole number per minute' 30
-      expect monitor 'td[data-tile="ABP mean"]' '^[0-9]+ mmHg$' 'monitor: mean arterial pressure shows a whole number in mmHg'
-      for vital in 'ABP sys' 'ABP dia' SpO2 RR Temp; do expect monitor "td[data-tile=\"$vital\"]" '^no source$' "monitor: $vital says no source"; done
+      expect monitor 'td[data-tile="ABP sys"]' '^[0-9]+ mmHg$' 'monitor: systolic arterial pressure shows a whole number in mmHg' 30
+      expect monitor 'td[data-tile="ABP dia"]' '^[0-9]+ mmHg$' 'monitor: diastolic arterial pressure shows a whole number in mmHg' 30
+      expect monitor 'td[data-tile="ABP mean"]' '^[0-9]+ mmHg$' 'monitor: mean arterial pressure shows a whole number in mmHg' 30
+      for vital in SpO2 RR Temp; do expect monitor "td[data-tile=\"$vital\"]" '^no source$' "monitor: $vital says no source"; done
       expect monitor '#feed' "recorded synthetic run, patient $packet" 'monitor: the feed is a recorded synthetic run of this patient'
+      [ "$(drive eval monitor '/assumed mmHg/i.test(document.querySelector("#feed").innerText)')" = false ] && pass 'monitor: pressure unit comes from lens.json without assuming mmHg' || fail 'monitor: feed claims pressure unit was assumed'
       [ "$(drive eval monitor '/filtration/i.test(document.body.innerText)')" = false ] && pass 'monitor: filtration never appears' || fail 'monitor: filtration appears'
       expect monitor '#link' '^Everything delivered to the chart\.$' 'monitor: everything delivered on a healthy link'
-      seen=$(drive eval monitor "[document.querySelector('#clock').innerText, document.querySelector('td[data-tile=\"HR\"]').innerText]")
-      expected=$(node --input-type=module -e "
-        import { readFileSync } from 'node:fs'; import { decodeRun } from './src/run.ts'; import { parseClock } from './src/time.ts'
-        const [clock] = JSON.parse(process.argv[1]); const at = parseClock(clock.replace('Patient time ', ''))
-        const d = decodeRun({ lens: readFileSync('capture/307caf19/lens.npy'), catalogue: readFileSync('capture/307caf19/catalogue.txt', 'utf8'), summary: readFileSync('capture/307caf19/summary.txt', 'utf8') })
-        const o = d.run.observations.find((x) => x.channel === d.run.channels.indexOf('algebraic/CV/rate/body') && x.collected === at)
-        console.log(o === undefined ? 'no observation for the clock ' + clock : o.value.kind === 'present' ? Math.round(o.value.value * 60) + ' /min' : o.value.kind)" "$seen" 2>&1)
-      [ "$(node -p "JSON.parse(process.argv[1])[1]" "$seen")" = "$expected" ] && pass "monitor: heart rate $expected at $(node -p "JSON.parse(process.argv[1])[0]" "$seen") is the observer's value" || fail "monitor: shown $seen, the observer gives $expected"
+      seen=$(drive eval monitor "['#clock', 'td[data-tile=\"HR\"]', 'td[data-tile=\"ABP sys\"]', 'td[data-tile=\"ABP dia\"]', 'td[data-tile=\"ABP mean\"]'].map((s) => document.querySelector(s).innerText)")
+      check=$(node --input-type=module -e "
+        import { readFileSync } from 'node:fs'
+        import { arterialAt } from './src/monitor/arterial.ts'
+        import { decodeRun } from './src/run.ts'
+        import { parseClock } from './src/time.ts'
+        const [clock, hrShown, sysShown, diaShown, meanShown] = JSON.parse(process.argv[1])
+        const at = parseClock(clock.replace('Patient time ', ''))
+        const d = decodeRun({
+          lens: readFileSync('capture/c273a94e/lens.npy'),
+          catalogue: readFileSync('capture/c273a94e/catalogue.txt', 'utf8'),
+          summary: readFileSync('capture/c273a94e/summary.txt', 'utf8'),
+          lensMetadata: readFileSync('capture/c273a94e/lens.json', 'utf8'),
+        })
+        if (d.kind !== 'decoded') throw new Error(d.reason)
+        const { run } = d
+        const hrCh = run.channels.indexOf('algebraic/CV/rate/body')
+        const abpCh = run.channels.indexOf('algebraic/CV/blood pressure/systemic arteries')
+        const hrObs = run.observations.filter((x) => x.channel === hrCh && x.collected <= at).at(-1)
+        const hrExp = hrObs === undefined ? 'no observation' : hrObs.value.kind === 'present' ? Math.round(hrObs.value.value * 60) + ' /min' : hrObs.value.kind
+        const abpStatus = arterialAt(run.observations.filter((x) => x.channel === abpCh && x.collected <= at), at, run.periodNs)
+        const sysExp = abpStatus.kind === 'beat' ? Math.round(abpStatus.beat.systolic) + ' mmHg' : abpStatus.words
+        const diaExp = abpStatus.kind === 'beat' ? Math.round(abpStatus.beat.diastolic) + ' mmHg' : abpStatus.words
+        const meanExp = abpStatus.kind === 'beat' ? Math.round(abpStatus.beat.mean) + ' mmHg' : abpStatus.words
+        const ok = hrShown === hrExp && sysShown === sysExp && diaShown === diaExp && meanShown === meanExp
+        console.log(JSON.stringify({ ok, clock, shown: [hrShown, sysShown, diaShown, meanShown], expected: [hrExp, sysExp, diaExp, meanExp] }))
+        if (!ok) process.exit(1)" "$seen" 2>&1) \
+        && pass "monitor: HR, ABP sys, ABP dia and ABP mean match the bedside capture ($check)" \
+        || fail "monitor: tiles did not match the bedside capture ($check)"
       shot monitor 01-monitor
       ;;
     chart-a-vital)
@@ -132,7 +156,10 @@ for feature in "${features[@]}"; do
       ;;
     flowsheet)
       expect workspace 'tr[data-vital="HR"][data-source="monitor"]' '[0-9]+ /min' 'flowsheet: the HR monitor row shows readings'
-      expect workspace 'tr[data-vital="SpO2"][data-source="monitor"]' 'no source' 'flowsheet: the SpO2 monitor row says no source'
+      expect workspace 'tr[data-vital="ABP sys"][data-source="monitor"]' '[0-9]+ mmHg' 'flowsheet: the ABP sys monitor row shows readings'
+      expect workspace 'tr[data-vital="ABP dia"][data-source="monitor"]' '[0-9]+ mmHg' 'flowsheet: the ABP dia monitor row shows readings'
+      expect workspace 'tr[data-vital="ABP mean"][data-source="monitor"]' '[0-9]+ mmHg' 'flowsheet: the ABP mean monitor row shows readings'
+      for vital in SpO2 RR Temp; do expect workspace "tr[data-vital=\"$vital\"][data-source=\"monitor\"]" 'no source' "flowsheet: the $vital monitor row says no source"; done
       expect workspace 'tr[data-vital="HR"][data-source="charted"]' '64 /min by Synthetic Nurse A' 'flowsheet: the HR charted row holds the nurse entry apart from the monitor row'
       shot workspace 04-flowsheet
       ;;
@@ -289,6 +316,11 @@ for feature in "${features[@]}"; do
             const lines = (files.get('entries/' + kind + '/' + f) ?? '').split('\n')
             assert.strictEqual(lines[1], 'Provenance: clinician chart entry')
           }
+        }
+        for (const slug of ['HR', 'ABP-sys', 'ABP-dia', 'ABP-mean']) {
+          const dir = join(treeDir, 'monitor', slug)
+          const mins = existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith('.txt')) : []
+          assert.ok(mins.length > 0, 'missing minute files for ' + slug)
         }
         const hrDir = join(treeDir, 'monitor', 'HR')
         const hrMinutes = existsSync(hrDir) ? readdirSync(hrDir).filter((f) => f.endsWith('.txt')) : []

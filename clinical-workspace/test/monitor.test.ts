@@ -4,8 +4,10 @@ import { test } from 'node:test'
 import { Scene, Story } from 'foldkit'
 import { type BootId, isBootId, isPatientId, parseBatch } from '../src/device.ts'
 import { Message, type Model, monitor } from '../src/monitor/monitor.ts'
+import { arterialAt } from '../src/monitor/arterial.ts'
+import type { Observation } from '../src/observation.ts'
 import { availableBetween, decodeRun } from '../src/run.ts'
-import { add, formatClock, type PatientTime, seconds } from '../src/time.ts'
+import { add, formatClock, isPatientTime, type PatientTime, SECOND, seconds } from '../src/time.ts'
 import { VITALS } from '../src/vitals.ts'
 import { chartDouble } from './link-double.ts'
 
@@ -49,6 +51,7 @@ test('fed the recorded run, the monitor shows heart rate and mean pressure with 
     ...['ABP sys', 'ABP dia', 'SpO2', 'RR', 'Temp'].map((vital) => Scene.expect(tile(vital)).toHaveText('no source')),
     Scene.expect(Scene.selector('#clock')).toContainText('06:55:00'),
     Scene.expect(Scene.selector('#feed')).toContainText('recorded synthetic run'),
+    Scene.expect(Scene.selector('#feed')).toContainText('Pressure unit assumed mmHg.'),
     Scene.expect(Scene.selector('#feed')).toContainText(patient),
     Scene.expect(Scene.text(/filtration/i)).toBeAbsent(),
     Scene.Subscription.emit(Message.SecondPassed({ now: later })),
@@ -244,5 +247,176 @@ test('the tiles follow the vitals table, so EtCO2 is one more tile, and it has n
     Scene.Command.resolve(m.SendBatch, Message.BatchUnanswered()),
     Scene.expectAll(Scene.all.selector('td[data-tile]')).toHaveCount(VITALS.length + 1),
     Scene.expect(tile('EtCO2')).toHaveText('no source'),
+  )
+})
+
+const bedsideCapture = new URL('../capture/c273a94e/', import.meta.url)
+const bedsideDecoded = decodeRun({
+  lens: readFileSync(new URL('lens.npy', bedsideCapture)),
+  catalogue: readFileSync(new URL('catalogue.txt', bedsideCapture), 'utf8'),
+  summary: readFileSync(new URL('summary.txt', bedsideCapture), 'utf8'),
+  lensMetadata: readFileSync(new URL('lens.json', bedsideCapture), 'utf8'),
+})
+assert.ok(bedsideDecoded.kind === 'decoded')
+const bedsideRun = bedsideDecoded.run
+const bedsidePatient = bedsideRun.packet
+assert.ok(isPatientId(bedsidePatient))
+const bedsideFeed = {
+  start: bedsideRun.start,
+  end: bedsideRun.end,
+  channels: bedsideRun.channels,
+  lens: bedsideRun.lens,
+  periodNs: bedsideRun.periodNs,
+  between: (after: PatientTime | undefined, through: PatientTime) => availableBetween(bedsideRun, after, through),
+}
+const bedsideSecond = (n: number) => add(bedsideRun.start, seconds(n))
+
+test('fed the bedside capture, the monitor derives systolic, diastolic and mean per beat, uses mmHg without assuming it, and keeps SpO2/RR/Temp no source', () => {
+  const double = chartDouble(bedsidePatient)
+  const m = monitor({ patient: bedsidePatient, feed: bedsideFeed, link: double.link, boot: boot('bedside-boot-1') })
+  const abpIdx = bedsideRun.channels.indexOf('algebraic/CV/blood pressure/systemic arteries')
+  const abpRows = bedsideRun.observations.filter((o) => o.channel === abpIdx)
+  const expectedAt = (n: number) => {
+    const t = bedsideSecond(n)
+    const status = arterialAt(abpRows.filter((o) => o.collected <= t), t, bedsideRun.periodNs)
+    assert.equal(status.kind, 'beat')
+    return status.beat
+  }
+  const b2 = expectedAt(2)
+  const b95 = expectedAt(95)
+  const b244 = expectedAt(244)
+
+  Scene.scene(
+    { update: m.update, view: m.view },
+    Scene.given(m.init().model),
+    Scene.Subscription.emit(Message.SecondPassed({ now: bedsideRun.start })),
+    sceneAnswers(double, m),
+    Scene.expect(tile('ABP sys')).toHaveText('waiting for a whole beat'),
+    Scene.expect(tile('ABP dia')).toHaveText('waiting for a whole beat'),
+    Scene.expect(tile('ABP mean')).toHaveText('waiting for a whole beat'),
+    ...['SpO2', 'RR', 'Temp'].map((vital) => Scene.expect(tile(vital)).toHaveText('no source')),
+    Scene.expect(Scene.selector('#feed')).not.toContainText('assumed mmHg'),
+    Scene.Subscription.emit(Message.SecondPassed({ now: bedsideSecond(1) })),
+    sceneAnswers(double, m),
+    Scene.expect(tile('ABP sys')).toHaveText('waiting for a whole beat'),
+    Scene.Subscription.emit(Message.SecondPassed({ now: bedsideSecond(2) })),
+    sceneAnswers(double, m),
+    Scene.expect(tile('ABP sys')).toHaveText(`${Math.round(b2.systolic)} mmHg`),
+    Scene.expect(tile('ABP dia')).toHaveText(`${Math.round(b2.diastolic)} mmHg`),
+    Scene.expect(tile('ABP mean')).toHaveText(`${Math.round(b2.mean)} mmHg`),
+    Scene.Subscription.emit(Message.SecondPassed({ now: bedsideSecond(95) })),
+    sceneAnswers(double, m),
+    Scene.expect(tile('ABP sys')).toHaveText(`${Math.round(b95.systolic)} mmHg`),
+    Scene.expect(tile('ABP dia')).toHaveText(`${Math.round(b95.diastolic)} mmHg`),
+    Scene.expect(tile('ABP mean')).toHaveText(`${Math.round(b95.mean)} mmHg`),
+    Scene.Subscription.emit(Message.SecondPassed({ now: bedsideSecond(244) })),
+    sceneAnswers(double, m),
+    Scene.expect(tile('ABP sys')).toHaveText(`${Math.round(b244.systolic)} mmHg`),
+    Scene.expect(tile('ABP dia')).toHaveText(`${Math.round(b244.diastolic)} mmHg`),
+    Scene.expect(tile('ABP mean')).toHaveText(`${Math.round(b244.mean)} mmHg`),
+  )
+
+  const held = double.held()
+  const [stmt, ...rest] = held
+  assert.ok(stmt?.kind === 'statement')
+  assert.deepEqual(stmt.channels, {
+    HR: 'sourced',
+    'ABP sys': 'sourced',
+    'ABP dia': 'sourced',
+    'ABP mean': 'sourced',
+    SpO2: 'no source',
+    RR: 'no source',
+    Temp: 'no source',
+  })
+  const perSecond = rest.filter((msg) => msg.kind === 'reading' && msg.collected === bedsideSecond(2))
+  assert.deepEqual(
+    perSecond.map((msg) => (msg.kind === 'reading' ? msg.vital : '')),
+    ['HR', 'ABP sys', 'ABP dia', 'ABP mean'],
+  )
+})
+
+function syntheticWaveFeed(observations: readonly Observation[], start: PatientTime, end: PatientTime, unit: string | null = 'mmHg') {
+  const row = 'algebraic/CV/blood pressure/systemic arteries'
+  return {
+    start,
+    end,
+    channels: [row],
+    lens: [{ row, windowNs: 10_000_000, statistic: 'sample' as const, unit }],
+    periodNs: 10_000_000,
+    between: (after: PatientTime | undefined, through: PatientTime) =>
+      observations.filter((o) => {
+        const at = o.value.kind === 'pending' ? o.collected : o.available
+        return (after === undefined || at > after) && at <= through
+      }),
+  }
+}
+
+test('on a known synthetic wave, the monitor reports the wave systolic, diastolic and mean, and shows no number before beat 1 or across an interruption', () => {
+  const start = 24_900 * SECOND
+  assert.ok(isPatientTime(start))
+  const atMs = (ms: number): PatientTime => {
+    const t = start + ms * 1_000_000
+    assert.ok(isPatientTime(t))
+    return t
+  }
+  const observations: Observation[] = []
+  for (let ms = 0; ms <= 9_000; ms += 10) {
+    const t = atMs(ms)
+    if (ms >= 3_500 && ms <= 4_200) {
+      observations.push({ channel: 0, collected: t, available: t, value: { kind: 'invalid signal' } })
+    } else {
+      const val = 100 - 26 * Math.cos((2 * Math.PI * ms) / 1000)
+      observations.push({ channel: 0, collected: t, available: t, value: { kind: 'present', value: val } })
+    }
+  }
+  const double = chartDouble(patient)
+  const m = monitor({ patient, feed: syntheticWaveFeed(observations, start, atMs(9_000)), link: double.link, boot: boot('wave-boot-1') })
+
+  Scene.scene(
+    { update: m.update, view: m.view },
+    Scene.given(m.init().model),
+    Scene.Subscription.emit(Message.SecondPassed({ now: atMs(0) })),
+    sceneAnswers(double, m),
+    Scene.expect(tile('ABP sys')).toHaveText('waiting for a whole beat'),
+    Scene.expect(tile('ABP dia')).toHaveText('waiting for a whole beat'),
+    Scene.expect(tile('ABP mean')).toHaveText('waiting for a whole beat'),
+    Scene.Subscription.emit(Message.SecondPassed({ now: atMs(3_000) })),
+    sceneAnswers(double, m),
+    Scene.expect(tile('ABP sys')).toHaveText('126 mmHg'),
+    Scene.expect(tile('ABP dia')).toHaveText('74 mmHg'),
+    Scene.expect(tile('ABP mean')).toHaveText('100 mmHg'),
+    Scene.Subscription.emit(Message.SecondPassed({ now: atMs(4_000) })),
+    sceneAnswers(double, m),
+    Scene.expect(tile('ABP sys')).toHaveText('invalid signal'),
+    Scene.expect(tile('ABP dia')).toHaveText('invalid signal'),
+    Scene.expect(tile('ABP mean')).toHaveText('invalid signal'),
+    Scene.Subscription.emit(Message.SecondPassed({ now: atMs(5_000) })),
+    sceneAnswers(double, m),
+    Scene.expect(tile('ABP sys')).toHaveText('waiting for a whole beat after interruption'),
+    Scene.Subscription.emit(Message.SecondPassed({ now: atMs(8_000) })),
+    sceneAnswers(double, m),
+    Scene.expect(tile('ABP sys')).toHaveText('126 mmHg'),
+    Scene.expect(tile('ABP dia')).toHaveText('74 mmHg'),
+    Scene.expect(tile('ABP mean')).toHaveText('100 mmHg'),
+  )
+
+  const at3s = double.held().filter((msg) => msg.kind === 'reading' && msg.collected === atMs(3_000))
+  const byVital = Object.fromEntries(at3s.map((msg) => [msg.kind === 'reading' ? msg.vital : '', msg.kind === 'reading' && msg.value.kind === 'present' ? msg.value.value : NaN]))
+  assert.ok(Math.abs(byVital['ABP sys']! - 126) < 0.05)
+  assert.ok(Math.abs(byVital['ABP dia']! - 74) < 0.05)
+  assert.ok(Math.abs(byVital['ABP mean']! - 100) < 0.05)
+})
+
+test('an unsupported pressure unit from lens.json is never silently displayed as mmHg', () => {
+  const start = 24_900 * SECOND
+  assert.ok(isPatientTime(start))
+  const obs: Observation[] = [{ channel: 0, collected: start, available: start, value: { kind: 'present', value: 13.3 } }]
+  const m = monitor({ patient, feed: syntheticWaveFeed(obs, start, add(start, seconds(1)), 'kPa'), link: chartDouble(patient).link, boot: boot('unit-boot-1') })
+  Scene.scene(
+    { update: m.update, view: m.view },
+    Scene.given(m.init().model),
+    Scene.Subscription.emit(Message.SecondPassed({ now: start })),
+    Scene.Command.resolve(m.SendBatch, Message.BatchUnanswered()),
+    ...['ABP sys', 'ABP dia', 'ABP mean'].map((vital) => Scene.expect(tile(vital)).toHaveText('no source')),
   )
 })

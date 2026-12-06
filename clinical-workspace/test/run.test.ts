@@ -126,3 +126,64 @@ test('the run gives out a reading once the observer has it: pending when collect
   assert.deepEqual(shown(undefined, 5).length, 4)
   assert.deepEqual(shown(4, 5), [])
 })
+
+const bedsideDir = new URL('../capture/c273a94e/', import.meta.url)
+const bedsideBytes = (name: string) => readFileSync(new URL(name, bedsideDir))
+const bedsideText = (name: string) => readFileSync(new URL(name, bedsideDir), 'utf8')
+const bedsideSummary = (key: string) => {
+  const line = bedsideText('summary.txt').split('\n').find((l) => l.startsWith(`${key} `))
+  assert.ok(line, key)
+  return line.slice(key.length + 1)
+}
+
+test('the committed bedside capture matches every hash its run summary names and decodes lens.json units', () => {
+  for (const name of ['spec.txt', 'catalogue.txt', 'lens.json', 'lens.npy']) {
+    assert.equal(createHash('sha256').update(bedsideBytes(name)).digest('hex'), bedsideSummary(`file ${name}`), name)
+  }
+  const decoded = decodeRun({
+    lens: bedsideBytes('lens.npy'),
+    catalogue: bedsideText('catalogue.txt'),
+    summary: bedsideText('summary.txt'),
+    lensMetadata: bedsideText('lens.json'),
+  })
+  assert.equal(decoded.kind, 'decoded', decoded.kind === 'refused' ? decoded.reason : '')
+  const { run } = decoded
+  assert.equal(run.specId, bedsideSummary('spec_id'))
+  assert.equal(run.packet, bedsideSummary('packet'))
+  assert.equal(run.periodNs, 10_000_000)
+  assert.deepEqual(run.lens, [
+    { row: 'algebraic/CV/rate/body', windowNs: 10_000_000, statistic: 'sample', unit: '1/s', method: 'synthetic heart rate' },
+    { row: 'algebraic/CV/blood pressure/systemic arteries', windowNs: 10_000_000, statistic: 'sample', unit: 'mmHg', method: 'synthetic arterial line' },
+  ])
+  assert.equal(run.observations.length, 120_002)
+  assert.equal(formatClock(run.start), '06:55:00')
+  assert.equal(formatClock(run.end), '07:05:00')
+})
+
+test('malformed lens.json metadata is refused at the boundary', () => {
+  const validRow = npy([[0n, SECOND, SECOND, 0n, bitsOf(1.5), 0n]])
+  const baseMeta = {
+    version: 1,
+    spec_id: 'test-spec',
+    lens: 'bedside',
+    period_ns: '1000000000',
+    channels: [{ channel: 0, row: 'algebraic/test/one', method: 'synthetic', unit: 'mmHg', window_ns: '1000000000', statistic: 'sample' }],
+  }
+  const withMeta = (lensMetadata: string) => decodeRun({ lens: validRow, catalogue: CATALOGUE, summary: SUMMARY, lensMetadata })
+  assert.equal(withMeta(JSON.stringify(baseMeta)).kind, 'decoded')
+  const badCases: Record<string, string> = {
+    'invalid json': '{',
+    'non-object': '[]',
+    'wrong version': JSON.stringify({ ...baseMeta, version: 2 }),
+    'wrong spec_id': JSON.stringify({ ...baseMeta, spec_id: 'other' }),
+    'zero period_ns': JSON.stringify({ ...baseMeta, period_ns: '0' }),
+    'wrong channel count': JSON.stringify({ ...baseMeta, channels: [] }),
+    'wrong channel index': JSON.stringify({ ...baseMeta, channels: [{ ...baseMeta.channels[0], channel: 1 }] }),
+    'wrong row': JSON.stringify({ ...baseMeta, channels: [{ ...baseMeta.channels[0], row: 'other' }] }),
+    'wrong window_ns': JSON.stringify({ ...baseMeta, channels: [{ ...baseMeta.channels[0], window_ns: '500' }] }),
+    'unknown statistic': JSON.stringify({ ...baseMeta, channels: [{ ...baseMeta.channels[0], statistic: 'median' }] }),
+    'empty unit': JSON.stringify({ ...baseMeta, channels: [{ ...baseMeta.channels[0], unit: '' }] }),
+    'empty method': JSON.stringify({ ...baseMeta, channels: [{ ...baseMeta.channels[0], method: '' }] }),
+  }
+  for (const [name, meta] of Object.entries(badCases)) assert.equal(withMeta(meta).kind, 'refused', name)
+})

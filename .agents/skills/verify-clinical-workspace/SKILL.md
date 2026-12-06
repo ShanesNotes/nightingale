@@ -20,7 +20,7 @@ The walk starts a Postgres container, the chart service, Vite and Chromium toget
 
 ## Launch
 
-The walk runs the launcher from an empty database: `npm run reset` with `CW_DB_CONTAINER=cw-verify-<pid>`, or the name `CW_DB_CONTAINER` already holds, then `npm run dev` in its own session, with the inherited file descriptors closed so the dev servers hold no lock. The launcher prints `dev: workspace <url>` and `dev: monitor <url>` once Vite answers, and writes every pid to `.dev/state.json` in the package. Ready means the chart service answers `GET /api/run` with the run row for the spec id in `clinical-workspace/capture/307caf19/summary.txt`, and both pages answer.
+The walk runs the launcher from an empty database: `npm run reset` with `CW_DB_CONTAINER=cw-verify-<pid>`, or the name `CW_DB_CONTAINER` already holds, then `npm run dev` in its own session, with the inherited file descriptors closed so the dev servers hold no lock. The launcher prints `dev: workspace <url>` and `dev: monitor <url>` once Vite answers, and writes every pid to `.dev/state.json` in the package. Ready means the chart service answers `GET /api/run` with the run row for the spec id in `clinical-workspace/capture/c273a94e/summary.txt`, and both pages answer.
 
 To launch by hand for a look, run `npm run dev` in `clinical-workspace/`. It reuses the container `clinical-workspace-pg` and its volume, so the chart and its patient clock carry over between runs. `npm run reset` removes both for a fresh run.
 
