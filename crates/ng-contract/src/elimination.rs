@@ -854,7 +854,7 @@ impl Elimination {
                 }
             }
         }
-        let finite = lu.iter().all(|cell| cell.is_finite());
+        let finite = lu.iter().fold(true, |ok, cell| ok & cell.is_finite());
         Eliminated {
             found: Ok(lu),
             finite,
