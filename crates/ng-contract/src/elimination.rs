@@ -854,7 +854,7 @@ impl Elimination {
                 }
             }
         }
-        let finite = lu.iter().all(|cell| cell.is_finite());
+        let finite = lu.iter().fold(true, |ok, cell| ok & cell.is_finite());
         Eliminated {
             found: Ok(lu),
             finite,
@@ -1312,9 +1312,25 @@ impl Factors<'_> {
                 }
             }
         }
-        (0..size)
-            .filter(|&at| back_marks[at])
-            .all(|at| pivoted[at].iter().all(|v| v.is_finite()))
+        let (mark_chunks, mark_tail) = back_marks.as_chunks::<8>();
+        let (row_chunks, row_tail) = pivoted[..size].as_chunks::<8>();
+        let mut finite = true;
+        for (marks, rows) in mark_chunks.iter().zip(row_chunks) {
+            if *marks == [false; 8] {
+                continue;
+            }
+            for (&marked, row) in marks.iter().zip(rows) {
+                if marked {
+                    finite &= row.iter().fold(true, |ok, v| ok & v.is_finite());
+                }
+            }
+        }
+        for (&marked, row) in mark_tail.iter().zip(row_tail) {
+            if marked {
+                finite &= row.iter().fold(true, |ok, v| ok & v.is_finite());
+            }
+        }
+        finite
     }
     /// Walks only the rows a nonzero side reaches through a nonzero factor, block by block in the order a full walk
     /// takes them. A row whose side is a positive zero and whose nonzero factors read only such rows keeps that zero
@@ -2060,7 +2076,7 @@ impl Reach {
     }
 }
 
-#[inline(always)]
+#[inline(never)]
 fn spread(
     stack: &mut [u32],
     mut top: usize,

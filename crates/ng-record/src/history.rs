@@ -17,12 +17,6 @@ pub(crate) fn push_bits(bytes: &mut Vec<u8>, value: Compensated) {
     }
 }
 
-/// A count of edges in a value's cell, as the compensated whole number.
-fn push_count(bytes: &mut Vec<u8>, count: u64) {
-    bytes.extend_from_slice(&(count as f64).to_bits().to_be_bytes());
-    bytes.extend_from_slice(&0_u64.to_be_bytes());
-}
-
 fn read_count(read: &mut ByteReader<'_>) -> Result<u64, Malformed> {
     let [whole, below] = [read.number()?, read.number()?];
     let count = f64::from_bits(whole) as u64;
@@ -178,6 +172,22 @@ fn nonzero(dense: impl Iterator<Item = i64>) -> Vec<(usize, i64)> {
     dense.enumerate().filter(|&(_, net)| net != 0).collect()
 }
 
+#[inline(always)]
+fn is_plain_finite(value: Compensated) -> bool {
+    const NEG_ZERO: u64 = (-0.0f64).to_bits();
+    let [hi, lo] = value.bits();
+    f64::from_bits(hi).is_finite() & f64::from_bits(lo).is_finite() & (hi != NEG_ZERO) & (lo != NEG_ZERO)
+}
+
+#[inline(always)]
+fn add_scaled(acc: Compensated, value: Compensated, factor: i64) -> Compensated {
+    if value.bits() == [0, 0] && is_plain_finite(acc) {
+        acc
+    } else {
+        acc.plus(value.scaled(factor))
+    }
+}
+
 fn flowed(
     gross: &[(Compensated, Compensated)],
     nonzero: &[(usize, i64)],
@@ -187,11 +197,11 @@ fn flowed(
     for &(column, net) in nonzero {
         let (forward, reverse) = gross[column];
         if net > 0 {
-            into = into.plus(forward.scaled(net));
-            out_of = out_of.plus(reverse.scaled(net));
+            into = add_scaled(into, forward, net);
+            out_of = add_scaled(out_of, reverse, net);
         } else {
-            out_of = out_of.plus(forward.scaled(-net));
-            into = into.plus(reverse.scaled(-net));
+            out_of = add_scaled(out_of, forward, -net);
+            into = add_scaled(into, reverse, -net);
         }
     }
     (into, out_of)
@@ -230,54 +240,84 @@ impl LedgerChunk {
     pub(crate) fn after(history: &History, body: &CompiledBody, step: &VerifiedStep) -> Self {
         let previous = history.chain.head().map(|head| &head.segment.chunk);
         let gross: Vec<(Compensated, Compensated)> = step.gross().collect();
-        let columns = (gross.iter().enumerate())
-            .map(|(column, &(forward, reverse))| {
-                let (from_forward, from_reverse) = previous
-                    .map_or((Compensated::ZERO, Compensated::ZERO), |chunk| {
-                        (chunk.columns[column].forward[1], chunk.columns[column].reverse[1])
-                    });
-                let next_forward = if forward.bits() == [0, 0] {
-                    from_forward
-                } else {
-                    from_forward.plus(forward)
-                };
-                let next_reverse = if reverse.bits() == [0, 0] {
-                    from_reverse
-                } else {
-                    from_reverse.plus(reverse)
-                };
-                ColumnStep {
-                    forward: [from_forward, next_forward],
-                    reverse: [from_reverse, next_reverse],
-                }
-            })
-            .collect();
+        let step_col = |(forward, reverse): (Compensated, Compensated),
+                        (from_forward, from_reverse): (Compensated, Compensated)| {
+            let next_forward = if forward.bits() == [0, 0] {
+                from_forward
+            } else {
+                from_forward.plus(forward)
+            };
+            let next_reverse = if reverse.bits() == [0, 0] {
+                from_reverse
+            } else {
+                from_reverse.plus(reverse)
+            };
+            ColumnStep {
+                forward: [from_forward, next_forward],
+                reverse: [from_reverse, next_reverse],
+            }
+        };
+        let columns = match previous {
+            Some(chunk) => gross
+                .iter()
+                .zip(&*chunk.columns)
+                .map(|(&cur, prev)| step_col(cur, (prev.forward[1], prev.reverse[1])))
+                .collect(),
+            None => gross
+                .iter()
+                .map(|&cur| step_col(cur, (Compensated::ZERO, Compensated::ZERO)))
+                .collect(),
+        };
         let basis = body.conserved_basis();
-        let quantities = (basis.combinations().iter().enumerate())
-            .map(|(at, combination)| {
+        let step_qty =
+            |combination: &ng_contract::Combination,
+             incidence: &[(usize, i64)],
+             (start, inflow, outflow): (Compensated, Compensated, Compensated)| {
                 let inventory =
                     exact_total((combination.terms().iter()).map(|&(row, weight)| (step.value(row), weight)));
-                let (start, inflow, outflow) = previous.map_or(
-                    (history.opening[at], Compensated::ZERO, Compensated::ZERO),
-                    |chunk| {
-                        let last = &chunk.quantities[at];
-                        (last.inventory[1], last.inflow[1], last.outflow[1])
-                    },
-                );
-                let (into, out_of) = flowed(&gross, &history.incidence[at], (inflow, outflow));
+                let (into, out_of) = flowed(&gross, incidence, (inflow, outflow));
                 QuantityStep {
                     inventory: [start, inventory],
                     inflow: [inflow, into],
                     outflow: [outflow, out_of],
                 }
-            })
-            .collect();
-        let latches = (0..body.latch_targets().len())
-            .map(|set| [previous.map_or([0, 0], |chunk| chunk.latches[set][1]); 2])
-            .collect();
-        let edges = (0..body.rhythms().len())
-            .map(|rhythm| [previous.map_or(0, |chunk| chunk.edges[rhythm][1]); 2])
-            .collect();
+            };
+        let quantities = match previous {
+            Some(chunk) => basis
+                .combinations()
+                .iter()
+                .zip(&history.incidence)
+                .zip(&*chunk.quantities)
+                .map(|((combination, incidence), last)| {
+                    step_qty(
+                        combination,
+                        incidence,
+                        (last.inventory[1], last.inflow[1], last.outflow[1]),
+                    )
+                })
+                .collect(),
+            None => basis
+                .combinations()
+                .iter()
+                .zip(&history.incidence)
+                .zip(&history.opening)
+                .map(|((combination, incidence), &open)| {
+                    step_qty(
+                        combination,
+                        incidence,
+                        (open, Compensated::ZERO, Compensated::ZERO),
+                    )
+                })
+                .collect(),
+        };
+        let latches = match previous {
+            Some(chunk) => chunk.latches.iter().map(|slot| [slot[1]; 2]).collect(),
+            None => vec![[[0, 0]; 2]; body.latch_targets().len()].into_boxed_slice(),
+        };
+        let edges = match previous {
+            Some(chunk) => chunk.edges.iter().map(|slot| [slot[1]; 2]).collect(),
+            None => vec![[0; 2]; body.rhythms().len()].into_boxed_slice(),
+        };
         Self {
             interval: step.ticket().interval(),
             quantities,
@@ -307,21 +347,27 @@ impl LedgerChunk {
             edges: _,
             latches: _,
         } = self;
-        let totals = quantities.iter().flat_map(|quantity| {
-            let QuantityStep {
-                inventory,
-                inflow,
-                outflow,
-            } = quantity;
-            inventory.iter().chain(inflow).chain(outflow)
-        });
-        let exchanges = columns.iter().flat_map(|column| {
-            let ColumnStep { forward, reverse } = column;
-            forward.iter().chain(reverse)
-        });
-        totals
-            .chain(exchanges)
-            .all(|&value| AdmissibleSet::Finite.holds(value))
+        let mut finite = true;
+        for QuantityStep {
+            inventory,
+            inflow,
+            outflow,
+        } in quantities
+        {
+            finite &= AdmissibleSet::Finite.holds(inventory[0])
+                & AdmissibleSet::Finite.holds(inventory[1])
+                & AdmissibleSet::Finite.holds(inflow[0])
+                & AdmissibleSet::Finite.holds(inflow[1])
+                & AdmissibleSet::Finite.holds(outflow[0])
+                & AdmissibleSet::Finite.holds(outflow[1]);
+        }
+        for ColumnStep { forward, reverse } in columns {
+            finite &= AdmissibleSet::Finite.holds(forward[0])
+                & AdmissibleSet::Finite.holds(forward[1])
+                & AdmissibleSet::Finite.holds(reverse[0])
+                & AdmissibleSet::Finite.holds(reverse[1]);
+        }
+        finite
     }
     fn shape(&self) -> Shape {
         (
@@ -349,31 +395,58 @@ impl LedgerChunk {
             latches,
             edges,
         } = self;
-        for instant in [interval.start(), interval.end()] {
-            bytes.extend_from_slice(&instant.nanoseconds().to_be_bytes());
+        let start = bytes.len();
+        bytes.reserve(self.byte_len());
+        let put_u64 = |slot: &mut [u8], at: usize, word: u64| {
+            slot[at..at + 8].copy_from_slice(&word.to_be_bytes());
+        };
+        let put_pair = |slot: &mut [u8], at: usize, value: Compensated| {
+            let [hi, lo] = value.bits();
+            put_u64(slot, at, hi);
+            put_u64(slot, at + 8, lo);
+        };
+        let mut head = [0u8; 16];
+        put_u64(&mut head, 0, interval.start().nanoseconds());
+        put_u64(&mut head, 8, interval.end().nanoseconds());
+        bytes.extend_from_slice(&head);
+        for QuantityStep {
+            inventory,
+            inflow,
+            outflow,
+        } in quantities
+        {
+            let mut buf = [0u8; 96];
+            put_pair(&mut buf, 0, inventory[0]);
+            put_pair(&mut buf, 16, inventory[1]);
+            put_pair(&mut buf, 32, inflow[0]);
+            put_pair(&mut buf, 48, inflow[1]);
+            put_pair(&mut buf, 64, outflow[0]);
+            put_pair(&mut buf, 80, outflow[1]);
+            bytes.extend_from_slice(&buf);
         }
-        for quantity in quantities {
-            let QuantityStep {
-                inventory,
-                inflow,
-                outflow,
-            } = quantity;
-            for value in inventory.iter().chain(inflow).chain(outflow) {
-                push_bits(bytes, *value);
-            }
+        for ColumnStep { forward, reverse } in columns {
+            let mut buf = [0u8; 64];
+            put_pair(&mut buf, 0, forward[0]);
+            put_pair(&mut buf, 16, forward[1]);
+            put_pair(&mut buf, 32, reverse[0]);
+            put_pair(&mut buf, 48, reverse[1]);
+            bytes.extend_from_slice(&buf);
         }
-        for column in columns {
-            let ColumnStep { forward, reverse } = column;
-            for value in forward.iter().chain(reverse) {
-                push_bits(bytes, *value);
-            }
+        for &[start_count, end_count] in edges {
+            let mut buf = [0u8; 32];
+            put_u64(&mut buf, 0, (start_count as f64).to_bits());
+            put_u64(&mut buf, 16, (end_count as f64).to_bits());
+            bytes.extend_from_slice(&buf);
         }
-        for &count in edges.iter().flatten() {
-            push_count(bytes, count);
+        for &[start_latch, end_latch] in latches {
+            let mut buf = [0u8; 32];
+            put_u64(&mut buf, 0, start_latch[0]);
+            put_u64(&mut buf, 8, start_latch[1]);
+            put_u64(&mut buf, 16, end_latch[0]);
+            put_u64(&mut buf, 24, end_latch[1]);
+            bytes.extend_from_slice(&buf);
         }
-        for word in latches.iter().flatten().flatten() {
-            bytes.extend_from_slice(&word.to_be_bytes());
-        }
+        debug_assert_eq!(bytes.len(), start + self.byte_len());
     }
     fn read(read: &mut ByteReader<'_>, shape: Shape) -> Result<Self, Malformed> {
         let (quantities, columns, rhythms, setters) = shape;
@@ -545,24 +618,71 @@ pub fn compact(previous: Option<CompactLink<'_>>, link: &[u8]) -> Vec<u8> {
         .and_then(values)
         .filter(|pairs| pairs.len() % 2 == 0);
     let follows = previous.zip(pairs).is_some_and(|(previous, pairs)| {
-        ends(previous.bytes).is_some_and(|(time, ends)| {
-            link.get(..size_of::<Digest>()) == Some(previous.seal.as_bytes())
-                && link.get(LINK_HEAD..LINK_HEAD + INSTANT) == Some(time)
-                && pairs.iter().step_by(2).eq(ends)
-        })
+        if link.get(..size_of::<Digest>()) != Some(previous.seal.as_bytes()) {
+            return false;
+        }
+        let Some((&form, prev_rest)) = previous.bytes.split_first() else {
+            return false;
+        };
+        match form {
+            WHOLE => {
+                let Some(prev_pairs) = prev_rest.get(LINK_VALUES..).and_then(values) else {
+                    return false;
+                };
+                if prev_pairs.len() % 2 != 0 || prev_pairs.len() != pairs.len() {
+                    return false;
+                }
+                if link.get(LINK_HEAD..LINK_HEAD + INSTANT) != prev_rest.get(LINK_HEAD + INSTANT..LINK_VALUES)
+                {
+                    return false;
+                }
+                let (cur_chunks, _) = pairs.as_chunks::<2>();
+                let (prev_chunks, _) = prev_pairs.as_chunks::<2>();
+                cur_chunks
+                    .iter()
+                    .zip(prev_chunks)
+                    .all(|(cur, prev)| cur[0] == prev[1])
+            }
+            ENDS => {
+                let Some(prev_rest) = prev_rest.get(size_of::<Digest>()..) else {
+                    return false;
+                };
+                let Some((prev_time, prev_ends_bytes)) = prev_rest.split_at_checked(INSTANT) else {
+                    return false;
+                };
+                let Some(prev_ends) = values(prev_ends_bytes) else {
+                    return false;
+                };
+                if link.get(LINK_HEAD..LINK_HEAD + INSTANT) != Some(prev_time) {
+                    return false;
+                }
+                if prev_ends.len() * 2 != pairs.len() {
+                    return false;
+                }
+                let (cur_chunks, _) = pairs.as_chunks::<2>();
+                cur_chunks
+                    .iter()
+                    .zip(prev_ends)
+                    .all(|(cur, prev)| &cur[0] == prev)
+            }
+            _ => false,
+        }
     });
     let (Some(pairs), true) = (pairs, follows) else {
-        let mut whole = Vec::with_capacity(1 + link.len());
-        whole.push(WHOLE);
-        whole.extend_from_slice(link);
+        let mut whole = vec![0_u8; 1 + link.len()];
+        whole[0] = WHOLE;
+        whole[1..].copy_from_slice(link);
         return whole;
     };
-    let mut kept = Vec::with_capacity(1 + size_of::<Digest>() + INSTANT + (pairs.len() / 2) * VALUE);
-    kept.push(ENDS);
-    kept.extend_from_slice(&link[size_of::<Digest>()..LINK_HEAD]);
-    kept.extend_from_slice(&link[LINK_HEAD + INSTANT..LINK_VALUES]);
-    for end in pairs.iter().skip(1).step_by(2) {
-        kept.extend_from_slice(end);
+    let header_len = 1 + size_of::<Digest>() + INSTANT;
+    let mut kept = vec![0_u8; header_len + (pairs.len() / 2) * VALUE];
+    kept[0] = ENDS;
+    kept[1..1 + size_of::<Digest>()].copy_from_slice(&link[size_of::<Digest>()..LINK_HEAD]);
+    kept[1 + size_of::<Digest>()..header_len].copy_from_slice(&link[LINK_HEAD + INSTANT..LINK_VALUES]);
+    let (slots, _) = kept[header_len..].as_chunks_mut::<VALUE>();
+    let (cur_chunks, _) = pairs.as_chunks::<2>();
+    for (slot, cur) in slots.iter_mut().zip(cur_chunks) {
+        *slot = cur[1];
     }
     kept
 }
@@ -2467,5 +2587,164 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn compact_and_chunk_write_roundtrip_without_allocation_mismatch() {
+        use super::{
+            ColumnStep, CompactLink, ENDS, LINK_HEAD, LedgerChunk, QuantityStep, WHOLE, compact, expand,
+        };
+        use ng_contract::{Digest, Interval, SimTime};
+
+        let seal0 = Digest::of_canonical(b"s0");
+        let seal1 = Digest::of_canonical(b"s1");
+        let seal2 = Digest::of_canonical(b"s2");
+        let img1 = Digest::of_canonical(b"i1");
+        let img2 = Digest::of_canonical(b"i2");
+        let img3 = Digest::of_canonical(b"i3");
+        let v0 = exact(1.0);
+        let v1 = exact(2.5);
+        let v2 = exact(4.75);
+        let v3 = exact(9.25);
+        let build_chunk = |t0, t1, s0: Compensated, s1: Compensated, step_idx: u64| {
+            let shift = |base: Compensated, delta| {
+                if ng_contract::AdmissibleSet::Finite.holds(base) {
+                    base.plus(exact(delta))
+                } else {
+                    base
+                }
+            };
+            LedgerChunk {
+                interval: Interval::new(SimTime::from_ns(t0), SimTime::from_ns(t1)).expect("interval"),
+                quantities: vec![QuantityStep {
+                    inventory: [s0, s1],
+                    inflow: [shift(s0, 0.125), shift(s1, 0.125)],
+                    outflow: [shift(s0, 0.25), shift(s1, 0.25)],
+                }]
+                .into_boxed_slice(),
+                columns: vec![ColumnStep {
+                    forward: [shift(s0, 0.375), shift(s1, 0.375)],
+                    reverse: [shift(s0, 0.5), shift(s1, 0.5)],
+                }]
+                .into_boxed_slice(),
+                edges: vec![[step_idx, step_idx + 1]].into_boxed_slice(),
+                latches: vec![[
+                    [step_idx, (step_idx as f64).to_bits()],
+                    [step_idx + 1, ((step_idx + 1) as f64).to_bits()],
+                ]]
+                .into_boxed_slice(),
+            }
+        };
+        let make_link = |prev: Digest, image: Digest, chunk: &LedgerChunk| {
+            let mut out = Vec::with_capacity(LINK_HEAD + chunk.byte_len());
+            out.extend_from_slice(prev.as_bytes());
+            out.extend_from_slice(image.as_bytes());
+            chunk.write(&mut out);
+            assert_eq!(out.len(), LINK_HEAD + chunk.byte_len());
+            out
+        };
+        let c1 = build_chunk(0, 10, v0, v1, 0);
+        assert!(c1.is_finite());
+        let l1 = make_link(seal0, img1, &c1);
+        let k1 = compact(None, &l1);
+        assert_eq!(k1[0], WHOLE);
+        assert_eq!(expand(None, &k1).as_deref(), Some(l1.as_slice()));
+
+        let c2 = build_chunk(10, 20, v1, v2, 1);
+        let l2 = make_link(seal1, img2, &c2);
+        let k2 = compact(
+            Some(CompactLink {
+                seal: seal1,
+                bytes: &k1,
+            }),
+            &l2,
+        );
+        assert_eq!(k2[0], ENDS);
+        assert_eq!(
+            expand(
+                Some(CompactLink {
+                    seal: seal1,
+                    bytes: &k1
+                }),
+                &k2
+            )
+            .as_deref(),
+            Some(l2.as_slice())
+        );
+
+        let c3 = build_chunk(20, 30, v2, v3, 2);
+        let l3 = make_link(seal2, img3, &c3);
+        let k3 = compact(
+            Some(CompactLink {
+                seal: seal2,
+                bytes: &k2,
+            }),
+            &l3,
+        );
+        assert_eq!(k3[0], ENDS);
+        assert_eq!(
+            expand(
+                Some(CompactLink {
+                    seal: seal2,
+                    bytes: &k2
+                }),
+                &k3
+            )
+            .as_deref(),
+            Some(l3.as_slice())
+        );
+        let assert_chunk_roundtrip = |link: &[u8], expected: &LedgerChunk| {
+            let mut reader = ng_contract::ByteReader::new(&link[LINK_HEAD..]);
+            let decoded = LedgerChunk::read(&mut reader, expected.shape()).expect("decode chunk");
+            reader.finish().expect("trailing bytes");
+            assert_eq!(decoded.interval, expected.interval);
+            assert_eq!(decoded.edges, expected.edges);
+            assert_eq!(decoded.latches, expected.latches);
+            assert_eq!(decoded.quantities.len(), expected.quantities.len());
+            for (actual, want) in decoded.quantities.iter().zip(expected.quantities.iter()) {
+                assert_eq!(
+                    actual.inventory.map(Compensated::bits),
+                    want.inventory.map(Compensated::bits)
+                );
+                assert_eq!(
+                    actual.inflow.map(Compensated::bits),
+                    want.inflow.map(Compensated::bits)
+                );
+                assert_eq!(
+                    actual.outflow.map(Compensated::bits),
+                    want.outflow.map(Compensated::bits)
+                );
+            }
+            assert_eq!(decoded.columns.len(), expected.columns.len());
+            for (actual, want) in decoded.columns.iter().zip(expected.columns.iter()) {
+                assert_eq!(
+                    actual.forward.map(Compensated::bits),
+                    want.forward.map(Compensated::bits)
+                );
+                assert_eq!(
+                    actual.reverse.map(Compensated::bits),
+                    want.reverse.map(Compensated::bits)
+                );
+            }
+        };
+        assert_chunk_roundtrip(&l1, &c1);
+        assert_chunk_roundtrip(&l2, &c2);
+        assert_chunk_roundtrip(&l3, &c3);
+
+        let bad_prev = make_link(seal1, img2, &build_chunk(10, 20, v2, v2, 1));
+        assert_eq!(
+            compact(
+                Some(CompactLink {
+                    seal: seal1,
+                    bytes: &k1
+                }),
+                &bad_prev
+            )[0],
+            WHOLE
+        );
+
+        let inf = Compensated::from_bits([f64::INFINITY.to_bits(), 0]).expect("inf");
+        let nonfinite = build_chunk(0, 10, v0, inf, 0);
+        assert!(!nonfinite.is_finite());
     }
 }
