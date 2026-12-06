@@ -1122,13 +1122,73 @@
 //! A firing comes only from an attempt, so a receipt cannot be written by hand.
 //! ```compile_fail,E0451
 //! use ng_contract::*;
-//! fn forged(stream: LawName, at: SimTime, entered: ModeValue) -> Fired {
-//!     Fired { stream, at, ordinal: 0, threshold_bits: 0, entered }
+//! fn forged(at: SimTime, effect: ChanceDraw) -> Fired {
+//!     Fired { at, effect }
 //! }
 //! ```
 //! ```
 //! use ng_contract::*;
 //! fn read(fired: &Fired) -> (LawName, SimTime, u64) { (fired.stream(), fired.at(), fired.ordinal()) }
+//! ```
+//! A setter and its destination share a dimension, owner and assembly. The guard has its own dimension.
+//! ```compile_fail,E0308
+//! use ng_contract::*;
+//! fn write<'b>(g: Guard<'b, Nervous, Dimensionless>, target: &StateSlot<'b, Nervous, Phase>, value: PureKernel<'b, Nervous, Phase>) {
+//!     g.latching(target, value);
+//! }
+//! ```
+//! ```compile_fail,E0308
+//! use ng_contract::*;
+//! fn wrong_unit<'b>(g: Guard<'b, Nervous, Dimensionless>, slot: &LatchedSlot<'b, Nervous, Phase>, value: PureKernel<'b, Nervous, Dimensionless>) {
+//!     g.latching(slot, value);
+//! }
+//! ```
+//! ```compile_fail,E0308
+//! use ng_contract::*;
+//! fn foreign<'b>(g: HazardGuard<'b, Nervous>, slot: &LatchedSlot<'b, Renal, Phase>, value: PureKernel<'b, Nervous, Phase>) {
+//!     g.latching(slot, value);
+//! }
+//! ```
+//! ```
+//! use ng_contract::*;
+//! fn own<'b, 'k>(laws: &mut FragmentBuilder<'b, Nervous>, k: &mut Kernel<'b, 'k, Nervous>,
+//!     guard: Guard<'b, Nervous, Dimensionless>, hazard: HazardGuard<'b, Nervous>,
+//!     slot: &LatchedSlot<'b, Nervous, Phase>, a: PureKernel<'b, Nervous, Phase>, b: PureKernel<'b, Nervous, Phase>,
+//!     state: &StateSlot<'b, Nervous, Phase>, rate: PureKernel<'b, Nervous, Rate<Phase>>) {
+//!     let _ = k.latched(slot);
+//!     laws.memory_rate(state, rate);
+//!     guard.resetting(state).latching(slot, a);
+//!     hazard.latching(slot, b);
+//! }
+//! ```
+//! Only continuous memory accepts a rate or a zero reset.
+//! ```compile_fail,E0308
+//! use ng_contract::*;
+//! fn rate<'b>(laws: &mut FragmentBuilder<'b, Nervous>, slot: &LatchedSlot<'b, Nervous, Phase>, rate: PureKernel<'b, Nervous, Rate<Phase>>) {
+//!     laws.memory_rate(slot, rate);
+//! }
+//! ```
+//! ```compile_fail,E0308
+//! use ng_contract::*;
+//! fn reset<'b>(guard: Guard<'b, Nervous, Dimensionless>, slot: &LatchedSlot<'b, Nervous, Phase>) {
+//!     guard.resetting(slot);
+//! }
+//! ```
+//! Material quantities belong to stores.
+//! ```compile_fail,E0277
+//! use ng_contract::*;
+//! fn material(laws: &mut FragmentBuilder<'_, Nervous>) { laws.latched::<Water>("shadow pool", Admissible::nonnegative()); }
+//! ```
+//! ```compile_fail,E0521
+//! use ng_contract::*;
+//! fn cross<'b>(schema: Schema, guard: HazardGuard<'b, Nervous>, value: PureKernel<'b, Nervous, Phase>) -> Result<CompiledBody, AdmissionError> {
+//!     assemble(schema, |mut body| {
+//!         let (mut laws, _) = body.nervous()?.parts();
+//!         let slot = laws.latched::<Phase>("sample", Admissible::finite());
+//!         guard.latching(&slot, value);
+//!         body.compile()
+//!     })
+//! }
 //! ```
 //! A stream comes only from its owner's builder, which records the guard it owes.
 //! ```compile_fail,E0451
@@ -1557,9 +1617,9 @@
 //! or left out.
 //! ```compile_fail,E0451
 //! use ng_contract::*;
-//! fn forged(run: Digest, applied: Vec<InputId>, forward: Vec<Compensated>, reverse: Vec<Compensated>,
-//!     fired: Vec<Fired>) -> StepExtents {
-//!     StepExtents { run, start: todo!(), end: todo!(), applied, forward, reverse, fired }
+//! fn forged(original: StepExtents, run: Digest, applied: Vec<InputId>, forward: Vec<Compensated>, reverse: Vec<Compensated>,
+//!     fired: Box<[Fired]>) -> StepExtents {
+//!     StepExtents { run, applied, forward, reverse, fired, latched: Box::default(), ..original }
 //! }
 //! ```
 //! ```

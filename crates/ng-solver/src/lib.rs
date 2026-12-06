@@ -497,6 +497,12 @@ impl<'a, 'p> Stages<'a, 'p> {
         worst
     }
 
+    fn hold_latches(&self, workspace: &mut SolveWorkspace, from: &[f64]) {
+        for row in self.problem.body().latched_rows() {
+            workspace.unknowns_mut()[row.index()] = from[row.index()];
+            workspace.derivative_mut()[row.index()] = 0.0;
+        }
+    }
     fn evaluate_with(
         &self,
         workspace: &mut SolveWorkspace,
@@ -509,6 +515,7 @@ impl<'a, 'p> Stages<'a, 'p> {
         for ((tangent, &now), &then) in workspace.derivative_mut().iter_mut().zip(unknowns).zip(from) {
             *tangent = (now - then) * per_second;
         }
+        self.hold_latches(workspace, from);
         self.problem.evaluate(&workspace.point(time))
     }
 
@@ -675,6 +682,7 @@ impl<'a, 'p> Stages<'a, 'p> {
             {
                 *tangent = ((was - share * change) - then) * per_second;
             }
+            self.hold_latches(workspace, from);
             match self
                 .problem
                 .reevaluate_in(&workspace.point(time), evaluation, &mut scratch.eval)

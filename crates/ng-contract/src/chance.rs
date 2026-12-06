@@ -1,8 +1,8 @@
 use crate::body::HazardLayout;
 use crate::identity::{Canonical, Seal};
 use crate::{
-    Binding, Candidate, CompiledBody, Digest, DomainSeed, Fired, LawName, ModeValue, ObservationSeed,
-    PacketSeed, ParameterKey, Seed, SimTime,
+    Binding, Candidate, CompiledBody, Context, Digest, DomainSeed, Fired, LawName, ModeValue,
+    ObservationSeed, PacketSeed, ParameterKey, Seed, SimTime,
 };
 
 /// Admission holds no seed, so a start state is a function of the packet and its window: a draw reads its mean and a
@@ -142,16 +142,17 @@ impl Chance {
     pub(crate) fn fired(
         &self,
         body: &CompiledBody,
-        mut state: Candidate,
+        state: &mut Candidate,
         at: SimTime,
-    ) -> (Candidate, Vec<Fired>) {
+        sets: &mut Vec<(usize, Context)>,
+    ) -> Vec<Fired> {
         let armed: Vec<bool> = (body.layout.hazards.iter())
             .map(|hazard| hazard.armed(&state.modes))
             .collect();
         let first_memory = state.amounts.len();
         let mut fired = Vec::new();
         for (hazard, armed) in body.layout.hazards.iter().zip(armed) {
-            let crossed = self.gap(&state, hazard) >= 0.0;
+            let crossed = self.gap(state, hazard) >= 0.0;
             if !armed || !hazard.armed(&state.modes) || !crossed {
                 continue;
             }
@@ -161,18 +162,19 @@ impl Chance {
             let ordinal = state.ordinals[hazard.stream];
             state.ordinals[hazard.stream] = ordinal.wrapping_add(1);
             state.fired = true;
-            fired.push(Fired {
+            sets.extend(hazard.sets.iter().map(|&set| (set, mode.variable.at)));
+            let effect = crate::ChanceDraw {
                 stream: body.layout.streams[hazard.stream].name,
-                at,
                 ordinal,
                 threshold_bits: self.thresholds[hazard.stream].to_bits(),
                 entered: ModeValue {
                     variable: mode.variable.law.local,
                     value: mode.values[hazard.enters],
                 },
-            });
+            };
+            fired.push(Fired { at, effect });
         }
-        (state, fired)
+        fired
     }
 }
 

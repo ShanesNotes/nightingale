@@ -7,8 +7,8 @@ use alloc::collections::VecDeque;
 use core::num::NonZeroU64;
 use ng_contract::{
     AcceptedStateView, AdmissibleSet, ByteReader, ColumnId, Compensated, CompiledBody, ConservedBasis,
-    DenseBasis, Digest, Dimensionless, Interval, Malformed, Measure, QuantityId, RecordHash, RhythmId,
-    RunIdentity, SimTime, Slot, VerifiedStep,
+    DenseBasis, Digest, Dimensionless, Fired, Interval, LatchedValue, Malformed, Measure, QuantityId,
+    RecordHash, RhythmId, RunIdentity, SimTime, Slot, VerifiedStep,
 };
 
 pub(crate) fn push_bits(bytes: &mut Vec<u8>, value: Compensated) {
@@ -210,9 +210,10 @@ fn push_every_column(bytes: &mut Vec<u8>, incidence: &[Vec<(usize, i64)>], colum
 #[derive(Clone)]
 pub(crate) struct LedgerChunk {
     interval: Interval,
-    quantities: Vec<QuantityStep>,
-    columns: Vec<ColumnStep>,
-    edges: Vec<[u64; 2]>,
+    quantities: Box<[QuantityStep]>,
+    columns: Box<[ColumnStep]>,
+    edges: Box<[[u64; 2]]>,
+    latches: Box<[[[u64; 2]; 2]]>,
 }
 #[derive(Clone)]
 struct QuantityStep {
@@ -229,7 +230,7 @@ impl LedgerChunk {
     pub(crate) fn after(history: &History, body: &CompiledBody, step: &VerifiedStep) -> Self {
         let previous = history.chain.head().map(|head| &head.segment.chunk);
         let gross: Vec<(Compensated, Compensated)> = step.gross().collect();
-        let columns: Vec<ColumnStep> = (gross.iter().enumerate())
+        let columns = (gross.iter().enumerate())
             .map(|(column, &(forward, reverse))| {
                 let (from_forward, from_reverse) = previous
                     .map_or((Compensated::ZERO, Compensated::ZERO), |chunk| {
@@ -271,6 +272,9 @@ impl LedgerChunk {
                 }
             })
             .collect();
+        let latches = (0..body.latch_targets().len())
+            .map(|set| [previous.map_or([0, 0], |chunk| chunk.latches[set][1]); 2])
+            .collect();
         let edges = (0..body.rhythms().len())
             .map(|rhythm| [previous.map_or(0, |chunk| chunk.edges[rhythm][1]); 2])
             .collect();
@@ -278,8 +282,16 @@ impl LedgerChunk {
             interval: step.ticket().interval(),
             quantities,
             columns,
+            latches,
             edges,
         }
+    }
+    pub(crate) fn latched(mut self, writes: &[Fired<LatchedValue>]) -> Self {
+        for write in writes {
+            let [count, _] = self.latches[write.setter()][0];
+            self.latches[write.setter()][1] = [count + 1, write.value().bits()[0]];
+        }
+        self
     }
     pub(crate) fn edged(mut self, reset: &[RhythmId]) -> Self {
         for rhythm in reset {
@@ -293,6 +305,7 @@ impl LedgerChunk {
             quantities,
             columns,
             edges: _,
+            latches: _,
         } = self;
         let totals = quantities.iter().flat_map(|quantity| {
             let QuantityStep {
@@ -311,21 +324,29 @@ impl LedgerChunk {
             .all(|&value| AdmissibleSet::Finite.holds(value))
     }
     fn shape(&self) -> Shape {
-        (self.quantities.len(), self.columns.len(), self.edges.len())
+        (
+            self.quantities.len(),
+            self.columns.len(),
+            self.edges.len(),
+            self.latches.len(),
+        )
     }
     fn byte_len(&self) -> usize {
-        2 * INSTANT + (self.quantities.len() * 6 + self.columns.len() * 4 + self.edges.len() * 2) * VALUE
+        let (quantities, columns, rhythms, setters) = self.shape();
+        2 * INSTANT + (quantities * 6 + columns * 4 + (rhythms + setters) * 2) * VALUE
     }
     fn heap_bytes(&self) -> usize {
-        self.quantities.capacity() * size_of::<QuantityStep>()
-            + self.columns.capacity() * size_of::<ColumnStep>()
-            + self.edges.capacity() * size_of::<[u64; 2]>()
+        size_of_val(&*self.quantities)
+            + size_of_val(&*self.columns)
+            + size_of_val(&*self.edges)
+            + size_of_val(&*self.latches)
     }
     fn write(&self, bytes: &mut Vec<u8>) {
         let Self {
             interval,
             quantities,
             columns,
+            latches,
             edges,
         } = self;
         for instant in [interval.start(), interval.end()] {
@@ -350,8 +371,12 @@ impl LedgerChunk {
         for &count in edges.iter().flatten() {
             push_count(bytes, count);
         }
+        for word in latches.iter().flatten().flatten() {
+            bytes.extend_from_slice(&word.to_be_bytes());
+        }
     }
-    fn read(read: &mut ByteReader<'_>, (quantities, columns, rhythms): Shape) -> Result<Self, Malformed> {
+    fn read(read: &mut ByteReader<'_>, shape: Shape) -> Result<Self, Malformed> {
+        let (quantities, columns, rhythms, setters) = shape;
         let interval = Interval::new(read.time()?, read.time()?).ok_or(Malformed)?;
         let quantities = (0..quantities)
             .map(|_| {
@@ -377,10 +402,24 @@ impl LedgerChunk {
                 (added <= 1).then_some([start, end]).ok_or(Malformed)
             })
             .collect::<Result<_, Malformed>>()?;
+        let latches = (0..setters)
+            .map(|_| {
+                let start = [read.number()?, read.number()?];
+                let end = [read.number()?, read.number()?];
+                let valid =
+                    |[count, bits]: [u64; 2]| f64::from_bits(bits).is_finite() && (count != 0 || bits == 0);
+                if valid(start) && valid(end) && (start == end || end[0].checked_sub(start[0]) == Some(1)) {
+                    Ok([start, end])
+                } else {
+                    Err(Malformed)
+                }
+            })
+            .collect::<Result<_, _>>()?;
         let chunk = Self {
             interval,
             quantities,
             columns,
+            latches,
             edges,
         };
         if chunk.is_finite() {
@@ -391,7 +430,7 @@ impl LedgerChunk {
     }
 }
 
-type Shape = (usize, usize, usize);
+type Shape = (usize, usize, usize, usize);
 
 /// A step's 96-byte chain witness: the seal it builds on, its image digest and its ledger digest.
 /// Its own seal recomputes from these three digests and its revision under the run's hash.
@@ -843,6 +882,7 @@ impl History {
             body.conserved_basis().combinations().len(),
             body.columns().len(),
             body.rhythms().len(),
+            body.latch_targets().len(),
         );
         if revision == 0 {
             if seal != history.origin.seal {
@@ -1164,7 +1204,7 @@ fn build_time_order<'s>(
     let mut order = TimeOrder {
         store: order_store,
         format: history.format,
-        shape: (0, 0, 0),
+        shape: (0, 0, 0, 0),
         origin: history.origin.seal,
         marks: Vec::new(),
         head: None,
@@ -1259,6 +1299,7 @@ impl<'m> ConservationFeed<'m> {
             body.conserved_basis().combinations().len(),
             body.columns().len(),
             body.rhythms().len(),
+            body.latch_targets().len(),
         );
         let origin = history.origin().seal;
         let run = record.identity().digest();
@@ -1781,6 +1822,11 @@ impl HistorySegment {
         let step = &self.chunk.columns[column.index()];
         (self.curve(&step.forward), self.curve(&step.reverse))
     }
+    /// The value this setter wrote at the segment's end, including a write that repeated its last value.
+    pub fn latched(&self, setter: usize) -> Option<Compensated> {
+        let &[[old_count, _], [new_count, bits]] = self.chunk.latches.get(setter)?;
+        Compensated::from_bits([bits, 0]).filter(|_| new_count != old_count)
+    }
     pub fn ends_on_edge(&self, rhythm: RhythmId) -> bool {
         (self.chunk.edges.get(rhythm.index())).is_some_and(|&[start, end]| end > start)
     }
@@ -1970,6 +2016,7 @@ pub fn retained_span<'m, 's>(
         body.conserved_basis().combinations().len(),
         body.columns().len(),
         body.rhythms().len(),
+        body.latch_targets().len(),
     );
     let mut marks = Vec::new();
     let (head, span) = if head_revision == base_revision {

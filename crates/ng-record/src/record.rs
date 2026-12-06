@@ -130,6 +130,7 @@ impl<'m> PatientRecord<'m> {
             |problem, ticket| solver.solve(problem, ticket),
             |step| self.validate(step),
         )?;
+        let chunk = chunk.latched(head.latched());
         let link = self
             .history
             .linked(chunk.edged(head.rhythm_edges()), head.image_digest());
@@ -276,6 +277,10 @@ impl StepReceipt {
     }
     pub fn excursions(&self) -> &[ValidityExcursion] {
         &self.excursions
+    }
+    /// Boundary writes in setter order. Each uses the pre-firing inputs, before any reset or draw advances.
+    pub fn latched(&self) -> &[Fired<ng_contract::LatchedValue>] {
+        self.extents.latched()
     }
     pub fn fired(&self) -> &[Fired] {
         self.extents.fired()

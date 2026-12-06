@@ -128,6 +128,7 @@ impl AcceptedHead {
             dense,
             excursions,
             fired,
+            latched,
             rhythm_edges,
         } = step.into_parts();
         let digest = HeadDigest {
@@ -152,7 +153,8 @@ impl AcceptedHead {
                 applied: inputs,
                 forward,
                 reverse,
-                fired,
+                fired: fired.into(),
+                latched: latched.into(),
             },
         }
     }
@@ -215,7 +217,12 @@ impl NextHead {
     pub fn excursions(&self) -> &[ValidityExcursion] {
         &self.excursions
     }
-    /// Each rhythm whose phase this step's firing reset, in `RhythmId` order: the step ends on an edge of each.
+    /// One [`Fired`](crate::Fired) record per setter write, in setter order. Its
+    /// [`LatchedValue`](crate::LatchedValue) identifies the setter, destination row and value sampled before the firing.
+    pub fn latched(&self) -> &[crate::Fired<crate::LatchedValue>] {
+        self.extents.latched()
+    }
+    /// Each [`RhythmId`] whose phase this step's firing reset, in rhythm order.
     pub fn rhythm_edges(&self) -> &[RhythmId] {
         &self.rhythm_edges
     }

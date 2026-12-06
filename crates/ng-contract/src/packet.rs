@@ -807,10 +807,18 @@ impl CompiledBody {
                 }
             })
         };
-        (self.layout.programs.iter()).find_map(|program| {
-            let op = unbacked(&program.code.ops)?;
-            Some(program.code.origin(op).unwrap_or(program.law))
-        })
+        (self.layout.programs.iter())
+            .find_map(|program| {
+                let op = unbacked(&program.code.ops)?;
+                Some(program.code.origin(op).unwrap_or(program.law))
+            })
+            .or_else(|| {
+                self.layout.setters.iter().find_map(|set| {
+                    let op = unbacked(&set.code.ops)?;
+                    let law = set.slot(&self.layout.rows).law;
+                    Some(set.code.origin(op).unwrap_or(law))
+                })
+            })
     }
     pub(crate) fn unheld_period(&self, values: &[f64]) -> Option<ParameterKey> {
         (self.layout.forcings.iter())
@@ -896,6 +904,11 @@ impl CompiledBody {
         for row in &self.layout.rows {
             let kind = row.kind;
             let Some(entry) = packet.starts.iter().find(|entry| entry.row == kind) else {
+                if let RowKind::Memory(slot) = kind
+                    && self.layout.is_latched(row.id())
+                {
+                    return Err(crate::CompileDefect::UninitializedLatch { slot }.into());
+                }
                 return Err(AdmissionError::MissingStart { row: kind });
             };
             if entry.dimension != row.dimension {
@@ -942,13 +955,12 @@ impl CompiledBody {
         }
         Ok(sizes)
     }
-    /// Every row a row's value can feel and the laws that set them: the row, each row its laws read, and so on
-    /// back. At an instant only algebraic rows move, so a walk passes through no other.
-    fn behind(&self, row: RowId, moving: bool) -> (Vec<RowId>, Vec<&Instance>) {
+    fn behind(&self, row: RowId, moving: bool) -> (Vec<RowId>, Vec<&[Bound]>) {
         let Layout {
             rows,
             columns,
             instances,
+            setters,
             ..
         } = &self.layout;
         let sets = |instance: &Instance, at: RowId| match instance.target {
@@ -966,10 +978,16 @@ impl CompiledBody {
             }
             seen[at.index()] = true;
             behind.push(at);
-            for instance in instances.iter().filter(|instance| sets(instance, at)) {
-                let reads = instance.inputs.iter().filter_map(Bound::unknown);
+            let continuous = instances
+                .iter()
+                .filter_map(|i| sets(i, at).then_some(i.inputs.as_slice()));
+            let sampled = setters
+                .iter()
+                .filter_map(|s| (s.row == at).then_some(s.inputs.as_slice()));
+            for inputs in continuous.chain(sampled) {
+                let reads = inputs.iter().filter_map(Bound::unknown);
                 waiting.extend(reads.map(|unknown| RowId::at(unknown.index())));
-                laws.push(instance);
+                laws.push(inputs);
             }
         }
         (behind, laws)
@@ -983,9 +1001,8 @@ impl CompiledBody {
             self.layout.columns.iter().any(moves)
         };
         let (_, laws) = self.behind(row, true);
-        let reads = laws.iter().flat_map(|law| &law.inputs);
         moved(row.index())
-            || reads.into_iter().any(|input| match *input {
+            || laws.into_iter().flatten().any(|input| match *input {
                 Bound::Boundary(_) => true,
                 Bound::Unknown(unknown) => moved(unknown.index()),
                 Bound::Parameter(_)
@@ -999,7 +1016,12 @@ impl CompiledBody {
     fn pulsatile(&self, row: RowId) -> bool {
         (self.layout.blocks.iter())
             .find(|block| block.rows.contains(&row))
-            .is_some_and(|block| block.rate.band() <= RateBand::Beat)
+            .is_some_and(|block| {
+                block.rate.band() <= RateBand::Beat
+                    || self.layout.setters.iter().any(|setter| {
+                        block.rows.contains(&setter.row) && setter.code.rate.band() <= RateBand::Beat
+                    })
+            })
     }
     /// `bind` holds rule 17's window here: a statistic the row or the packet cannot give is refused before
     /// anything solves.
@@ -1059,8 +1081,8 @@ impl CompiledBody {
                         .map(|(slot, _)| ParameterId::at(slot))
                         .collect();
                     let (rows, laws) = self.behind(anchors[at].row, packet.cycle.is_some());
-                    let reads = |law: &&Instance| law.parameters.iter().any(|read| slots.contains(read));
-                    if !laws.iter().any(reads) {
+                    let reads_fit = |input: &Bound| matches!(input, Bound::Parameter(parameter) if slots.contains(parameter));
+                    if !laws.into_iter().flatten().any(reads_fit) {
                         return Err(AdmissionError::FitUnread { key, binding });
                     }
                     if (self.layout.forcings.iter()).any(|forcing| slots.contains(&forcing.period)) {

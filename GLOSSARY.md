@@ -575,7 +575,7 @@ A declared point where something crosses a boundary: an input from outside the b
 A declared rule that computes a flow or a rate of change from state and parameters. A law holds no time step, no solver and no disease logic.
 
 **Memory**:
-Non-material state a law keeps, such as a filter's value or a set point. It moves only by a declared rate that the contract integrates, or by the reset its hazard guard fires, and it never holds an amount.
+A non-material value a law keeps, such as a filter's value or a set point. The contract integrates a continuous memory's declared rate. On firing, a plain guard can reset a memory to zero (`Guard::resetting`), and a hazard guard resets its integral to zero (`HazardGuard::new`). Either guard can sample a kernel at the step end into a `LatchedSlot` (`Guard::latching`, `HazardGuard::latching`). The slot holds those exact bits between firings. Memory never holds an amount.
 _Avoid_: organ state
 
 **Set point**:
