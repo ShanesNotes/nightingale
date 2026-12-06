@@ -172,6 +172,22 @@ fn nonzero(dense: impl Iterator<Item = i64>) -> Vec<(usize, i64)> {
     dense.enumerate().filter(|&(_, net)| net != 0).collect()
 }
 
+#[inline(always)]
+fn is_plain_finite(value: Compensated) -> bool {
+    const NEG_ZERO: u64 = (-0.0f64).to_bits();
+    let [hi, lo] = value.bits();
+    f64::from_bits(hi).is_finite() & f64::from_bits(lo).is_finite() & (hi != NEG_ZERO) & (lo != NEG_ZERO)
+}
+
+#[inline(always)]
+fn add_scaled(acc: Compensated, value: Compensated, factor: i64) -> Compensated {
+    if value.bits() == [0, 0] && is_plain_finite(acc) {
+        acc
+    } else {
+        acc.plus(value.scaled(factor))
+    }
+}
+
 fn flowed(
     gross: &[(Compensated, Compensated)],
     nonzero: &[(usize, i64)],
@@ -181,11 +197,11 @@ fn flowed(
     for &(column, net) in nonzero {
         let (forward, reverse) = gross[column];
         if net > 0 {
-            into = into.plus(forward.scaled(net));
-            out_of = out_of.plus(reverse.scaled(net));
+            into = add_scaled(into, forward, net);
+            out_of = add_scaled(out_of, reverse, net);
         } else {
-            out_of = out_of.plus(forward.scaled(-net));
-            into = into.plus(reverse.scaled(-net));
+            out_of = add_scaled(out_of, forward, -net);
+            into = add_scaled(into, reverse, -net);
         }
     }
     (into, out_of)
@@ -224,54 +240,84 @@ impl LedgerChunk {
     pub(crate) fn after(history: &History, body: &CompiledBody, step: &VerifiedStep) -> Self {
         let previous = history.chain.head().map(|head| &head.segment.chunk);
         let gross: Vec<(Compensated, Compensated)> = step.gross().collect();
-        let columns = (gross.iter().enumerate())
-            .map(|(column, &(forward, reverse))| {
-                let (from_forward, from_reverse) = previous
-                    .map_or((Compensated::ZERO, Compensated::ZERO), |chunk| {
-                        (chunk.columns[column].forward[1], chunk.columns[column].reverse[1])
-                    });
-                let next_forward = if forward.bits() == [0, 0] {
-                    from_forward
-                } else {
-                    from_forward.plus(forward)
-                };
-                let next_reverse = if reverse.bits() == [0, 0] {
-                    from_reverse
-                } else {
-                    from_reverse.plus(reverse)
-                };
-                ColumnStep {
-                    forward: [from_forward, next_forward],
-                    reverse: [from_reverse, next_reverse],
-                }
-            })
-            .collect();
+        let step_col = |(forward, reverse): (Compensated, Compensated),
+                        (from_forward, from_reverse): (Compensated, Compensated)| {
+            let next_forward = if forward.bits() == [0, 0] {
+                from_forward
+            } else {
+                from_forward.plus(forward)
+            };
+            let next_reverse = if reverse.bits() == [0, 0] {
+                from_reverse
+            } else {
+                from_reverse.plus(reverse)
+            };
+            ColumnStep {
+                forward: [from_forward, next_forward],
+                reverse: [from_reverse, next_reverse],
+            }
+        };
+        let columns = match previous {
+            Some(chunk) => gross
+                .iter()
+                .zip(&*chunk.columns)
+                .map(|(&cur, prev)| step_col(cur, (prev.forward[1], prev.reverse[1])))
+                .collect(),
+            None => gross
+                .iter()
+                .map(|&cur| step_col(cur, (Compensated::ZERO, Compensated::ZERO)))
+                .collect(),
+        };
         let basis = body.conserved_basis();
-        let quantities = (basis.combinations().iter().enumerate())
-            .map(|(at, combination)| {
+        let step_qty =
+            |combination: &ng_contract::Combination,
+             incidence: &[(usize, i64)],
+             (start, inflow, outflow): (Compensated, Compensated, Compensated)| {
                 let inventory =
                     exact_total((combination.terms().iter()).map(|&(row, weight)| (step.value(row), weight)));
-                let (start, inflow, outflow) = previous.map_or(
-                    (history.opening[at], Compensated::ZERO, Compensated::ZERO),
-                    |chunk| {
-                        let last = &chunk.quantities[at];
-                        (last.inventory[1], last.inflow[1], last.outflow[1])
-                    },
-                );
-                let (into, out_of) = flowed(&gross, &history.incidence[at], (inflow, outflow));
+                let (into, out_of) = flowed(&gross, incidence, (inflow, outflow));
                 QuantityStep {
                     inventory: [start, inventory],
                     inflow: [inflow, into],
                     outflow: [outflow, out_of],
                 }
-            })
-            .collect();
-        let latches = (0..body.latch_targets().len())
-            .map(|set| [previous.map_or([0, 0], |chunk| chunk.latches[set][1]); 2])
-            .collect();
-        let edges = (0..body.rhythms().len())
-            .map(|rhythm| [previous.map_or(0, |chunk| chunk.edges[rhythm][1]); 2])
-            .collect();
+            };
+        let quantities = match previous {
+            Some(chunk) => basis
+                .combinations()
+                .iter()
+                .zip(&history.incidence)
+                .zip(&*chunk.quantities)
+                .map(|((combination, incidence), last)| {
+                    step_qty(
+                        combination,
+                        incidence,
+                        (last.inventory[1], last.inflow[1], last.outflow[1]),
+                    )
+                })
+                .collect(),
+            None => basis
+                .combinations()
+                .iter()
+                .zip(&history.incidence)
+                .zip(&history.opening)
+                .map(|((combination, incidence), &open)| {
+                    step_qty(
+                        combination,
+                        incidence,
+                        (open, Compensated::ZERO, Compensated::ZERO),
+                    )
+                })
+                .collect(),
+        };
+        let latches = match previous {
+            Some(chunk) => chunk.latches.iter().map(|slot| [slot[1]; 2]).collect(),
+            None => vec![[[0, 0]; 2]; body.latch_targets().len()].into_boxed_slice(),
+        };
+        let edges = match previous {
+            Some(chunk) => chunk.edges.iter().map(|slot| [slot[1]; 2]).collect(),
+            None => vec![[0; 2]; body.rhythms().len()].into_boxed_slice(),
+        };
         Self {
             interval: step.ticket().interval(),
             quantities,
@@ -301,27 +347,22 @@ impl LedgerChunk {
             edges: _,
             latches: _,
         } = self;
+        let mut finite = true;
         for quantity in quantities {
-            if !(AdmissibleSet::Finite.holds(quantity.inventory[0])
-                && AdmissibleSet::Finite.holds(quantity.inventory[1])
-                && AdmissibleSet::Finite.holds(quantity.inflow[0])
-                && AdmissibleSet::Finite.holds(quantity.inflow[1])
-                && AdmissibleSet::Finite.holds(quantity.outflow[0])
-                && AdmissibleSet::Finite.holds(quantity.outflow[1]))
-            {
-                return false;
-            }
+            finite &= AdmissibleSet::Finite.holds(quantity.inventory[0])
+                & AdmissibleSet::Finite.holds(quantity.inventory[1])
+                & AdmissibleSet::Finite.holds(quantity.inflow[0])
+                & AdmissibleSet::Finite.holds(quantity.inflow[1])
+                & AdmissibleSet::Finite.holds(quantity.outflow[0])
+                & AdmissibleSet::Finite.holds(quantity.outflow[1]);
         }
         for column in columns {
-            if !(AdmissibleSet::Finite.holds(column.forward[0])
-                && AdmissibleSet::Finite.holds(column.forward[1])
-                && AdmissibleSet::Finite.holds(column.reverse[0])
-                && AdmissibleSet::Finite.holds(column.reverse[1]))
-            {
-                return false;
-            }
+            finite &= AdmissibleSet::Finite.holds(column.forward[0])
+                & AdmissibleSet::Finite.holds(column.forward[1])
+                & AdmissibleSet::Finite.holds(column.reverse[0])
+                & AdmissibleSet::Finite.holds(column.reverse[1]);
         }
-        true
+        finite
     }
     fn shape(&self) -> Shape {
         (
