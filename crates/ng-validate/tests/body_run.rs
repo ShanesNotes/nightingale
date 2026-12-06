@@ -17,8 +17,8 @@ use ng_record::{AuthorizedInput, Checkpoint, Curve, Running, Session, Step};
 use ng_validate::*;
 
 const LONGEST_STEP: u64 = 10 * MILLISECOND;
-const PACKET: &str = "e715a0b4c8ac11785090b310cd048cb1b28871c9542c9c6aadc219f451966751";
-const ADMITTED_SEAL: &str = "add116c56ca30a362ca46431bdcf497637e99caea280c165ae508d979ef4faf4";
+const PACKET: &str = "f23b07c91e5afcff677e0eb3b75ee1a9fbfbd872038f2745b8ec4d6a7ad8ba07";
+const ADMITTED_SEAL: &str = "82f29be250729b674c8e2dbf959e6b79a57162b830546bd59704b0e8ee178c2b";
 
 /// The body's admission costs minutes, so one solve serves every check, each from a checkpoint of the admitted start.
 struct Start {
@@ -2115,8 +2115,8 @@ fn the_first_second_of_the_body_on_ng_solver_stays_where_it_was(start: &Start) {
         record.revision()
     );
     expect![[r#"
-        packet e715a0b4c8ac11785090b310cd048cb1b28871c9542c9c6aadc219f451966751
-        seal 82f2ca9d1a7d1e39e1337e034b453027d88ecc0a96a6d579cff358886fb7d7e1
+        packet f23b07c91e5afcff677e0eb3b75ee1a9fbfbd872038f2745b8ec4d6a7ad8ba07
+        seal efc1527476e61f4733ea41ad13910b45e2a7af7918cc82e2e7c22e92adbe4065
         steps 198
         viscosity over its reference at the start 1.001511631
     "#]]
