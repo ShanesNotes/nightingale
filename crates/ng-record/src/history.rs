@@ -350,48 +350,52 @@ impl LedgerChunk {
             edges,
         } = self;
         let start = bytes.len();
-        bytes.resize(start + self.byte_len(), 0);
-        let mut cursor = &mut bytes[start..];
-        let write_u64 = |out: &mut &mut [u8], word: u64| {
-            let (slot, rest) = core::mem::take(out).split_at_mut(8);
-            slot.copy_from_slice(&word.to_be_bytes());
-            *out = rest;
+        bytes.reserve(self.byte_len());
+        let put_u64 = |slot: &mut [u8], at: usize, word: u64| {
+            slot[at..at + 8].copy_from_slice(&word.to_be_bytes());
         };
-        let write_pair = |out: &mut &mut [u8], value: Compensated| {
+        let put_pair = |slot: &mut [u8], at: usize, value: Compensated| {
             let [hi, lo] = value.bits();
-            write_u64(out, hi);
-            write_u64(out, lo);
+            put_u64(slot, at, hi);
+            put_u64(slot, at + 8, lo);
         };
-        write_u64(&mut cursor, interval.start().nanoseconds());
-        write_u64(&mut cursor, interval.end().nanoseconds());
+        let mut head = [0u8; 16];
+        put_u64(&mut head, 0, interval.start().nanoseconds());
+        put_u64(&mut head, 8, interval.end().nanoseconds());
+        bytes.extend_from_slice(&head);
         for quantity in quantities {
-            for value in quantity
-                .inventory
-                .iter()
-                .chain(&quantity.inflow)
-                .chain(&quantity.outflow)
-            {
-                write_pair(&mut cursor, *value);
-            }
+            let mut buf = [0u8; 96];
+            put_pair(&mut buf, 0, quantity.inventory[0]);
+            put_pair(&mut buf, 16, quantity.inventory[1]);
+            put_pair(&mut buf, 32, quantity.inflow[0]);
+            put_pair(&mut buf, 48, quantity.inflow[1]);
+            put_pair(&mut buf, 64, quantity.outflow[0]);
+            put_pair(&mut buf, 80, quantity.outflow[1]);
+            bytes.extend_from_slice(&buf);
         }
         for column in columns {
-            for value in column.forward.iter().chain(&column.reverse) {
-                write_pair(&mut cursor, *value);
-            }
+            let mut buf = [0u8; 64];
+            put_pair(&mut buf, 0, column.forward[0]);
+            put_pair(&mut buf, 16, column.forward[1]);
+            put_pair(&mut buf, 32, column.reverse[0]);
+            put_pair(&mut buf, 48, column.reverse[1]);
+            bytes.extend_from_slice(&buf);
         }
         for &[start_count, end_count] in edges {
-            write_u64(&mut cursor, (start_count as f64).to_bits());
-            write_u64(&mut cursor, 0);
-            write_u64(&mut cursor, (end_count as f64).to_bits());
-            write_u64(&mut cursor, 0);
+            let mut buf = [0u8; 32];
+            put_u64(&mut buf, 0, (start_count as f64).to_bits());
+            put_u64(&mut buf, 16, (end_count as f64).to_bits());
+            bytes.extend_from_slice(&buf);
         }
         for &[start_latch, end_latch] in latches {
-            write_u64(&mut cursor, start_latch[0]);
-            write_u64(&mut cursor, start_latch[1]);
-            write_u64(&mut cursor, end_latch[0]);
-            write_u64(&mut cursor, end_latch[1]);
+            let mut buf = [0u8; 32];
+            put_u64(&mut buf, 0, start_latch[0]);
+            put_u64(&mut buf, 8, start_latch[1]);
+            put_u64(&mut buf, 16, end_latch[0]);
+            put_u64(&mut buf, 24, end_latch[1]);
+            bytes.extend_from_slice(&buf);
         }
-        debug_assert!(cursor.is_empty());
+        debug_assert_eq!(bytes.len(), start + self.byte_len());
     }
     fn read(read: &mut ByteReader<'_>, shape: Shape) -> Result<Self, Malformed> {
         let (quantities, columns, rhythms, setters) = shape;

@@ -376,6 +376,11 @@ pub(crate) mod stream {
             self.number(first);
             self.number(second);
         }
+        fn u64_slice(&mut self, values: &[u64]) {
+            for &value in values {
+                self.number(value);
+            }
+        }
         fn f64_slice(&mut self, values: &[f64]) {
             for &value in values {
                 self.number(value.to_bits());
@@ -412,6 +417,11 @@ pub(crate) mod stream {
         #[inline(always)]
         fn pair(&mut self, first: u64, second: u64) {
             self.write_pair(first, second);
+        }
+        fn u64_slice(&mut self, values: &[u64]) {
+            self.write_chunked::<8, 64, u64>(values, |value, slot| {
+                *slot = value.to_be_bytes();
+            });
         }
         fn f64_slice(&mut self, values: &[f64]) {
             self.write_chunked::<8, 64, f64>(values, |value, slot| {
@@ -468,6 +478,9 @@ pub(crate) mod stream {
     impl Seal for u64 {
         fn seal<S: Sink>(&self, out: &mut S) {
             out.number(*self);
+        }
+        fn seal_slice<S: Sink>(items: &[Self], out: &mut S) {
+            out.u64_slice(items);
         }
     }
     impl Seal for usize {
@@ -771,6 +784,9 @@ mod tests {
     #[test]
     fn blake2b_slice_streaming_matches_elementwise_across_offsets() {
         use super::stream::Sink;
+        let words: Vec<u64> = (0..66)
+            .map(|i| (i as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15))
+            .collect();
         let floats: Vec<f64> = (0..66).map(|i| (i as f64) * 1.25 - 12.0).collect();
         let pairs: Vec<Compensated> = (0..34)
             .map(|i| Compensated::exact(i as f64 + 0.5).plus(Compensated::exact(1e-20)))
@@ -778,6 +794,21 @@ mod tests {
         for prefix_len in [0, 1, 7, 8, 15, 31, 64, 113, 120, 127, 128] {
             let prefix: Vec<u8> = (0..prefix_len).map(|i| (i * 13 + 3) as u8).collect();
             for count in [0, 1, 7, 8, 9, 15, 16, 17, 32, 33, 64, 65] {
+                if count <= words.len() {
+                    let mut bulk = Blake2b::new();
+                    bulk.write(&prefix);
+                    bulk.u64_slice(&words[..count]);
+                    let mut single = Blake2b::new();
+                    single.write(&prefix);
+                    for &w in &words[..count] {
+                        single.write_number(w);
+                    }
+                    assert_eq!(
+                        bulk.finish(),
+                        single.finish(),
+                        "u64 prefix={prefix_len} count={count}"
+                    );
+                }
                 if count <= floats.len() {
                     let mut bulk = Blake2b::new();
                     bulk.write(&prefix);
