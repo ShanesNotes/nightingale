@@ -17,12 +17,6 @@ pub(crate) fn push_bits(bytes: &mut Vec<u8>, value: Compensated) {
     }
 }
 
-/// A count of edges in a value's cell, as the compensated whole number.
-fn push_count(bytes: &mut Vec<u8>, count: u64) {
-    bytes.extend_from_slice(&(count as f64).to_bits().to_be_bytes());
-    bytes.extend_from_slice(&0_u64.to_be_bytes());
-}
-
 fn read_count(read: &mut ByteReader<'_>) -> Result<u64, Malformed> {
     let [whole, below] = [read.number()?, read.number()?];
     let count = f64::from_bits(whole) as u64;
@@ -307,21 +301,27 @@ impl LedgerChunk {
             edges: _,
             latches: _,
         } = self;
-        let totals = quantities.iter().flat_map(|quantity| {
-            let QuantityStep {
-                inventory,
-                inflow,
-                outflow,
-            } = quantity;
-            inventory.iter().chain(inflow).chain(outflow)
-        });
-        let exchanges = columns.iter().flat_map(|column| {
-            let ColumnStep { forward, reverse } = column;
-            forward.iter().chain(reverse)
-        });
-        totals
-            .chain(exchanges)
-            .all(|&value| AdmissibleSet::Finite.holds(value))
+        for quantity in quantities {
+            if !(AdmissibleSet::Finite.holds(quantity.inventory[0])
+                && AdmissibleSet::Finite.holds(quantity.inventory[1])
+                && AdmissibleSet::Finite.holds(quantity.inflow[0])
+                && AdmissibleSet::Finite.holds(quantity.inflow[1])
+                && AdmissibleSet::Finite.holds(quantity.outflow[0])
+                && AdmissibleSet::Finite.holds(quantity.outflow[1]))
+            {
+                return false;
+            }
+        }
+        for column in columns {
+            if !(AdmissibleSet::Finite.holds(column.forward[0])
+                && AdmissibleSet::Finite.holds(column.forward[1])
+                && AdmissibleSet::Finite.holds(column.reverse[0])
+                && AdmissibleSet::Finite.holds(column.reverse[1]))
+            {
+                return false;
+            }
+        }
+        true
     }
     fn shape(&self) -> Shape {
         (
@@ -349,31 +349,49 @@ impl LedgerChunk {
             latches,
             edges,
         } = self;
-        for instant in [interval.start(), interval.end()] {
-            bytes.extend_from_slice(&instant.nanoseconds().to_be_bytes());
-        }
+        let start = bytes.len();
+        bytes.resize(start + self.byte_len(), 0);
+        let mut cursor = &mut bytes[start..];
+        let write_u64 = |out: &mut &mut [u8], word: u64| {
+            let (slot, rest) = core::mem::take(out).split_at_mut(8);
+            slot.copy_from_slice(&word.to_be_bytes());
+            *out = rest;
+        };
+        let write_pair = |out: &mut &mut [u8], value: Compensated| {
+            let [hi, lo] = value.bits();
+            write_u64(out, hi);
+            write_u64(out, lo);
+        };
+        write_u64(&mut cursor, interval.start().nanoseconds());
+        write_u64(&mut cursor, interval.end().nanoseconds());
         for quantity in quantities {
-            let QuantityStep {
-                inventory,
-                inflow,
-                outflow,
-            } = quantity;
-            for value in inventory.iter().chain(inflow).chain(outflow) {
-                push_bits(bytes, *value);
+            for value in quantity
+                .inventory
+                .iter()
+                .chain(&quantity.inflow)
+                .chain(&quantity.outflow)
+            {
+                write_pair(&mut cursor, *value);
             }
         }
         for column in columns {
-            let ColumnStep { forward, reverse } = column;
-            for value in forward.iter().chain(reverse) {
-                push_bits(bytes, *value);
+            for value in column.forward.iter().chain(&column.reverse) {
+                write_pair(&mut cursor, *value);
             }
         }
-        for &count in edges.iter().flatten() {
-            push_count(bytes, count);
+        for &[start_count, end_count] in edges {
+            write_u64(&mut cursor, (start_count as f64).to_bits());
+            write_u64(&mut cursor, 0);
+            write_u64(&mut cursor, (end_count as f64).to_bits());
+            write_u64(&mut cursor, 0);
         }
-        for word in latches.iter().flatten().flatten() {
-            bytes.extend_from_slice(&word.to_be_bytes());
+        for &[start_latch, end_latch] in latches {
+            write_u64(&mut cursor, start_latch[0]);
+            write_u64(&mut cursor, start_latch[1]);
+            write_u64(&mut cursor, end_latch[0]);
+            write_u64(&mut cursor, end_latch[1]);
         }
+        debug_assert!(cursor.is_empty());
     }
     fn read(read: &mut ByteReader<'_>, shape: Shape) -> Result<Self, Malformed> {
         let (quantities, columns, rhythms, setters) = shape;
@@ -545,24 +563,71 @@ pub fn compact(previous: Option<CompactLink<'_>>, link: &[u8]) -> Vec<u8> {
         .and_then(values)
         .filter(|pairs| pairs.len() % 2 == 0);
     let follows = previous.zip(pairs).is_some_and(|(previous, pairs)| {
-        ends(previous.bytes).is_some_and(|(time, ends)| {
-            link.get(..size_of::<Digest>()) == Some(previous.seal.as_bytes())
-                && link.get(LINK_HEAD..LINK_HEAD + INSTANT) == Some(time)
-                && pairs.iter().step_by(2).eq(ends)
-        })
+        if link.get(..size_of::<Digest>()) != Some(previous.seal.as_bytes()) {
+            return false;
+        }
+        let Some((&form, prev_rest)) = previous.bytes.split_first() else {
+            return false;
+        };
+        match form {
+            WHOLE => {
+                let Some(prev_pairs) = prev_rest.get(LINK_VALUES..).and_then(values) else {
+                    return false;
+                };
+                if prev_pairs.len() % 2 != 0 || prev_pairs.len() != pairs.len() {
+                    return false;
+                }
+                if link.get(LINK_HEAD..LINK_HEAD + INSTANT) != prev_rest.get(LINK_HEAD + INSTANT..LINK_VALUES)
+                {
+                    return false;
+                }
+                let (cur_chunks, _) = pairs.as_chunks::<2>();
+                let (prev_chunks, _) = prev_pairs.as_chunks::<2>();
+                cur_chunks
+                    .iter()
+                    .zip(prev_chunks)
+                    .all(|(cur, prev)| cur[0] == prev[1])
+            }
+            ENDS => {
+                let Some(prev_rest) = prev_rest.get(size_of::<Digest>()..) else {
+                    return false;
+                };
+                let Some((prev_time, prev_ends_bytes)) = prev_rest.split_at_checked(INSTANT) else {
+                    return false;
+                };
+                let Some(prev_ends) = values(prev_ends_bytes) else {
+                    return false;
+                };
+                if link.get(LINK_HEAD..LINK_HEAD + INSTANT) != Some(prev_time) {
+                    return false;
+                }
+                if prev_ends.len() * 2 != pairs.len() {
+                    return false;
+                }
+                let (cur_chunks, _) = pairs.as_chunks::<2>();
+                cur_chunks
+                    .iter()
+                    .zip(prev_ends)
+                    .all(|(cur, prev)| &cur[0] == prev)
+            }
+            _ => false,
+        }
     });
     let (Some(pairs), true) = (pairs, follows) else {
-        let mut whole = Vec::with_capacity(1 + link.len());
-        whole.push(WHOLE);
-        whole.extend_from_slice(link);
+        let mut whole = vec![0_u8; 1 + link.len()];
+        whole[0] = WHOLE;
+        whole[1..].copy_from_slice(link);
         return whole;
     };
-    let mut kept = Vec::with_capacity(1 + size_of::<Digest>() + INSTANT + (pairs.len() / 2) * VALUE);
-    kept.push(ENDS);
-    kept.extend_from_slice(&link[size_of::<Digest>()..LINK_HEAD]);
-    kept.extend_from_slice(&link[LINK_HEAD + INSTANT..LINK_VALUES]);
-    for end in pairs.iter().skip(1).step_by(2) {
-        kept.extend_from_slice(end);
+    let header_len = 1 + size_of::<Digest>() + INSTANT;
+    let mut kept = vec![0_u8; header_len + (pairs.len() / 2) * VALUE];
+    kept[0] = ENDS;
+    kept[1..1 + size_of::<Digest>()].copy_from_slice(&link[size_of::<Digest>()..LINK_HEAD]);
+    kept[1 + size_of::<Digest>()..header_len].copy_from_slice(&link[LINK_HEAD + INSTANT..LINK_VALUES]);
+    let (slots, _) = kept[header_len..].as_chunks_mut::<VALUE>();
+    let (cur_chunks, _) = pairs.as_chunks::<2>();
+    for (slot, cur) in slots.iter_mut().zip(cur_chunks) {
+        *slot = cur[1];
     }
     kept
 }
@@ -2467,5 +2532,118 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn compact_and_chunk_write_roundtrip_without_allocation_mismatch() {
+        use super::{
+            ColumnStep, CompactLink, ENDS, LINK_HEAD, LedgerChunk, QuantityStep, WHOLE, compact, expand,
+        };
+        use ng_contract::{Digest, Interval, SimTime};
+
+        let seal0 = Digest::of_canonical(b"s0");
+        let seal1 = Digest::of_canonical(b"s1");
+        let seal2 = Digest::of_canonical(b"s2");
+        let img1 = Digest::of_canonical(b"i1");
+        let img2 = Digest::of_canonical(b"i2");
+        let img3 = Digest::of_canonical(b"i3");
+        let v0 = exact(1.0);
+        let v1 = exact(2.5);
+        let v2 = exact(4.75);
+        let v3 = exact(9.25);
+        let build_chunk = |t0, t1, s0, s1, step_idx: u64| LedgerChunk {
+            interval: Interval::new(SimTime::from_ns(t0), SimTime::from_ns(t1)).expect("interval"),
+            quantities: vec![QuantityStep {
+                inventory: [s0, s1],
+                inflow: [s0, s1],
+                outflow: [s0, s1],
+            }]
+            .into_boxed_slice(),
+            columns: vec![ColumnStep {
+                forward: [s0, s1],
+                reverse: [s0, s1],
+            }]
+            .into_boxed_slice(),
+            edges: vec![[step_idx, step_idx + 1]].into_boxed_slice(),
+            latches: vec![[
+                [step_idx, (step_idx as f64).to_bits()],
+                [step_idx + 1, ((step_idx + 1) as f64).to_bits()],
+            ]]
+            .into_boxed_slice(),
+        };
+        let make_link = |prev: Digest, image: Digest, chunk: &LedgerChunk| {
+            let mut out = Vec::with_capacity(LINK_HEAD + chunk.byte_len());
+            out.extend_from_slice(prev.as_bytes());
+            out.extend_from_slice(image.as_bytes());
+            chunk.write(&mut out);
+            assert_eq!(out.len(), LINK_HEAD + chunk.byte_len());
+            out
+        };
+        let c1 = build_chunk(0, 10, v0, v1, 0);
+        assert!(c1.is_finite());
+        let l1 = make_link(seal0, img1, &c1);
+        let k1 = compact(None, &l1);
+        assert_eq!(k1[0], WHOLE);
+        assert_eq!(expand(None, &k1).as_deref(), Some(l1.as_slice()));
+
+        let c2 = build_chunk(10, 20, v1, v2, 1);
+        let l2 = make_link(seal1, img2, &c2);
+        let k2 = compact(
+            Some(CompactLink {
+                seal: seal1,
+                bytes: &k1,
+            }),
+            &l2,
+        );
+        assert_eq!(k2[0], ENDS);
+        assert_eq!(
+            expand(
+                Some(CompactLink {
+                    seal: seal1,
+                    bytes: &k1
+                }),
+                &k2
+            )
+            .as_deref(),
+            Some(l2.as_slice())
+        );
+
+        let c3 = build_chunk(20, 30, v2, v3, 2);
+        let l3 = make_link(seal2, img3, &c3);
+        let k3 = compact(
+            Some(CompactLink {
+                seal: seal2,
+                bytes: &k2,
+            }),
+            &l3,
+        );
+        assert_eq!(k3[0], ENDS);
+        assert_eq!(
+            expand(
+                Some(CompactLink {
+                    seal: seal2,
+                    bytes: &k2
+                }),
+                &k3
+            )
+            .as_deref(),
+            Some(l3.as_slice())
+        );
+
+        let bad_prev = make_link(seal1, img2, &build_chunk(10, 20, v2, v2, 1));
+        assert_eq!(
+            compact(
+                Some(CompactLink {
+                    seal: seal1,
+                    bytes: &k1
+                }),
+                &bad_prev
+            )[0],
+            WHOLE
+        );
+
+        let inf = Compensated::from_bits([f64::INFINITY.to_bits(), 0]).expect("inf");
+        let nonfinite = build_chunk(0, 10, v0, inf, 0);
+        assert!(!nonfinite.is_finite());
     }
 }
