@@ -324,6 +324,7 @@ struct Scratch {
     guess: Vec<f64>,
     before: Vec<f64>,
     correction: Vec<f64>,
+    sizes: Vec<f64>,
     eval: EvaluationScratch,
 }
 impl Scratch {
@@ -332,6 +333,7 @@ impl Scratch {
             guess: vec![0.0; rows],
             before: vec![0.0; rows],
             correction: vec![0.0; rows],
+            sizes: (0..rows).map(|at| problem.row_size(at)).collect(),
             eval: problem.evaluation_scratch(),
         }
     }
@@ -421,10 +423,17 @@ impl<'a, 'p> Stages<'a, 'p> {
         scratch: &mut Scratch,
     ) -> Result<StageEvaluation, TrialFailure> {
         let mut apart = 0.0;
-        for (at, ((&fine_val, &half), &from)) in fine.iter().zip(reached).zip(start).enumerate() {
+        for ((((guess_out, &fine_val), &half), &from), &row_size) in scratch
+            .guess
+            .iter_mut()
+            .zip(fine)
+            .zip(reached)
+            .zip(start)
+            .zip(&scratch.sizes)
+        {
             let guess = from + 2.0 * (fine_val - half);
-            scratch.guess[at] = guess;
-            let normalized = (fine_val - guess).abs() / scale(fine_val, self.problem.row_size(at));
+            *guess_out = guess;
+            let normalized = (fine_val - guess).abs() / scale(fine_val, row_size);
             if normalized > apart {
                 apart = normalized;
             }
@@ -443,14 +452,19 @@ impl<'a, 'p> Stages<'a, 'p> {
 
     /// The record's stage defect, each row judged at its own value: the record judges a row that closes a store
     /// at that store, which a core cannot name.
-    fn defect(&self, residuals: &[f64], unknowns: &[f64]) -> f64 {
+    fn defect(&self, residuals: &[f64], unknowns: &[f64], sizes: &[f64]) -> f64 {
         const SKIP_MARGIN: f64 = 1.0 - 1e-12;
         let seconds = self.ticket.length_ns() as f64 / NANOSECONDS_PER_SECOND;
         let mut worst = 0.0;
         let mut limit = 0.0;
-        for at in 0..self.differential_end {
-            let mag = seconds * residuals[at].abs();
-            let s = scale(unknowns[at], self.problem.row_size(at));
+        let split = self.differential_end;
+        for ((&residual, &unknown), &row_size) in residuals[..split]
+            .iter()
+            .zip(&unknowns[..split])
+            .zip(&sizes[..split])
+        {
+            let mag = seconds * residual.abs();
+            let s = scale(unknown, row_size);
             let bound = limit * s;
             if mag < bound && bound < f64::INFINITY {
                 continue;
@@ -461,9 +475,13 @@ impl<'a, 'p> Stages<'a, 'p> {
                 limit = worst * SKIP_MARGIN;
             }
         }
-        for at in self.differential_end..residuals.len() {
-            let mag = residuals[at].abs();
-            let s = scale(unknowns[at], self.problem.row_size(at));
+        for ((&residual, &unknown), &row_size) in residuals[split..]
+            .iter()
+            .zip(&unknowns[split..])
+            .zip(&sizes[split..])
+        {
+            let mag = residual.abs();
+            let s = scale(unknown, row_size);
             let bound = limit * s;
             if mag < bound && bound < f64::INFINITY {
                 continue;
@@ -477,13 +495,13 @@ impl<'a, 'p> Stages<'a, 'p> {
         worst
     }
 
-    fn norm(&self, correction: &[f64], unknowns: &[f64]) -> f64 {
+    fn norm(&self, correction: &[f64], unknowns: &[f64], sizes: &[f64]) -> f64 {
         const SKIP_MARGIN: f64 = 1.0 - 1e-12;
         let mut worst = 0.0;
         let mut limit = 0.0;
-        for (at, (change, value)) in correction.iter().zip(unknowns).enumerate() {
+        for ((&change, &value), &row_size) in correction.iter().zip(unknowns).zip(sizes) {
             let mag = change.abs();
-            let s = scale(*value, self.problem.row_size(at));
+            let s = scale(value, row_size);
             let bound = limit * s;
             if mag < bound && bound < f64::INFINITY {
                 continue;
@@ -546,12 +564,16 @@ impl<'a, 'p> Stages<'a, 'p> {
         per_second: f64,
         residuals: &[f64],
         unknowns: &[f64],
+        sizes: &[f64],
     ) -> Option<Vec<f64>> {
         let rows = residuals.len();
         let seconds = self.ticket.length_ns() as f64 / NANOSECONDS_PER_SECOND;
-        let weights: Vec<f64> = (0..rows)
-            .map(|at| {
-                let weight = 1.0 / scale(unknowns[at], self.problem.row_size(at));
+        let weights: Vec<f64> = unknowns
+            .iter()
+            .zip(sizes)
+            .enumerate()
+            .map(|(at, (&unknown, &row_size))| {
+                let weight = 1.0 / scale(unknown, row_size);
                 if at < self.differential_end {
                     seconds * weight
                 } else {
@@ -731,7 +753,13 @@ impl<'a, 'p> Stages<'a, 'p> {
             let solved = if held.fits(per_second) {
                 held.solve_into(residuals, &mut scratch.correction)
             } else if held.factors.is_some() {
-                if let Some(correction) = self.krylov(held, per_second, residuals, workspace.unknowns_mut()) {
+                if let Some(correction) = self.krylov(
+                    held,
+                    per_second,
+                    residuals,
+                    workspace.unknowns_mut(),
+                    &scratch.sizes,
+                ) {
                     scratch.correction = correction;
                     true
                 } else {
@@ -749,12 +777,13 @@ impl<'a, 'p> Stages<'a, 'p> {
                 }
                 return Err(refused());
             }
-            let size = self.norm(&scratch.correction, workspace.unknowns_mut());
+            let size = self.norm(&scratch.correction, workspace.unknowns_mut(), &scratch.sizes);
             let stalled = size >= 0.5 * last;
             let updated = updates > 0 || !weighted;
             if updated
                 && size <= tolerance
-                && (stalled || self.defect(residuals, workspace.unknowns_mut()) <= DEFECT_LIMIT)
+                && (stalled
+                    || self.defect(residuals, workspace.unknowns_mut(), &scratch.sizes) <= DEFECT_LIMIT)
             {
                 return Ok(evaluation);
             }
