@@ -107,6 +107,7 @@ const vite = start(process.execPath, ['node_modules/vite/bin/vite.js', '--port',
   ...process.env,
   CHART_SERVICE_URL: serviceUrl,
   VITE_RUN_ANCHOR: anchor,
+  ...(process.env['CW_STREAM_URL'] ? { VITE_STREAM_URL: process.env['CW_STREAM_URL'] } : {}),
 })
 const pages = { workspace: `http://127.0.0.1:${vitePort}/`, monitor: `http://127.0.0.1:${vitePort}/monitor.html` }
 await until('Vite', 60, async () => ((await fetch(pages.workspace)).ok ? true : undefined))

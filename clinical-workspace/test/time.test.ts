@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { formatClock, parseClock, patientTimeAt, msUntilNextSecond, wallTime } from '../src/time.ts'
+import { formatClock, msUntilNextSecond, parseClock, patientTimeAt, patientTimeExact, wallTime } from '../src/time.ts'
 
 const at = (text: string) => {
   const time = parseClock(text)
@@ -38,4 +38,11 @@ test('the next tick of the patient clock falls on the next whole second since th
   const clock = { start: at('06:55:00'), end: at('07:05:00'), anchor: wallTime(1_000_000) }
   const wait = (ms: number) => msUntilNextSecond(clock, wallTime(ms))
   assert.deepEqual([wait(1_000_000), wait(1_000_250), wait(1_000_999), wait(999_500), wait(1_002_400)], [1000, 750, 1, 500, 600])
+})
+
+test('exact patient time advances in milliseconds between seconds and caps safely at start and end', () => {
+  const clock = { start: at('06:55:00'), end: at('07:05:00'), anchor: wallTime(1_000_000) }
+  assert.equal(patientTimeExact(clock, wallTime(999_000)), clock.start)
+  assert.equal(patientTimeExact(clock, wallTime(1_000_250)), clock.start + 250_000_000)
+  assert.equal(patientTimeExact(clock, wallTime(1_000_000 + 10_000_000_000)), clock.end)
 })
