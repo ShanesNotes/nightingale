@@ -44,14 +44,10 @@ impl CaseAssembly for WholeBody {
 }
 pub type BodyCase = AssemblyCase<WholeBody>;
 
-/// The standing intake's length: 2^18 s, about 72.8 hours from the anchor moment, past the 24-hour day and a 48-hour
-/// run. A run that outlasts it fasts from its end, and nothing refuses that.
+/// Past a 48-hour run, and a power of two seconds: a delivery's drive is its amount over its length, so over a power
+/// of two seconds it is each rate to the bit, and over some other lengths it is not (water's over 60 s is one ulp low).
 const STANDING_INTAKE_SECONDS: u64 = 1 << 18;
 
-/// The standing intake, synthetic: water 0.03, sodium 1, potassium 0.05 and chloride 1.05 a second, as one meal from
-/// the anchor moment over `STANDING_INTAKE_SECONDS`, so no input ends or starts at the fence. A delivery's drive is its
-/// amount over its length: over a power of two seconds it is each rate to the bit, and over some other lengths it is
-/// not (water's over 60 s is one ulp low).
 fn body_standing_intake(from: SimTime) -> BoundaryEvent {
     let seconds = STANDING_INTAKE_SECONDS;
     let span = seconds as f64;
