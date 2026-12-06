@@ -1,7 +1,7 @@
 use crate::body::{
     Binding, Block, Bound, Code, Column, ColumnId, CompiledBody, Context, ForcingLayout, GuardLayout,
     HazardLayout, Instance, Layout, ModeLayout, ParameterId, ParameterSlot, Program, ProgramId, Receipt, Row,
-    RowId, RowKind, Slot, Sparsity, StreamLayout, Target, UnknownId,
+    RowId, RowKind, Setter, Slot, Sparsity, StreamLayout, Target, UnknownId,
 };
 use crate::catalog::{self, Projection, SpeciationReader};
 use crate::chance::key_word;
@@ -12,7 +12,8 @@ use crate::identity::{Canonical, Seal};
 use crate::law::{
     End, ExplicitLaw, Family, FragmentData, GuardDeclaration, Input, KernelData, MissingPool,
     ModeDeclaration, Obligation, Op, Over, ParameterContext, ParameterDeclaration, ReactionDeclaration,
-    Selector, SlotDeclaration, SlotKind, Source, StoreHeat, StoreTemperature, Unwritable, Validity, Where,
+    Selector, SetDeclaration, SlotDeclaration, SlotKind, Source, StoreHeat, StoreTemperature, Unwritable,
+    Validity, Where,
 };
 use crate::scheme::greatest_common_divisor;
 use crate::scope::{
@@ -71,10 +72,13 @@ pub(crate) fn compile(
     check_holds(&rows, &schema, &held)?;
     check_orphans(&rows, &placement.columns, &schema, &held)?;
     let modes = modes(&fragments, &places);
-    let guards = guards(&fragments, &places, &modes)?;
-    check_samples(&placement, &guards, &modes, &rows, &schema.anatomy)?;
+    let setters = Setters::place(&places)?;
+    let guards = guards(&fragments, &places, &modes, &setters)?;
+    let hazards = hazards(&fragments, &rows, &chance, &modes, &setters)?;
+    check_samples(&placement, &guards, &modes, &rows, &schema.anatomy, &setters)?;
     let forced = forcing_parameters(&fragments);
-    let (parameters, instances, guards) = bind(placement.instances, guards, &forced, &declarations);
+    let (parameters, instances, guards, setters) =
+        bind(placement.instances, guards, setters, &forced, &declarations);
     let rhythms = rhythms(&fragments, &rows.rows, &guards)?;
     let closed = closed_rows(&fragments, &rows);
     let (reads, rates) = reads(
@@ -82,9 +86,9 @@ pub(crate) fn compile(
         &placement.columns,
         &placement.programs,
         &instances,
+        &setters,
         &closed,
-    );
-    let hazards = hazards(&fragments, &rows, &chance, &modes)?;
+    )?;
     let instances = marked(instances, &placement.programs, &modes, &hazards)?;
     let (streams, forcings) = chance.laid_out(&fragments, &parameters);
     match_each_mode(&rows.rows, &placement.programs, &instances, &modes, &closed)?;
@@ -125,6 +129,8 @@ pub(crate) fn compile(
     let sparsity = sparsity(reads);
     let layout = Layout {
         schema,
+        latched: rows.latched,
+        setters,
         rows: rows.rows,
         columns: placement.columns,
         programs: placement.programs,
@@ -815,6 +821,7 @@ fn obligations<'f>(
     for fragment in fragments {
         for slot in &fragment.slots {
             let (serves, obligation) = match (slot.kind, slot.over) {
+                (SlotKind::Latched, _) => continue,
                 (SlotKind::Explicit, Over::Every(set)) => {
                     (Serves::Explicit(set), Obligation::Explicit(slot.name))
                 }
@@ -1051,7 +1058,10 @@ fn check_chance(fragments: &[FragmentData], anatomy: &Anatomy) -> Result<Vec<Law
         forcings.sort_unstable();
         for &forcing in &forcings {
             let read = Op::Input(Input::Forcing(forcing));
-            if !(fragment.laws.iter()).any(|law| law.kernel.code.contains(&read)) {
+            let read_at_firing = fragment
+                .firing_sets()
+                .any(|(_, _, (_, value))| value.code.contains(&read));
+            if !read_at_firing && !(fragment.laws.iter()).any(|law| law.kernel.code.contains(&read)) {
                 if (fragment.laws.iter())
                     .any(|law| law.kernel.has_placed_term(|set| !anatomy.in_set(set).is_empty()))
                 {
@@ -1168,6 +1178,7 @@ struct Rows {
     amounts: Vec<PoolRef>,
     slots: Vec<(Slot, usize)>,
     defined: Vec<LawName>,
+    latched: Vec<RowId>,
 }
 impl Rows {
     fn lay_out(schema: &Schema, fragments: &[FragmentData], reaches: &Reaches, held: &[HeldCard]) -> Self {
@@ -1220,7 +1231,7 @@ impl Rows {
         });
         let slot_rows = slots.iter().map(|&(kind, slot, set, dimension)| {
             let kind = match kind {
-                SlotKind::Memory => RowKind::Memory(slot),
+                SlotKind::Memory | SlotKind::Latched => RowKind::Memory(slot),
                 SlotKind::Algebraic | SlotKind::Defined | SlotKind::Explicit => RowKind::Algebraic(slot),
             };
             (kind, set, dimension.clone())
@@ -1241,7 +1252,14 @@ impl Rows {
             .filter(|slot| slot.0 == SlotKind::Defined)
             .map(|slot| slot.1.law)
             .collect();
+        let latched = slots
+            .iter()
+            .enumerate()
+            .filter(|(_, slot)| slot.0 == SlotKind::Latched)
+            .map(|(i, _)| RowId::at(amounts.len() + i))
+            .collect();
         Self {
+            latched,
             rows,
             amounts,
             slots: index,
@@ -1802,6 +1820,7 @@ fn hazards(
     rows: &Rows,
     chance: &ChanceNames,
     modes: &[ModeLayout],
+    setters: &Setters,
 ) -> Result<Vec<HazardLayout>, CompileDefect> {
     let mut hazards: Vec<HazardLayout> = Vec::new();
     for fragment in fragments {
@@ -1821,6 +1840,7 @@ fn hazards(
                 sorted.partition_point(|known| *known < wanted)
             };
             hazards.push(HazardLayout {
+                sets: setters.indices(variable, declared.values[hazard.leaves], &hazard.sets),
                 integral: RowId::at(rows.declared(named(hazard.integral), Context::Body)),
                 stream: chance.stream(named(hazard.stream)),
                 variable: at,
@@ -1957,15 +1977,6 @@ fn place(owed: &[Owed], places: &Places, unread: &[LawName]) -> Result<Placement
                     return Err(CompileDefect::DriveOfAnotherRoute { law, route });
                 }
             }
-            let read = |input: &Input| match input {
-                Input::Read(Source::Lasting(_), _) => Some(false),
-                Input::Parameter(_)
-                | Input::SiteParameter(_)
-                | Input::EdgeParameter(_)
-                | Input::EndParameter(..)
-                | Input::Memory(_) => Some(true),
-                _ => None,
-            };
             let defined;
             let mut kernel = kernel;
             if let Serves::Boundary(water) = law.serves
@@ -1979,10 +1990,8 @@ fn place(owed: &[Owed], places: &Places, unread: &[LawName]) -> Result<Placement
             let written = write(own)?;
             let kernel = written.as_ref().unwrap_or(own);
             let reads: Vec<bool> = (kernel.code.iter())
-                .filter_map(|op| match op {
-                    Op::Input(input) => read(input),
-                    _ => None,
-                })
+                .filter_map(op_input)
+                .filter_map(read)
                 .collect();
             if unscaled(&reads) {
                 return Err(CompileDefect::UnscaledInput { law: law.name });
@@ -2002,10 +2011,7 @@ fn place(owed: &[Owed], places: &Places, unread: &[LawName]) -> Result<Placement
                 let (program, kernel) = match &variant {
                     None => (declared, kernel),
                     Some(variant) => {
-                        let inputs = (variant.code.iter()).filter_map(|op| match op {
-                            Op::Input(input) => Some(input),
-                            _ => None,
-                        });
+                        let inputs = variant.code.iter().filter_map(op_input);
                         let reads: Vec<bool> = inputs.filter_map(read).collect();
                         if unscaled(&reads) {
                             return Err(CompileDefect::UnscaledInput { law: law.name });
@@ -2037,7 +2043,7 @@ fn place(owed: &[Owed], places: &Places, unread: &[LawName]) -> Result<Placement
                     program,
                     context,
                     target,
-                    addresses: addresses(law.name, route, kernel, context, places)?,
+                    addresses: addresses(law.name, route, kernel, context, places, |_| Ok(()))?,
                 });
                 check_wired(law.name, reads, context, places)?;
             }
@@ -2081,6 +2087,25 @@ fn place(owed: &[Owed], places: &Places, unread: &[LawName]) -> Result<Placement
         );
     }
     Ok(placement)
+}
+
+fn op_input(op: &Op) -> Option<&Input> {
+    match op {
+        Op::Input(input) => Some(input),
+        _ => None,
+    }
+}
+
+fn read(input: &Input) -> Option<bool> {
+    match input {
+        Input::Read(Source::Lasting(_), _) => Some(false),
+        Input::Parameter(_)
+        | Input::SiteParameter(_)
+        | Input::EdgeParameter(_)
+        | Input::EndParameter(..)
+        | Input::Memory(_) => Some(true),
+        _ => None,
+    }
 }
 
 fn unscaled(reads: &[bool]) -> bool {
@@ -2160,6 +2185,7 @@ fn check_samples(
     modes: &[ModeLayout],
     rows: &Rows,
     anatomy: &Anatomy,
+    setters: &Setters,
 ) -> Result<(), CompileDefect> {
     let stater = crate::BloodChemistry::CARD;
     let stated_at = |address: &Address, site: SiteId| match address {
@@ -2172,6 +2198,7 @@ fn check_samples(
     let laws = (placement.instances.iter())
         .map(|placed| (placement.programs[placed.program.index()].law, &placed.addresses))
         .chain((guards.iter()).map(|(guard, addresses)| (modes[guard.variable].variable.law, addresses)));
+    let laws = laws.chain(setters.0.iter().map(|set| (set.variable.law, &set.addresses)));
     let readers: Vec<(LawName, &Vec<Address>)> = laws.filter(|(law, _)| law.owner != stater).collect();
     let read_at = |site: SiteId| {
         (readers.iter()).any(|(_, addresses)| addresses.iter().any(|address| stated_at(address, site)))
@@ -2192,13 +2219,7 @@ fn check_wired(
     if law.owner == stater {
         return Ok(());
     }
-    let inputs = (kernel.code.iter())
-        .filter_map(|op| match op {
-            Op::Input(input) => Some(input),
-            _ => None,
-        })
-        .chain(kernel.unreached.iter().map(|read| &read.input));
-    for input in inputs {
+    for input in kernel_inputs(kernel) {
         let &Input::Read(Source::Field(field), place) = input else {
             continue;
         };
@@ -2396,6 +2417,15 @@ fn check_ends(
     Ok(())
 }
 
+fn kernel_inputs(kernel: &KernelData) -> impl Iterator<Item = &Input> {
+    (kernel.code.iter())
+        .filter_map(|op| match op {
+            Op::Input(input) => Some(input),
+            _ => None,
+        })
+        .chain(kernel.unreached.iter().map(|read| &read.input))
+}
+
 fn check_landing(
     law: LawName,
     kernel: &KernelData,
@@ -2403,12 +2433,7 @@ fn check_landing(
     context: Context,
     anatomy: &Anatomy,
 ) -> Result<(), CompileDefect> {
-    let inputs = (kernel.code.iter())
-        .filter_map(|op| match op {
-            Op::Input(input) => Some(input),
-            _ => None,
-        })
-        .chain(kernel.unreached.iter().map(|read| &read.input));
+    let inputs = kernel_inputs(kernel);
     for input in inputs {
         let Input::Read(Source::Field(name), place) = input else {
             continue;
@@ -2872,6 +2897,7 @@ fn addresses(
     kernel: &KernelData,
     context: Context,
     places: &Places,
+    check: impl Fn(Address) -> Result<(), CompileDefect>,
 ) -> Result<Vec<Address>, CompileDefect> {
     let Places {
         rows,
@@ -3063,7 +3089,7 @@ fn addresses(
                    expects: Option<&str>,
                    reader: LawName|
      -> Result<Address, CompileDefect> {
-        Ok(match (input, context) {
+        let address = match (input, context) {
             (Input::Memory(local) | Input::Algebraic(local), _) => {
                 let slot = LawName {
                     owner: law.owner,
@@ -3168,7 +3194,9 @@ fn addresses(
                 | Input::BedInflow,
                 _,
             ) => return Err(CompileDefect::NoSuchRead { law }),
-        })
+        };
+        check(address)?;
+        Ok(address)
     };
     for read in &kernel.unreached {
         resolve(
@@ -3277,10 +3305,142 @@ fn check_orphans(
     Ok(())
 }
 
+struct PlacedSet {
+    row: RowId,
+    variable: Slot,
+    leaves: &'static str,
+    law: LawName,
+    code: Code,
+    addresses: Vec<Address>,
+}
+
+struct Setters(Vec<PlacedSet>);
+impl Setters {
+    fn place(places: &Places) -> Result<Self, CompileDefect> {
+        let mut placed = Vec::new();
+        let (rows, held) = (places.rows, places.held);
+        let held_slot = |field: LawName| {
+            let held = places
+                .fragments
+                .iter()
+                .any(|f| f.owner == field.owner && f.holds_slot(field.local));
+            held.then_some(field.owner)
+        };
+        for fragment in places.fragments {
+            let owner = fragment.owner;
+            let named = |local| LawName { owner, local };
+            for (variable, from, &(local, ref kernel)) in fragment.firing_sets() {
+                let mode = &fragment.modes[variable];
+                let leaves = mode.values[from];
+                let mode_law = named(mode.name);
+                let law = named(local);
+                let slot = law.into();
+                let row = RowId::at(places.rows.declared(law, Context::Body));
+                if !places.rows.latched.contains(&row) {
+                    return Err(CompileDefect::UnclaimedLaw { law });
+                }
+                if fragment.holds_slot(local) {
+                    return Err(CompileDefect::HeldLatchTarget { slot });
+                }
+                let source = Selector::Only {
+                    variable,
+                    value: from,
+                };
+                if kernel.modes != Selector::Every && kernel.modes != source {
+                    return Err(CompileDefect::GuardOutsideMode {
+                        variable: mode_law,
+                        leaves,
+                    });
+                }
+                if kernel.placing.is_some() {
+                    return Err(CompileDefect::TermOffSite { law });
+                }
+                let contexts = places_of(places.anatomy, places.reaches, places.schema, owner, mode.over);
+                check_rights(law, kernel, places)?;
+                check_ends(law, kernel, &contexts, places.anatomy)?;
+                let expanded = written(law, kernel, places.fields)?;
+                let value = expanded.as_ref().unwrap_or(kernel);
+                let reads: Vec<_> = value.code.iter().filter_map(op_input).filter_map(read).collect();
+                if unscaled(&reads) {
+                    return Err(CompileDefect::UnscaledInput { law });
+                }
+                let volume = value.code.iter().any(|op| matches!(op, Op::Volume(_)));
+                if volume && places.schema.partial_volume.is_none() {
+                    return Err(CompileDefect::MissingPartialVolume { law });
+                }
+                for input in kernel_inputs(kernel) {
+                    if let Input::Read(Source::Field(field), _) = input
+                        && let Some(card) = held_slot(*field)
+                    {
+                        return Err(CompileDefect::HeldLatchRead { law, card });
+                    }
+                }
+                let check = |address| {
+                    let card = match address {
+                        Address::Unknown(id) if id.index() == row.index() => {
+                            return Err(CompileDefect::SelfReadingLatch { slot });
+                        }
+                        Address::Unknown(id) => match rows.rows[id.index()].kind {
+                            RowKind::Amount { .. } => holder(places.schema, held, rows.amounts[id.index()])?,
+                            RowKind::Algebraic(slot) | RowKind::Memory(slot) => held_slot(slot.law),
+                        },
+                        Address::Boundary(name) => {
+                            held.iter().find(|h| h.supplies.contains(&name)).map(|h| h.card)
+                        }
+                        _ => None,
+                    };
+                    match card {
+                        Some(card) => Err(CompileDefect::HeldLatchRead { law, card }),
+                        None => Ok(()),
+                    }
+                };
+                let route = match mode.over {
+                    Over::Route(family) => Some(family),
+                    _ => None,
+                };
+                for at in contexts {
+                    check_landing(law, kernel, places.fields, at, places.anatomy)?;
+                    check_granted(law, kernel, Some(at), places)?;
+                    check_wired(law, kernel, at, places)?;
+                    let variable = Slot { law: mode_law, at };
+                    placed.push(PlacedSet {
+                        row,
+                        variable,
+                        leaves,
+                        law,
+                        code: code(fragment, value),
+                        addresses: addresses(law, route, value, at, places, check)?,
+                    });
+                }
+            }
+        }
+        placed.sort_by_key(|s| (s.row, s.variable, s.leaves));
+        for pair in placed.windows(2) {
+            let (a, b) = (&pair[0], &pair[1]);
+            if a.row == b.row && (a.variable != b.variable || a.leaves == b.leaves) {
+                return Err(CompileDefect::ConcurrentLatch { slot: a.law.into() });
+            }
+        }
+        Ok(Self(placed))
+    }
+
+    fn indices(&self, variable: Slot, leaves: &str, sets: &[SetDeclaration]) -> Vec<usize> {
+        let mut indices = Vec::new();
+        for (i, set) in self.0.iter().enumerate() {
+            let on_guard = set.variable == variable && set.leaves == leaves;
+            if on_guard && sets.iter().any(|(local, _)| *local == set.law.local) {
+                indices.push(i);
+            }
+        }
+        indices
+    }
+}
+
 fn guards(
     fragments: &[FragmentData],
     places: &Places,
     modes: &[ModeLayout],
+    setters: &Setters,
 ) -> Result<Vec<(GuardLayout, Vec<Address>)>, CompileDefect> {
     let Places {
         rows,
@@ -3300,6 +3460,7 @@ fn guards(
                 leaves,
                 enters,
                 resets,
+                sets,
             } = guard;
             let mode = &fragment.modes[*variable];
             let law = LawName {
@@ -3337,6 +3498,7 @@ fn guards(
                 let reset = reset.transpose()?;
                 let variable = Slot { law, at };
                 let layout = GuardLayout {
+                    sets: setters.indices(variable, mode.values[*leaves], sets),
                     variable: modes.partition_point(|mode| mode.variable < variable),
                     leaves: sorted(*leaves),
                     enters: sorted(*enters),
@@ -3346,7 +3508,7 @@ fn guards(
                     resets: reset,
                 };
                 check_granted(law, zero, Some(at), places)?;
-                guards.push((layout, addresses(law, route, program, at, places)?));
+                guards.push((layout, addresses(law, route, program, at, places, |_| Ok(()))?));
                 check_wired(law, zero, at, places)?;
             }
         }
@@ -3387,14 +3549,17 @@ fn rhythms(
     Ok(rhythms)
 }
 
+type BoundLaws = (Vec<ParameterSlot>, Vec<Instance>, Vec<GuardLayout>, Vec<Setter>);
 fn bind(
     placed: Vec<Placed>,
     guards: Vec<(GuardLayout, Vec<Address>)>,
+    setters: Setters,
     forced: &[(ParameterKey, Binding)],
     declarations: &[&ParameterDeclaration],
-) -> (Vec<ParameterSlot>, Vec<Instance>, Vec<GuardLayout>) {
+) -> BoundLaws {
     let mut wanted: Vec<(ParameterKey, Binding)> = (placed.iter().map(|placed| &placed.addresses))
         .chain(guards.iter().map(|guard| &guard.1))
+        .chain(setters.0.iter().map(|set| &set.addresses))
         .flatten()
         .filter_map(|address| match *address {
             Address::Parameter(key, binding) => Some((key, binding)),
@@ -3482,7 +3647,16 @@ fn bind(
         })
         .collect();
     guards.sort_by_cached_key(guard_digest);
-    (parameters, instances, guards)
+    let setters = setters
+        .0
+        .into_iter()
+        .map(|set| Setter {
+            row: set.row,
+            code: set.code,
+            inputs: set.addresses.iter().map(resolve).collect(),
+        })
+        .collect();
+    (parameters, instances, guards, setters)
 }
 
 fn guard_digest(guard: &GuardLayout) -> crate::Digest {
@@ -3499,15 +3673,21 @@ fn closed_rows(fragments: &[FragmentData], rows: &Rows) -> Vec<usize> {
     names.map(|law| rows.declared(law, Context::Body)).collect()
 }
 
+type RowReads = (Vec<Vec<UnknownId>>, Vec<Vec<RateClass>>);
+
 fn reads(
     rows: &[Row],
     columns: &[Column],
     programs: &[Program],
     instances: &[Instance],
+    setters: &[Setter],
     closed: &[usize],
-) -> (Vec<Vec<UnknownId>>, Vec<Vec<RateClass>>) {
+) -> Result<RowReads, CompileDefect> {
     let mut reads: Vec<Vec<UnknownId>> = vec![Vec::new(); rows.len()];
     let mut rates: Vec<Vec<RateClass>> = vec![Vec::new(); rows.len()];
+    for setter in setters {
+        rates[setter.row.index()].push(setter.code.rate);
+    }
     for instance in instances {
         let unknowns: Vec<UnknownId> = (instance.inputs.iter()).filter_map(Bound::unknown).collect();
         let defined: Vec<RowId> = match instance.target {
@@ -3515,6 +3695,15 @@ fn reads(
             Target::Column(column) => columns[column.index()].terms.iter().map(|term| term.0).collect(),
         };
         for row in defined {
+            if !setters.is_empty() && matches!(rows[row.index()].kind, RowKind::Algebraic(_)) {
+                let writer =
+                    |id: &UnknownId| setters.binary_search_by_key(&id.index(), |s| s.row.index()).ok();
+                if let Some(index) = unknowns.iter().find_map(writer) {
+                    let law = programs[instance.program.index()].law;
+                    let slot = setters[index].slot(rows);
+                    return Err(CompileDefect::AlgebraicReadsLatch { law, slot });
+                }
+            }
             reads[row.index()].extend(&unknowns);
             rates[row.index()].push(programs[instance.program.index()].code.rate);
         }
@@ -3527,7 +3716,7 @@ fn reads(
         reads[at].sort_unstable();
         reads[at].dedup();
     }
-    (reads, rates)
+    Ok((reads, rates))
 }
 
 fn sparsity(reads: Vec<Vec<UnknownId>>) -> Sparsity {
@@ -4096,6 +4285,7 @@ mod tests {
                 row(1, RowKind::Memory(valves), energy),
             ],
             amounts: Vec::new(),
+            latched: Vec::new(),
             slots,
             defined: Vec::new(),
         };
@@ -4145,6 +4335,7 @@ mod tests {
             CvDiscarded,
             CvUnreadExplicit,
             CvGuard,
+            CvLatch,
             FlOwnBed,
             MtAtBody,
             MtAtTissue,
@@ -4257,7 +4448,7 @@ mod tests {
                 body.add(mt.finish());
                 if matches!(
                     case,
-                    Case::CvKept | Case::CvDiscarded | Case::CvUnreadExplicit | Case::CvGuard
+                    Case::CvKept | Case::CvDiscarded | Case::CvUnreadExplicit | Case::CvGuard | Case::CvLatch
                 ) {
                     let (mut cv, _) = body.cardiovascular()?.parts();
                     let forged =
@@ -4294,7 +4485,7 @@ mod tests {
                                 k.finish_term(read)
                             });
                         }
-                        Case::CvGuard => {
+                        Case::CvGuard | Case::CvLatch => {
                             let forged = ReadPort::<Cardiovascular, Rate<Energy>>::field(field);
                             let [on, off] = cv.modes("cv switch", ["on", "off"]);
                             let gap = cv.kernel(|mut k| {
@@ -4302,7 +4493,18 @@ mod tests {
                                 let zero = k.zero::<Dimensionless>();
                                 k.finish(zero, on.only(), class)
                             });
-                            cv.event(Guard::new(gap, Crossing::Rising, on.to(&off).expect("two modes")));
+                            let transition = on.to(&off)?;
+                            let guard = if matches!(case, Case::CvLatch) {
+                                let latch = cv.latched("cv latch", Admissible::finite());
+                                let zero = cv.kernel(|mut k| {
+                                    let zero = k.zero::<Dimensionless>();
+                                    k.finish(zero, on.only(), class)
+                                });
+                                Guard::new(zero, Crossing::Rising, transition).latching(&latch, gap)
+                            } else {
+                                Guard::new(gap, Crossing::Rising, transition)
+                            };
+                            cv.event(guard);
                         }
                         _ => {}
                     }
@@ -4346,6 +4548,7 @@ mod tests {
             (Case::CvDiscarded, "CV", "cv discarded pump"),
             (Case::CvUnreadExplicit, "CV", "cv explicit pump"),
             (Case::CvGuard, "CV", "cv switch"),
+            (Case::CvLatch, "CV", "cv latch"),
             (Case::FlOwnBed, "FL", "fl forged pump"),
             (Case::MtAtBody, "MT", "mt body pump"),
             (Case::MtAtTissue, "MT", "mt tissue pump"),

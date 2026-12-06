@@ -94,6 +94,7 @@ struct Shape {
     gate: bool,
     seen: bool,
     seen_stays_set: bool,
+    seen_starts_below: bool,
     touch: bool,
     levels: Levels,
 }
@@ -400,10 +401,11 @@ impl Relaxer {
         packet
             .start(self.lumen(), measure::<Water>(WATER), NOTE)
             .expect("once");
+        let seen = if shape.seen_starts_below { "below" } else { "above" };
         for (on, variable, value) in [
             (shape.valve, "valve", "slow"),
             (shape.gate, "gate", "shut"),
-            (shape.seen, "seen", "above"),
+            (shape.seen, "seen", seen),
             (shape.touch, "touch", "apart"),
         ] {
             if on {
@@ -594,7 +596,7 @@ fn a_guard_on_a_swing_far_below_its_level_keeps_both_crossings() {
 /// is crossed by the drive's edge itself, so it fires on that edge, not an interval later, and `u` relaxes to one over
 /// exactly the high half.
 #[test]
-fn a_guard_a_drive_edge_crosses_fires_on_the_edge() {
+fn a_guard_a_drive_edge_crosses_fires_on_the_edge() -> Result<(), InitializationFailure> {
     let shape = Shape {
         seen: true,
         ..Shape::default()
@@ -602,9 +604,25 @@ fn a_guard_a_drive_edge_crosses_fires_on_the_edge() {
     let relaxer = relaxer(shape).expect("a body");
     let beat = |u0: f64| relaxed(relaxed(u0, 1.0, OPENING, 0.5), 0.0, OPENING, 0.5);
     let exact = periodic(beat);
-    let start = relaxer.admitted(8, shape, 1.0, &[Relaxer::memory("u")]);
-    let u = start.unwrap_or_else(|failure| panic!("{failure:?}"))[0];
-    assert!((u - exact).abs() < 1e-3, "{u} against {exact}");
+    let row = relaxer.row(Relaxer::memory("u"));
+    let store = MemoryStore::default();
+    for (points, tolerance) in [(2, 0.05), (8, 0.001)] {
+        let lens = relaxer.lens(points);
+        let core = ReferenceIntegrator::new(SECOND / u64::from(points));
+        for seen_starts_below in [true, false] {
+            let seed = Shape {
+                seen_starts_below,
+                ..shape
+            };
+            let packet = relaxer.packet(points, seed, 1.0);
+            let admitted = admit_solved(&relaxer.body, packet, port(2), &core, &lens, &store)?;
+            let start = admitted.session.record().accepted();
+            assert_eq!(start.modes(), &[0]);
+            let actual = hi(start.value(row));
+            assert!((actual - exact).abs() < tolerance, "{actual} against {exact}");
+        }
+    }
+    Ok(())
 }
 
 /// `InitializationSystem::admit` says "A workspace from another system, of another shape or with a

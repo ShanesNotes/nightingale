@@ -8,7 +8,7 @@ use crate::quadrature::{StageEvaluation, VerifiedStep};
 use crate::{
     AcceptedStateView, BoundParameters, Candidate, CompiledBody, Digest, EngineFault, EngineFaultKind,
     Factors, InputId, Interval, ModelHash, NumericalRefusal, Ratio, Refused, RhythmId, RowId, RunIdentity,
-    SimTime, TrialFailure,
+    SimTime, TrialFailure, ValidityExcursion,
 };
 use core::num::NonZeroU64;
 
@@ -22,6 +22,12 @@ pub(crate) struct ProblemSeal {
     identity: Digest,
     base: Digest,
 }
+
+pub(crate) type Firing = (
+    Vec<crate::Fired>,
+    Vec<RhythmId>,
+    Vec<crate::Fired<crate::LatchedValue>>,
+);
 
 /// What a solver core sees of one attempt. The record builds one per attempt from its own fields, attested to
 /// that head. Building one on other values is allowed and reaches nothing, because `StepProposal::verify`
@@ -453,16 +459,14 @@ impl<'r> CoupledProblem<'r> {
     pub(crate) fn base_gap(&self, ticket: &StepTicket, guard: Trigger<'_>) -> Result<f64, TrialFailure> {
         self.gap(ticket, self.accepted.state(), &self.coordinates, guard)
     }
-    /// A firing's whole effect: hazards as `Chance::fired` has them, then every plain guard armed before any fired and
-    /// crossed here sets its mode and resets its row. Plain firings are no chance event, so they make no `Fired`, and
-    /// `fired` on the state is what the next ticket reads as a breakpoint.
     pub(crate) fn fired(
         &self,
         ticket: &StepTicket,
-        state: Candidate,
+        state: &mut Candidate,
         unknowns: &[f64],
-        at: SimTime,
-    ) -> Result<(Candidate, Vec<crate::Fired>, Vec<RhythmId>), TrialFailure> {
+        excursions: &mut Vec<ValidityExcursion>,
+    ) -> Result<Firing, TrialFailure> {
+        let at = ticket.interval().end();
         let guards = &self.body.layout.guards;
         let armed: Vec<bool> = guards.iter().map(|guard| guard.armed(&state.modes)).collect();
         let mut crossed = Vec::with_capacity(guards.len());
@@ -470,13 +474,16 @@ impl<'r> CoupledProblem<'r> {
         for (guard, armed) in armed.into_iter().enumerate() {
             let hit = armed && {
                 let factors = factors.get_or_insert_with(|| self.end_factors(ticket));
-                self.plain_gap(ticket, &state, unknowns, factors, guard)? >= 0.0
+                self.plain_gap(ticket, state, unknowns, factors, guard)? >= 0.0
             };
             crossed.push(hit);
         }
-        let (mut state, fired) = self.chance.fired(self.body, state, at);
+        let mut sets = Vec::new();
+        let fired = self.chance.fired(self.body, state, at, &mut sets);
         let mut edges = Vec::new();
         for guard in self.body.layout.fire(&mut state.modes, &crossed) {
+            let context = self.body.layout.modes[guard.variable].variable.at;
+            sets.extend(guard.sets.iter().map(|&set| (set, context)));
             if let Some(row) = guard.resets {
                 let first_memory = state.amounts.len();
                 state.memory[row.index() - first_memory] = 0.0;
@@ -486,7 +493,29 @@ impl<'r> CoupledProblem<'r> {
         }
         edges.sort_unstable();
         edges.dedup();
-        Ok((state, fired, edges))
+        let mut latched = Vec::with_capacity(sets.len());
+        if !sets.is_empty() {
+            let factors = factors.get_or_insert_with(|| self.end_factors(ticket));
+            let inputs = self.guard_inputs(ticket, self.accepted.state(), unknowns, &self.chance, factors);
+            sets.sort_unstable();
+            for (set, context) in sets {
+                let row = self.body.layout.setters[set].row;
+                let value = self
+                    .body
+                    .sample_setter(set, &inputs, context, at, excursions)
+                    .map_err(|e| self.undefined(ticket, e))?;
+                let domain = self.body.rows()[row.index()].admissible();
+                if !domain.holds(crate::Compensated::exact(value)) {
+                    let source = self.body.row_source(row);
+                    return Err(ticket.refuse(NumericalRefusal::TrialDomain { source }));
+                }
+                state.memory[row.index() - state.amounts.len()] = value;
+                let bits = value.to_bits();
+                let effect = crate::LatchedValue { row, set, bits };
+                latched.push(crate::Fired { at, effect });
+            }
+        }
+        Ok((fired, edges, latched))
     }
     /// The longest span the record lets a step run: no law's interval and no forcing's knot period, because a
     /// span past a knot period aliases the forcing: its stages read the curve and nothing between them.

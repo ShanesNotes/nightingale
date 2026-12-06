@@ -69,6 +69,8 @@ pub(crate) struct Layout {
     pub(crate) blocks: Vec<Block>,
     pub(crate) modes: Vec<ModeLayout>,
     pub(crate) guards: Vec<GuardLayout>,
+    pub(crate) latched: Vec<RowId>,
+    pub(crate) setters: Vec<Setter>,
     pub(crate) streams: Vec<StreamLayout>,
     pub(crate) forcings: Vec<ForcingLayout>,
     pub(crate) hazards: Vec<HazardLayout>,
@@ -81,6 +83,7 @@ impl CompiledBody {
         layout.seal(&mut out);
         let mut lasting: Vec<Lasting> = (layout.instances.iter())
             .flat_map(|instance| &instance.inputs)
+            .chain(layout.setters.iter().flat_map(|setter| &setter.inputs))
             .filter_map(|input| match *input {
                 Bound::Lasting(input) => Some(input),
                 _ => None,
@@ -120,6 +123,14 @@ impl CompiledBody {
     }
     pub fn instances(&self) -> &[Instance] {
         &self.layout.instances
+    }
+    /// Memory whose value a continuous stage must copy bit for bit from its accepted head.
+    pub fn latched_rows(&self) -> &[RowId] {
+        &self.layout.latched
+    }
+    /// The destination row of each firing kernel, in the order used by firing receipts.
+    pub fn latch_targets(&self) -> impl ExactSizeIterator<Item = RowId> + '_ {
+        self.layout.setters.iter().map(|set| set.row)
     }
     pub fn parameters(&self) -> &[ParameterSlot] {
         &self.layout.parameters
@@ -221,6 +232,13 @@ impl CompiledBody {
     }
 }
 impl Layout {
+    pub(crate) fn is_latched(&self, row: RowId) -> bool {
+        self.latched.binary_search(&row).is_ok()
+    }
+    pub(crate) fn codes(&self) -> impl Clone + Iterator<Item = (LawName, &Code)> {
+        let programs = self.programs.iter().map(|p| (p.law, &p.code));
+        programs.chain(self.setters.iter().map(|s| (s.slot(&self.rows).law, &s.code)))
+    }
     /// One firing, in stable order: each crossed guard armed before the firing and still armed on what those before it
     /// left moves its mode, so of two guards on one variable the first wins, and a guard a firing arms waits for the
     /// next step wherever it is held. The run and the ring both fire here.
@@ -257,6 +275,8 @@ impl Seal for Layout {
             blocks,
             modes,
             guards,
+            latched,
+            setters,
             streams,
             forcings,
             hazards,
@@ -277,6 +297,11 @@ impl Seal for Layout {
         blocks.seal(out);
         modes.seal(out);
         guards.seal(out);
+        if !latched.is_empty() {
+            out.number(u64::MAX);
+            latched.seal(out);
+            setters.seal(out);
+        }
         streams.seal(out);
         forcings.seal(out);
         hazards.seal(out);
@@ -843,9 +868,8 @@ impl Seal for ModeLayout {
         }
     }
 }
-/// One instance per place of its mode variable. `leaves` and `enters` index the variable's sorted values, as a
-/// hazard's do, so a firing is the same two writes for both.
 pub(crate) struct GuardLayout {
+    pub(crate) sets: Vec<usize>,
     pub(crate) variable: usize,
     pub(crate) leaves: usize,
     pub(crate) enters: usize,
@@ -866,6 +890,7 @@ impl Seal for GuardLayout {
             leaves,
             enters,
             crossing,
+            sets,
             code,
             inputs,
             resets,
@@ -877,6 +902,10 @@ impl Seal for GuardLayout {
         code.seal(out);
         inputs.seal(out);
         resets.seal(out);
+        if !sets.is_empty() {
+            out.number(u64::MAX);
+            sets.seal(out);
+        }
     }
 }
 
@@ -910,7 +939,29 @@ impl Seal for ForcingLayout {
         amplitude.seal(out);
     }
 }
+pub(crate) struct Setter {
+    pub(crate) row: RowId,
+    pub(crate) code: Code,
+    pub(crate) inputs: Vec<Bound>,
+}
+impl Setter {
+    pub(crate) fn slot(&self, rows: &[Row]) -> Slot {
+        let RowKind::Memory(slot) = rows[self.row.index()].kind else {
+            unreachable!()
+        };
+        slot
+    }
+}
+impl Seal for Setter {
+    fn seal(&self, out: &mut Canonical) {
+        let Self { row, code, inputs } = self;
+        row.seal(out);
+        code.seal(out);
+        inputs.seal(out);
+    }
+}
 pub(crate) struct HazardLayout {
+    pub(crate) sets: Vec<usize>,
     pub(crate) integral: RowId,
     pub(crate) stream: usize,
     pub(crate) variable: usize,
@@ -926,11 +977,16 @@ impl Seal for HazardLayout {
     fn seal(&self, out: &mut Canonical) {
         let Self {
             integral,
+            sets,
             stream,
             variable,
             leaves,
             enters,
         } = self;
+        if !sets.is_empty() {
+            out.number(u64::MAX);
+            sets.seal(out);
+        }
         integral.seal(out);
         stream.seal(out);
         variable.seal(out);

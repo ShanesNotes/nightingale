@@ -1,4 +1,6 @@
-use crate::body::{Bound, ColumnId, Instance, Layout, ParameterId, ProgramId, RowKind, Target, UnknownId};
+use crate::body::{
+    Bound, Code, ColumnId, Instance, Layout, ParameterId, ProgramId, RowKind, Target, UnknownId,
+};
 use crate::boundary::DriveFrame;
 use crate::law::{Op, Validity};
 use crate::pinned;
@@ -60,6 +62,11 @@ pub(crate) enum OperatorDomain {
 pub(crate) struct Undefined {
     pub(crate) law: LawName,
     pub(crate) domain: OperatorDomain,
+}
+
+pub(crate) struct NamedCode<'a> {
+    pub(crate) law: LawName,
+    pub(crate) code: &'a Code,
 }
 
 /// A smooth limit, with `sign` on its root, and the root's slopes in `a - b` and in `width`. Both slopes are zero
@@ -438,7 +445,7 @@ pub(crate) enum FlatColumn {
 pub(crate) struct Tape {
     programs: Vec<Kernel>,
     instances: Vec<ReadRanges>,
-    guards: Vec<(Kernel, ReadRanges)>,
+    boundaries: Vec<(Kernel, ReadRanges)>,
     steps: Vec<(u32, Instr)>,
     parameters: Vec<(u32, u32)>,
     unknowns: Vec<(u32, u32)>,
@@ -482,11 +489,15 @@ fn slice_range(range: &Range<u32>) -> Range<usize> {
     range.start as usize..range.end as usize
 }
 impl Tape {
+    fn boundaries(layout: &Layout) -> impl Clone + Iterator<Item = (&Code, &Vec<Bound>)> {
+        let guards = layout.guards.iter().map(|g| (&g.code, &g.inputs));
+        guards.chain(layout.setters.iter().map(|s| (&s.code, &s.inputs)))
+    }
     pub(crate) fn of(layout: &Layout) -> Self {
         let mut tape = Self {
             programs: Vec::with_capacity(layout.programs.len()),
             instances: Vec::with_capacity(layout.instances.len()),
-            guards: Vec::with_capacity(layout.guards.len()),
+            boundaries: Vec::with_capacity(layout.guards.len() + layout.setters.len()),
             steps: Vec::new(),
             parameters: Vec::new(),
             unknowns: Vec::new(),
@@ -559,10 +570,10 @@ impl Tape {
             let reads = tape.bind(&program.code.ops, &instance.inputs);
             tape.instances.push(reads);
         }
-        for guard in &layout.guards {
-            let kernel = tape.lower(&guard.code.ops);
-            let reads = tape.bind(&guard.code.ops, &guard.inputs);
-            tape.guards.push((kernel, reads));
+        for (code, inputs) in Self::boundaries(layout) {
+            let kernel = tape.lower(&code.ops);
+            let reads = tape.bind(&code.ops, inputs);
+            tape.boundaries.push((kernel, reads));
         }
         tape.diagonals = (layout.rows.iter().enumerate())
             .filter(|(_, row)| !matches!(row.kind, RowKind::Algebraic(_)))
@@ -1667,8 +1678,8 @@ impl Tape {
     fn entries(&self, at: usize) -> &[u32] {
         &self.entries[slice_range(&self.entry_ranges[at])]
     }
-    fn guard(&self, guard: usize) -> (Arithmetic<'_>, Reads<'_>) {
-        let (kernel, reads) = &self.guards[guard];
+    fn boundary(&self, index: usize) -> (Arithmetic<'_>, Reads<'_>) {
+        let (kernel, reads) = &self.boundaries[index];
         (self.arithmetic(kernel), self.reads(reads))
     }
 }
@@ -3040,12 +3051,11 @@ fn excursion(
     context: Context,
     at: SimTime,
     value: f64,
-    lower: u64,
-    upper: u64,
+    range: Validity,
 ) -> Option<ValidityExcursion> {
-    let side = if value < f64::from_bits(lower) {
+    let side = if value < f64::from_bits(range.lower) {
         ExcursionSide::Below
-    } else if value > f64::from_bits(upper) {
+    } else if value > f64::from_bits(range.upper) {
         ExcursionSide::Above
     } else {
         return None;
@@ -3086,8 +3096,52 @@ impl CompiledBody {
         (self.layout.schema.partial_volume.as_ref()).map_or(0.0, |coefficient| coefficient.value())
     }
     pub(crate) fn guard_gap(&self, guard: usize, inputs: &Inputs<'_>) -> Result<f64, Undefined> {
-        let layout = &self.layout.guards[guard];
-        let (arithmetic, reads) = self.tape.guard(guard);
+        self.boundary_value(guard, inputs, |_, _| {})
+            .map(|value| self.guard_sign(guard) * value)
+    }
+    pub(crate) fn set_value(&self, set: usize, inputs: &Inputs<'_>) -> Result<f64, Undefined> {
+        self.boundary_value(self.layout.guards.len() + set, inputs, |_, _| {})
+    }
+    pub(crate) fn sample_setter(
+        &self,
+        set: usize,
+        inputs: &Inputs<'_>,
+        context: Context,
+        at: SimTime,
+        excursions: &mut Vec<ValidityExcursion>,
+    ) -> Result<f64, Undefined> {
+        let index = self.layout.guards.len() + set;
+        let NamedCode { law, code } = self.boundary_code(index);
+        self.boundary_value(index, inputs, |value, operands| {
+            for &range in &code.validity {
+                excursions.extend(excursion(law, context, at, value, range));
+            }
+            for &(op, field, range) in &code.judged {
+                excursions.extend(excursion(field, context, at, operands[op], range));
+            }
+        })
+    }
+    fn boundary_code(&self, index: usize) -> NamedCode<'_> {
+        if let Some(guard) = self.layout.guards.get(index) {
+            NamedCode {
+                law: self.layout.modes[guard.variable].variable.law,
+                code: &guard.code,
+            }
+        } else {
+            let set = &self.layout.setters[index - self.layout.guards.len()];
+            NamedCode {
+                law: set.slot(&self.layout.rows).law,
+                code: &set.code,
+            }
+        }
+    }
+    fn boundary_value(
+        &self,
+        guard: usize,
+        inputs: &Inputs<'_>,
+        judge: impl FnOnce(f64, &[f64]),
+    ) -> Result<f64, Undefined> {
+        let (arithmetic, reads) = self.tape.boundary(guard);
         let length = arithmetic.length as usize;
         let mut stack = [0.0; STACK_SLOTS];
         let mut heap = Vec::new();
@@ -3099,17 +3153,15 @@ impl CompiledBody {
         };
         let value = forward(arithmetic, reads, inputs, self.partial_volume(), values)
             .map_err(|domain| self.guard_undefined(guard, inputs, domain))?;
-        Ok(match layout.crossing {
-            Crossing::Rising => value,
-            Crossing::Falling => -value,
-        })
+        judge(value, values);
+        Ok(value)
     }
     #[cold]
     fn guard_undefined(&self, guard: usize, inputs: &Inputs<'_>, domain: OperatorDomain) -> Undefined {
-        let layout = &self.layout.guards[guard];
-        let mut law = self.layout.modes[layout.variable].variable.law;
+        let layout = self.boundary_code(guard);
+        let mut law = layout.law;
         if !layout.code.origins.is_empty() {
-            let (arithmetic, reads) = self.tape.guard(guard);
+            let (arithmetic, reads) = self.tape.boundary(guard);
             let op = refused_at(arithmetic, reads, inputs, self.partial_volume()) as usize;
             law = layout.code.origin(op).unwrap_or(law);
         }
@@ -3122,8 +3174,18 @@ impl CompiledBody {
         }
     }
     pub(crate) fn guard_slopes(&self, guard: usize, inputs: &Inputs<'_>) -> Result<GuardSlopes, Undefined> {
-        let layout = &self.layout.guards[guard];
-        let (arithmetic, reads) = self.tape.guard(guard);
+        self.boundary_slopes(guard, self.guard_sign(guard), inputs)
+    }
+    pub(crate) fn set_slopes(&self, set: usize, inputs: &Inputs<'_>) -> Result<GuardSlopes, Undefined> {
+        self.boundary_slopes(self.layout.guards.len() + set, 1.0, inputs)
+    }
+    fn boundary_slopes(
+        &self,
+        guard: usize,
+        sign: f64,
+        inputs: &Inputs<'_>,
+    ) -> Result<GuardSlopes, Undefined> {
+        let (arithmetic, reads) = self.tape.boundary(guard);
         let length = arithmetic.length as usize;
         let (mut values_stack, mut slopes_stack) = ([0.0; STACK_SLOTS], [0.0; STACK_SLOTS]);
         let (mut values_heap, mut slopes_heap) = (Vec::new(), Vec::new());
@@ -3138,13 +3200,13 @@ impl CompiledBody {
         forward(arithmetic, reads, inputs, partial_volume, values)
             .map_err(|domain| self.guard_undefined(guard, inputs, domain))?;
         backward(arithmetic, values, partial_volume, slopes);
-        let sign = self.guard_sign(guard);
         let finite = |&(slot, index): &(u32, u32)| {
             let slot = slot as usize;
             if slopes[slot].is_finite() {
                 Ok((index as usize, sign * slopes[slot]))
             } else {
-                let law = self.layout.modes[layout.variable].variable.law;
+                let layout = self.boundary_code(guard);
+                let law = layout.law;
                 let law = layout.code.origin(slot).unwrap_or(law);
                 let domain = OperatorDomain::NonFinite;
                 Err(Undefined { law, domain })
@@ -3163,7 +3225,7 @@ impl CompiledBody {
         inputs: &Inputs<'_>,
         unknown: &dyn Fn(usize) -> Jet,
     ) -> Option<Jet> {
-        let (arithmetic, reads) = self.tape.guard(guard);
+        let (arithmetic, reads) = self.tape.boundary(guard);
         let jet = enclosure::enclose(arithmetic, reads, inputs, unknown, self.partial_volume())?;
         Some(if self.guard_sign(guard) > 0.0 {
             jet
@@ -4720,8 +4782,8 @@ impl CompiledBody {
             Target::Row(row) if program.code.defines => unknowns[row.index()],
             _ => value,
         };
-        for &Validity { lower, upper, .. } in &program.code.validity {
-            excursions.extend(excursion(program.law, instance.context, at, value, lower, upper));
+        for &range in &program.code.validity {
+            excursions.extend(excursion(program.law, instance.context, at, value, range));
         }
     }
     fn push_judged(&self, tail: &[Option<f64>], at: SimTime, excursions: &mut Vec<ValidityExcursion>) {
@@ -4735,7 +4797,7 @@ impl CompiledBody {
                 && !reported.contains(&(law, context, range))
             {
                 reported.push((law, context, range));
-                excursions.extend(excursion(law, context, at, value, range.lower, range.upper));
+                excursions.extend(excursion(law, context, at, value, range));
             }
         }
     }
@@ -5312,11 +5374,11 @@ mod tests {
         let (layout, tape) = (&body.layout, &body.tape);
         assert_eq!(tape.programs.len(), layout.programs.len());
         assert_eq!(tape.instances.len(), layout.instances.len());
-        assert_eq!(tape.guards.len(), layout.guards.len());
+        let boundaries = || super::Tape::boundaries(layout).zip(&tape.boundaries);
+        assert_eq!(tape.boundaries.len(), layout.guards.len() + layout.setters.len());
         let programs = (layout.programs.iter().map(|program| &program.code)).zip(&tape.programs);
-        let guards =
-            (layout.guards.iter().map(|guard| &guard.code)).zip(tape.guards.iter().map(|(kernel, _)| kernel));
-        for (code, kernel) in programs.chain(guards) {
+        let kernels = boundaries().map(|((code, _), (kernel, _))| (code, kernel));
+        for (code, kernel) in programs.chain(kernels) {
             let kernel = tape.arithmetic(kernel);
             assert_eq!(kernel.length as usize, code.ops.len());
             let expected: Vec<_> = (code.ops.iter().enumerate())
@@ -5337,9 +5399,8 @@ mod tests {
                 )
             })
             .zip(&tape.instances);
-        let guards = (layout.guards.iter().map(|guard| (&guard.code.ops, &guard.inputs)))
-            .zip(tape.guards.iter().map(|(_, reads)| reads));
-        for ((ops, inputs), ranges) in instances.chain(guards) {
+        let reads = boundaries().map(|((code, inputs), (_, reads))| ((&code.ops, inputs), reads));
+        for ((ops, inputs), ranges) in instances.chain(reads) {
             let reads = tape.reads(ranges);
             let parameters = (reads.parameters.iter())
                 .map(|&(slot, index)| (slot as usize, Bound::Parameter(ParameterId::at(index as usize))));

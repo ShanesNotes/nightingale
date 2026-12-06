@@ -600,12 +600,12 @@ fn a_repeat_that_refused_for_another_reason_differed() {
             &store,
         );
         assert_eq!(core.refused.get(), 2);
-        outcome.map(|arena| arena.into_evidence())
+        outcome.map(|arena| arena.into_evidence()).map_err(Box::new)
     };
     let same = repeated(false).expect("both repeats do the same work");
     assert_eq!(same.health().refusals(), [(NumericalRefusal::IterationLimit, 1)]);
     assert!(matches!(
         repeated(true),
-        Err(ArenaFailure::RepeatDiffered { repeat: 1 })
+        Err(failure) if matches!(*failure, ArenaFailure::RepeatDiffered { repeat: 1 })
     ));
 }

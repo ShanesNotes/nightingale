@@ -59,10 +59,14 @@ impl<'b> Assembly<'b> {
         &mut self,
         held: Option<HeldScope<'b, S>>,
     ) -> Result<(FragmentBuilder<'b, S>, Vec<&'static str>), AdmissionError> {
-        let (laws, supplied) = match held {
+        let from_held = held.is_some();
+        let (mut laws, supplied) = match held {
             None => (self.issue_outside::<S>()?, Vec::new()),
             Some(HeldScope { laws, .. }) => (laws, self.supplied_by::<S>()),
         };
+        if from_held {
+            laws.finish_stand_ins();
+        }
         Ok((laws, self.processes_of::<S>(&supplied)))
     }
     fn supplied_by<S: Owner>(&self) -> Vec<&'static str> {

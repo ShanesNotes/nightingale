@@ -399,6 +399,18 @@ pub enum CompileDefect {
     NotOneSite { law: LawName, set: Sites },
     /// A guard that resets a row whose set does not hold zero, so a firing would publish a state no run can resume.
     ResetOutsideSet { law: LawName },
+    /// A setter declares a read of its destination, even if it discards the value.
+    SelfReadingLatch { slot: Slot },
+    /// An algebraic law references a latch with a writer in this assembly.
+    AlgebraicReadsLatch { law: LawName, slot: Slot },
+    /// Two writers are not separated by distinct source values of the same mode variable.
+    ConcurrentLatch { slot: Slot },
+    /// No packet start supplies the value before the first firing.
+    UninitializedLatch { slot: Slot },
+    /// The destination slot belongs to a held stand-in.
+    HeldLatchTarget { slot: Slot },
+    /// A setter reads a held store, field or local slot (memory or algebraic), or a held card's route boundary drive.
+    HeldLatchRead { law: LawName, card: &'static str },
     /// A rhythm's phase that no guard resets at one of its places, so no step would end on an edge there.
     UnresetRhythm { phase: LawName },
     /// A rhythm's phase declared twice in one fragment.

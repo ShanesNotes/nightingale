@@ -763,9 +763,7 @@ fn water_in_an_energy_store_is_refused_so_no_route_turns_it_to_energy() -> Resul
     Ok(())
 }
 
-/// A route of water alone is its one column, with no flow row, so a read of that flow has nothing to land on.
-#[test]
-fn a_read_of_an_inflow_that_is_no_row_is_refused_by_name() -> Result<(), AdmissionError> {
+fn water_only_tubule(self_read: Option<bool>) -> Result<CompiledBody, AdmissionError> {
     let mut map = AnatomyBuilder::new();
     let root = map.site::<TissueSite>("body", at()?);
     let vessel = map.site::<VesselSegment>("vessel", at()?);
@@ -783,7 +781,7 @@ fn a_read_of_an_inflow_that_is_no_row_is_refused_by_name() -> Result<(), Admissi
     let mut schema = Schema::new(map.finish()?)?;
     schema.leave_out(Space::Interstitium, "a bench of water alone");
     schema.leave_out(Space::Cells, "a bench of water alone");
-    let compiled = assemble(schema, |mut body| {
+    assemble(schema, |mut body| {
         let class = fast()?;
         let (mut cv, ports) = body.cardiovascular()?.parts();
         let route = ports.circulation(&mut cv);
@@ -794,18 +792,34 @@ fn a_read_of_an_inflow_that_is_no_row_is_refused_by_name() -> Result<(), Admissi
         cv.transfer_along(&route, still);
         body.add(cv.finish());
         let (mut rn, ports) = body.renal()?.parts();
-        let filter = ports.filtration(&mut rn);
-        let still = rn.edge_kernel(|mut k| {
-            let zero = k.zero::<Rate<Water>>();
-            k.finish(zero, rn.every_mode(), class)
-        });
-        rn.transfer_along(&filter, still);
         let tubular = ports.tubular(&mut rn);
         let still = rn.edge_kernel(|mut k| {
             let zero = k.zero::<Rate<Water>>();
             k.finish(zero, rn.every_mode(), class)
         });
         rn.transfer_along(&tubular, still);
+        if let Some(discard) = self_read {
+            let slot = rn.latched::<Rate<Water>>("filtration", Admissible::finite());
+            let [off, on] = rn.modes_along(&tubular, "switch", ["off", "on"]);
+            let gap = rn.edge_kernel::<TubuleEdge, _, _>(|mut k| {
+                let zero = k.zero::<Dimensionless>();
+                k.finish(zero, off.only(), class)
+            });
+            let read = rn.edge_kernel::<TubuleEdge, _, _>(|mut k| {
+                let inflow = k.inflow();
+                let value = if discard { k.zero() } else { inflow };
+                k.finish(value, off.only(), class)
+            });
+            rn.event(Guard::new(gap, Crossing::Rising, off.to(&on)?).latching(&slot, read));
+            body.add(rn.finish());
+            return body.compile();
+        }
+        let filter = ports.filtration(&mut rn);
+        let still = rn.edge_kernel(|mut k| {
+            let zero = k.zero::<Rate<Water>>();
+            k.finish(zero, rn.every_mode(), class)
+        });
+        rn.transfer_along(&filter, still);
         let reclaim = ports.reclaim::<Water>(&mut rn);
         let incoming = rn.edge_kernel(|mut k| {
             let value = k.inflow();
@@ -814,16 +828,24 @@ fn a_read_of_an_inflow_that_is_no_row_is_refused_by_name() -> Result<(), Admissi
         rn.transfer_along(&reclaim, incoming);
         body.add(rn.finish());
         body.compile()
-    });
-    let law = LawName {
-        owner: "RN",
-        local: "reclaim water",
+    })
+}
+
+#[test]
+fn tubular_inflow_without_a_flow_row_is_refused_by_name() {
+    let name = |local| LawName {
+        owner: Renal::CARD,
+        local,
     };
-    assert_eq!(
-        compiled.err(),
-        Some(AdmissionError::Compile(CompileDefect::NoSuchRead { law }))
-    );
-    Ok(())
+    let missing = CompileDefect::NoSuchRead {
+        law: name("reclaim water"),
+    };
+    assert_eq!(water_only_tubule(None).err(), Some(missing.into()));
+    let slot = name("filtration").into();
+    for discard in [true, false] {
+        let refused = water_only_tubule(Some(discard)).err();
+        assert_eq!(refused, Some(CompileDefect::SelfReadingLatch { slot }.into()));
+    }
 }
 
 #[test]

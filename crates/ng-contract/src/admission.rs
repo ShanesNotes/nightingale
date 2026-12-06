@@ -3,7 +3,7 @@ use crate::boundary::{Delivery, DriveFrame, PendingInputs};
 use crate::chance::{HELD_DRAW, HELD_FACTOR};
 use crate::conservation::AdmissionTotal;
 use crate::elimination::{Elimination, Factors, ZeroMask};
-use crate::evaluate::{Inputs, Undefined};
+use crate::evaluate::{GuardSlopes, Inputs, Undefined};
 use crate::identity::{Canonical, Seal};
 use crate::packet::{BoundAnchor, Fit, Owed};
 use crate::problem::Jacobian;
@@ -269,7 +269,7 @@ impl CompiledBody {
         let tolerance = parameters.owed.tolerance.unwrap_or(ErrorScales::EXACT);
         let staged = |row: usize| {
             let hazard = (self.layout.hazards.iter()).any(|hazard| hazard.integral.index() == row);
-            !hazard && !algebraic(self.rows()[row].kind())
+            !hazard && !self.layout.is_latched(RowId::at(row)) && !algebraic(self.rows()[row].kind())
         };
         let pattern = interval.map(|_| StagePattern::radau(self, staged));
         let mut identity = Canonical::new("ng-contract admission system 1");
@@ -406,6 +406,12 @@ struct Topology {
     opening: Vec<usize>,
     crossings: Vec<Located>,
     knots: Vec<Vec<usize>>,
+}
+
+enum LatchOrigin {
+    Packet,
+    Previous(usize),
+    Set(usize),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -678,11 +684,66 @@ impl InitializationSystem<'_> {
             factors: &self.factors,
         }
     }
+    fn knot_setters<'a>(&'a self, knot: &'a [usize]) -> impl Iterator<Item = usize> + 'a {
+        knot.iter()
+            .flat_map(|&guard| self.body.layout.guards[guard].sets.iter().copied())
+    }
+    fn latch_origin(&self, workspace: &AdmissionWorkspace, leg: usize, row: RowId) -> LatchOrigin {
+        let writer = |knot: &[usize]| {
+            self.knot_setters(knot)
+                .find(|&set| self.body.layout.setters[set].row == row)
+        };
+        let knots = &workspace.topology.knots;
+        if let Some(set) = writer(&knots[leg]) {
+            LatchOrigin::Set(set)
+        } else if knots.iter().any(|knot| writer(knot).is_some()) {
+            let previous = Self::previous(&workspace.legs, leg);
+            LatchOrigin::Previous(self.slots(previous, END).start + row.index())
+        } else {
+            LatchOrigin::Packet
+        }
+    }
+    fn boundary_inputs<'a>(
+        &'a self,
+        workspace: &'a AdmissionWorkspace,
+        leg: usize,
+        values: &'a [f64],
+        row: RowId,
+    ) -> Result<Inputs<'a>, InitializationFailure> {
+        let prev = Self::previous(&workspace.legs, leg);
+        let left = &workspace.unknowns[self.slots(prev, END)];
+        let inputs = self.inputs(&workspace.legs[prev], left, values);
+        if inputs.frame != &self.frames[self.before(workspace.legs[leg].interval)] {
+            return Err(InitializationFailure::Inconsistent {
+                row: AdmissionRow::Body(row),
+            });
+        }
+        Ok(inputs)
+    }
+    fn latch_start(
+        &self,
+        workspace: &AdmissionWorkspace,
+        leg: usize,
+        row: RowId,
+        values: &[f64],
+    ) -> Result<f64, InitializationFailure> {
+        match self.latch_origin(workspace, leg, row) {
+            LatchOrigin::Set(set) => self
+                .body
+                .set_value(set, &self.boundary_inputs(workspace, leg, values, row)?)
+                .map_err(undefined),
+            LatchOrigin::Previous(slot) => Ok(workspace.unknowns[slot]),
+            LatchOrigin::Packet => Ok(self.parameters.starts[row.index()]),
+        }
+    }
     fn origin(&self, workspace: &AdmissionWorkspace, leg: usize) -> Vec<f64> {
         let previous = Self::previous(&workspace.legs, leg);
         let mut origin = workspace.unknowns[self.slots(previous, END)].to_vec();
         for row in &workspace.legs[leg].resets {
             origin[row.index()] = 0.0;
+        }
+        for row in &self.body.layout.latched {
+            origin[row.index()] = workspace.unknowns[self.slots(leg, END).start + row.index()];
         }
         origin
     }
@@ -781,12 +842,11 @@ impl InitializationSystem<'_> {
             legs,
         }
     }
-    /// The interval an amount or memory row's stage legs, and `None` for a row that states the packet's value: every
-    /// such row of an instant, and a hazard integral, which only grows until it fires, so it never returns over a cycle
-    /// and accrues from the anchor moment.
+    /// Periodic stages integrate amounts and continuous memory. Hazard integrals start accruing at admission,
+    /// and latched slots hold their boundary value through each leg.
     fn staged(&self, row: usize) -> bool {
         let hazard = (self.body.layout.hazards.iter()).any(|hazard| hazard.integral.index() == row);
-        self.interval.is_some() && !hazard
+        self.interval.is_some() && !hazard && !self.body.layout.is_latched(RowId::at(row))
     }
     /// Each admission total replaces its row's end stage at the wrap, in the leg whose end it reads, because the end rows
     /// sum to the total's net boundary flow over the cycle, whatever the state: they alone leave it free. A total that
@@ -912,7 +972,11 @@ impl InitializationSystem<'_> {
     ) -> Result<(), InitializationFailure> {
         let rates = self.rates(workspace, values, leg)?;
         let origin = if self.interval.is_some() {
-            self.origin(workspace, leg)
+            let mut origin = self.origin(workspace, leg);
+            for &row in &self.body.layout.latched {
+                origin[row.index()] = self.latch_start(workspace, leg, row, values)?;
+            }
+            origin
         } else {
             Vec::new()
         };
@@ -922,6 +986,8 @@ impl InitializationSystem<'_> {
             for (at, row) in self.body.rows().iter().enumerate() {
                 out.push(if algebraic(row.kind()) {
                     rates[stage][at]
+                } else if self.interval.is_some() && self.body.layout.is_latched(row.id()) {
+                    state[at] - origin[at]
                 } else if self.staged(at) {
                     let [interior, end] = RADAU[stage];
                     (state[at] - origin[at])
@@ -1020,6 +1086,21 @@ impl InitializationSystem<'_> {
                     }
                 } else {
                     line.push((own + at, 1.0));
+                    if chained && self.interval.is_some() && self.body.layout.is_latched(row.id()) {
+                        match self.latch_origin(workspace, leg, row.id()) {
+                            LatchOrigin::Set(set) => {
+                                let inputs = self.boundary_inputs(workspace, leg, values, row.id())?;
+                                let slopes = self.body.set_slopes(set, &inputs).map_err(undefined)?;
+                                let previous = Self::previous(&workspace.legs, leg);
+                                let first = self.slots(previous, END).start;
+                                for (col, slope) in self.boundary_line(first, border, slopes) {
+                                    add(&mut line, col, -slope);
+                                }
+                            }
+                            LatchOrigin::Previous(col) => add(&mut line, col, -1.0),
+                            LatchOrigin::Packet => {}
+                        }
+                    }
                 }
                 lines.push(line);
             }
@@ -1050,12 +1131,13 @@ impl InitializationSystem<'_> {
         let state = &workspace.unknowns[self.slots(leg, END)];
         let inputs = self.inputs(&workspace.legs[leg], state, values);
         let slopes = self.body.guard_slopes(guard, &inputs).map_err(undefined)?;
-        let first = self.slots(leg, END).start;
+        Ok(self.boundary_line(self.slots(leg, END).start, workspace.fitted_slots().start, slopes))
+    }
+    fn boundary_line(&self, first: usize, border: usize, slopes: GuardSlopes) -> Vec<(usize, f64)> {
         let mut line = Vec::new();
         for (unknown, slope) in slopes.unknowns {
             add(&mut line, first + unknown, slope);
         }
-        let border = workspace.fitted_slots().start;
         for (parameter, slope) in slopes.parameters {
             for (fit, held) in self.parameters.owed.fits.iter().enumerate() {
                 if held.slots.iter().any(|slot| slot.index() == parameter) {
@@ -1063,7 +1145,7 @@ impl InitializationSystem<'_> {
                 }
             }
         }
-        Ok(line)
+        line
     }
     fn root_scale(
         &self,
@@ -1419,6 +1501,9 @@ impl InitializationSystem<'_> {
     fn point_read(&self, workspace: &AdmissionWorkspace, point: usize, row: usize) -> Option<usize> {
         let after =
             (workspace.legs.iter()).position(|leg| leg.interval == (point + 1) % self.frames.len())?;
+        if self.body.layout.is_latched(RowId::at(row)) {
+            return Some(self.slots(after, END).start + row);
+        }
         let reset = workspace.legs[after].resets.contains(&RowId::at(row));
         (!reset).then(|| workspace.endpoint(point).start + row)
     }
@@ -1469,18 +1554,12 @@ impl InitializationSystem<'_> {
         let _ = values;
         Ok(match anchor.statistic {
             AnchorStatistic::Instant => {
-                let first = self.first_leg(&workspace.legs);
-                let reset = self.interval.is_some() && workspace.legs[first].resets.contains(&anchor.row);
-                let slot = if self.interval.is_some() {
-                    workspace.endpoint(0).start
+                let at = if self.interval.is_some() {
+                    self.point_read(workspace, 0, row)
                 } else {
-                    0
+                    Some(row)
                 };
-                if reset {
-                    Vec::new()
-                } else {
-                    vec![(slot + row, 1.0)]
-                }
+                at.into_iter().map(|slot| (slot, 1.0)).collect()
             }
             AnchorStatistic::CycleMean => {
                 let points = self.frames.len();
@@ -1556,6 +1635,22 @@ impl InitializationSystem<'_> {
         let rows = self.body.rows();
         let inconsistent = |row| InitializationFailure::Inconsistent { row };
         let body_row = |at: usize| AdmissionRow::Body(rows[at].id());
+        let values = self.values(workspace);
+        let periodic_setters = self.interval.is_some() && !self.body.layout.setters.is_empty();
+        if periodic_setters {
+            self.settled(workspace)?;
+        }
+        for (leg, _) in workspace.legs.iter().enumerate() {
+            for &row in &self.body.layout.latched {
+                let expected = self.latch_start(workspace, leg, row, &values)?;
+                for &stage in self.stage_list() {
+                    let actual = workspace.unknowns[self.slots(leg, stage).start + row.index()];
+                    if !((actual == 0.0 && expected == 0.0) || actual.to_bits() == expected.to_bits()) {
+                        return Err(inconsistent(AdmissionRow::Body(row)));
+                    }
+                }
+            }
+        }
         let size = rows.len();
         let unknowns = &workspace.unknowns;
         for (slot, &value) in unknowns[..workspace.fitted_slots().start].iter().enumerate() {
@@ -1580,7 +1675,6 @@ impl InitializationSystem<'_> {
                 worst = Some((row, normalized));
             }
         };
-        let values = self.values(workspace);
         let stages = self.stages(workspace, &values)?;
         let sizes = &self.parameters.sizes;
         let stage = |slot: usize| {
@@ -1660,7 +1754,9 @@ impl InitializationSystem<'_> {
         }
         self.check_fits_felt(workspace, &values)?;
         if self.interval.is_some() {
-            self.settled(workspace)?;
+            if !periodic_setters {
+                self.settled(workspace)?;
+            }
             self.check_unpaced(workspace)?;
         }
         self.check_rank(workspace, &values)?;
@@ -1770,6 +1866,22 @@ impl InitializationSystem<'_> {
     ) -> Result<bool, InitializationFailure> {
         let rows = self.body.rows();
         for (leg, held) in workspace.legs.iter().enumerate() {
+            if self.interval.is_some() && !self.body.layout.latched.is_empty() {
+                for set in self.knot_setters(&workspace.topology.knots[leg]) {
+                    let row = self.body.layout.setters[set].row;
+                    if fit.rows.contains(&row) {
+                        let inputs = self.boundary_inputs(workspace, leg, values, row)?;
+                        let slopes = self.body.set_slopes(set, &inputs).map_err(undefined)?;
+                        let member =
+                            |(p, slope)| fit.slots.contains(&crate::ParameterId::at(p)).then_some(slope);
+                        let slope: f64 = slopes.parameters.into_iter().filter_map(member).sum();
+                        let state = workspace.unknowns[self.slots(leg, END).start + row.index()];
+                        if (slope * value).abs() > ROUNDING * state.abs() {
+                            return Ok(true);
+                        }
+                    }
+                }
+            }
             for &stage in self.stage_list() {
                 let state = &workspace.unknowns[self.slots(leg, stage)];
                 let inputs = self.inputs(held, state, values);

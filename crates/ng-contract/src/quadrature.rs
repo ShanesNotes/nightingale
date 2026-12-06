@@ -193,6 +193,12 @@ struct WitnessStage {
     residuals: Option<Vec<f64>>,
 }
 impl StageWitness {
+    fn holds(&self, row: usize, value: f64) -> bool {
+        self.stages.iter().all(|stage| {
+            let bits = stage.unknowns.get(row).map(|x| x.to_bits());
+            bits == Some(value.to_bits()) && stage.derivative.get(row) == Some(&0.0)
+        })
+    }
     fn error(
         &self,
         estimate: Estimate,
@@ -277,8 +283,8 @@ impl CoupledProblem<'_> {
         }
         Ok(worst.normalized)
     }
-    /// `verify` takes amounts and memory from the start plus the increment, and the dense segment from the
-    /// ends, so `end` supplies only algebraic values.
+    /// `verify` adds the increment to starting amounts and continuous memory. It copies latched memory bits from
+    /// the accepted head and builds the dense segment from the endpoints, so `end` supplies only algebraic values.
     pub fn propose(
         &self,
         ticket: &StepTicket,
@@ -393,6 +399,11 @@ impl StepProposal {
         let scales = resolution.scales();
         let sizes = &problem.parameters.sizes;
         let start = &problem.coordinates;
+        for &row in body.latched_rows() {
+            if !witness.holds(row.index(), start[row.index()]) {
+                return Err(ticket.refuse(NumericalRefusal::StageResidual { row }));
+            }
+        }
         let mut stage_defect = Worst::NONE;
         let attested = problem.provenance.is_some() && witness.provenance == problem.provenance;
         if attested {
@@ -492,6 +503,7 @@ impl StepProposal {
                 end: state.values(),
             },
             fired: Vec::new(),
+            latched: Vec::new(),
             rhythm_edges: Vec::new(),
             state,
             coordinates,
@@ -644,9 +656,13 @@ fn next_state(
             }
         }
     }
-    let memory = (base.memory.iter().zip(memory))
+    let mut memory: Vec<_> = (base.memory.iter().zip(memory))
         .map(|(start, increment)| start + increment)
         .collect();
+    for row in &body.layout.latched {
+        let at = row.index() - amounts.len();
+        memory[at] = base.memory[at];
+    }
     Candidate {
         amounts,
         memory,
@@ -669,6 +685,7 @@ pub struct VerifiedStep {
     reverse: Vec<Compensated>,
     excursions: Vec<ValidityExcursion>,
     fired: Vec<Fired>,
+    latched: Vec<Fired<LatchedValue>>,
     rhythm_edges: Vec<RhythmId>,
 }
 pub struct VerifiedParts {
@@ -677,6 +694,7 @@ pub struct VerifiedParts {
     pub dense: DenseSegment,
     pub excursions: Vec<ValidityExcursion>,
     pub fired: Vec<Fired>,
+    pub latched: Vec<Fired<LatchedValue>>,
     pub rhythm_edges: Vec<RhythmId>,
 }
 impl VerifiedStep {
@@ -704,23 +722,21 @@ impl VerifiedStep {
         problem.gap(&self.ticket, &self.state, &self.coordinates, guard)
     }
     /// The dense segment keeps the left limit, so a chord never runs through a reset and the next segment
-    /// starts at the reset. A firing moves a mode, a draw and an integral, so what it leaves is read again: a law
+    /// starts at the reset. The engine evaluates the laws again on the state the firing leaves. A law
     /// with no value there refuses the trial, and a range is judged on both sides of the instant.
-    pub(crate) fn fire(self, problem: &CoupledProblem<'_>) -> Result<Self, TrialFailure> {
+    pub(crate) fn fire(mut self, problem: &CoupledProblem<'_>) -> Result<Self, TrialFailure> {
         let at = self.ticket.interval().end();
-        let (state, fired, rhythm_edges) = problem.fired(&self.ticket, self.state, &self.coordinates, at)?;
-        let coordinates = state.coordinates();
-        let values = problem.values_after_firing(&self.ticket, &state, &coordinates)?;
-        let mut excursions = self.excursions;
-        excursions.extend(problem.body.excursions(&values, &coordinates, at));
-        Ok(Self {
-            state,
-            coordinates,
-            fired,
-            rhythm_edges,
-            excursions,
-            ..self
-        })
+        (self.fired, self.rhythm_edges, self.latched) = problem.fired(
+            &self.ticket,
+            &mut self.state,
+            &self.coordinates,
+            &mut self.excursions,
+        )?;
+        self.coordinates = self.state.coordinates();
+        let values = problem.values_after_firing(&self.ticket, &self.state, &self.coordinates)?;
+        self.excursions
+            .extend(problem.body.excursions(&values, &self.coordinates, at));
+        Ok(self)
     }
     pub fn into_parts(self) -> VerifiedParts {
         let Self {
@@ -733,6 +749,7 @@ impl VerifiedStep {
             reverse: _,
             excursions,
             fired,
+            latched,
             rhythm_edges,
         } = self;
         VerifiedParts {
@@ -741,35 +758,62 @@ impl VerifiedStep {
             dense,
             excursions,
             fired,
+            latched,
             rhythm_edges,
         }
     }
 }
 
-/// A chance event is no input: replay recreates it from the seed.
+/// The effect of a firing and the simulated instant it took effect.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Fired {
-    pub(crate) stream: LawName,
+pub struct Fired<E = ChanceDraw> {
     pub(crate) at: SimTime,
+    pub(crate) effect: E,
+}
+impl<E> Fired<E> {
+    pub fn at(&self) -> SimTime {
+        self.at
+    }
+}
+
+/// Replay recreates this draw from the seed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ChanceDraw {
+    pub(crate) stream: LawName,
     pub(crate) ordinal: u64,
     pub(crate) threshold_bits: u64,
     pub(crate) entered: ModeValue,
 }
 impl Fired {
     pub fn stream(&self) -> LawName {
-        self.stream
-    }
-    pub fn at(&self) -> SimTime {
-        self.at
+        self.effect.stream
     }
     pub fn ordinal(&self) -> u64 {
-        self.ordinal
+        self.effect.ordinal
     }
     pub fn threshold(&self) -> Compensated {
-        Compensated::exact(f64::from_bits(self.threshold_bits))
+        Compensated::exact(f64::from_bits(self.effect.threshold_bits))
     }
     pub fn entered(&self) -> ModeValue {
-        self.entered
+        self.effect.entered
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LatchedValue {
+    pub(crate) row: RowId,
+    pub(crate) set: usize,
+    pub(crate) bits: u64,
+}
+impl Fired<LatchedValue> {
+    pub fn row(&self) -> RowId {
+        self.effect.row
+    }
+    pub fn setter(&self) -> usize {
+        self.effect.set
+    }
+    pub fn value(&self) -> Compensated {
+        Compensated::exact(f64::from_bits(self.effect.bits))
     }
 }
 
@@ -916,6 +960,17 @@ mod tests {
             resolution,
         );
         (AcceptedHead::admitted(origin, RecordHash::Blake2b), identity)
+    }
+
+    #[test]
+    fn a_stage_cannot_move_a_latch_even_within_its_numerical_tolerance() {
+        let mut witness = witnessed(&[(0, 1.0), (1, 1.0)]);
+        assert!(witness.holds(0, 1.0));
+        witness.stages[0].derivative[0] = f64::EPSILON;
+        assert!(!witness.holds(0, 1.0));
+        witness.stages[0].derivative[0] = 0.0;
+        witness.stages[1].unknowns[0] += f64::EPSILON;
+        assert!(!witness.holds(0, 1.0));
     }
 
     #[test]
