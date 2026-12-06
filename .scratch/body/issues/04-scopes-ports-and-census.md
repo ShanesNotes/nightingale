@@ -31,7 +31,7 @@ From [ticket 03](03-whole-body-lists.md)'s Answer:
 
   [Record 0010](../../../docs/adr/0010-a-reaction-counts-its-reference-n-times.md)'s forms replace that plan of a storage reaction beside a separate burn for tickets 14 and 16, and the Answer below says why.
 - Four ports exist already and are given: `CardiovascularPorts::heat_carried`, `FluidsPorts::cell_membrane`, `FluidsPorts::pump_work` and `RenalPorts::secretion`. That is one for each route family, and one for the heat route whose far end is a receipt. This ticket adds the rest.
-- Each new hormone enters and leaves at sites ticket 01 already names (its lines 603 to 614), and leaves by a first-order clearance, as vasopressin does. This ticket's ports and boundary routes carry each one in and out.
+- Each new hormone enters and leaves at sites ticket 01 already names (its 01:HO-01..HO-07, 01:NT-09), and leaves by a first-order clearance, as vasopressin does. This ticket's ports and boundary routes carry each one in and out.
 
 ## Answer
 
@@ -75,22 +75,22 @@ Model defaults, open to review:
 | Default | Alternative |
 |---|---|
 | Every port and coupling field is read at the instant at rung 0, and a law that needs an average holds it in its own memory (`docs/architecture/solver-contract.md`, section 2, the paragraph "The coupling catalog is generated") | A time basis on each port, instantaneous, a beat mean or a breath mean, which both designs drew |
-| Each held field has one holder. IM holds 106, 107 and 109, the sender at zero flux, and FL, HC and MT keep their healthy values as parameters | Body 01's second holders, FL, HC and MT (01:648-651) |
+| Each held field has one holder. IM holds 106, 107 and 109, the sender at zero flux, and FL, HC and MT keep their healthy values as parameters | Body 01's second holders, FL, HC and MT (01:KE-13..KE-16) |
 | The liver bed's edges are the family `Sinusoids` under HP, and `Circulation` reaches every other plain vascular edge | A `Circulation` restricted to leave the liver bed, the judge's pick |
-| MS reacts at `Beds<Muscle>` only | Muscle and liver beds, as 01:207 places protein turnover |
+| MS reacts at `Beds<Muscle>` only | Muscle and liver beds, as 01:FU-22 places protein turnover |
 | A reaction's terms sit in one space of its site, apart from the heat `energy_into` sends | A reaction that spans spaces and that `CrossedTwice` counts as a crossing of each species it moves |
 | A reaction at one site has one owner, and compile refuses one chemistry from two cards where both stand | Two cards sharing one reaction with their rates summed, which needs every card's rate to read the owner |
 | A reaction counts its reference N times, used or made, its rate divided by N, with the count sealed after a tag only when N is above one | The reference once, with storage as two columns and three reactions backward (V0), the rate in turnovers (V1), the made reference at count one (V2), the divisor on the used side only (V3), or the count sealed in every column |
 | HP crosses fuels into cells at `Beds<Liver>` and MT at `Besides<Liver>`, and urea, creatinine, the diet base and the fixed acid stay with FL | MT at the liver bed too, as the Codex design had it |
 | HC crosses iron into cells at every capillary bed by type, held to the liver and gut beds by where iron's pools sit | A site set over two tissues, which the types cannot state while a card crosses one wall with one species once |
-| MT moves triglyceride from a store bed's plasma into its cells in one step, at `Beds<Fat>` or `Beds<Muscle>`, as research 13:70 writes it | FL at the capillary wall and MT at the cell membrane through an interstitial pool (01:38) |
+| MT moves triglyceride from a store bed's plasma into its cells in one step, at `Beds<Fat>` or `Beds<Muscle>`, as research 13:70 writes it | FL at the capillary wall and MT at the cell membrane through an interstitial pool (01:RD-07) |
 | While GI's abdominal enclosure is held, a built RS keeps an empty `HeldDeclaration` that holds the pleural fluid | A leave-out for one site |
 | Synthesis and loss are typed boundary processes that fix card, species, direction and name | A grant by species, which cannot tell two cards' water routes apart, as the Opus design had it |
-| One `AirwayHeat` process for warming inspired gas and for airway water's latent heat | Two processes (01:171, 172) |
-| Renin's secretion is EN's process, and RN sets its rate on arrow 98 | RN secretes renin (01:388) |
+| One `AirwayHeat` process for warming inspired gas and for airway water's latent heat | Two processes (01:HE-09, 01:HE-10) |
+| Renin's secretion is EN's process, and RN sets its rate on arrow 98 | RN secretes renin (01:RN-03) |
 | `Compliance::Held` stays free text | A typed constructor, which would move the slice's composition root |
 
-**Departures from body 01.** Arrows 106, 107 and 109 have one holder, where body 01's hold table lists two (01:648-651). MS reacts at the muscle bed only, where 01:207 and 233 put protein turnover in the liver bed's cells too. HC's iron crossing is granted at every capillary bed, where 01:38 names the liver and gut beds. MT moves triglyceride across both of the fat bed's walls in one step, which 01:38 splits between FL and MT. The pleural fluid is held while the abdomen is held, where body 01 leaves it out (01:362, 492, 714). One airway heat process serves two rows (01:171, 172). Renin's secretion is EN's, by 01:711, where 01:388 lists it under RN.
+**Departures from body 01.** Arrows 106, 107 and 109 have one holder, where body 01's hold table lists two (01:KE-13..KE-16). MS reacts at the muscle bed only, where 01:FU-22 and 01:NI-03 put protein turnover in the liver bed's cells too. HC's iron crossing is granted at every capillary bed, where 01:RD-07 names the liver and gut beds. MT moves triglyceride across both of the fat bed's walls in one step, which 01:RD-07 splits between FL and MT. The pleural fluid is held while the abdomen is held, where body 01 leaves it out (01:RS-11, 01:FL-08, 01:FO-08). One airway heat process serves two rows (01:HE-09, 01:HE-10). Renin's secretion is EN's, by 01:FO-05, where 01:RN-03 lists it under RN.
 
 Each ask that ticket 03 and research 13 and 14 put on this ticket landed: the reference counted N times (record 0010), the `ReactsAt` grants at the liver, muscle and peritubular beds, the fixed acid's synthesis route as an HP process, the ports beside the four that ticket 03 gave, and each new hormone's secretion and first-order clearance as EN's processes. Four things stay out, each on the ticket that owns it: the liver's share of protein turnover (16), glucagon's first pass, which body 01 has no row for (14), the diet base's fecal exit (18) and inspired water (10).
 
@@ -109,6 +109,6 @@ Findings for other tickets, each carried onto its ticket:
 
 First left with no ticket, and now each on one:
 
-- FL's generic wall ports can take a crossing that body 01 gives another card before that card requests it. `CrossedTwice` refuses only a double. A sealed class on FL's ports would close it, but it changes a slice crate's interface. [Ticket 06](06-whole-body-on-holds.md) pins FL's crossings by wall and species against 01:38.
+- FL's generic wall ports can take a crossing that body 01 gives another card before that card requests it. `CrossedTwice` refuses only a double. A sealed class on FL's ports would close it, but it changes a slice crate's interface. [Ticket 06](06-whole-body-on-holds.md) pins FL's crossings by wall and species against 01:RD-07.
 - FL's water exchange and the Starling route both move water at the capillary wall. Both are FL's, so `CrossedTwice` does not count them. [Ticket 17](17-volume-hormones.md) carries it, as the next ticket to edit FL's wall laws.
 - A grant names a site set, not a space, so a granted card's reaction may sit in any space of its bed, though body 01 puts every reaction in cells. Ticket 09's second form for the tissue store relies on that. [Native-contract 39](../../native-contract/issues/39-a-grant-names-its-space.md) gives a grant its space, or refuses a reaction in a space its card was not given, and keeps metabolism's grant at the space ticket 09 picks. [Ticket 09](09-tissues-respire.md) waits on it.
