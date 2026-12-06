@@ -63,7 +63,9 @@ impl Quadrature {
         let first = !self.accumulated;
         self.accumulated = true;
         if first {
-            for (column, &rate) in columns.iter().enumerate() {
+            for (&rate, (forward, reverse)) in
+                columns.iter().zip(self.forward.iter_mut().zip(&mut self.reverse))
+            {
                 if rate == 0.0 {
                     continue;
                 }
@@ -73,22 +75,20 @@ impl Quadrature {
                 }
                 let scaled = Compensated::exact(extent);
                 if rate < 0.0 {
-                    self.reverse[column] = scaled;
+                    *reverse = scaled;
                 } else {
-                    self.forward[column] = scaled;
+                    *forward = scaled;
                 }
             }
         } else {
-            for (column, &rate) in columns.iter().enumerate() {
+            for (&rate, (forward, reverse)) in
+                columns.iter().zip(self.forward.iter_mut().zip(&mut self.reverse))
+            {
                 if rate == 0.0 {
                     continue;
                 }
                 let extent = rate.abs() * seconds;
-                let side = if rate < 0.0 {
-                    &mut self.reverse[column]
-                } else {
-                    &mut self.forward[column]
-                };
+                let side = if rate < 0.0 { reverse } else { forward };
                 if side.bits() == [0, 0] && extent > 0.0 && extent < f64::INFINITY {
                     *side = Compensated::exact(extent);
                 } else {
@@ -213,13 +213,13 @@ impl StageWitness {
         match estimate {
             Estimate::Difference { fine, coarse } => {
                 let (fine, coarse) = (&self.stages[fine].unknowns, &self.stages[coarse].unknowns);
-                for at in 0..count {
-                    error.note_ratio(
-                        (fine[at] - coarse[at]).abs(),
-                        scales.at(fine[at], sizes[at]),
-                        at,
-                        rows,
-                    );
+                for (at, ((&fine_val, &coarse_val), &size)) in fine[..count]
+                    .iter()
+                    .zip(&coarse[..count])
+                    .zip(&sizes[..count])
+                    .enumerate()
+                {
+                    error.note_ratio((fine_val - coarse_val).abs(), scales.at(fine_val, size), at, rows);
                 }
             }
             Estimate::SecondDifference { half, end } => {
@@ -227,10 +227,15 @@ impl StageWitness {
                 let first = early.offset_ns as f64;
                 let rest = (late.offset_ns - early.offset_ns) as f64;
                 let reach = late.offset_ns as f64 / 2.0;
-                for at in 0..count {
-                    let (from, middle, to) = (start[at], early.unknowns[at], late.unknowns[at]);
+                for (at, (((&from, &middle), &to), &size)) in start[..count]
+                    .iter()
+                    .zip(&early.unknowns[..count])
+                    .zip(&late.unknowns[..count])
+                    .zip(&sizes[..count])
+                    .enumerate()
+                {
                     let curvature = reach * ((to - middle) / rest - (middle - from) / first);
-                    error.note_ratio(curvature.abs(), scales.at(to, sizes[at]), at, rows);
+                    error.note_ratio(curvature.abs(), scales.at(to, size), at, rows);
                 }
             }
         }
@@ -537,26 +542,38 @@ fn note_stage_defect(
     let rows = body.rows();
     let unknowns = seen.unknowns.as_slice();
     let first_algebraic = problem.first_algebraic;
-    for at in 0..first_algebraic {
-        let value = unknowns[at];
-        let residual = residuals[at].abs();
-        let reached = from[at] + span_seconds * slope[at];
+    for (at, ((((&value, &residual), &from_val), &slope_val), &row_size)) in unknowns[..first_algebraic]
+        .iter()
+        .zip(&residuals[..first_algebraic])
+        .zip(&from[..first_algebraic])
+        .zip(&slope[..first_algebraic])
+        .zip(&sizes[..first_algebraic])
+        .enumerate()
+    {
+        let reached = from_val + span_seconds * slope_val;
         let position = (value - reached).abs();
-        let rate = step_seconds * residual;
+        let rate = step_seconds * residual.abs();
         let defect = if position > rate { position } else { rate };
         let judge = body.judged_at(at);
         let scale = if judge == at {
-            scales.at(value, sizes[at])
+            scales.at(value, row_size)
         } else {
             scales.at(unknowns[judge], sizes[judge])
         };
         stage_defect.note_ratio(defect, scale, at, rows);
     }
-    for at in first_algebraic..rows.len() {
-        let defect = residuals[at].abs();
+    let total_rows = rows.len();
+    for (offset, ((&value, &residual), &row_size)) in unknowns[first_algebraic..total_rows]
+        .iter()
+        .zip(&residuals[first_algebraic..total_rows])
+        .zip(&sizes[first_algebraic..total_rows])
+        .enumerate()
+    {
+        let at = first_algebraic + offset;
+        let defect = residual.abs();
         let judge = body.judged_at(at);
         let scale = if judge == at {
-            scales.at(unknowns[at], sizes[at])
+            scales.at(value, row_size)
         } else {
             scales.at(unknowns[judge], sizes[judge])
         };

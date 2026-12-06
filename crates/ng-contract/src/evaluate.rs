@@ -315,6 +315,10 @@ struct TransportSolute {
     col: u32,
     from_amt: u16,
     to_amt: u16,
+}
+
+#[derive(Clone, Copy)]
+struct TransportSoluteJac {
     j_from_flow: u32,
     j_to_flow: u32,
     j_from_from_amt: u32,
@@ -384,6 +388,7 @@ struct FastTape {
     has_validity: Vec<bool>,
     batches: Vec<TransportBatch>,
     batch_solutes: Vec<TransportSolute>,
+    batch_solutes_jac: Vec<TransportSoluteJac>,
     ops: Vec<FastOp>,
     fused_prefix_terms: usize,
     fused_stage: bool,
@@ -1176,6 +1181,7 @@ impl Tape {
             .collect();
         let mut batches = Vec::new();
         let mut batch_solutes = Vec::new();
+        let mut batch_solutes_jac = Vec::new();
         let mut ops = Vec::with_capacity(layout.instances.len());
         let mut at = 0;
         while at < layout.instances.len() {
@@ -1227,6 +1233,8 @@ impl Tape {
                             col: col.index() as u32,
                             from_amt: fa,
                             to_amt: ta,
+                        });
+                        batch_solutes_jac.push(TransportSoluteJac {
                             j_from_flow,
                             j_to_flow,
                             j_from_from_amt,
@@ -1545,6 +1553,7 @@ impl Tape {
             has_validity,
             batches,
             batch_solutes,
+            batch_solutes_jac,
             ops,
             fused_prefix_terms,
             fused_stage,
@@ -4176,7 +4185,9 @@ impl CompiledBody {
         let flow = unknowns[usize::from(batch.flow)];
         values[batch.water_j_from_flow as usize] -= -1.0;
         values[batch.water_j_to_flow as usize] -= 1.0;
-        let solutes = &fast.batch_solutes[batch.solutes_start as usize..batch.solutes_end as usize];
+        let range = batch.solutes_start as usize..batch.solutes_end as usize;
+        let solutes = &fast.batch_solutes[range.clone()];
+        let jac = &fast.batch_solutes_jac[range];
         if flow > 0.0 {
             let water = unknowns[usize::from(batch.from_water)];
             if water <= 0.0 {
@@ -4184,17 +4195,17 @@ impl CompiledBody {
             }
             let alpha = flow / water;
             let mut check = alpha;
-            for s in solutes {
+            for (s, j) in solutes.iter().zip(jac) {
                 let share = unknowns[usize::from(s.from_amt)] / water;
                 let value = flow * share;
                 let d_water = 0.0 - flow * share / water;
                 check += (value + share) + d_water;
-                values[s.j_from_flow as usize] -= -share;
-                values[s.j_to_flow as usize] -= share;
-                values[s.j_from_from_amt as usize] -= -alpha;
-                values[s.j_to_from_amt as usize] -= alpha;
-                values[s.j_from_from_water as usize] -= -d_water;
-                values[s.j_to_from_water as usize] -= d_water;
+                values[j.j_from_flow as usize] -= -share;
+                values[j.j_to_flow as usize] -= share;
+                values[j.j_from_from_amt as usize] -= -alpha;
+                values[j.j_to_from_amt as usize] -= alpha;
+                values[j.j_from_from_water as usize] -= -d_water;
+                values[j.j_to_from_water as usize] -= d_water;
             }
             if !is_finite_fp(check) {
                 for s in solutes {
@@ -4227,17 +4238,17 @@ impl CompiledBody {
             }
             let alpha = flow / water;
             let mut check = alpha;
-            for s in solutes {
+            for (s, j) in solutes.iter().zip(jac) {
                 let share = unknowns[usize::from(s.to_amt)] / water;
                 let value = flow * share;
                 let d_water = 0.0 - flow * share / water;
                 check += (value + share) + d_water;
-                values[s.j_from_flow as usize] -= -share;
-                values[s.j_to_flow as usize] -= share;
-                values[s.j_from_to_amt as usize] -= -alpha;
-                values[s.j_to_to_amt as usize] -= alpha;
-                values[s.j_from_to_water as usize] -= -d_water;
-                values[s.j_to_to_water as usize] -= d_water;
+                values[j.j_from_flow as usize] -= -share;
+                values[j.j_to_flow as usize] -= share;
+                values[j.j_from_to_amt as usize] -= -alpha;
+                values[j.j_to_to_amt as usize] -= alpha;
+                values[j.j_from_to_water as usize] -= -d_water;
+                values[j.j_to_to_water as usize] -= d_water;
             }
             if !is_finite_fp(check) {
                 for s in solutes {
@@ -4266,7 +4277,7 @@ impl CompiledBody {
         } else {
             let water = unknowns[usize::from(batch.from_water)];
             if water > 0.0 {
-                for s in solutes {
+                for (s, j) in solutes.iter().zip(jac) {
                     let share = unknowns[usize::from(s.from_amt)] / water;
                     if !share.is_finite() {
                         return Err(self.undefined_at(
@@ -4275,8 +4286,8 @@ impl CompiledBody {
                             OperatorDomain::NonFinite,
                         ));
                     }
-                    values[s.j_from_flow as usize] -= -share;
-                    values[s.j_to_flow as usize] -= share;
+                    values[j.j_from_flow as usize] -= -share;
+                    values[j.j_to_flow as usize] -= share;
                 }
             }
         }
