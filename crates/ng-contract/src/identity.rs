@@ -264,7 +264,6 @@ impl Blake2b {
             self.write_straddling(&bytes);
         }
     }
-    #[cold]
     #[inline(never)]
     fn write_straddling(&mut self, bytes: &[u8]) {
         let take = 128 - self.filled;
@@ -273,6 +272,21 @@ impl Blake2b {
         let rest = &bytes[take..];
         self.buffer[..rest.len()].copy_from_slice(rest);
         self.filled = rest.len();
+    }
+    fn write_chunked<const BYTES: usize, const COUNT: usize, T>(
+        &mut self,
+        items: &[T],
+        mut encode: impl FnMut(&T, &mut [u8; BYTES]),
+    ) {
+        const { assert!(BYTES * COUNT <= 512) };
+        let mut buf = [0u8; 512];
+        for chunk in items.chunks(COUNT) {
+            let total = chunk.len() * BYTES;
+            for (slot, item) in buf[..total].as_chunks_mut::<BYTES>().0.iter_mut().zip(chunk) {
+                encode(item, slot);
+            }
+            self.write(&buf[..total]);
+        }
     }
     fn finish(mut self) -> [u8; 32] {
         self.buffer[self.filled..].fill(0);
@@ -362,6 +376,17 @@ pub(crate) mod stream {
             self.number(first);
             self.number(second);
         }
+        fn f64_slice(&mut self, values: &[f64]) {
+            for &value in values {
+                self.number(value.to_bits());
+            }
+        }
+        fn compensated_slice(&mut self, values: &[crate::Compensated]) {
+            for value in values {
+                let [hi, lo] = value.bits();
+                self.pair(hi, lo);
+            }
+        }
         fn length(&mut self, length: usize) {
             self.number(length as u64);
         }
@@ -388,6 +413,18 @@ pub(crate) mod stream {
         fn pair(&mut self, first: u64, second: u64) {
             self.write_pair(first, second);
         }
+        fn f64_slice(&mut self, values: &[f64]) {
+            self.write_chunked::<8, 64, f64>(values, |value, slot| {
+                *slot = value.to_bits().to_be_bytes();
+            });
+        }
+        fn compensated_slice(&mut self, values: &[crate::Compensated]) {
+            self.write_chunked::<16, 32, crate::Compensated>(values, |value, slot| {
+                let [hi, lo] = value.bits();
+                slot[..8].copy_from_slice(&hi.to_be_bytes());
+                slot[8..].copy_from_slice(&lo.to_be_bytes());
+            });
+        }
         fn raw(&mut self, bytes: &[u8]) {
             self.write(bytes);
         }
@@ -395,13 +432,20 @@ pub(crate) mod stream {
 
     pub(crate) trait Seal {
         fn seal<S: Sink>(&self, out: &mut S);
+        #[inline(always)]
+        fn seal_slice<S: Sink>(items: &[Self], out: &mut S)
+        where
+            Self: Sized,
+        {
+            for item in items {
+                item.seal(out);
+            }
+        }
     }
     impl<T: Seal> Seal for [T] {
         fn seal<S: Sink>(&self, out: &mut S) {
             out.length(self.len());
-            for item in self {
-                item.seal(out);
-            }
+            T::seal_slice(self, out);
         }
     }
     impl<T: Seal> Seal for Option<T> {
@@ -434,6 +478,9 @@ pub(crate) mod stream {
     impl Seal for f64 {
         fn seal<S: Sink>(&self, out: &mut S) {
             out.number(self.to_bits());
+        }
+        fn seal_slice<S: Sink>(items: &[Self], out: &mut S) {
+            out.f64_slice(items);
         }
     }
     impl Seal for Digest {
@@ -719,5 +766,50 @@ mod tests {
             0x94, 0x96, 0x4e, 0x3b, 0xb1, 0xcb, 0x3e, 0x42, 0x72, 0x62, 0xc8, 0xc0, 0x68, 0xd5, 0x23, 0x19,
         ];
         assert_eq!(super::blake2b(b"abc"), expected_abc);
+    }
+
+    #[test]
+    fn blake2b_slice_streaming_matches_elementwise_across_offsets() {
+        use super::stream::Sink;
+        let floats: Vec<f64> = (0..66).map(|i| (i as f64) * 1.25 - 12.0).collect();
+        let pairs: Vec<Compensated> = (0..34)
+            .map(|i| Compensated::exact(i as f64 + 0.5).plus(Compensated::exact(1e-20)))
+            .collect();
+        for prefix_len in [0, 1, 7, 8, 15, 31, 64, 113, 120, 127, 128] {
+            let prefix: Vec<u8> = (0..prefix_len).map(|i| (i * 13 + 3) as u8).collect();
+            for count in [0, 1, 7, 8, 9, 15, 16, 17, 32, 33, 64, 65] {
+                if count <= floats.len() {
+                    let mut bulk = Blake2b::new();
+                    bulk.write(&prefix);
+                    bulk.f64_slice(&floats[..count]);
+                    let mut single = Blake2b::new();
+                    single.write(&prefix);
+                    for v in &floats[..count] {
+                        single.write_number(v.to_bits());
+                    }
+                    assert_eq!(
+                        bulk.finish(),
+                        single.finish(),
+                        "f64 prefix={prefix_len} count={count}"
+                    );
+                }
+                if count <= pairs.len() {
+                    let mut bulk = Blake2b::new();
+                    bulk.write(&prefix);
+                    bulk.compensated_slice(&pairs[..count]);
+                    let mut single = Blake2b::new();
+                    single.write(&prefix);
+                    for p in &pairs[..count] {
+                        let [hi, lo] = p.bits();
+                        single.write_pair(hi, lo);
+                    }
+                    assert_eq!(
+                        bulk.finish(),
+                        single.finish(),
+                        "comp prefix={prefix_len} count={count}"
+                    );
+                }
+            }
+        }
     }
 }

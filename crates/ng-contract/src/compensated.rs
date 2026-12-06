@@ -224,6 +224,9 @@ impl stream::Seal for Compensated {
         let Self { hi, lo } = self;
         out.pair(hi.to_bits(), lo.to_bits());
     }
+    fn seal_slice<S: stream::Sink>(items: &[Self], out: &mut S) {
+        out.compensated_slice(items);
+    }
 }
 
 #[cfg(test)]
