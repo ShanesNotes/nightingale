@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { test } from 'node:test'
+import { openChart, persistedRun, pgliteSql } from '../src/chart.ts'
 import { isBootId, isPatientId } from '../src/device.ts'
 import { messageForStreamItem, Message, monitor } from '../src/monitor/monitor.ts'
 import {
@@ -16,7 +17,7 @@ import {
 } from '../src/monitor/stream.ts'
 import type { Observation } from '../src/observation.ts'
 import { availableBetween, decodeRun } from '../src/run.ts'
-import { add, type PatientTime, seconds } from '../src/time.ts'
+import { add, floorTo, type PatientTime, SECOND, seconds, wallTime } from '../src/time.ts'
 import { chartDouble } from './link-double.ts'
 
 function bitsOfFloat(value: number): string {
@@ -295,5 +296,45 @@ test('live SSE streaming of c273a94e matches recorded replay second for second a
     assert.deepEqual(stripBoot(liveDouble.held()), stripBoot(recDouble.held()))
   } finally {
     await new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())))
+  }
+})
+
+test('persistedRun preserves live run start and end across chart service restarts while rejecting a different run', async () => {
+  const sql = await pgliteSql()
+  try {
+    assert.equal(await persistedRun(sql), undefined)
+    const p1 = 'live-patient-1'
+    const p2 = 'live-patient-2'
+    assert.ok(isPatientId(p1) && isPatientId(p2))
+    const t0 = 24_900 * SECOND
+    const header0 = parseStreamHeader(VALID_HEADER)
+    assert.ok(header0.ok)
+    const start0 = floorTo(header0.value.timeNs, SECOND)
+    assert.equal(start0, t0)
+    const tLater = add(start0, seconds(45))
+    const end0 = add(start0, seconds(86_400))
+    await openChart(sql, { specId: 'live-spec', patient: p1, start: start0, end: end0 }, wallTime(1_000))
+
+    const held = await persistedRun(sql)
+    assert.ok(held !== undefined)
+    assert.equal(held.start, start0)
+    assert.equal(held.end, end0)
+
+    const same = held.specId === 'live-spec' && held.patient === p1
+    assert.equal(same, true)
+    const reopened = await openChart(
+      sql,
+      { specId: 'live-spec', patient: p1, start: same ? held.start : floorTo(tLater, SECOND), end: same ? held.end : add(tLater, seconds(86_400)) },
+      wallTime(46_000),
+    )
+    assert.equal(reopened.run.start, start0)
+    assert.equal(reopened.run.end, end0)
+
+    await assert.rejects(
+      openChart(sql, { specId: 'live-spec', patient: p2, start: start0, end: end0 }, wallTime(46_000)),
+      /holds run/,
+    )
+  } finally {
+    await sql.close()
   }
 })

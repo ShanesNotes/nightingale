@@ -329,6 +329,13 @@ function refusalOf(write: { readonly patient: string; readonly care: PatientTime
   return undefined
 }
 
+export async function persistedRun(sql: Sql): Promise<RunView | undefined> {
+  const [has] = await sql.query("SELECT to_regclass('run') IS NOT NULL AS exists")
+  if (has?.['exists'] !== true) return undefined
+  const [row] = await sql.query(`SELECT ${RUN_COLUMNS} FROM run LIMIT 1`)
+  return row === undefined ? undefined : runOf(row)
+}
+
 export async function openChart(sql: Sql, run: Omit<RunView, 'anchor'>, anchor: WallTime): Promise<Chart> {
   const [tables] = await sql.query(PREDATES_KINDS)
   if (tables?.['predates'] === true) throw new Error("the chart's database predates the entry kinds the chart knows; run npm run reset in clinical-workspace/ for a fresh one")

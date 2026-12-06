@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { openChart, pgSql } from '../src/chart.ts'
+import { openChart, persistedRun, pgSql } from '../src/chart.ts'
 import { isPatientId, type PatientId } from '../src/device.ts'
 import { normalizeStreamUrl, type StreamHeader, subscribeStream } from '../src/monitor/stream.ts'
 import { decodeRun } from '../src/run.ts'
@@ -55,9 +55,12 @@ if (rawStreamUrl !== undefined && rawStreamUrl !== '') {
       if (!resolved) reject(error)
     })
   }).catch((error: unknown) => fail(String(error)))
-  const start = floorTo(header.timeNs, SECOND)
+  const held = await persistedRun(sql)
+  const sameLiveRun = held !== undefined && held.specId === header.specId && held.patient === header.runIdentity
+  const start = sameLiveRun ? held.start : floorTo(header.timeNs, SECOND)
+  const end = sameLiveRun ? held.end : add(start, seconds(86_400))
   liveClock = header.timeNs
-  runSpec = { specId: header.specId, patient: header.runIdentity, start, end: add(start, seconds(86_400)) }
+  runSpec = { specId: header.specId, patient: header.runIdentity, start, end }
 } else {
   const capture = new URL('../capture/c273a94e/', import.meta.url)
   const decoded = decodeRun({
