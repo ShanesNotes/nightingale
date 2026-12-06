@@ -418,5 +418,178 @@ test('an unsupported pressure unit from lens.json is never silently displayed as
     Scene.Subscription.emit(Message.SecondPassed({ now: start })),
     Scene.Command.resolve(m.SendBatch, Message.BatchUnanswered()),
     ...['ABP sys', 'ABP dia', 'ABP mean'].map((vital) => Scene.expect(tile(vital)).toHaveText('no source')),
+    Scene.expect(Scene.selector('#waveform-status')).toHaveText('no waveform source'),
+  )
+})
+
+test('legacy 1 Hz capture shows no waveform source, while bedside capture renders a live SVG trace whose sub-second sweep leaves 1 Hz tiles untouched', () => {
+  const legacyDouble = chartDouble(patient)
+  const legacy = monitor({ patient, feed, link: legacyDouble.link, boot: boot('legacy-wave-1') })
+  Scene.scene(
+    { update: legacy.update, view: legacy.view },
+    Scene.given(legacy.init().model),
+    Scene.Subscription.emit(Message.SecondPassed({ now: second(10) })),
+    sceneAnswers(legacyDouble, legacy),
+    Scene.expect(Scene.selector('#waveform-status')).toHaveText('no waveform source'),
+    Scene.expect(Scene.selector('#waveform-svg')).toBeAbsent(),
+  )
+
+  const double = chartDouble(bedsidePatient)
+  const m = monitor({ patient: bedsidePatient, feed: bedsideFeed, link: double.link, boot: boot('bedside-wave-1') })
+  const t10 = bedsideSecond(10)
+  const t10Half = t10 + 450_000_000
+  assert.ok(isPatientTime(t10Half))
+  let tilesAt10 = { seq: 0, outbox: 0, now: null as PatientTime | null }
+  Story.story(
+    m.update,
+    Story.given(m.init().model),
+    Story.message(Message.SecondPassed({ now: t10 })),
+    serviceAnswers(double, m),
+    Story.model((model: Model) => {
+      tilesAt10 = { seq: model.sequence, outbox: model.outbox.length, now: model.now }
+    }),
+    Story.message(Message.WaveformAdvanced({ at: t10Half })),
+    Story.model((model: Model) => {
+      assert.equal(model.sequence, tilesAt10.seq)
+      assert.equal(model.outbox.length, tilesAt10.outbox)
+      assert.equal(model.now, tilesAt10.now)
+      assert.equal(model.waveform.head, t10Half)
+    }),
+  )
+  const sceneDouble = chartDouble(bedsidePatient)
+  const ms = monitor({ patient: bedsidePatient, feed: bedsideFeed, link: sceneDouble.link, boot: boot('bedside-wave-2') })
+  Scene.scene(
+    { update: ms.update, view: ms.view },
+    Scene.given(ms.init().model),
+    Scene.Subscription.emit(Message.SecondPassed({ now: t10 })),
+    sceneAnswers(sceneDouble, ms),
+    Scene.expect(Scene.selector('#waveform-svg')).toExist(),
+    Scene.expectAll(Scene.all.selector('path[data-waveform="segment"]')).toHaveCount(1),
+    Scene.Subscription.emit(Message.WaveformAdvanced({ at: t10Half })),
+    Scene.expect(Scene.selector('#clock')).toHaveText('Patient time 06:55:10'),
+    Scene.expectAll(Scene.all.selector('path[data-waveform="segment"]')).toHaveCount(1),
+  )
+})
+
+test('waveform strip splits into disjoint SVG segments across an interruption in recorded mode', () => {
+  const start = 24_900 * SECOND
+  assert.ok(isPatientTime(start))
+  const atMs = (ms: number): PatientTime => {
+    const t = start + ms * 1_000_000
+    assert.ok(isPatientTime(t))
+    return t
+  }
+  const observations: Observation[] = []
+  for (let ms = 0; ms <= 4_000; ms += 10) {
+    const t = atMs(ms)
+    if (ms >= 1_500 && ms <= 2_200) {
+      observations.push({ channel: 0, collected: t, available: t, value: { kind: 'invalid signal' } })
+    } else {
+      observations.push({ channel: 0, collected: t, available: t, value: { kind: 'present', value: 100 - 20 * Math.cos((2 * Math.PI * ms) / 1000) } })
+    }
+  }
+  const double = chartDouble(patient)
+  const m = monitor({ patient, feed: syntheticWaveFeed(observations, start, atMs(4_000)), link: double.link, boot: boot('gap-wave-1') })
+  Scene.scene(
+    { update: m.update, view: m.view },
+    Scene.given(m.init().model),
+    Scene.Subscription.emit(Message.SecondPassed({ now: atMs(4_000) })),
+    sceneAnswers(double, m),
+    Scene.expectAll(Scene.all.selector('path[data-waveform="segment"]')).toHaveCount(2),
+  )
+})
+
+test('live SSE monitor handles header, 100 Hz waveform batches, pace controls, chart outage retry, reconnect, end seal and engine fault', () => {
+  const start = 24_900 * SECOND
+  assert.ok(isPatientTime(start))
+  const atMs = (ms: number): PatientTime => {
+    const t = start + ms * 1_000_000
+    assert.ok(isPatientTime(t))
+    return t
+  }
+  const livePatient = 'synthetic-live-patient'
+  assert.ok(isPatientId(livePatient))
+  const header = {
+    specId: 'live-spec-1',
+    lens: 'bedside',
+    periodNs: 10_000_000,
+    channels: [
+      { row: 'algebraic/CV/rate/body', method: 'synthetic heart rate', unit: '1/s', windowNs: 10_000_000, statistic: 'sample' as const },
+      { row: 'algebraic/CV/blood pressure/systemic arteries', method: 'synthetic arterial line', unit: 'mmHg', windowNs: 10_000_000, statistic: 'sample' as const },
+    ],
+    runIdentity: livePatient,
+    lensDigest: 'live-lens-digest',
+    timeNs: start,
+    pace: 1 as const,
+  }
+  const batchObs: Observation[] = []
+  for (let ms = 0; ms <= 3_020; ms += 10) {
+    const t = atMs(ms)
+    batchObs.push({ channel: 0, collected: t, available: t, value: { kind: 'present', value: 1.2 } })
+    batchObs.push({ channel: 1, collected: t, available: t, value: { kind: 'present', value: 100 - 24 * Math.cos((2 * Math.PI * ms) / 1000) } })
+  }
+
+  const paceCalls: string[] = []
+  const control = {
+    setPace: async (command: string) => {
+      paceCalls.push(command)
+      return { kind: 'ok' as const, timeNs: atMs(3_020), pace: command === 'pause' ? 0 : 4 }
+    },
+  }
+  const double = chartDouble(livePatient)
+  const m = monitor({
+    stream: { url: 'http://127.0.0.1:18080', control },
+    link: double.link,
+    boot: boot('live-boot-1'),
+  })
+
+  Scene.scene(
+    { update: m.update, view: m.view },
+    Scene.given(m.init().model),
+    Scene.expect(Scene.selector('#feed')).toContainText('Connecting to live synthetic stream'),
+    Scene.expect(Scene.selector('#pace')).toHaveText('Pace: connecting'),
+    Scene.Subscription.emit(Message.StreamHeader({ header })),
+    Scene.expect(Scene.selector('#feed')).toContainText('live synthetic stream (bedside lens, pace 1x)'),
+    Scene.expect(Scene.selector('#pace-toggle')).toHaveText('Pause'),
+    Scene.Subscription.emit(Message.StreamBatch({ timeNs: atMs(3_020), observations: batchObs })),
+    sceneAnswers(double, m),
+    Scene.expect(tile('HR')).toHaveText('72 /min'),
+    Scene.expect(tile('ABP sys')).toHaveText('124 mmHg'),
+    Scene.expect(tile('ABP dia')).toHaveText('76 mmHg'),
+    Scene.expect(tile('ABP mean')).toHaveText('100 mmHg'),
+    Scene.expect(Scene.selector('#waveform-svg')).toExist(),
+    Scene.expectAll(Scene.all.selector('path[data-waveform="segment"]')).toHaveCount(1),
+    Scene.click(Scene.selector('#pace-toggle')),
+    Scene.Command.resolve(m.SetPace, Message.PaceAnswered({ timeNs: atMs(3_020), pace: 0 })),
+    Scene.expect(Scene.selector('#pace')).toHaveText('Pace: paused'),
+    Scene.expect(Scene.selector('#pace-toggle')).toHaveText('Resume'),
+    Scene.click(Scene.selector('#pace-4')),
+    Scene.Command.resolve(m.SetPace, Message.PaceAnswered({ timeNs: atMs(3_020), pace: 4 })),
+    Scene.expect(Scene.selector('#pace')).toHaveText('Pace: 4x'),
+    serviceIs(double, 'down'),
+    Scene.Subscription.emit(Message.StreamDisconnected({ reason: 'live stream interrupted' })),
+    Scene.expect(Scene.selector('#feed')).toContainText('live stream interrupted'),
+    Scene.Subscription.emit(Message.StreamHeader({ header: { ...header, timeNs: atMs(4_000), pace: 4 } })),
+    Scene.Subscription.emit(Message.StreamEnded({ timeNs: atMs(4_000), pace: 4, seal: 'deadbeef12345678' })),
+    sceneAnswers(double, m),
+    Scene.expect(Scene.selector('#feed')).toContainText('The live stream ended at 06:55:04 (seal deadbeef1234).'),
+    Scene.expect(Scene.selector('#link')).toContainText('Holding'),
+    serviceIs(double, 'up'),
+    Scene.Subscription.emit(Message.RetryLink()),
+    sceneAnswers(double, m),
+    Scene.expect(Scene.selector('#link')).toHaveText('Everything delivered to the chart.'),
+  )
+  assert.equal(double.held().filter((msg) => msg.kind === 'statement').length, 1, 'reconnect on same run keeps one boot statement')
+
+  const faultDouble = chartDouble(livePatient)
+  const mf = monitor({ stream: { url: 'http://127.0.0.1:18080', control }, link: faultDouble.link, boot: boot('live-boot-2') })
+  Scene.scene(
+    { update: mf.update, view: mf.view },
+    Scene.given(mf.init().model),
+    Scene.Subscription.emit(Message.StreamHeader({ header })),
+    Scene.Subscription.emit(Message.StreamFaulted({ timeNs: atMs(1_500), pace: 1, reason: 'floor fault at 1.5 s' })),
+    sceneAnswers(faultDouble, mf),
+    Scene.expect(Scene.selector('#feed')).toContainText('Stopped by an engine fault at 06:55:01: floor fault at 1.5 s'),
+    Scene.expect(Scene.text(/death|crash/i)).toBeAbsent(),
   )
 })

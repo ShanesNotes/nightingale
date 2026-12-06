@@ -1172,7 +1172,8 @@ pub struct HeldScope<'b, S> {
     ports: HeldPorts<'b, S>,
 }
 impl<'b, S: OutsideSlice> HeldScope<'b, S> {
-    pub fn parts(self) -> (FragmentBuilder<'b, S>, HeldPorts<'b, S>) {
+    pub fn parts(mut self) -> (FragmentBuilder<'b, S>, HeldPorts<'b, S>) {
+        self.laws.hold_all_slots();
         (self.laws, self.ports)
     }
     pub fn stand_ins(&mut self) -> (&mut FragmentBuilder<'b, S>, &HeldPorts<'b, S>) {

@@ -130,12 +130,16 @@ pub struct StepExtents {
     pub(crate) applied: Vec<InputId>,
     pub(crate) forward: Vec<Compensated>,
     pub(crate) reverse: Vec<Compensated>,
-    pub(crate) fired: Vec<Fired>,
+    pub(crate) fired: Box<[Fired]>,
+    pub(crate) latched: Box<[Fired<crate::LatchedValue>]>,
 }
 impl StepExtents {
     /// Each input this step applied, once, in `(time, id)` order.
     pub fn applied(&self) -> &[InputId] {
         &self.applied
+    }
+    pub fn latched(&self) -> &[Fired<crate::LatchedValue>] {
+        &self.latched
     }
     pub fn fired(&self) -> &[Fired] {
         &self.fired

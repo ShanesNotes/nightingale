@@ -707,3 +707,529 @@ fn of_two_guards_on_one_variable_only_the_first_fires() -> Result<(), Initializa
     assert_eq!(read("one") + read("other"), 1.0, "exactly one row was reset");
     Ok(())
 }
+
+#[derive(Clone, Copy)]
+enum SampleAt {
+    Crossing,
+    Draw,
+    Periodic(RateClass, RateClass),
+    PeriodicDraw(RateClass, RateClass),
+    SleepEdge,
+}
+
+#[derive(Clone, Copy)]
+enum SampleValue {
+    Sum,
+    Difference,
+    Square,
+    HeldRead,
+}
+
+fn law<'b, O: Owner, U: Dimension>(
+    laws: &FragmentBuilder<'b, O>,
+    modes: ModeSet<'b, O>,
+    expression: impl for<'k> FnOnce(&mut Kernel<'b, 'k, O>) -> Expr<'b, 'k, O, U>,
+) -> PureKernel<'b, O, U> {
+    laws.kernel(|mut k| {
+        let value = expression(&mut k);
+        k.finish(value, modes, wave())
+    })
+}
+
+type Packet = ParameterPacket<SyntheticFixture>;
+type PacketResult = Result<Packet, AdmissionError>;
+type Model = Result<CompiledBody, AdmissionError>;
+const FIT: ParameterKey = ParameterKey::new("sample offset");
+const SAMPLE: AnchorId = AnchorId::new("sample");
+
+fn body_parameter<U: Dimension>(
+    packet: &mut Packet,
+    key: &'static str,
+    value: f64,
+) -> Result<(), AdmissionError> {
+    let key = ParameterKey::new(key);
+    packet.synthetic(key, Binding::Body, measure::<U>(value), "synthetic")
+}
+
+fn owner<O: Owner>(local: &'static str) -> LawName {
+    LawName {
+        owner: O::CARD,
+        local,
+    }
+}
+
+fn sampling_body(edge: SampleAt, reverse: bool, formula: SampleValue) -> Model {
+    let mut map = AnatomyBuilder::new();
+    let tank = map.site::<VesselSegment>("synthetic tank", origin());
+    let mut schema = Schema::new(map.finish()?)?;
+    schema.boundary::<Water>("fill", BoundaryDirection::IntoBody, tank.id(), Space::Lumen)?;
+    let held_read = matches!(formula, SampleValue::HeldRead);
+    if held_read {
+        schema.carry::<Sodium, VesselSegment>(Space::Lumen);
+    }
+    assemble(schema, |mut body| {
+        if held_read {
+            let holder = HeldDeclaration::<BloodChemistry>::new(vec![], vec![], "synthetic")
+                .pool::<Sodium, VesselSegment>(Space::Lumen);
+            let (held, _) = body.hold(holder)?.parts();
+            body.add(held.finish());
+        }
+        let (mut laws, ports) = body.boundary()?.parts();
+        let phase = laws.state::<Dimensionless>("phase", Admissible::nonnegative());
+        let [sample, copy] = ["sample", "copy"].map(|name| laws.latched(name, Admissible::nonnegative()));
+        let [before, after] = laws.modes("switch", ["before", "after"]);
+        let rate = laws.parameter(ParameterKey::new("rate"), Admissible::positive());
+        let fill = laws.parameter(ParameterKey::new("fill rate"), Admissible::positive());
+        let gain = laws.parameter(ParameterKey::new("offset"), Admissible::positive());
+        let offset = laws.algebraic::<Dimensionless>("offset", Admissible::positive());
+        let equation = law(&laws, laws.every_mode(), |k| {
+            let (now, target) = (k.algebraic(&offset), k.parameter(&gain));
+            k.subtract(now, target)
+        });
+        laws.residual(&offset, equation);
+        let BoundaryRoute { route, drive } = ports.route::<Water>("fill")?;
+        let cycling = !matches!(edge, SampleAt::Crossing | SampleAt::Draw);
+        let advance = law(&laws, laws.every_mode(), |k| {
+            let speed = k.parameter(&rate);
+            if !cycling {
+                return speed;
+            }
+            let (now, sleep) = (k.state(&phase), k.asleep());
+            k.relax(sleep, now, speed)
+        });
+        laws.memory_rate(&phase, advance);
+        let water = law(&laws, laws.every_mode(), |k| {
+            if cycling {
+                return k.read(&drive);
+            }
+            let (rate, scale) = (k.parameter(&fill), k.latched(&copy));
+            k.scale(rate, scale)
+        });
+        laws.transfer(Transfer::new(&route, water));
+        let fitted = laws.parameter::<Water>(FIT, Admissible::positive());
+        let (rising, falling, draw) = match edge {
+            SampleAt::Periodic(rising, falling) => (rising, falling, false),
+            SampleAt::PeriodicDraw(rising, falling) => (rising, falling, true),
+            _ => (wave(), wave(), matches!(edge, SampleAt::Draw)),
+        };
+        let transitions = [
+            (&before, &after, Crossing::Rising, rising, draw),
+            (&after, &before, Crossing::Falling, falling, false),
+        ];
+        for (from, to, crossing, class, draw) in transitions.into_iter().take(1 + usize::from(cycling)) {
+            let read = laws.kernel(|mut k| {
+                let value = if cycling {
+                    let (fit, mass) = (k.parameter(&fitted), k.read(&route.amount::<Water>()));
+                    let ratio = k.divide(fit, mass);
+                    k.as_dimension(ratio)
+                } else {
+                    let (phase, offset) = (k.state(&phase), k.algebraic(&offset));
+                    match formula {
+                        SampleValue::Sum => k.add(phase, offset),
+                        SampleValue::Difference => k.subtract(phase, offset),
+                        SampleValue::Square => k.scale(phase, phase),
+                        SampleValue::HeldRead => {
+                            let _ = k.read(&route.amount::<Sodium>());
+                            k.zero()
+                        }
+                    }
+                };
+                k.finish(value, from.only(), class)
+            });
+            let range =
+                ValidityRange::new(measure(100.0), measure(101.0), Basis::Fixture("synthetic sample"))?;
+            laws.validity(&read, range);
+            let old = law(&laws, from.only(), |k| {
+                if !cycling {
+                    return k.latched(&sample);
+                }
+                let (zero, gain) = (k.zero(), k.parameter(&gain));
+                let negative = k.subtract(zero, gain);
+                k.scale(zero, negative)
+            });
+            let transition = from.to(to)?;
+            if draw {
+                let stream = laws.stream("clock");
+                let hazard = HazardGuard::new(&phase, &stream, transition);
+                laws.hazard(hazard.latching(&sample, read).latching(&copy, old));
+            } else {
+                let gap = law(&laws, from.only(), |k| {
+                    let direct = matches!(edge, SampleAt::SleepEdge);
+                    let level = if direct { k.asleep() } else { k.state(&phase) };
+                    let threshold = k.algebraic(&offset);
+                    k.subtract(level, threshold)
+                });
+                let guard = Guard::new(gap, crossing, transition);
+                let guard = if cycling { guard } else { guard.resetting(&phase) };
+                laws.event(if reverse {
+                    guard.latching(&copy, old).latching(&sample, read)
+                } else {
+                    guard.latching(&sample, read).latching(&copy, old)
+                });
+            }
+        }
+        body.add(laws.finish());
+        body.compile()
+    })
+}
+
+fn sampling_packet(mut packet: Packet, body: &CompiledBody, offset: f64, copy_start: f64) -> PacketResult {
+    body_parameter::<Rate<Dimensionless>>(&mut packet, "rate", 4.0)?;
+    body_parameter::<Rate<Water>>(&mut packet, "fill rate", 1.0)?;
+    body_parameter::<Dimensionless>(&mut packet, "offset", offset)?;
+    packet.start_mode(owner::<Boundary>("switch"), "before", "synthetic")?;
+    let start = |row| match row {
+        RowKind::Amount { .. } => 18_014_398_509_481_984.0,
+        RowKind::Memory(slot) if slot.law.local == "sample" => 4.0,
+        RowKind::Memory(slot) if slot.law.local == "copy" => copy_start,
+        RowKind::Algebraic(_) => offset,
+        _ => 0.0,
+    };
+    packet.start_rest(body, start, "synthetic")?;
+    Ok(packet)
+}
+
+fn memory_row(body: &CompiledBody, name: LawName) -> RowId {
+    let kind = RowKind::Memory(name.into());
+    body.rows().iter().find(|row| row.kind() == kind).unwrap().id()
+}
+
+fn checkpoint_on_sample(edge: SampleAt, formula: SampleValue) -> Result<(), InitializationFailure> {
+    use ng_record::{Session, Step};
+    let draw = matches!(edge, SampleAt::Draw);
+    let refuses = matches!(formula, SampleValue::Difference);
+    let body = sampling_body(edge, false, formula)?;
+    let offset = if refuses { 64.0 } else { 0.5 };
+    let copy_start = if draw && !refuses { 4.0 } else { 2.0 };
+    let packet = sampling_packet(Packet::new(), &body, offset, copy_start)?;
+    let store = MemoryStore::default();
+    let core = ng_solver::Core::new(25_000_000);
+    let mut session = admit_fixture(&body, packet, BoundaryPort::new(vec![])?, &core, &store)?;
+    let modes = session.record().accepted().modes().to_vec();
+    let [phase, sample, copy] = ["phase", "sample", "copy"].map(|s| memory_row(&body, owner::<Boundary>(s)));
+    let bits = |x: f64| [x.to_bits(), 0];
+    loop {
+        let seal = session.record().seal();
+        let mut step = session.step();
+        let receipt;
+        (session, receipt) = loop {
+            step = match step {
+                Step::Accepted(next, receipt) => break (next, receipt),
+                Step::Refused(retry) if refuses => {
+                    let source = body.row_source(sample);
+                    assert_eq!(retry.refused().reason(), NumericalRefusal::TrialDomain { source });
+                    assert_eq!(retry.record().seal(), seal);
+                    let state = retry.record().accepted();
+                    assert_eq!(state.modes(), modes);
+                    assert_eq!(state.value(copy).bits(), bits(copy_start));
+                    assert_eq!(state.value(sample).bits(), bits(4.0));
+                    return Ok(());
+                }
+                Step::Refused(retry) => retry.retry(),
+                Step::Faulted(fault) => panic!("{:?}", fault.fault()),
+            };
+        };
+        let view = session.record().accepted();
+        let at = view.time();
+        assert!(at.nanoseconds() < 20 * SECOND, "missed firing");
+        if receipt.latched().is_empty() {
+            assert!(receipt.excursions().is_empty() && receipt.fired().is_empty());
+            assert_eq!(view.value(sample).bits(), bits(4.0));
+            continue;
+        }
+        assert!(!refuses);
+        let left = |row| view.last_segment().sample(row, at).unwrap().bits();
+        assert_eq!((left(sample), left(copy)), (bits(4.0), bits(copy_start)));
+        let sampled = bits(f64::from_bits(left(phase)[0]) + 0.5);
+        assert_eq!(view.value(phase).bits(), bits(0.0));
+        assert_eq!(view.value(sample).bits(), sampled);
+        assert_eq!(view.value(copy).bits(), bits(4.0));
+        assert_eq!(receipt.fired().len(), usize::from(draw));
+        assert_eq!(receipt.latched().len(), 2);
+        let [range] = receipt.excursions() else {
+            panic!("one sample excursion")
+        };
+        assert_eq!(range.law(), owner::<Boundary>("sample"));
+        assert_eq!(range.context(), Context::Body);
+        assert_eq!(range.side(), ExcursionSide::Below);
+        assert_eq!(range.at(), at);
+        assert_eq!(range.value().bits(), sampled);
+        let segment = session.conservation().newest_first().next().unwrap().unwrap();
+        for write in receipt.latched() {
+            assert_eq!(write.at(), at);
+            assert_eq!(body.latch_targets().nth(write.setter()), Some(write.row()));
+            let value = write.value().bits();
+            assert_eq!(view.value(write.row()).bits(), value);
+            assert_eq!(segment.latched(write.setter()).unwrap().bits(), value);
+        }
+        assert_ne!(view.value(body.rows()[0].id()).bits()[1], 0, "live low limb");
+        break;
+    }
+    let saved = session.checkpoint().unwrap();
+    let identity = session.record().identity();
+    let fresh = ng_solver::Core::new(25_000_000);
+    let changed = sampling_body(edge, false, SampleValue::Difference)?;
+    let mismatch = Session::resume(&saved, identity, &changed, &fresh, &store).err();
+    assert_eq!(mismatch, Some(ng_record::CheckpointError::IdentityMismatch));
+    let resumed = Session::resume(&saved, identity, &body, &fresh, &store).unwrap();
+    assert_eq!(saved.as_bytes(), resumed.checkpoint().unwrap().as_bytes());
+    let end = SimTime::from_ns(session.record().accepted().time().nanoseconds() + 125_000_000);
+    let finish = |s| run_until(s, end).unwrap_or_else(|s| panic!("{:?}", s.fault()));
+    let (live, resumed) = (finish(session), finish(resumed));
+    let accepted = live.record().accepted();
+    assert_eq!(live.record().seal(), resumed.record().seal());
+    assert_eq!(accepted.value(copy).bits(), bits(4.0));
+    let (a, b) = (live.checkpoint().unwrap(), resumed.checkpoint().unwrap());
+    assert_eq!(a.as_bytes(), b.as_bytes());
+    Ok(())
+}
+
+#[test]
+fn a_plain_firing_samples_the_left_limit_and_resumes_both_limbs() -> Result<(), InitializationFailure> {
+    checkpoint_on_sample(SampleAt::Crossing, SampleValue::Sum)
+}
+
+#[test]
+fn a_hazard_samples_before_its_reset_and_resumes_both_limbs() -> Result<(), InitializationFailure> {
+    checkpoint_on_sample(SampleAt::Draw, SampleValue::Sum)
+}
+
+#[test]
+fn the_model_seals_the_firing_kernel_in_canonical_order() -> Result<(), AdmissionError> {
+    let hash = |reverse, formula| sampling_body(SampleAt::Crossing, reverse, formula).map(|b| b.model_hash());
+    let sum = hash(false, SampleValue::Sum)?;
+    assert_eq!(sum, hash(true, SampleValue::Sum)?);
+    assert_ne!(sum, hash(false, SampleValue::Difference)?);
+    Ok(())
+}
+
+#[derive(Clone, Copy)]
+enum LatchCase {
+    SelfRead,
+    AlgebraicRead,
+    Concurrent,
+    Twice,
+    WrongMode,
+    Uninitialized,
+    HeldTarget,
+    Alias(bool),
+}
+
+fn latch_refusal(case: LatchCase) -> Model {
+    assemble(one_site(), |mut body| {
+        let mut held = body.hold(HeldDeclaration::<Respiratory>::new(vec![], vec![], "synthetic"))?;
+        let stand_in = held.stand_ins().0.latched("stand-in", Admissible::finite());
+        let (mut laws, _) = body.respiratory(Some(held))?.parts();
+        let active = laws.latched::<Dimensionless>("last", Admissible::finite());
+        let other = laws.latched("other", Admissible::finite());
+        let (slot, source) = match case {
+            LatchCase::HeldTarget => (&stand_in, &other),
+            LatchCase::Alias(false) => (&other, &active),
+            LatchCase::Alias(true) => (&active, &active),
+            _ => (&active, &other),
+        };
+        let alias = laws.algebraic::<Dimensionless>("alias", Admissible::finite());
+        let term = laws.site_term::<TissueSite, Dimensionless, _>("local sample", |mut k| {
+            let value = k.latched(source);
+            k.finish_term(value)
+        });
+        let row = law(&laws, laws.every_mode(), |k| {
+            let _ = k.latched(&other);
+            let balance = k.algebraic(&alias);
+            if matches!(case, LatchCase::AlgebraicRead) {
+                let written = k.latched(slot);
+                return k.subtract(balance, written);
+            }
+            balance
+        });
+        let at_site = laws.site_kernel(|mut k| {
+            let zero = k.zero();
+            let value = k.add_from(zero, &term);
+            k.finish(value, laws.every_mode(), wave())
+        });
+        laws.only_at::<TissueSite, _>(&alias, row, at_site);
+        let [a, b] = laws.modes("state", ["a", "b"]);
+        let gap = law(&laws, a.only(), |k| k.algebraic(&alias));
+        let wrong = matches!(case, LatchCase::WrongMode);
+        let mode = if wrong { b.only() } else { a.only() };
+        let value = law(&laws, mode, |k| match case {
+            LatchCase::SelfRead => k.latched(slot),
+            _ => k.algebraic(&alias),
+        });
+        let mut guard = Guard::new(gap, Crossing::Rising, a.to(&b)?).latching(slot, value);
+        match case {
+            LatchCase::Twice => {
+                let second = law(&laws, a.only(), |k| k.zero());
+                guard = guard.latching(slot, second);
+            }
+            LatchCase::Concurrent => {
+                let [c, d] = laws.modes("competing", ["c", "d"]);
+                let hazard = laws.state::<Dimensionless>("integral", Admissible::nonnegative());
+                let still = law(&laws, laws.every_mode(), |k| k.zero());
+                laws.memory_rate(&hazard, still);
+                let die = laws.stream("die");
+                let second = law(&laws, c.only(), |k| k.zero());
+                laws.hazard(HazardGuard::new(&hazard, &die, c.to(&d)?).latching(slot, second));
+            }
+            _ => {}
+        }
+        laws.event(guard);
+        body.add(laws.finish());
+        body.compile()
+    })
+}
+
+#[test]
+fn latch_writers_modes_landing_invariance_and_packet_start_are_checked() -> Result<(), AdmissionError> {
+    let slot = owner::<Respiratory>("last").into();
+    use CompileDefect::{AlgebraicReadsLatch, ConcurrentLatch, GuardOutsideMode, SelfReadingLatch};
+    let variable = owner::<Respiratory>("state");
+    let leaves = "a";
+    let law = owner::<Respiratory>("alias");
+    let outside = GuardOutsideMode { variable, leaves };
+    let held = CompileDefect::HeldLatchTarget {
+        slot: owner::<Respiratory>("stand-in").into(),
+    };
+    for (case, defect) in [
+        (LatchCase::Alias(true), AlgebraicReadsLatch { law, slot }),
+        (LatchCase::HeldTarget, held),
+        (LatchCase::SelfRead, SelfReadingLatch { slot }),
+        (LatchCase::Twice, ConcurrentLatch { slot }),
+        (LatchCase::Concurrent, ConcurrentLatch { slot }),
+        (LatchCase::WrongMode, outside),
+        (LatchCase::AlgebraicRead, AlgebraicReadsLatch { law, slot }),
+    ] {
+        assert_eq!(latch_refusal(case).err(), Some(AdmissionError::Compile(defect)));
+    }
+    let body = latch_refusal(LatchCase::Uninitialized)?;
+    let mut packet = Packet::new();
+    packet.start_mode(owner::<Respiratory>("state"), "a", "synthetic")?;
+    let missing = CompileDefect::UninitializedLatch { slot };
+    assert_eq!(body.bind(packet).err(), Some(missing.into()));
+    Ok(())
+}
+
+#[test]
+fn a_refused_sample_publishes_neither_its_sibling_write_nor_the_draw() -> Result<(), InitializationFailure> {
+    checkpoint_on_sample(SampleAt::Draw, SampleValue::Difference)
+}
+
+#[test]
+fn a_discarded_read_of_a_held_pool_in_a_setter_is_refused() {
+    let law = owner::<Boundary>("sample");
+    let card = BloodChemistry::CARD;
+    let refused = sampling_body(SampleAt::Crossing, false, SampleValue::HeldRead).err();
+    assert_eq!(refused, Some(CompileDefect::HeldLatchRead { law, card }.into()));
+}
+
+#[test]
+fn periodic_admission_projects_the_pre_reset_value_and_its_tangent_across_the_knot()
+-> Result<(), InitializationFailure> {
+    let body = sampling_body(SampleAt::Crossing, false, SampleValue::Square)?;
+    let phase = memory_row(&body, owner::<Boundary>("phase"));
+    let latch = memory_row(&body, owner::<Boundary>("sample"));
+    let packet = sampling_packet(cycle(2), &body, 0.5, 2.0)?;
+    let system = body.initialization(
+        body.bind(packet)?,
+        BoundaryPort::new(vec![])?,
+        InitializationRequest::at(SimTime::from_ns(0)),
+    )?;
+    let mut workspace = system.workspace();
+    let right = workspace.legs_of(1)[0];
+    let previous = workspace.endpoint(0).start + phase.index();
+    workspace.unknowns_mut()[previous] = 2.0;
+    let row = workspace.leg_slots(right).start + latch.index();
+    workspace.unknowns_mut()[row] = 1.0;
+    assert!(system.settle(&mut workspace, right)?);
+    let rows = system.stage_residuals(&workspace, right)?;
+    assert_eq!(rows[latch.index()], -3.0);
+    let jac = system.linearize(&workspace)?;
+    let view = jac.view();
+    let entry = (view.row_offsets()[row]..view.row_offsets()[row + 1])
+        .find(|&i| view.columns()[i].index() == previous)
+        .expect("boundary derivative");
+    assert_eq!(view.values()[entry], -4.0);
+    Ok(())
+}
+
+#[test]
+fn latch_alias_reads_a_packet_initialized_unwritten_latch() -> Result<(), InitializationFailure> {
+    let body = latch_refusal(LatchCase::Alias(false))?;
+    let mut packet = Packet::new();
+    let other = RowKind::Memory(owner::<Respiratory>("other").into());
+    packet.start_rest(&body, |row| if row == other { 0.0 } else { 2.0 }, "synthetic")?;
+    packet.start_mode(owner::<Respiratory>("state"), "a", "synthetic")?;
+    let core = ReferenceIntegrator::new(SECOND / 8);
+    let store = MemoryStore::default();
+    let live = admit_fixture(&body, packet, BoundaryPort::new(vec![])?, &core, &store)?;
+    let live = run_until(live, SimTime::from_ns(SECOND / 8)).unwrap_or_else(|s| panic!("{:?}", s.fault()));
+    for local in ["last", "other"] {
+        let row = memory_row(&body, owner::<Respiratory>(local));
+        assert_eq!(live.record().accepted().value(row).bits(), [2.0f64.to_bits(), 0]);
+    }
+    Ok(())
+}
+
+fn sample_anchor(body: &CompiledBody, local: &'static str, statistic: AnchorStatistic) -> PacketResult {
+    let mut packet = cycle(4);
+    let kind = RowKind::Memory(owner::<Boundary>(local).into());
+    let read = Snapshot::new(kind, "gauge", statistic, measure::<Dimensionless>(2.0));
+    packet.anchor(Synthetic::new(SAMPLE, read, "synthetic"))?;
+    packet.calibrated(FIT, Binding::Body, measure::<Water>(1.0), SAMPLE)?;
+    body_parameter::<Rate<Dimensionless>>(&mut packet, "rate", 2.0)?;
+    body_parameter::<Dimensionless>(&mut packet, "offset", 0.5)?;
+    packet.start_mode(owner::<Boundary>("switch"), "after", "synthetic")?;
+    packet.start_rest(body, |_| 1.0, "synthetic")?;
+    packet.within(admission_tolerance());
+    Ok(packet)
+}
+
+#[test]
+fn periodic_latch_anchors_use_the_body_and_require_a_continuous_drive_at_firing()
+-> Result<(), InitializationFailure> {
+    for edge in [SampleAt::Periodic(wave(), wave()), SampleAt::SleepEdge] {
+        let body = sampling_body(edge, false, SampleValue::Sum)?;
+        let packet = |local| sample_anchor(&body, local, AnchorStatistic::CycleMean);
+        let parameter_only = AdmissionError::AnchorOnParameters { anchor: SAMPLE };
+        assert_eq!(body.bind(packet("copy")?).err(), Some(parameter_only));
+        let [sample, copy] = ["sample", "copy"].map(|s| memory_row(&body, owner::<Boundary>(s)));
+        let channel = ChannelSpec::new("gauge", body.rows()[sample.index()].kind())
+            .averaged(NonZeroU64::new(4).unwrap());
+        let lens = body.lens(vec![channel], NonZeroU64::new(SECOND / 4).unwrap())?;
+        let sleep = |ns: u64, value| {
+            let id = InputId::new(Digest::of_canonical(&ns.to_be_bytes()));
+            BoundaryEvent::new(id, SimTime::from_ns(ns), BoundaryInput::Sleep(value))
+        };
+        let port = BoundaryPort::new(vec![sleep(0, Sleep::Awake), sleep(SECOND / 2, Sleep::Nrem)])?;
+        let (core, store) = (ReferenceIntegrator::new(SECOND / 128), MemoryStore::default());
+        let admitted = admit_solved(&body, packet("sample")?, port, &core, &lens, &store);
+        if matches!(edge, SampleAt::SleepEdge) {
+            let row = AdmissionRow::Body(copy);
+            assert_eq!(admitted.err(), Some(InitializationFailure::Inconsistent { row }));
+        } else {
+            let admitted = admitted?;
+            let state = admitted.session.record().accepted();
+            assert_eq!(state.value(sample).bits(), [2.0f64.to_bits(), 0]);
+            assert_eq!(f64::from_bits(state.value(copy).bits()[0]), 0.0);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_wave_setter_limits_the_step_and_refuses_an_instant_anchor() -> Result<(), AdmissionError> {
+    let fast = RateClass::new(RateBand::Wave, 1_000_000)?;
+    let falling = RateClass::new(RateBand::Reflex, 1_000_000)?;
+    for edge in [
+        SampleAt::Periodic(fast, fast),
+        SampleAt::Periodic(RateClass::new(RateBand::Beat, 2_000_000)?, falling),
+        SampleAt::PeriodicDraw(RateClass::new(RateBand::Wave, 2_000_000)?, falling),
+    ] {
+        let body = sampling_body(edge, false, SampleValue::Sum)?;
+        assert_eq!(body.longest_step_ns(), 1_000_000);
+        let instant = sample_anchor(&body, "sample", AnchorStatistic::Instant)?;
+        let refused = AdmissionError::InstantOnPulsatile { anchor: SAMPLE };
+        assert_eq!(body.bind(instant).err(), Some(refused));
+    }
+    Ok(())
+}

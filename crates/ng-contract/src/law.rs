@@ -1128,6 +1128,9 @@ impl<'b, 'k, O, S> Kernel<'b, 'k, O, S> {
     pub fn state<U: NonMaterial>(&mut self, slot: &StateSlot<'b, O, U>) -> Expr<'b, 'k, O, U> {
         self.input(Input::Memory(slot.name))
     }
+    pub fn latched<U: NonMaterial>(&mut self, slot: &LatchedSlot<'b, O, U>) -> Expr<'b, 'k, O, U> {
+        self.input(Input::Memory(slot.0))
+    }
     pub fn algebraic<U: Dimension>(&mut self, slot: &AlgebraicSlot<'b, O, U>) -> Expr<'b, 'k, O, U> {
         self.input(Input::Algebraic(slot.name))
     }
@@ -2082,6 +2085,9 @@ pub struct StateSlot<'b, O, U: NonMaterial> {
     brand: Brand<'b>,
     kind: PhantomData<(O, U)>,
 }
+/// Memory held between firings. Its required packet start entry supplies the opening value unless
+/// periodic admission carries a value set by a firing on the cycle.
+pub struct LatchedSlot<'b, O, U: NonMaterial>(&'static str, PhantomData<(Brand<'b>, O, U)>);
 /// An unknown its residual law closes.
 pub struct AlgebraicSlot<'b, O, U> {
     name: &'static str,
@@ -2187,6 +2193,7 @@ pub struct Guard<'b, O, U, S = Body> {
     crossing: Crossing,
     transition: ModeTransition<'b, O>,
     resets: Option<&'static str>,
+    sets: Vec<SetDeclaration>,
 }
 impl<'b, O, U: Sensed, S> Guard<'b, O, U, S> {
     pub fn new(zero: PureKernel<'b, O, U, S>, crossing: Crossing, transition: ModeTransition<'b, O>) -> Self {
@@ -2195,7 +2202,16 @@ impl<'b, O, U: Sensed, S> Guard<'b, O, U, S> {
             crossing,
             transition,
             resets: None,
+            sets: Vec::new(),
         }
+    }
+    pub fn latching<V: NonMaterial>(
+        mut self,
+        to: &LatchedSlot<'b, O, V>,
+        set: PureKernel<'b, O, V, S>,
+    ) -> Self {
+        self.sets.push((to.0, set.data));
+        self
     }
     /// The firing sets this memory to zero. `bind` refuses a reset row an algebraic law reads, so a firing leaves every
     /// algebraic value true and no landing needs a solve.
@@ -2230,6 +2246,7 @@ pub struct HazardGuard<'b, O> {
     integral: &'static str,
     stream: &'static str,
     transition: ModeTransition<'b, O>,
+    sets: Vec<SetDeclaration>,
 }
 impl<'b, O> HazardGuard<'b, O> {
     pub fn new(
@@ -2241,12 +2258,17 @@ impl<'b, O> HazardGuard<'b, O> {
             integral: integral.name,
             stream: stream.name,
             transition,
+            sets: Vec::new(),
         }
+    }
+    pub fn latching<V: NonMaterial>(mut self, to: &LatchedSlot<'b, O, V>, set: PureKernel<'b, O, V>) -> Self {
+        self.sets.push((to.0, set.data));
+        self
     }
 }
 
-/// One owner's declarations while they are made. Declaring a slot records a law the fragment owes;
-/// attaching a law borrows the slot, so compilation sees every law on a row together.
+/// One owner's declarations. Continuous slots require laws. Firings drive latched slots, and a read-only alias
+/// can read the packet's initial value from a latch with no writer.
 pub struct FragmentBuilder<'b, O> {
     data: FragmentData,
     kernels: Cell<u32>,
@@ -2261,6 +2283,12 @@ impl<'b, O: Owner> FragmentBuilder<'b, O> {
             brand: PhantomData,
             owner: PhantomData,
         }
+    }
+    pub(crate) fn hold_all_slots(&mut self) {
+        self.data.held_slot_count = usize::MAX;
+    }
+    pub(crate) fn finish_stand_ins(&mut self) {
+        self.data.held_slot_count = self.data.slots.len();
     }
     fn close<U, S>(&self, finished: Finished<'b, '_, O, U, S>) -> PureKernel<'b, O, U, S> {
         let id = self.kernels.get();
@@ -2439,6 +2467,14 @@ impl<'b, O: Owner> FragmentBuilder<'b, O> {
             brand: PhantomData,
             kind: PhantomData,
         }
+    }
+    pub fn latched<U: NonMaterial>(
+        &mut self,
+        name: &'static str,
+        domain: Admissible<U>,
+    ) -> LatchedSlot<'b, O, U> {
+        self.declare_slot::<U>(name, SlotKind::Latched, domain.set());
+        LatchedSlot(name, PhantomData)
     }
     /// Slow memory in the unit of the variable it guards. History and disease move it; nothing
     /// writes the guarded variable.
@@ -2843,6 +2879,7 @@ impl<'b, O: Owner> FragmentBuilder<'b, O> {
             leaves: guard.transition.from,
             enters: guard.transition.to,
             resets: guard.resets,
+            sets: guard.sets,
         });
     }
     /// Declares `phase` a rhythm's phase: each accepted step end at which a guard's landing resets it is one of the
@@ -2856,6 +2893,7 @@ impl<'b, O: Owner> FragmentBuilder<'b, O> {
         self.data.hazards.push(HazardDeclaration {
             integral: guard.integral,
             stream: guard.stream,
+            sets: guard.sets,
             variable: guard.transition.variable,
             leaves: guard.transition.from,
             enters: guard.transition.to,
@@ -2879,6 +2917,7 @@ pub struct Fragment<'b, O> {
 pub(crate) struct FragmentData {
     pub(crate) owner: &'static str,
     pub(crate) slots: Vec<SlotDeclaration>,
+    held_slot_count: usize,
     pub(crate) modes: Vec<ModeDeclaration>,
     pub(crate) parameters: Vec<ParameterDeclaration>,
     pub(crate) families: Vec<Family>,
@@ -2897,6 +2936,19 @@ pub(crate) struct FragmentData {
     pub(crate) field_validity: Vec<(&'static str, Validity)>,
 }
 impl FragmentData {
+    pub(crate) fn holds_slot(&self, name: &str) -> bool {
+        self.slots
+            .iter()
+            .take(self.held_slot_count)
+            .any(|slot| slot.name == name)
+    }
+    pub(crate) fn firing_sets(&self) -> impl Iterator<Item = (usize, usize, &SetDeclaration)> {
+        let plain = self.guards.iter().map(|g| (g.variable, g.leaves, &g.sets));
+        let chance = self.hazards.iter().map(|g| (g.variable, g.leaves, &g.sets));
+        plain
+            .chain(chance)
+            .flat_map(|(var, from, sets)| sets.iter().map(move |set| (var, from, set)))
+    }
     pub(crate) fn owe_flow(&mut self, family: Family) {
         self.owe_defined_route(family, dimension::<Rate<Water>>());
     }
@@ -2913,6 +2965,7 @@ impl FragmentData {
         Self {
             owner,
             slots: Vec::new(),
+            held_slot_count: 0,
             modes: Vec::new(),
             parameters: Vec::new(),
             families: Vec::new(),
@@ -2942,6 +2995,7 @@ pub(crate) struct SlotDeclaration {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum SlotKind {
     Memory,
+    Latched,
     Algebraic,
     /// Only a definition serves it and only a port reads it, so a plain slot of its name does neither.
     Defined,
@@ -2993,7 +3047,9 @@ impl Obligation {
         }
     }
 }
+pub(crate) type SetDeclaration = (&'static str, KernelData);
 pub(crate) struct GuardDeclaration {
+    pub(crate) sets: Vec<SetDeclaration>,
     pub(crate) zero: KernelData,
     pub(crate) crossing: Crossing,
     pub(crate) variable: usize,
@@ -3007,6 +3063,7 @@ pub(crate) struct ForcingDeclaration {
     pub(crate) amplitude: ParameterKey,
 }
 pub(crate) struct HazardDeclaration {
+    pub(crate) sets: Vec<SetDeclaration>,
     pub(crate) integral: &'static str,
     pub(crate) stream: &'static str,
     pub(crate) variable: usize,

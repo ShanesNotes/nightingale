@@ -2,8 +2,8 @@ use super::{
     AdmissionWorkspace, END, INTERIOR, InitializationFailure, InitializationSystem, LegHandle, Located,
     Topology, undefined,
 };
-use crate::Slot;
 use crate::evaluate::{Bounds, Inputs, Jet};
+use crate::{AdmissionRow, Compensated, Slot};
 
 /// The least share of its interval a leg keeps: a crossing closer than this to a knot fires at the knot.
 pub(crate) const CLEARANCE: f64 = 1.0 / 4_294_967_296.0;
@@ -142,6 +142,10 @@ impl InitializationSystem<'_> {
         for ((p, u), v) in start.iter().zip(interior).zip(end) {
             curve.b.push(-4.0 * p + 4.5 * u - 0.5 * v);
             curve.c.push(3.0 * p - 4.5 * u + 1.5 * v);
+        }
+        for row in &self.body.layout.latched {
+            curve.b[row.index()] = 0.0;
+            curve.c[row.index()] = 0.0;
         }
         curve
     }
@@ -391,6 +395,7 @@ impl InitializationSystem<'_> {
         let guards = &self.body.layout.guards;
         let previous = Self::previous(&workspace.legs, leg);
         let mut state = workspace.unknowns[self.slots(previous, END)].to_vec();
+        let mut written = Vec::new();
         let reference = self.period.map(|period| period.guard);
         let forced: Vec<usize> = match held.starts_at {
             Some(at) => workspace.topology.crossings[at].guards.clone(),
@@ -428,6 +433,22 @@ impl InitializationSystem<'_> {
             for &guard in &batch {
                 if fired.contains(&guard) {
                     return Err(self.unresolved(guard));
+                }
+                for &set in &guards[guard].sets {
+                    let row = self.body.layout.setters[set].row;
+                    let inputs = self.boundary_inputs(workspace, leg, values, row)?;
+                    if written.contains(&row) {
+                        return Err(self.unresolved(guard));
+                    }
+                    written.push(row);
+                    let value = self.body.set_value(set, &inputs).map_err(undefined)?;
+                    let domain = self.body.rows()[row.index()].admissible();
+                    if !domain.holds(Compensated::exact(value)) {
+                        return Err(InitializationFailure::Inconsistent {
+                            row: AdmissionRow::Body(row),
+                        });
+                    }
+                    state[row.index()] = value;
                 }
                 if let Some(row) = guards[guard].resets {
                     state[row.index()] = 0.0;

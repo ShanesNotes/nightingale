@@ -71,6 +71,14 @@ export function patientTimeAt(clock: PatientClock, wall: WallTime): PatientTime 
   return earlier(clock.end, add(clock.start, duration(elapsed * NANOSECONDS_PER_SECOND)))
 }
 
+export function patientTimeExact(clock: PatientClock, wall: WallTime): PatientTime {
+  const elapsedMs = Math.max(0, wall - clock.anchor)
+  const maxSpan = since(clock.end, clock.start)
+  const maxMs = Math.ceil(maxSpan / 1_000_000)
+  if (elapsedMs >= maxMs) return clock.end
+  return earlier(clock.end, add(clock.start, duration(elapsedMs * 1_000_000)))
+}
+
 export function msUntilNextSecond(clock: PatientClock, wall: WallTime): number {
   const into = (((wall - clock.anchor) % MILLISECONDS_PER_SECOND) + MILLISECONDS_PER_SECOND) % MILLISECONDS_PER_SECOND
   return MILLISECONDS_PER_SECOND - into

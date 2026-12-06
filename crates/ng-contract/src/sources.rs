@@ -1,5 +1,5 @@
 use crate::body::Layout;
-use crate::evaluate::{OperatorDomain, Undefined};
+use crate::evaluate::{NamedCode, OperatorDomain, Undefined};
 use crate::law::Op;
 use crate::{AdmissibleSet, Compensated, CompiledBody, Context, LawName, RowId, SimTime};
 
@@ -37,37 +37,36 @@ pub(crate) fn refusal_sources(layout: &Layout) -> Vec<RefusalSource> {
         }
     }
     let guards = layout.guards.iter().map(|guard| &guard.code);
-    let codes = || {
-        layout
-            .programs
-            .iter()
-            .map(|program| &program.code)
-            .chain(guards.clone())
-    };
-    for &(_, term) in codes().flat_map(|code| &code.origins) {
-        if !laws.contains(&term) {
-            laws.push(term);
+    let programs = layout.programs.iter().map(|p| &p.code);
+    let codes = programs
+        .chain(guards.clone())
+        .chain(layout.setters.iter().map(|s| &s.code));
+    let setters = layout.setters.iter().map(|set| set.slot(&layout.rows).law);
+    let terms = codes.flat_map(|code| &code.origins).map(|&(_, term)| term);
+    for law in setters.chain(terms) {
+        if !laws.contains(&law) {
+            laws.push(law);
         }
     }
+    let programs = layout.codes().map(|(law, code)| NamedCode { law, code });
     for law in laws {
         let reads = |wanted: fn(&Op) -> bool| {
-            (layout.programs.iter())
-                .filter(|program| program.law == law || !program.code.origins.is_empty())
-                .any(|program| {
-                    let ops = program.code.ops.iter().enumerate();
-                    let of_law =
-                        |&(at, _): &(usize, &Op)| program.code.origin(at).unwrap_or(program.law) == law;
-                    ops.filter(of_law).any(|(_, op)| wanted(op))
+            let in_program =
+                programs
+                    .clone()
+                    .filter(|program| program.law == law || !program.code.origins.is_empty())
+                    .any(|program| {
+                        program.code.ops.iter().enumerate().any(|(at, op)| {
+                            wanted(op) && program.code.origin(at).unwrap_or(program.law) == law
+                        })
+                    });
+            in_program
+                || guards.clone().any(|code| {
+                    code.origins
+                        .iter()
+                        .any(|&(at, origin)| origin == law && wanted(&code.ops[at]))
                 })
         };
-        let written = |wanted: fn(&Op) -> bool| {
-            (layout.guards.iter()).any(|guard| {
-                let ops = guard.code.ops.iter().enumerate();
-                ops.filter(|&(at, _)| guard.code.origin(at) == Some(law))
-                    .any(|(_, op)| wanted(op))
-            })
-        };
-        let reads = |wanted: fn(&Op) -> bool| reads(wanted) || written(wanted);
         if reads(|op| matches!(op, Op::Divide(_))) {
             sources.push(RefusalSource::Divisor { law });
         }
