@@ -1,10 +1,11 @@
 # The bedside monitor
 
-The monitor replays the recorded bedside run as hardware would: one tile per vital of the table, heart rate in `/min` and beat-derived systolic, diastolic and mean arterial pressure in `mmHg` as whole numbers each second (reading canonical units from `lens.json`), and "no source" for the three vitals the engine does not produce (`SpO2`, `RR`, `Temp`). Before the first whole beat, and across any interruption in the arterial pressure channel, the arterial pressure tiles show no number and say why. It names the patient, says the feed is a recorded synthetic run and when it ended, and says in words how its link to the chart service is.
+The monitor replays the recorded bedside run as hardware would: one tile per vital of the table, heart rate in `/min` and beat-derived systolic, diastolic and mean arterial pressure in `mmHg` as whole numbers each second (reading canonical units from `lens.json`), a rolling 6-second arterial pressure waveform strip (`#waveform-svg`), and "no source" for the three vitals the engine does not produce (`SpO2`, `RR`, `Temp`). Before the first whole beat, and across any interruption in the arterial pressure channel, the arterial pressure tiles show no number and say why, and the waveform breaks without bridging the interruption. It names the patient, says the feed is a recorded synthetic run and when it ended, and says in words how its link to the chart service is.
 
 ## Sub-features
 
 - `monitor-tiles` shows each vital's latest reading, or why there is none.
+- `monitor-waveform` renders the rolling 6-second 100 Hz arterial pressure SVG trace (`#waveform`, `#waveform-svg`, `path[data-waveform="segment"]`).
 - `monitor-no-source` shows "no source" for SpO2, respiratory rate and temperature, and never shows filtration.
 - `monitor-values` shows the observer's own heart rate and beat-derived systolic, diastolic and mean arterial pressure for the second on its clock.
 - `monitor-link` says everything is delivered, or how many messages it holds and since when the chart service has not answered.

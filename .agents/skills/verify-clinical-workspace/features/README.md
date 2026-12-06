@@ -35,3 +35,4 @@ Each feature file starts with an H1 title and one paragraph on what a person see
 - [A chart service outage](outage.md): the monitor holds with the workspace closed and the service stopped, then its readings arrive late (moment 2).
 - [Device messages](device-messages.md): a resend changes nothing, a sequence gap shows as missing, Postgres refuses changes (moment 6).
 - [The chart as a text tree](tree.md): export the chart as a plain text tree, round-trip it back into the read model, and check its index, entry versions, no source and missing words.
+- [Live SSE stream and arterial waveform](live-stream.md): connect the bedside monitor to a loopback `gp-observations/1` SSE host, check its live arterial waveform strip, pause and speed up via `POST /pace`, and deliver live readings to the chart.
