@@ -283,7 +283,11 @@ fn initialize(system: &InitializationSystem<'_>, body: &CompiledBody) -> Admissi
                 .fold(correction.time_share(&workspace), |most, share| {
                     if share > most { share } else { most }
                 });
-            if reused && moved > NEWTON_STOP && moved > CONTRACTION * last {
+            if reused
+                && moved > NEWTON_STOP
+                && moved > CONTRACTION * last
+                && !(moved <= NOISE && last <= NOISE)
+            {
                 factored = None;
                 if moved >= last || moved.is_nan() {
                     cached = Some(residuals);
