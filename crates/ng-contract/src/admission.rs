@@ -573,6 +573,25 @@ pub enum LegStageStep {
     TakeUpdate { drop_factor: bool, settled: bool },
 }
 
+pub struct RingResiduals(Vec<f64>);
+impl RingResiduals {
+    #[cfg(test)]
+    pub(crate) fn from_vec(values: Vec<f64>) -> Self {
+        Self(values)
+    }
+    pub(crate) fn as_slice(&self) -> &[f64] {
+        &self.0
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Merit(f64);
+impl Merit {
+    pub fn is_better_than(self, other: Self) -> bool {
+        self.0 < other.0
+    }
+}
+
 pub struct Correction {
     slots: Vec<f64>,
     times: Vec<f64>,
@@ -1278,6 +1297,15 @@ impl InitializationSystem<'_> {
         let sizes = (terms.iter())
             .map(|(row, weight)| weight.unsigned_abs() as f64 * self.parameters.sizes[row.index()]);
         sizes.fold(0.0, |most, size| if size > most { size } else { most })
+    }
+    pub fn evaluate_ring(
+        &self,
+        workspace: &AdmissionWorkspace,
+    ) -> Result<RingResiduals, InitializationFailure> {
+        self.evaluate(workspace).map(RingResiduals)
+    }
+    pub fn merit_of(&self, workspace: &AdmissionWorkspace, residuals: &RingResiduals) -> Merit {
+        Merit(self.merit(workspace, &residuals.0))
     }
     pub fn evaluate(&self, workspace: &AdmissionWorkspace) -> Result<Vec<f64>, InitializationFailure> {
         self.check(workspace)?;

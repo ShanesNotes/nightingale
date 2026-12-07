@@ -39,6 +39,7 @@ fn march(
     relocating: bool,
 ) {
     let points = system.points();
+    let mut held = Vec::new();
     let mut scratch = system.stage_scratch();
     for _ in 0..beats {
         for step in 1..=points {
@@ -49,7 +50,7 @@ fn march(
                     return;
                 }
                 system.seed(workspace, leg);
-                if solve_leg(system, workspace, leg, &mut scratch).is_none() {
+                if solve_leg(system, workspace, leg, &mut held, &mut scratch).is_none() {
                     return;
                 }
                 if !relocating {
@@ -57,7 +58,6 @@ fn march(
                     continue;
                 }
                 match system.relocate(workspace, leg) {
-                    // A guess far from the orbit can hold a guard at its zero; a later pass or the sweep settles it.
                     Err(InitializationFailure::Unresolved { .. }) => (at, moves) = (at + 1, 0),
                     Err(_) => return,
                     Ok(Relocated::Settled) => (at, moves) = (at + 1, 0),
@@ -83,12 +83,17 @@ fn solve_leg(
     system: &InitializationSystem<'_>,
     workspace: &mut AdmissionWorkspace,
     leg: LegHandle,
+    held: &mut Vec<f64>,
     scratch: &mut StageScratch,
 ) -> Option<LegSolve> {
     let stop = Measure::new(NEWTON_STOP).expect("a finite constant");
     let contraction = Measure::new(CONTRACTION).expect("a finite constant");
     let slots = workspace.leg_slots(leg);
-    let mut held = Vec::with_capacity(NEWTON_LIMIT as usize * slots.len());
+    held.clear();
+    let needed = NEWTON_LIMIT as usize * slots.len();
+    if held.capacity() < needed {
+        held.reserve(needed - held.capacity());
+    }
     let mut factored: Option<Factors<'_>> = None;
     let mut taken = 0;
     scratch.reset_leg();
@@ -116,7 +121,7 @@ fn solve_leg(
                         settled: true,
                     });
                 }
-                if let Some(state) = state_at_limit(&held, &workspace.unknowns_mut()[slots.clone()]) {
+                if let Some(state) = state_at_limit(held, &workspace.unknowns_mut()[slots.clone()]) {
                     workspace.unknowns_mut()[slots.clone()].copy_from_slice(state);
                     return Some(LegSolve {
                         #[cfg(test)]
@@ -161,25 +166,22 @@ struct Stepped {
 /// stands when none is nearer than the start.
 fn step(
     system: &InitializationSystem<'_>,
-    body: &CompiledBody,
+    amounts: &[bool],
     workspace: &mut AdmissionWorkspace,
-    residuals: &[f64],
+    residuals: &RingResiduals,
     correction: &Correction,
-) -> Stepped {
+) -> (Stepped, Option<RingResiduals>) {
     let size = system.rows();
     let fits = workspace.fitted_slots().start;
-    let amounts: Vec<bool> = (body.rows().iter())
-        .map(|row| matches!(row.kind(), RowKind::Amount { .. }))
-        .collect();
     let start = workspace.clone();
     let update = correction.slots();
-    let was_unknowns = start.clone().unknowns_mut().to_vec();
+    let was_unknowns = workspace.unknowns_mut().to_vec();
     let mut share = (update[fits..].iter().zip(&was_unknowns[fits..]))
         .filter(|(change, _)| change.abs() > 0.0)
         .map(|(change, fit)| FIT_REACH * (1.0 + fit.abs()) / change.abs())
         .fold(1.0, |least, reach| if reach < least { reach } else { least });
-    let was = system.merit(&start, residuals);
-    let mut best: Option<(f64, AdmissionWorkspace, bool)> = None;
+    let was = system.merit_of(&start, residuals);
+    let mut best: Option<(Merit, AdmissionWorkspace, RingResiduals, bool)> = None;
     for _ in 0..HALVINGS {
         let mut trial = start.clone();
         let clamped = system.apply(&mut trial, correction, share) != Applied::Inside;
@@ -188,33 +190,45 @@ fn step(
                 *unknown = FLOOR * was;
             }
         }
-        if let Ok(residuals) = system.evaluate(&trial) {
-            let now = system.merit(&start, &residuals);
-            if now < was {
+        if let Ok(residuals) = system.evaluate_ring(&trial) {
+            let now = system.merit_of(&start, &residuals);
+            if now.is_better_than(was) {
                 *workspace = trial;
-                return Stepped {
-                    stood: true,
-                    leaving: clamped,
-                };
+                return (
+                    Stepped {
+                        stood: true,
+                        leaving: clamped,
+                    },
+                    Some(residuals),
+                );
             }
-            if best.as_ref().is_none_or(|(known, _, _)| now < *known) {
-                best = Some((now, trial, clamped));
+            if best
+                .as_ref()
+                .is_none_or(|(known, _, _, _)| now.is_better_than(*known))
+            {
+                best = Some((now, trial, residuals, clamped));
             }
         }
         share /= 2.0;
     }
     match best {
-        Some((_, trial, clamped)) => {
+        Some((_, trial, residuals, clamped)) => {
             *workspace = trial;
-            Stepped {
-                stood: true,
-                leaving: clamped,
-            }
+            (
+                Stepped {
+                    stood: true,
+                    leaving: clamped,
+                },
+                Some(residuals),
+            )
         }
-        None => Stepped {
-            stood: false,
-            leaving: false,
-        },
+        None => (
+            Stepped {
+                stood: false,
+                leaving: false,
+            },
+            None,
+        ),
     }
 }
 
@@ -223,6 +237,9 @@ fn step(
 /// It judges nothing. It stops where it stands at a point outside a law's domain, on a singular update, when no
 /// trial of an update has a value or when a sweep cannot settle a crossing, and `admit` is the one judge of a start.
 fn initialize(system: &InitializationSystem<'_>, body: &CompiledBody) -> AdmissionWorkspace {
+    let amounts: Vec<bool> = (body.rows().iter())
+        .map(|row| matches!(row.kind(), RowKind::Amount { .. }))
+        .collect();
     let mut workspace = system.workspace();
     if system.cycles() {
         march(system, &mut workspace, MARCH_BEATS, true);
@@ -230,13 +247,33 @@ fn initialize(system: &InitializationSystem<'_>, body: &CompiledBody) -> Admissi
     for _ in 0..SWEEP_LIMIT {
         let mut last = f64::INFINITY;
         let mut held_back = 0;
-        for _ in 0..NEWTON_LIMIT {
-            let (Ok(residuals), Ok(jacobian)) = (system.evaluate(&workspace), system.linearize(&workspace))
-            else {
-                return workspace;
+        let mut factored: Option<RingFactors<'_>> = None;
+        let mut cached: Option<RingResiduals> = None;
+        let mut fresh_steps = 0;
+        let mut updates = 0;
+        while fresh_steps < NEWTON_LIMIT && updates < 2 * NEWTON_LIMIT {
+            let residuals = match cached.take() {
+                Some(residuals) => residuals,
+                None => match system.evaluate_ring(&workspace) {
+                    Ok(residuals) => residuals,
+                    Err(_) => return workspace,
+                },
             };
-            let Ok(correction) = system.solve(&workspace, &jacobian, &residuals) else {
-                return workspace;
+            let reused = factored.is_some();
+            let correction = match &factored {
+                Some(factors) => factors.solve(&residuals),
+                None => {
+                    let Ok(jacobian) = system.linearize(&workspace) else {
+                        return workspace;
+                    };
+                    let Ok(factors) = system.factor_ring(&workspace, &jacobian) else {
+                        return workspace;
+                    };
+                    let correction = factors.solve(&residuals);
+                    factored = Some(factors);
+                    fresh_steps += 1;
+                    correction
+                }
             };
             let unknowns = workspace.unknowns_mut().to_vec();
             let moved = (correction.slots().iter().zip(&unknowns).enumerate())
@@ -246,12 +283,24 @@ fn initialize(system: &InitializationSystem<'_>, body: &CompiledBody) -> Admissi
                 .fold(correction.time_share(&workspace), |most, share| {
                     if share > most { share } else { most }
                 });
-            let stepped = step(system, body, &mut workspace, &residuals, &correction);
+            if reused && moved > NEWTON_STOP && moved > CONTRACTION * last {
+                factored = None;
+                if moved >= last || moved.is_nan() {
+                    cached = Some(residuals);
+                    continue;
+                }
+            }
+            let (stepped, next_residuals) = step(system, &amounts, &mut workspace, &residuals, &correction);
             if !stepped.stood {
+                if reused {
+                    factored = None;
+                    cached = Some(residuals);
+                    continue;
+                }
                 return workspace;
             }
-            // Rounding keeps a store moving past where any row can improve, so an update that has stopped
-            // shrinking this close to rounding has nothing left to give.
+            cached = next_residuals;
+            updates += 1;
             held_back = if stepped.leaving { held_back + 1 } else { 0 };
             if held_back >= CLAMPED || moved <= NEWTON_STOP || (moved >= 0.5 * last && moved <= NOISE) {
                 break;
@@ -484,7 +533,14 @@ mod tests {
         let mut workspace = system.workspace();
         let leg = workspace.legs_of(1)[0];
         system.seed(&mut workspace, leg);
-        let outcome = solve_leg(&system, &mut workspace, leg, &mut system.stage_scratch()).expect("solved");
+        let outcome = solve_leg(
+            &system,
+            &mut workspace,
+            leg,
+            &mut Vec::new(),
+            &mut system.stage_scratch(),
+        )
+        .expect("solved");
         assert!(
             outcome.settled && outcome.updates <= 4,
             "expected cancellation row to settle within 4 updates against its natural size, got settled={} updates={}",
@@ -557,7 +613,14 @@ mod tests {
         let mut workspace = system.workspace();
         let leg = workspace.legs_of(1)[0];
         system.seed(&mut workspace, leg);
-        let outcome = solve_leg(&system, &mut workspace, leg, &mut system.stage_scratch()).expect("solved");
+        let outcome = solve_leg(
+            &system,
+            &mut workspace,
+            leg,
+            &mut Vec::new(),
+            &mut system.stage_scratch(),
+        )
+        .expect("solved");
         let residuals = system.stage_residuals(&workspace, leg).expect("residuals");
         let worst = residuals
             .iter()
