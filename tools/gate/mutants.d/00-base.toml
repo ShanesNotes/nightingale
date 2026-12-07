@@ -2884,7 +2884,13 @@ test = "-p ng-validate --test body iron_lives_in_cells_at_the_liver_and_gut_beds
 [[mutant]]
 name = "body-hold-table-pinned"
 path = "crates/ng-validate/src/body/table.rs"
-old = '''    pool::<CellAnion, CapillaryBed>(BC, Cells, "a cell amount no law ever moves", Kept, "01:120, 547"),
+old = '''    pool::<CellAnion, CapillaryBed>(
+        BC,
+        Cells,
+        "a cell amount no law ever moves",
+        Kept,
+        "01:NT-02, 01:SP-19",
+    ),
 '''
 new = ''''''
 test = "-p ng-validate --test body the_hold_table_is_the_compiled_bodys_coverage_manifest_row_for_row"
@@ -2907,10 +2913,22 @@ test = "-p ng-validate --test body fl_crosses_each_wall_with_only_the_species_bo
 [[mutant]]
 name = "body-hold-release-swap"
 path = "crates/ng-validate/src/body/table.rs"
-old = '''    pool::<Glycogen, Beds<Liver>>(HP, Cells, UNCROSSED, Ticket(14, HP), "01:188, 877"),
-    pool::<Ketones, Beds<Liver>>(HP, Cells, UNCROSSED, Ticket(16, HP), "01:38, 201-202, 879"),'''
-new = '''    pool::<Glycogen, Beds<Liver>>(HP, Cells, UNCROSSED, Ticket(16, HP), "01:188, 877"),
-    pool::<Ketones, Beds<Liver>>(HP, Cells, UNCROSSED, Ticket(14, HP), "01:38, 201-202, 879"),'''
+old = '''    pool::<Glycogen, Beds<Liver>>(HP, Cells, UNCROSSED, Ticket(14, HP), "01:FU-03, 01:RL-14"),
+    pool::<Ketones, Beds<Liver>>(
+        HP,
+        Cells,
+        UNCROSSED,
+        Ticket(16, HP),
+        "01:RD-07, 01:FU-16..FU-17, 01:RL-16",
+    ),'''
+new = '''    pool::<Glycogen, Beds<Liver>>(HP, Cells, UNCROSSED, Ticket(16, HP), "01:FU-03, 01:RL-14"),
+    pool::<Ketones, Beds<Liver>>(
+        HP,
+        Cells,
+        UNCROSSED,
+        Ticket(14, HP),
+        "01:RD-07, 01:FU-16..FU-17, 01:RL-16",
+    ),'''
 test = "-p ng-validate --test body each_hold_names_the_ticket_that_releases_it_and_its_body_01_line"
 
 [[mutant]]
