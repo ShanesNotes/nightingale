@@ -1597,33 +1597,56 @@ impl InitializationSystem<'_> {
     /// A combination's net boundary flow over the cycle, one column at a time as the ledger sums it, whichever rows
     /// the workspace spread it over, at each stage of each leg by its weight: the quadrature the end rows' sum closes.
     /// A row's own sum can lose a small flow beside large ones, and the ledger keeps it.
-    fn net_flow(
+    fn net_flows(
         &self,
         workspace: &AdmissionWorkspace,
         values: &[f64],
-        quantity: QuantityId,
-    ) -> Result<f64, InitializationFailure> {
-        let combination = &self.body.conserved_basis().combinations()[quantity.index()];
-        let crossing = |terms: &[(RowId, i64)]| match *terms {
-            [(row, sign)] => (combination.terms().iter())
-                .filter(|(known, _)| *known == row)
-                .map(|(_, coefficient)| sign * coefficient)
-                .sum(),
-            _ => 0,
+        quantities: &[QuantityId],
+    ) -> Result<Vec<f64>, InitializationFailure> {
+        let combinations = self.body.conserved_basis().combinations();
+        let crossing = |combination_idx: usize, terms: &[(RowId, i64)]| -> i64 {
+            let combination = &combinations[quantities[combination_idx].index()];
+            match *terms {
+                [(row, sign)] => (combination.terms().iter())
+                    .filter(|(known, _)| *known == row)
+                    .map(|(_, coefficient)| sign * coefficient)
+                    .sum(),
+                _ => 0,
+            }
         };
-        let mut net = Compensated::ZERO;
+        let columns = self.body.columns();
+        let mut active_cols: Vec<(usize, Range<usize>)> = Vec::new();
+        let mut active_terms: Vec<(usize, i64)> = Vec::new();
+        for (col_idx, column) in columns.iter().enumerate() {
+            let start = active_terms.len();
+            for b in 0..quantities.len() {
+                let coeff = crossing(b, &column.terms);
+                if coeff != 0 {
+                    active_terms.push((b, coeff));
+                }
+            }
+            if active_terms.len() > start {
+                active_cols.push((col_idx, start..active_terms.len()));
+            }
+        }
+        let mut nets = vec![Compensated::ZERO; quantities.len()];
         for (leg, held) in workspace.legs.iter().enumerate() {
             for &stage in self.stage_list() {
                 let seconds = held.length * RADAU[END][stage];
                 let inputs = self.inputs(held, &workspace.unknowns[self.slots(leg, stage)], values);
                 let laws = self.body.instance_values(&inputs).map_err(undefined)?;
                 let (rates, _) = self.body.targets(&laws);
-                for (column, rate) in self.body.columns().iter().zip(rates) {
-                    net = net.plus(Compensated::exact(seconds * rate).scaled(crossing(&column.terms)));
-                }
+                add_stage_flows(
+                    &mut nets,
+                    seconds,
+                    &rates,
+                    &active_cols,
+                    &active_terms,
+                    |book, col_idx| crossing(book, &columns[col_idx].terms),
+                );
             }
         }
-        Ok(net.rounded())
+        Ok(nets.into_iter().map(Compensated::rounded).collect())
     }
     /// Every row of the system again, on this workspace alone: no core, no solver and nothing the initializer
     /// said. The first failure in this order names its row, so a test can name it too. Returns the row nearest
@@ -1683,10 +1706,9 @@ impl InitializationSystem<'_> {
             let held = self.held(stages[slot].abs(), unknowns[slot - row + judge], sizes[judge]);
             held.ok_or_else(|| self.inconsistent_or_rank(workspace, &values, body_row(row)))
         };
-        let replaced = |slot: &usize| {
-            self.replaced(workspace).any(|(known, _)| known == *slot)
-                || self.clocked(workspace) == Some(*slot)
-        };
+        let replaced_slots: Vec<usize> = self.replaced(workspace).map(|(known, _)| known).collect();
+        let clocked = self.clocked(workspace);
+        let replaced = |slot: &usize| replaced_slots.contains(slot) || clocked == Some(*slot);
         for slot in (0..stages.len()).filter(|slot| !replaced(slot)) {
             note(body_row(slot % size), stage(slot)?);
         }
@@ -1717,16 +1739,21 @@ impl InitializationSystem<'_> {
         // cycle does not. A net flow lands on the row its total replaced, so the flow is read first, to name it.
         let start = self.start_state(workspace);
         let combinations = self.body.conserved_basis().combinations();
-        let books = (combinations.iter()).filter(|combination| combination.book() != Book::Charge);
-        for combination in books.filter(|_| self.interval.is_some()) {
-            let (quantity, terms) = (combination.id(), combination.terms());
-            let (moved, packet) = self.total(&start, terms);
-            let flow = self.net_flow(workspace, &values, quantity)?.abs();
-            let held = self.held(flow, packet + moved, self.total_size(terms));
-            note(
-                AdmissionRow::Total(quantity),
-                held.ok_or(InitializationFailure::NetBoundaryFlow { quantity })?,
-            );
+        let books: Vec<_> = (combinations.iter())
+            .filter(|combination| combination.book() != Book::Charge)
+            .collect();
+        if self.interval.is_some() && !books.is_empty() {
+            let quantities: Vec<QuantityId> = books.iter().map(|combination| combination.id()).collect();
+            let flows = self.net_flows(workspace, &values, &quantities)?;
+            for (combination, flow) in books.iter().zip(flows) {
+                let (quantity, terms) = (combination.id(), combination.terms());
+                let (moved, packet) = self.total(&start, terms);
+                let held = self.held(flow.abs(), packet + moved, self.total_size(terms));
+                note(
+                    AdmissionRow::Total(quantity),
+                    held.ok_or(InitializationFailure::NetBoundaryFlow { quantity })?,
+                );
+            }
         }
         for slot in (0..stages.len()).filter(replaced) {
             note(body_row(slot % size), stage(slot)?);
@@ -2204,6 +2231,34 @@ impl From<AdmissionError> for InitializationFailure {
     }
 }
 
+fn add_stage_flows(
+    nets: &mut [Compensated],
+    seconds: f64,
+    rates: &[f64],
+    active_cols: &[(usize, Range<usize>)],
+    active_terms: &[(usize, i64)],
+    crossing: impl Fn(usize, usize) -> i64,
+) {
+    if rates
+        .iter()
+        .all(|&rate| Compensated::exact(seconds * rate).scaled(0).is_finite())
+    {
+        for (col_idx, span) in active_cols {
+            let flow = Compensated::exact(seconds * rates[*col_idx]);
+            for &(book, coeff) in &active_terms[span.clone()] {
+                nets[book] = nets[book].plus(flow.scaled(coeff));
+            }
+        }
+    } else {
+        for (col_idx, &rate) in rates.iter().enumerate() {
+            let flow = Compensated::exact(seconds * rate);
+            for (book, net) in nets.iter_mut().enumerate() {
+                *net = net.plus(flow.scaled(crossing(book, col_idx)));
+            }
+        }
+    }
+}
+
 /// Whether a leg's lines also read what the ring carries into it: the previous leg's end, the fits and the crossing times that bound it.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Reach {
@@ -2304,5 +2359,25 @@ mod tests {
             .sum();
         let advance = weighted / sampled;
         assert!((advance - 0.992_687_681_7).abs() < 1e-9, "{advance}");
+    }
+
+    #[test]
+    fn a_stage_sums_each_net_as_the_column_by_column_loop_did_up_to_the_top_of_binary64() {
+        let crossing = |book: usize, column: usize| i64::from((book, column) == (0, 0));
+        let (active_cols, active_terms) = ([(0, 0..1)], [(0, 1)]);
+        for (far, spoiled) in [(1e300, false), (f64::MAX, true), (f64::INFINITY, true)] {
+            let rates = [2.0, far];
+            let mut fused = [Compensated::ZERO];
+            super::add_stage_flows(&mut fused, 1.0, &rates, &active_cols, &active_terms, crossing);
+            let by_column = (rates.iter().enumerate()).fold(Compensated::ZERO, |net, (column, &rate)| {
+                net.plus(Compensated::exact(rate).scaled(crossing(0, column)))
+            });
+            let [fused, by_column] = [fused[0], by_column].map(Compensated::rounded);
+            assert_eq!(by_column.is_nan(), spoiled, "{far:e}");
+            assert!(
+                fused.to_bits() == by_column.to_bits() || (fused.is_nan() && by_column.is_nan()),
+                "{far:e}: {fused} against {by_column}"
+            );
+        }
     }
 }
