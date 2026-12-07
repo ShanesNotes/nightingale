@@ -2096,8 +2096,7 @@ impl InitializationSystem<'_> {
         let size = rows.len();
         let owed = &self.parameters.owed;
         let lines = self.lines(workspace)?;
-        let right = vec![0.0; workspace.unknowns.len() + workspace.topology.crossings.len()];
-        let free = self.ring(workspace, &lines, &right).err();
+        let free = self.factor_ring(workspace, &lines).err();
         if let Some(slot) = free {
             let border = workspace.fitted_slots().start;
             if slot < border {
