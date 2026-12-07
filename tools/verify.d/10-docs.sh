@@ -131,7 +131,7 @@ ROW = r'[A-Z]{2}-\d{2}'
 BY_ID = rf'(?<![\w:.])01:({ROW})(?:\.\.(?:01:)?({ROW}))?'
 BY_LINE_NOT_A_CLOCK = r'(?<![\w:.])01:\d{1,4}(?![\d:;])'
 BY_NAMED_LINE = r'\b[Bb]ody 01\b[^|.;:\n]{0,24}?\blines? \d'
-BY_LINE_ANCHOR = r'(?<![\w.-])01-rung-0-specification\.md(?:\?[^#\s]*)?#L\d+'
+BY_LINE_ANCHOR = r'(?<![\w.-])01-rung-0-specification\.md(?:\?[^#\s)]*)?#L\d+'
 CITE = re.compile('|'.join((BY_ID, BY_LINE_NOT_A_CLOCK, BY_NAMED_LINE, BY_LINE_ANCHOR)))
 QUOTE_THEN_LINE = re.compile(r"['’] ?\(lines? \d")
 
@@ -159,7 +159,8 @@ if SPEC in tree:
     findings += cite_findings(open(SPEC, encoding='utf-8').read(), citing)
     probe = '| WA-01 | drinks |\n- RD-01. a list item\nNT-01. a note\n'
     good = ('"01:WA-01, 01:RD-01..NT-01, 01:RD-01..01:NT-01" at 01:55; [body 01](01-rung-0-specification.md) core'
-            '; [draft](draft-01-rung-0-specification.md#L63)')
+            '; [draft](draft-01-rung-0-specification.md#L63)'
+            '; [body 01](01-rung-0-specification.md?plain=1),[t26](26-cost-budget.md#L63)')
     if cite_findings(probe, {'p.rs': good}):
         findings.append('10-docs: the citation probe refuses a good citation')
     for stale in ('"01:WA-02"', '"01:54, 876"', 'body 01 RN (line 387)', '01:WA-01..WA-09', '01:WA-01..01:WA-09',
