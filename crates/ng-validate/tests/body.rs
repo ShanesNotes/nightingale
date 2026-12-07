@@ -81,40 +81,44 @@ fn body_01() -> Vec<Row> {
     let enclosure_fluid: Place = (ENCLOSURES, Space::Fluid);
     vec![
         row(
-            "01:37 and 01:68 every watery space, 01:532 vapor, plan row 14 enclosure fluid",
+            "01:RD-06 and 01:NT-01 every watery space, 01:SP-04 vapor, plan row 14 enclosure fluid",
             &[Water],
             &[EVERY_WATERY_SPACE, &[URINE, GUT, enclosure_fluid, GAS]],
         ),
         row(
-            "01:76-83 sodium, cells at 01:79",
+            "01:NA-01..NA-08 sodium, cells at 01:NA-04",
             &[Sodium],
             &[EVERY_WATERY_SPACE, &[URINE, GUT]],
         ),
         row(
-            "01:93-100 potassium, cells at 01:96-97",
+            "01:KA-01..KA-08 potassium, cells at 01:KA-04..KA-05",
             &[Potassium],
             &[EVERY_WATERY_SPACE, &[URINE, GUT]],
         ),
         row(
-            "01:110-116 chloride, no cells at 01:120",
+            "01:CL-01..CL-07 chloride, no cells at 01:NT-02",
             &[Chloride],
             &[OUTSIDE_CELLS, &[URINE, GUT]],
         ),
-        row("01:529 oxygen", &[Oxygen], &[EVERY_WATERY_SPACE, &[GAS]]),
+        row("01:SP-01 oxygen", &[Oxygen], &[EVERY_WATERY_SPACE, &[GAS]]),
         row(
-            "01:530 carbon dioxide",
+            "01:SP-02 carbon dioxide",
             &[CarbonDioxide],
             &[EVERY_WATERY_SPACE, &[URINE, GAS]],
         ),
-        row("01:531 nitrogen gas", &[NitrogenGas], &[&[GAS]]),
-        row("01:533 glucose", &[Glucose], &[EVERY_WATERY_SPACE, &[URINE, GUT]]),
+        row("01:SP-03 nitrogen gas", &[NitrogenGas], &[&[GAS]]),
         row(
-            "01:534 glycogen",
+            "01:SP-05 glucose",
+            &[Glucose],
+            &[EVERY_WATERY_SPACE, &[URINE, GUT]],
+        ),
+        row(
+            "01:SP-06 glycogen",
             &[Glycogen],
             &[&[cells(&["liver bed", "muscle bed"])]],
         ),
         row(
-            "01:535 triglyceride",
+            "01:SP-07 triglyceride",
             &[Triglyceride],
             &[
                 BLOOD,
@@ -122,17 +126,17 @@ fn body_01() -> Vec<Row> {
             ],
         ),
         row(
-            "01:536 fatty acids, in every bed's cells: the brain burns at the body's share until ticket 16",
+            "01:SP-08 fatty acids, in every bed's cells: the brain burns at the body's share until ticket 16",
             &[FattyAcids],
             &[EVERY_WATERY_SPACE],
         ),
         row(
-            "01:537 glycerol, plan row 7: fat and liver cells",
+            "01:SP-09 glycerol, plan row 7: fat and liver cells",
             &[Glycerol],
             &[OUTSIDE_CELLS, &[cells(&["fat bed", "liver bed"])]],
         ),
         row(
-            "01:538 amino acids, plan row 7: muscle, liver and peritubular cells",
+            "01:SP-10 amino acids, plan row 7: muscle, liver and peritubular cells",
             &[AminoAcids],
             &[
                 OUTSIDE_CELLS,
@@ -140,50 +144,50 @@ fn body_01() -> Vec<Row> {
             ],
         ),
         row(
-            "01:539 body protein",
+            "01:SP-11 body protein",
             &[BodyProtein],
             &[&[cells(&["muscle bed", "liver bed"])]],
         ),
         row(
-            "01:540-541 lactate and ketones",
+            "01:SP-12..SP-13 lactate and ketones",
             &[Lactate, Ketones],
             &[EVERY_WATERY_SPACE],
         ),
         row(
-            "01:542 urea, plan row 6: liver cells",
+            "01:SP-14 urea, plan row 6: liver cells",
             &[Urea],
             &[OUTSIDE_CELLS, &[URINE, cells(&["liver bed"])]],
         ),
         row(
-            "01:543 ammonium",
+            "01:SP-15 ammonium",
             &[Ammonium],
             &[&[URINE, cells(&["peritubular bed"])]],
         ),
         row(
-            "01:544 creatinine, plan row 6: muscle cells",
+            "01:SP-16 creatinine, plan row 6: muscle cells",
             &[Creatinine],
             &[OUTSIDE_CELLS, &[URINE, cells(&["muscle bed"])]],
         ),
         row(
-            "01:545 fixed acid",
+            "01:SP-17 fixed acid",
             &[FixedAcid],
             &[OUTSIDE_CELLS, &[URINE, cells(&["liver bed"])]],
         ),
-        row("01:546 diet base", &[DietBase], &[EVERY_WATERY_SPACE, &[GUT]]),
-        row("01:547 cell anion", &[CellAnion], &[&[CELLS]]),
+        row("01:SP-18 diet base", &[DietBase], &[EVERY_WATERY_SPACE, &[GUT]]),
+        row("01:SP-19 cell anion", &[CellAnion], &[&[CELLS]]),
         row(
-            "01:548 calcium, plan row 5: bone cells",
+            "01:SP-20 calcium, plan row 5: bone cells",
             &[Calcium],
             &[OUTSIDE_CELLS, &[URINE, GUT, cells(&["bone bed"])]],
         ),
         row(
-            "01:549-550 magnesium and phosphate",
+            "01:SP-21..SP-22 magnesium and phosphate",
             &[Magnesium, Phosphate],
             &[EVERY_WATERY_SPACE, &[URINE, GUT]],
         ),
-        row("01:551 hemoglobin", &[Hemoglobin], &[BLOOD]),
+        row("01:SP-23 hemoglobin", &[Hemoglobin], &[BLOOD]),
         row(
-            "01:552 iron",
+            "01:SP-24 iron",
             &[Iron],
             &[
                 BLOOD,
@@ -195,7 +199,7 @@ fn body_01() -> Vec<Row> {
             ],
         ),
         row(
-            "01:553-556 hormones, plan row 13: no bound pool",
+            "01:SP-25..SP-28 hormones, plan row 13: no bound pool",
             &[
                 Insulin,
                 Glucagon,
@@ -207,10 +211,10 @@ fn body_01() -> Vec<Row> {
             ],
             &[OUTSIDE_CELLS],
         ),
-        row("01:554 renin in blood only", &[Renin], &[BLOOD]),
-        row("01:557 albumin as the slice", &[Albumin], &[OUTSIDE_CELLS]),
+        row("01:SP-26 renin in blood only", &[Renin], &[BLOOD]),
+        row("01:SP-29 albumin as the slice", &[Albumin], &[OUTSIDE_CELLS]),
         row(
-            "01:611 vasopressin as the slice",
+            "01:HO-07 vasopressin as the slice",
             &[Vasopressin],
             &[BLOOD, &[(&["peritubular bed"], Space::Bound)]],
         ),
@@ -251,7 +255,7 @@ fn body_01() -> Vec<Row> {
             ]],
         ),
         row(
-            "the slice's body stores, 01:568 skin heat store, 06:31 the airway's heat store, 01:165 each bed's heat",
+            "the slice's body stores, 01:SC-04 skin heat store, 06:31 the airway's heat store, 01:HE-03 each bed's heat",
             &[Energy],
             &[&[
                 (&["body"], Space::Elastic),
@@ -428,145 +432,145 @@ fn each_hold_names_the_ticket_that_releases_it_and_its_body_01_line() {
         .map(|hold| format!("{} {:?} {:?} {}\n", hold.card, hold.held, hold.release, hold.line))
         .collect();
     expect![[r#"
-        GI Route("gut water") Ticket(13, "GI") 01:54, 876
-        GI Route("gut sodium") Ticket(13, "GI") 01:77, 876
-        GI Route("gut potassium") Ticket(13, "GI") 01:94, 876
-        GI Route("gut chloride") Ticket(13, "GI") 01:111, 876
-        GI Route("gut glucose") Ticket(13, "GI") 01:187, 876
-        GI Route("gut triglyceride") Ticket(13, "GI") 01:198, 876
-        GI Route("gut amino acids") Ticket(13, "GI") 01:206, 876
-        GI Route("gut diet base") Ticket(18, "GI") 01:255, 424
-        GI Route("gut calcium") Ticket(19, "GI") 01:275, 425
-        GI Route("gut phosphate") Ticket(19, "GI") 01:275, 425
-        GI Route("gut magnesium") Ticket(19, "GI") 01:275, 425
-        GI Route("gut iron") Ticket(21, "GI") 01:305, 426
-        GI Route("feces water") Ticket(13, "GI") 01:64
-        GI Route("feces sodium") Ticket(13, "GI") 01:83
-        GI Route("feces potassium") Ticket(13, "GI") 01:100
-        GI Route("feces chloride") Ticket(13, "GI") 01:116
-        GI Route("feces glucose") Ticket(13, "GI") 01:211
-        GI Route("feces triglyceride") Ticket(13, "GI") 01:211
-        GI Route("feces amino acids") Ticket(13, "GI") 01:211, 240
-        GI Route("feces calcium") Ticket(19, "GI") 01:283, 293
-        GI Route("feces phosphate") Ticket(19, "GI") 01:284, 293
-        GI Route("feces magnesium") Ticket(19, "GI") 01:285, 293
-        GI Route("feces iron") Ticket(21, "GI") 01:311
-        GI Pool(Triglyceride, Interstitium, Tissue(Gut)) Ticket(13, "GI") 01:198, 535
-        GI Pool(AminoAcids, Interstitium, Class(CapillaryBed)) Ticket(13, "FL") 01:485, 538
-        EN Route("insulin secretion") Ticket(15, "EN") 01:437, 605
-        EN Route("insulin clearance") Ticket(15, "EN") 01:605
-        EN Route("glucagon secretion") Ticket(15, "EN") 01:437, 605
-        EN Route("glucagon clearance") Ticket(15, "EN") 01:605
-        EN Route("renin secretion") Ticket(17, "EN") 01:439, 606
-        EN Route("renin clearance") Ticket(17, "EN") 01:606
-        EN Route("angiotensin II made") Ticket(17, "EN") 01:607
-        EN Route("angiotensin II clearance") Ticket(17, "EN") 01:607
-        EN Route("aldosterone secretion") Ticket(17, "EN") 01:439, 608
-        EN Route("aldosterone clearance") Ticket(17, "EN") 01:608
-        EN Route("natriuretic peptide secretion") Ticket(17, "EN") 01:440, 608
-        EN Route("natriuretic peptide clearance") Ticket(17, "EN") 01:608
-        EN Route("parathyroid hormone secretion") Ticket(19, "EN") 01:441, 609
-        EN Route("parathyroid hormone clearance") Ticket(19, "EN") 01:609
-        EN Route("cortisol secretion") Ticket(20, "EN") 01:442, 610
-        EN Route("cortisol clearance") Ticket(20, "EN") 01:610
-        EN Route("vasopressin secretion") Ticket(17, "EN") 01:438, 611, 880
-        EN Route("vasopressin clearance") Ticket(17, "EN") 01:611, 880
-        EN Pool(Insulin, Interstitium, Class(CapillaryBed)) Ticket(15, "FL") 01:485, 553
-        EN Pool(Glucagon, Interstitium, Class(CapillaryBed)) Ticket(15, "FL") 01:485, 553
-        EN Pool(AngiotensinII, Interstitium, Class(CapillaryBed)) Ticket(17, "FL") 01:485, 554
-        EN Pool(Aldosterone, Interstitium, Class(CapillaryBed)) Ticket(17, "FL") 01:485, 554
-        EN Pool(NatriureticPeptide, Interstitium, Class(CapillaryBed)) Ticket(17, "FL") 01:485, 554
-        EN Pool(ParathyroidHormone, Interstitium, Class(CapillaryBed)) Ticket(19, "FL") 01:485, 555
-        EN Pool(Cortisol, Interstitium, Class(CapillaryBed)) Ticket(20, "FL") 01:485, 556
-        MS Pool(Magnesium, Cells, Tissue(Bone)) Ticket(19, "MS") 01:38, 277
-        MS Pool(Phosphate, Cells, Tissue(Bone)) Ticket(19, "MS") 01:38, 277
-        MS Pool(Magnesium, Cells, Besides(Bone)) Ticket(19, "FL") 01:38, 278
-        MS Pool(Phosphate, Cells, Besides(Bone)) Ticket(19, "FL") 01:38, 278
-        MS Pool(Calcium, Cells, Tissue(Bone)) Ticket(19, "MS") 01:277, 548
-        MS Pool(Creatinine, Cells, Tissue(Muscle)) Ticket(16, "MS") 01:210, 236
-        MS Pool(BodyProtein, Cells, Tissue(Muscle)) Ticket(16, "MS") 01:207, 879
-        MS Pool(BodyProtein, Cells, Tissue(Liver)) Ticket(16, "MS") 01:207, 879
-        MS Pool(Glycogen, Cells, Tissue(Muscle)) Ticket(16, "MS") 01:191, 879
-        MS Pool(AminoAcids, Cells, Tissue(Muscle)) Ticket(16, "MS") 01:207
-        MS Pool(Creatinine, Interstitium, Class(CapillaryBed)) Ticket(16, "FL") 01:485, 544
-        MS Pool(Calcium, Interstitium, Class(CapillaryBed)) Ticket(19, "FL") 01:276, 293
-        MS Pool(Magnesium, Interstitium, Class(CapillaryBed)) Ticket(19, "FL") 01:276, 293
-        MS Pool(Phosphate, Interstitium, Class(CapillaryBed)) Ticket(19, "FL") 01:276, 293
-        BC Pool(Sodium, Cells, Class(CapillaryBed)) Ticket(17, "FL") 01:79
-        BC Pool(Potassium, Cells, Tissue(Muscle)) Ticket(15, "FL") 01:96, 878
-        BC Pool(Potassium, Cells, Tissue(Fat)) Ticket(15, "FL") 01:96, 878
-        BC Pool(Potassium, Cells, Tissue(Lung)) Ticket(17, "FL") 01:97
-        BC Pool(Potassium, Cells, Tissue(Gut)) Ticket(17, "FL") 01:97
-        BC Pool(Potassium, Cells, Tissue(Glomerulus)) Ticket(17, "FL") 01:97
-        BC Pool(Potassium, Cells, Tissue(Tubule)) Ticket(17, "FL") 01:97
-        BC Pool(Potassium, Cells, Tissue(Brain)) Ticket(17, "FL") 01:97
-        BC Pool(Potassium, Cells, Tissue(Heart)) Ticket(17, "FL") 01:97
-        BC Pool(Potassium, Cells, Tissue(Liver)) Ticket(17, "FL") 01:97
-        BC Pool(Potassium, Cells, Tissue(Skin)) Ticket(17, "FL") 01:97
-        BC Pool(Potassium, Cells, Tissue(Bone)) Ticket(17, "FL") 01:97
-        BC Pool(CellAnion, Cells, Class(CapillaryBed)) Kept 01:120, 547
-        BC Pool(DietBase, Cells, Class(CapillaryBed)) Ticket(18, "MT") 01:256, 881
-        BC Pool(Ammonium, Cells, Tissue(Tubule)) Ticket(18, "RN") 01:209, 235, 543
-        BC Pool(AminoAcids, Cells, Tissue(Tubule)) Ticket(18, "RN") 01:209
-        BC Pool(DietBase, Interstitium, Class(CapillaryBed)) Ticket(18, "FL") 01:546, 881
-        BC Pool(FixedAcid, Interstitium, Class(CapillaryBed)) Ticket(18, "FL") 01:253, 881
-        MT Route("pulmonary bed glucose feed") Ticket(16, "MT") 01:190
-        MT Route("pulmonary bed fatty acid feed") Ticket(16, "MT") 01:200
-        MT Route("pulmonary bed cell water out") Ticket(17, "FL") 01:58, 880
-        MT Route("gut bed glucose feed") Ticket(16, "MT") 01:190
-        MT Route("gut bed fatty acid feed") Ticket(16, "MT") 01:200
-        MT Route("gut bed cell water out") Ticket(17, "FL") 01:58, 880
-        MT Route("muscle bed glucose feed") Ticket(16, "MT") 01:190
-        MT Route("muscle bed fatty acid feed") Ticket(16, "MT") 01:200
-        MT Route("muscle bed cell water out") Ticket(17, "FL") 01:58, 880
-        MT Route("glomerular bed glucose feed") Ticket(16, "MT") 01:190
-        MT Route("glomerular bed fatty acid feed") Ticket(16, "MT") 01:200
-        MT Route("glomerular bed cell water out") Ticket(17, "FL") 01:58, 880
-        MT Route("peritubular bed glucose feed") Ticket(16, "MT") 01:190
-        MT Route("peritubular bed fatty acid feed") Ticket(16, "MT") 01:200
-        MT Route("peritubular bed cell water out") Ticket(17, "FL") 01:58, 880
-        MT Route("brain bed glucose feed") Ticket(16, "MT") 01:190
-        MT Route("brain bed fatty acid feed") Ticket(16, "MT") 01:200
-        MT Route("brain bed cell water out") Ticket(17, "FL") 01:58, 880
-        MT Route("coronary bed glucose feed") Ticket(16, "MT") 01:190
-        MT Route("coronary bed fatty acid feed") Ticket(16, "MT") 01:200
-        MT Route("coronary bed cell water out") Ticket(17, "FL") 01:58, 880
-        MT Route("liver bed glucose feed") Ticket(16, "MT") 01:190
-        MT Route("liver bed fatty acid feed") Ticket(16, "MT") 01:200
-        MT Route("liver bed cell water out") Ticket(17, "FL") 01:58, 880
-        MT Route("fat bed glucose feed") Ticket(16, "MT") 01:190
-        MT Route("fat bed fatty acid feed") Ticket(16, "MT") 01:200
-        MT Route("fat bed cell water out") Ticket(17, "FL") 01:58, 880
-        MT Route("skin bed glucose feed") Ticket(16, "MT") 01:190
-        MT Route("skin bed fatty acid feed") Ticket(16, "MT") 01:200
-        MT Route("skin bed cell water out") Ticket(17, "FL") 01:58, 880
-        MT Route("bone bed glucose feed") Ticket(16, "MT") 01:190
-        MT Route("bone bed fatty acid feed") Ticket(16, "MT") 01:200
-        MT Route("bone bed cell water out") Ticket(17, "FL") 01:58, 880
-        MT Pool(Glucose, Interstitium, Class(CapillaryBed)) Ticket(9, "FL") 01:485, 533
-        MT Pool(FattyAcids, Interstitium, Class(CapillaryBed)) Ticket(9, "FL") 01:485, 536
-        MT Pool(Lactate, Interstitium, Class(CapillaryBed)) Ticket(9, "FL") 01:485, 540
-        MT Pool(Triglyceride, Cells, Tissue(Fat)) Ticket(16, "MT") 01:199, 879
-        MT Pool(Glycerol, Cells, Tissue(Fat)) Ticket(16, "MT") 01:199
-        HP Route("insulin first pass") Ticket(15, "HP") 01:408, 605
-        HP Route("albumin synthesis") Ticket(21, "HP") 01:312, 407, 884
-        HP Route("albumin loss") Ticket(21, "HP") 01:314, 407, 884
-        HP Route("fixed acid made") Ticket(18, "HP") 01:252, 406
-        HP Pool(Glycerol, Cells, Tissue(Liver)) Ticket(14, "HP") 01:204
-        HP Pool(AminoAcids, Cells, Tissue(Liver)) Ticket(14, "HP") 01:208
-        HP Pool(Urea, Cells, Tissue(Liver)) Ticket(14, "HP") 01:234, 877
-        HP Pool(Glycogen, Cells, Tissue(Liver)) Ticket(14, "HP") 01:188, 877
-        HP Pool(Ketones, Cells, Tissue(Liver)) Ticket(16, "HP") 01:38, 201-202, 879
-        HP Pool(Ketones, Cells, Besides(Liver)) Ticket(16, "MT") 01:38, 203, 879
-        HP Pool(Glycerol, Interstitium, Class(CapillaryBed)) Ticket(14, "FL") 01:485, 537
-        HP Pool(Ketones, Interstitium, Class(CapillaryBed)) Ticket(16, "FL") 01:485, 541
-        HP Pool(Urea, Interstitium, Class(CapillaryBed)) Ticket(14, "FL") 01:485, 542
-        HC Route("hemoglobin production") Ticket(21, "HC") 01:301, 884
-        HC Route("hemoglobin destruction") Ticket(21, "HC") 01:303, 884
-        HC Pool(Iron, Cells, Tissue(Liver)) Ticket(21, "HC") 01:307-308, 884
-        HC Pool(Iron, Cells, Tissue(Gut)) Ticket(21, "HC") 01:309, 884
-        HC Pool(Iron, Interstitium, Tissue(Liver)) Ticket(21, "FL") 01:306
-        HC Pool(Iron, Interstitium, Tissue(Gut)) Ticket(21, "FL") 01:306
+        GI Route("gut water") Ticket(13, "GI") 01:WA-04, 01:RL-13
+        GI Route("gut sodium") Ticket(13, "GI") 01:NA-02, 01:RL-13
+        GI Route("gut potassium") Ticket(13, "GI") 01:KA-02, 01:RL-13
+        GI Route("gut chloride") Ticket(13, "GI") 01:CL-02, 01:RL-13
+        GI Route("gut glucose") Ticket(13, "GI") 01:FU-02, 01:RL-13
+        GI Route("gut triglyceride") Ticket(13, "GI") 01:FU-13, 01:RL-13
+        GI Route("gut amino acids") Ticket(13, "GI") 01:FU-21, 01:RL-13
+        GI Route("gut diet base") Ticket(18, "GI") 01:FA-04, 01:GI-05
+        GI Route("gut calcium") Ticket(19, "GI") 01:MI-04, 01:GI-06
+        GI Route("gut phosphate") Ticket(19, "GI") 01:MI-04, 01:GI-06
+        GI Route("gut magnesium") Ticket(19, "GI") 01:MI-04, 01:GI-06
+        GI Route("gut iron") Ticket(21, "GI") 01:BP-05, 01:GI-07
+        GI Route("feces water") Ticket(13, "GI") 01:WA-14
+        GI Route("feces sodium") Ticket(13, "GI") 01:NA-08
+        GI Route("feces potassium") Ticket(13, "GI") 01:KA-08
+        GI Route("feces chloride") Ticket(13, "GI") 01:CL-07
+        GI Route("feces glucose") Ticket(13, "GI") 01:FU-26
+        GI Route("feces triglyceride") Ticket(13, "GI") 01:FU-26
+        GI Route("feces amino acids") Ticket(13, "GI") 01:FU-26, 01:NI-10
+        GI Route("feces calcium") Ticket(19, "GI") 01:MI-12, 01:NT-04
+        GI Route("feces phosphate") Ticket(19, "GI") 01:MI-13, 01:NT-04
+        GI Route("feces magnesium") Ticket(19, "GI") 01:MI-14, 01:NT-04
+        GI Route("feces iron") Ticket(21, "GI") 01:BP-11
+        GI Pool(Triglyceride, Interstitium, Tissue(Gut)) Ticket(13, "GI") 01:FU-13, 01:SP-07
+        GI Pool(AminoAcids, Interstitium, Class(CapillaryBed)) Ticket(13, "FL") 01:FL-02, 01:SP-10
+        EN Route("insulin secretion") Ticket(15, "EN") 01:EN-01, 01:HO-01
+        EN Route("insulin clearance") Ticket(15, "EN") 01:HO-01
+        EN Route("glucagon secretion") Ticket(15, "EN") 01:EN-01, 01:HO-01
+        EN Route("glucagon clearance") Ticket(15, "EN") 01:HO-01
+        EN Route("renin secretion") Ticket(17, "EN") 01:EN-03, 01:HO-02
+        EN Route("renin clearance") Ticket(17, "EN") 01:HO-02
+        EN Route("angiotensin II made") Ticket(17, "EN") 01:HO-03
+        EN Route("angiotensin II clearance") Ticket(17, "EN") 01:HO-03
+        EN Route("aldosterone secretion") Ticket(17, "EN") 01:EN-03, 01:HO-04
+        EN Route("aldosterone clearance") Ticket(17, "EN") 01:HO-04
+        EN Route("natriuretic peptide secretion") Ticket(17, "EN") 01:EN-04, 01:HO-04
+        EN Route("natriuretic peptide clearance") Ticket(17, "EN") 01:HO-04
+        EN Route("parathyroid hormone secretion") Ticket(19, "EN") 01:EN-05, 01:HO-05
+        EN Route("parathyroid hormone clearance") Ticket(19, "EN") 01:HO-05
+        EN Route("cortisol secretion") Ticket(20, "EN") 01:EN-06, 01:HO-06
+        EN Route("cortisol clearance") Ticket(20, "EN") 01:HO-06
+        EN Route("vasopressin secretion") Ticket(17, "EN") 01:EN-02, 01:HO-07, 01:RL-17
+        EN Route("vasopressin clearance") Ticket(17, "EN") 01:HO-07, 01:RL-17
+        EN Pool(Insulin, Interstitium, Class(CapillaryBed)) Ticket(15, "FL") 01:FL-02, 01:SP-25
+        EN Pool(Glucagon, Interstitium, Class(CapillaryBed)) Ticket(15, "FL") 01:FL-02, 01:SP-25
+        EN Pool(AngiotensinII, Interstitium, Class(CapillaryBed)) Ticket(17, "FL") 01:FL-02, 01:SP-26
+        EN Pool(Aldosterone, Interstitium, Class(CapillaryBed)) Ticket(17, "FL") 01:FL-02, 01:SP-26
+        EN Pool(NatriureticPeptide, Interstitium, Class(CapillaryBed)) Ticket(17, "FL") 01:FL-02, 01:SP-26
+        EN Pool(ParathyroidHormone, Interstitium, Class(CapillaryBed)) Ticket(19, "FL") 01:FL-02, 01:SP-27
+        EN Pool(Cortisol, Interstitium, Class(CapillaryBed)) Ticket(20, "FL") 01:FL-02, 01:SP-28
+        MS Pool(Magnesium, Cells, Tissue(Bone)) Ticket(19, "MS") 01:RD-07, 01:MI-06
+        MS Pool(Phosphate, Cells, Tissue(Bone)) Ticket(19, "MS") 01:RD-07, 01:MI-06
+        MS Pool(Magnesium, Cells, Besides(Bone)) Ticket(19, "FL") 01:RD-07, 01:MI-07
+        MS Pool(Phosphate, Cells, Besides(Bone)) Ticket(19, "FL") 01:RD-07, 01:MI-07
+        MS Pool(Calcium, Cells, Tissue(Bone)) Ticket(19, "MS") 01:MI-06, 01:SP-20
+        MS Pool(Creatinine, Cells, Tissue(Muscle)) Ticket(16, "MS") 01:FU-25, 01:NI-06
+        MS Pool(BodyProtein, Cells, Tissue(Muscle)) Ticket(16, "MS") 01:FU-22, 01:RL-16
+        MS Pool(BodyProtein, Cells, Tissue(Liver)) Ticket(16, "MS") 01:FU-22, 01:RL-16
+        MS Pool(Glycogen, Cells, Tissue(Muscle)) Ticket(16, "MS") 01:FU-06, 01:RL-16
+        MS Pool(AminoAcids, Cells, Tissue(Muscle)) Ticket(16, "MS") 01:FU-22
+        MS Pool(Creatinine, Interstitium, Class(CapillaryBed)) Ticket(16, "FL") 01:FL-02, 01:SP-16
+        MS Pool(Calcium, Interstitium, Class(CapillaryBed)) Ticket(19, "FL") 01:MI-05, 01:NT-04
+        MS Pool(Magnesium, Interstitium, Class(CapillaryBed)) Ticket(19, "FL") 01:MI-05, 01:NT-04
+        MS Pool(Phosphate, Interstitium, Class(CapillaryBed)) Ticket(19, "FL") 01:MI-05, 01:NT-04
+        BC Pool(Sodium, Cells, Class(CapillaryBed)) Ticket(17, "FL") 01:NA-04
+        BC Pool(Potassium, Cells, Tissue(Muscle)) Ticket(15, "FL") 01:KA-04, 01:RL-15
+        BC Pool(Potassium, Cells, Tissue(Fat)) Ticket(15, "FL") 01:KA-04, 01:RL-15
+        BC Pool(Potassium, Cells, Tissue(Lung)) Ticket(17, "FL") 01:KA-05
+        BC Pool(Potassium, Cells, Tissue(Gut)) Ticket(17, "FL") 01:KA-05
+        BC Pool(Potassium, Cells, Tissue(Glomerulus)) Ticket(17, "FL") 01:KA-05
+        BC Pool(Potassium, Cells, Tissue(Tubule)) Ticket(17, "FL") 01:KA-05
+        BC Pool(Potassium, Cells, Tissue(Brain)) Ticket(17, "FL") 01:KA-05
+        BC Pool(Potassium, Cells, Tissue(Heart)) Ticket(17, "FL") 01:KA-05
+        BC Pool(Potassium, Cells, Tissue(Liver)) Ticket(17, "FL") 01:KA-05
+        BC Pool(Potassium, Cells, Tissue(Skin)) Ticket(17, "FL") 01:KA-05
+        BC Pool(Potassium, Cells, Tissue(Bone)) Ticket(17, "FL") 01:KA-05
+        BC Pool(CellAnion, Cells, Class(CapillaryBed)) Kept 01:NT-02, 01:SP-19
+        BC Pool(DietBase, Cells, Class(CapillaryBed)) Ticket(18, "MT") 01:FA-05, 01:RL-18
+        BC Pool(Ammonium, Cells, Tissue(Tubule)) Ticket(18, "RN") 01:FU-24, 01:NI-05, 01:SP-15
+        BC Pool(AminoAcids, Cells, Tissue(Tubule)) Ticket(18, "RN") 01:FU-24
+        BC Pool(DietBase, Interstitium, Class(CapillaryBed)) Ticket(18, "FL") 01:SP-18, 01:RL-18
+        BC Pool(FixedAcid, Interstitium, Class(CapillaryBed)) Ticket(18, "FL") 01:FA-02, 01:RL-18
+        MT Route("pulmonary bed glucose feed") Ticket(16, "MT") 01:FU-05
+        MT Route("pulmonary bed fatty acid feed") Ticket(16, "MT") 01:FU-15
+        MT Route("pulmonary bed cell water out") Ticket(17, "FL") 01:WA-08, 01:RL-17
+        MT Route("gut bed glucose feed") Ticket(16, "MT") 01:FU-05
+        MT Route("gut bed fatty acid feed") Ticket(16, "MT") 01:FU-15
+        MT Route("gut bed cell water out") Ticket(17, "FL") 01:WA-08, 01:RL-17
+        MT Route("muscle bed glucose feed") Ticket(16, "MT") 01:FU-05
+        MT Route("muscle bed fatty acid feed") Ticket(16, "MT") 01:FU-15
+        MT Route("muscle bed cell water out") Ticket(17, "FL") 01:WA-08, 01:RL-17
+        MT Route("glomerular bed glucose feed") Ticket(16, "MT") 01:FU-05
+        MT Route("glomerular bed fatty acid feed") Ticket(16, "MT") 01:FU-15
+        MT Route("glomerular bed cell water out") Ticket(17, "FL") 01:WA-08, 01:RL-17
+        MT Route("peritubular bed glucose feed") Ticket(16, "MT") 01:FU-05
+        MT Route("peritubular bed fatty acid feed") Ticket(16, "MT") 01:FU-15
+        MT Route("peritubular bed cell water out") Ticket(17, "FL") 01:WA-08, 01:RL-17
+        MT Route("brain bed glucose feed") Ticket(16, "MT") 01:FU-05
+        MT Route("brain bed fatty acid feed") Ticket(16, "MT") 01:FU-15
+        MT Route("brain bed cell water out") Ticket(17, "FL") 01:WA-08, 01:RL-17
+        MT Route("coronary bed glucose feed") Ticket(16, "MT") 01:FU-05
+        MT Route("coronary bed fatty acid feed") Ticket(16, "MT") 01:FU-15
+        MT Route("coronary bed cell water out") Ticket(17, "FL") 01:WA-08, 01:RL-17
+        MT Route("liver bed glucose feed") Ticket(16, "MT") 01:FU-05
+        MT Route("liver bed fatty acid feed") Ticket(16, "MT") 01:FU-15
+        MT Route("liver bed cell water out") Ticket(17, "FL") 01:WA-08, 01:RL-17
+        MT Route("fat bed glucose feed") Ticket(16, "MT") 01:FU-05
+        MT Route("fat bed fatty acid feed") Ticket(16, "MT") 01:FU-15
+        MT Route("fat bed cell water out") Ticket(17, "FL") 01:WA-08, 01:RL-17
+        MT Route("skin bed glucose feed") Ticket(16, "MT") 01:FU-05
+        MT Route("skin bed fatty acid feed") Ticket(16, "MT") 01:FU-15
+        MT Route("skin bed cell water out") Ticket(17, "FL") 01:WA-08, 01:RL-17
+        MT Route("bone bed glucose feed") Ticket(16, "MT") 01:FU-05
+        MT Route("bone bed fatty acid feed") Ticket(16, "MT") 01:FU-15
+        MT Route("bone bed cell water out") Ticket(17, "FL") 01:WA-08, 01:RL-17
+        MT Pool(Glucose, Interstitium, Class(CapillaryBed)) Ticket(9, "FL") 01:FL-02, 01:SP-05
+        MT Pool(FattyAcids, Interstitium, Class(CapillaryBed)) Ticket(9, "FL") 01:FL-02, 01:SP-08
+        MT Pool(Lactate, Interstitium, Class(CapillaryBed)) Ticket(9, "FL") 01:FL-02, 01:SP-12
+        MT Pool(Triglyceride, Cells, Tissue(Fat)) Ticket(16, "MT") 01:FU-14, 01:RL-16
+        MT Pool(Glycerol, Cells, Tissue(Fat)) Ticket(16, "MT") 01:FU-14
+        HP Route("insulin first pass") Ticket(15, "HP") 01:HP-06, 01:HO-01
+        HP Route("albumin synthesis") Ticket(21, "HP") 01:BP-12, 01:HP-05, 01:RL-21
+        HP Route("albumin loss") Ticket(21, "HP") 01:BP-14, 01:HP-05, 01:RL-21
+        HP Route("fixed acid made") Ticket(18, "HP") 01:FA-01, 01:HP-04
+        HP Pool(Glycerol, Cells, Tissue(Liver)) Ticket(14, "HP") 01:FU-19
+        HP Pool(AminoAcids, Cells, Tissue(Liver)) Ticket(14, "HP") 01:FU-23
+        HP Pool(Urea, Cells, Tissue(Liver)) Ticket(14, "HP") 01:NI-04, 01:RL-14
+        HP Pool(Glycogen, Cells, Tissue(Liver)) Ticket(14, "HP") 01:FU-03, 01:RL-14
+        HP Pool(Ketones, Cells, Tissue(Liver)) Ticket(16, "HP") 01:RD-07, 01:FU-16..FU-17, 01:RL-16
+        HP Pool(Ketones, Cells, Besides(Liver)) Ticket(16, "MT") 01:RD-07, 01:FU-18, 01:RL-16
+        HP Pool(Glycerol, Interstitium, Class(CapillaryBed)) Ticket(14, "FL") 01:FL-02, 01:SP-09
+        HP Pool(Ketones, Interstitium, Class(CapillaryBed)) Ticket(16, "FL") 01:FL-02, 01:SP-13
+        HP Pool(Urea, Interstitium, Class(CapillaryBed)) Ticket(14, "FL") 01:FL-02, 01:SP-14
+        HC Route("hemoglobin production") Ticket(21, "HC") 01:BP-01, 01:RL-21
+        HC Route("hemoglobin destruction") Ticket(21, "HC") 01:BP-03, 01:RL-21
+        HC Pool(Iron, Cells, Tissue(Liver)) Ticket(21, "HC") 01:BP-07..BP-08, 01:RL-21
+        HC Pool(Iron, Cells, Tissue(Gut)) Ticket(21, "HC") 01:BP-09, 01:RL-21
+        HC Pool(Iron, Interstitium, Tissue(Liver)) Ticket(21, "FL") 01:BP-06
+        HC Pool(Iron, Interstitium, Tissue(Gut)) Ticket(21, "FL") 01:BP-06
     "#]]
     .assert_eq(&rows);
 }
@@ -627,139 +631,149 @@ fn the_hold_table_is_the_compiled_bodys_coverage_manifest_row_for_row() -> Resul
 }
 
 const PROCESSES: &[(&str, &str, Space, &str)] = &[
-    ("insulin secretion", "portal vein", Space::Lumen, "01:605"),
-    ("glucagon secretion", "portal vein", Space::Lumen, "01:605"),
-    ("insulin clearance", "central veins", Space::Lumen, "01:605"),
-    ("glucagon clearance", "central veins", Space::Lumen, "01:605"),
+    ("insulin secretion", "portal vein", Space::Lumen, "01:HO-01"),
+    ("glucagon secretion", "portal vein", Space::Lumen, "01:HO-01"),
+    ("insulin clearance", "central veins", Space::Lumen, "01:HO-01"),
+    ("glucagon clearance", "central veins", Space::Lumen, "01:HO-01"),
     (
         "insulin first pass",
         "liver bed",
         Space::Plasma,
-        "01:605, plan row 20",
+        "01:HO-01, plan row 20",
     ),
-    ("renin secretion", "glomerular bed", Space::Plasma, "01:606"),
-    ("renin clearance", "central veins", Space::Lumen, "01:606"),
-    ("angiotensin II made", "pulmonary bed", Space::Plasma, "01:607"),
+    ("renin secretion", "glomerular bed", Space::Plasma, "01:HO-02"),
+    ("renin clearance", "central veins", Space::Lumen, "01:HO-02"),
+    ("angiotensin II made", "pulmonary bed", Space::Plasma, "01:HO-03"),
     (
         "angiotensin II clearance",
         "central veins",
         Space::Lumen,
-        "01:607",
+        "01:HO-03",
     ),
-    ("aldosterone secretion", "central veins", Space::Lumen, "01:608"),
-    ("aldosterone clearance", "central veins", Space::Lumen, "01:608"),
+    ("aldosterone secretion", "central veins", Space::Lumen, "01:HO-04"),
+    ("aldosterone clearance", "central veins", Space::Lumen, "01:HO-04"),
     (
         "natriuretic peptide secretion",
         "central veins",
         Space::Lumen,
-        "01:608",
+        "01:HO-04",
     ),
     (
         "natriuretic peptide clearance",
         "central veins",
         Space::Lumen,
-        "01:608",
+        "01:HO-04",
     ),
     (
         "parathyroid hormone secretion",
         "central veins",
         Space::Lumen,
-        "01:609",
+        "01:HO-05",
     ),
     (
         "parathyroid hormone clearance",
         "central veins",
         Space::Lumen,
-        "01:609",
+        "01:HO-05",
     ),
-    ("cortisol secretion", "central veins", Space::Lumen, "01:610"),
-    ("cortisol clearance", "central veins", Space::Lumen, "01:610"),
-    ("vasopressin secretion", "central veins", Space::Lumen, "01:611"),
-    ("vasopressin clearance", "central veins", Space::Lumen, "01:611"),
-    ("albumin synthesis", "liver bed", Space::Plasma, "01:312"),
-    ("albumin loss", "liver bed", Space::Plasma, "01:314"),
-    ("fixed acid made", "liver bed", Space::Cells, "01:252"),
-    ("hemoglobin production", "central veins", Space::Lumen, "01:301"),
-    ("hemoglobin destruction", "gut bed", Space::Plasma, "01:303, 525"),
-    ("feces water", "small intestine", Space::Lumen, "01:64"),
-    ("feces sodium", "small intestine", Space::Lumen, "01:83"),
-    ("feces potassium", "small intestine", Space::Lumen, "01:100"),
-    ("feces chloride", "small intestine", Space::Lumen, "01:116"),
-    ("feces glucose", "small intestine", Space::Lumen, "01:211"),
-    ("feces triglyceride", "small intestine", Space::Lumen, "01:211"),
-    ("feces amino acids", "small intestine", Space::Lumen, "01:211"),
-    ("feces calcium", "small intestine", Space::Lumen, "01:283"),
-    ("feces phosphate", "small intestine", Space::Lumen, "01:284"),
-    ("feces magnesium", "small intestine", Space::Lumen, "01:285"),
-    ("feces iron", "small intestine", Space::Lumen, "01:311"),
+    ("cortisol secretion", "central veins", Space::Lumen, "01:HO-06"),
+    ("cortisol clearance", "central veins", Space::Lumen, "01:HO-06"),
+    ("vasopressin secretion", "central veins", Space::Lumen, "01:HO-07"),
+    ("vasopressin clearance", "central veins", Space::Lumen, "01:HO-07"),
+    ("albumin synthesis", "liver bed", Space::Plasma, "01:BP-12"),
+    ("albumin loss", "liver bed", Space::Plasma, "01:BP-14"),
+    ("fixed acid made", "liver bed", Space::Cells, "01:FA-01"),
+    ("hemoglobin production", "central veins", Space::Lumen, "01:BP-01"),
+    (
+        "hemoglobin destruction",
+        "gut bed",
+        Space::Plasma,
+        "01:BP-03, 01:NT-06",
+    ),
+    ("feces water", "small intestine", Space::Lumen, "01:WA-14"),
+    ("feces sodium", "small intestine", Space::Lumen, "01:NA-08"),
+    ("feces potassium", "small intestine", Space::Lumen, "01:KA-08"),
+    ("feces chloride", "small intestine", Space::Lumen, "01:CL-07"),
+    ("feces glucose", "small intestine", Space::Lumen, "01:FU-26"),
+    ("feces triglyceride", "small intestine", Space::Lumen, "01:FU-26"),
+    ("feces amino acids", "small intestine", Space::Lumen, "01:FU-26"),
+    ("feces calcium", "small intestine", Space::Lumen, "01:MI-12"),
+    ("feces phosphate", "small intestine", Space::Lumen, "01:MI-13"),
+    ("feces magnesium", "small intestine", Space::Lumen, "01:MI-14"),
+    ("feces iron", "small intestine", Space::Lumen, "01:BP-11"),
     (
         "skin evaporation",
         "skin bed",
         Space::Interstitium,
-        "01:61, plan row 20",
+        "01:WA-11, plan row 20",
     ),
     (
         "sweat water",
         "skin bed",
         Space::Interstitium,
-        "01:62, plan row 20",
+        "01:WA-12, plan row 20",
     ),
     (
         "sweat sodium",
         "skin bed",
         Space::Interstitium,
-        "01:82, plan row 20",
+        "01:NA-07, plan row 20",
     ),
     (
         "sweat chloride",
         "skin bed",
         Space::Interstitium,
-        "01:115, plan row 20",
+        "01:CL-06, plan row 20",
     ),
-    ("dry heat loss", "skin heat site", Space::Thermal, "01:170, 568"),
+    (
+        "dry heat loss",
+        "skin heat site",
+        Space::Thermal,
+        "01:HE-08, 01:SC-04",
+    ),
     (
         "skin evaporative heat",
         "skin heat site",
         Space::Thermal,
-        "01:171",
+        "01:HE-09",
     ),
-    ("inspired oxygen", "conducting airway", Space::Gas, "01:128"),
+    ("inspired oxygen", "conducting airway", Space::Gas, "01:OX-01"),
     (
         "inspired carbon dioxide",
         "conducting airway",
         Space::Gas,
-        "01:149",
+        "01:CD-05",
     ),
     (
         "inspired nitrogen gas",
         "conducting airway",
         Space::Gas,
-        "01:531, plan row 20",
+        "01:SP-03, plan row 20",
     ),
-    ("expired oxygen", "conducting airway", Space::Gas, "01:133"),
+    ("expired oxygen", "conducting airway", Space::Gas, "01:OX-06"),
     (
         "expired carbon dioxide",
         "conducting airway",
         Space::Gas,
-        "01:150",
+        "01:CD-06",
     ),
     (
         "expired nitrogen gas",
         "conducting airway",
         Space::Gas,
-        "01:531, plan row 20",
+        "01:SP-03, plan row 20",
     ),
     (
         "expired water",
         "conducting airway",
         Space::Gas,
-        "01:63, 06's airway exit",
+        "01:WA-13, 06's airway exit",
     ),
     (
         "airway heat",
         "conducting airway",
         Space::Thermal,
-        "01:171-172, 06's airway heat store",
+        "01:HE-09..HE-10, 06's airway heat store",
     ),
 ];
 
@@ -829,7 +843,7 @@ fn fl_crosses_each_wall_with_only_the_species_body_01_gives_it() -> Result<(), A
         .flat_map(|(&(wall, species), (_, beds))| beds.iter().map(move |&bed| (wall, species, bed)))
         .filter(|&(wall, species, bed)| !fl_owns(wall, species, bed))
         .collect();
-    assert_eq!(refused, [], "crossings 01:38 gives another card");
+    assert_eq!(refused, [], "crossings 01:RD-07 gives another card");
     let pin: Vec<String> = (crossings.iter())
         .map(|((wall, species), (laws, beds))| {
             format!("{wall}: {species:?} by {laws:?} at {} beds", beds.len())

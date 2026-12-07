@@ -29,7 +29,7 @@ The native Rust engine for one simulated patient. Read `docs/srs.md` first: it b
 
 | Rule | Held by |
 |---|---|
-| Docs hygiene and the line caps | `tools/verify.d/10-docs.sh` |
+| Docs hygiene and the line caps. In the foundation, native-contract, body and research efforts and in `docs/architecture/` and `docs/atlas/`: body ticket 01 is cited by row ID, never by line number (in the crates and the gate's tables too), a ticket holds no pull request report, a wayfinder map no status note, and no Markdown file's count of lines over 2,000 characters rises | `tools/verify.d/10-docs.sh`, whose probe refuses each form of line citation |
 | The sketch and its compile-fail doctests | `tools/verify.d/20-sketch.sh` |
 | The census, for each assembly: the slice's mapped and listed unmapped arrows keep their counts, the whole body accounts for every arrow field by field with each held field's one holder, an end of its arrow, and reason, and the crate's rows match the coupling map's arrows | the const checks in `crates/ng-contract/src/catalog.rs` with `crates/ng-contract/tests/census.rs`, and `docs/architecture/solver-contract-sketch/evidence/census-check.py` from `20-sketch.sh`, which counts both |
 | Speciation's readers: one row for each reader and set, each quantity wired by a body ticket or held by its reader with a reason, the crate's rows match the coupling map's table, and compile refuses a read no row wires | the const checks in `crates/ng-contract/src/catalog.rs` with `crates/ng-contract/tests/census.rs` and `src/speciated.rs`, and `census-check.py` from `20-sketch.sh` |

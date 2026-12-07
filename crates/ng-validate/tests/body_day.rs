@@ -519,14 +519,13 @@ fn the_leaking_body_stops_at_its_first_failure_and_is_carried_on_to_61_s_with_no
 const ASLEEP: u64 = 57_900;
 const WAKES: u64 = 84_900;
 const DAY: u64 = 86_400;
-/// The set point admits on the set point's target and then lags it, so nothing is asserted of the first hour (body
-/// ticket 12, "What 12c showed").
+/// The set point admits on the set point's target and then lags it, so nothing is asserted of the first hour.
 const SETTLED: usize = 60;
 /// (d)'s floor, a model default set before any run: a seventh of 0.07 K, the core's daily range at the lower
-/// projection that body ticket 12's "What 12c showed" states.
+/// projection that nightingale#266 states.
 const SWING_FLOOR: f64 = 1e-2;
-/// (c)'s margin in minutes either side of a sign change of the predicted set point difference: body ticket 12's "What
-/// 12c showed" projects the core trailing the set point by up to 278 minutes on the day's harmonic.
+/// (c)'s margin in minutes either side of a sign change of the predicted set point difference: nightingale#266
+/// projects the core trailing the set point by up to 278 minutes on the day's harmonic.
 const CROSSING_MARGIN: usize = 300;
 /// A 1,440th of a day's turn as its cosine and sine rounded to nearest.
 const MINUTE_TURN: (f64, f64) = (0.9999904807207345, 0.004363309284746571);
@@ -673,8 +672,6 @@ fn pass(start: &Admitted, rows: &PairRows, events: Vec<BoundaryEvent>, end: SimT
     }
 }
 
-/// Body ticket 12's third box, as its "What 12c showed" states it: the control restates the clock at 06:55:00 each
-/// whole minute, so the core's difference answers the set point's daily swing alone.
 #[test]
 #[ignore = "two passes of the whole body through a day: a job's evidence, not the merge proof's"]
 fn the_set_points_daily_swing_shows_in_core_temperature() {
