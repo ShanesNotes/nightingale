@@ -801,10 +801,12 @@ fn table(
     set::<Concentration<Sodium>>(packet, "en.avp-sodium", body, 100.0)?;
     set::<Concentration<Sodium>>(packet, "en.avp-width", body, 2.0)?;
     set::<Rate<Vasopressin>>(packet, "en.avp-most", body, 2.0)?;
-    set::<Rate<Water>>(packet, "gi.basal-water", body, 0.03)?;
-    set::<Rate<Sodium>>(packet, "gi.basal-sodium", body, 1.0)?;
-    set::<Rate<Potassium>>(packet, "gi.basal-potassium", body, 0.05)?;
-    set::<Rate<Chloride>>(packet, "gi.basal-chloride", body, 1.05)?;
+    // The standing intake carries these rates, so the four read zero. The keys stay: compile orders the guards by a
+    // digest that holds each parameter's slot, and a removed key moves the slots after it.
+    set::<Rate<Water>>(packet, "gi.basal-water", body, 0.0)?;
+    set::<Rate<Sodium>>(packet, "gi.basal-sodium", body, 0.0)?;
+    set::<Rate<Potassium>>(packet, "gi.basal-potassium", body, 0.0)?;
+    set::<Rate<Chloride>>(packet, "gi.basal-chloride", body, 0.0)?;
     set::<Water>(packet, "bd.bladder-rest", body, 0.0)?;
     set::<Rate<Water>>(packet, "bd.bladder-width", body, 1e-3)?;
 

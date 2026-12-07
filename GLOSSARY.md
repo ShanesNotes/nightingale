@@ -138,6 +138,9 @@ One event with one id that delivers an amount of each of twelve species into the
 **Drink**:
 Water delivered into the gut, as a meal's water is.
 
+**Standing intake**:
+The synthetic delivery of water, sodium, potassium and chloride at the rates the body takes in at rest, as one meal from the anchor moment over 2^18 s that `WholeBody::anchored` carries, so a run stays steady for about 72.8 hours and fasts after that. A pass that is to fast states its own end.
+
 **Waiting input**:
 An admitted event not yet due. No seal or ticket digest covers it, so nothing a core reads carries it until a cut shows it.
 
