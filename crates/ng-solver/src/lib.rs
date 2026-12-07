@@ -174,10 +174,7 @@ impl Linear<'_> {
         }
         false
     }
-    fn solve(&self, residuals: &[f64]) -> Option<Vec<f64>> {
-        let mut out = Vec::with_capacity(residuals.len());
-        self.solve_into(residuals, &mut out).then_some(out)
-    }
+
     fn fits(&self, per_second: f64) -> bool {
         (self.per_second - per_second).abs() <= SHIFT_MATCH * per_second
     }
@@ -320,12 +317,42 @@ struct Solved {
     midpoint: Vec<f64>,
 }
 
+struct KrylovScratch {
+    weights: Vec<f64>,
+    unweighted: Vec<f64>,
+    next: Vec<f64>,
+    lift: Vec<f64>,
+    basis: Vec<f64>,
+    lifted: Vec<f64>,
+    columns: Vec<f64>,
+    rotations: [(f64, f64); KRYLOV_LIMIT],
+    projected: [f64; KRYLOV_LIMIT + 1],
+    along: [f64; KRYLOV_LIMIT],
+}
+impl KrylovScratch {
+    fn new(rows: usize) -> Self {
+        Self {
+            weights: vec![0.0; rows],
+            unweighted: vec![0.0; rows],
+            next: vec![0.0; rows],
+            lift: vec![0.0; rows],
+            basis: vec![0.0; (KRYLOV_LIMIT + 1) * rows],
+            lifted: vec![0.0; KRYLOV_LIMIT * rows],
+            columns: vec![0.0; KRYLOV_LIMIT * (KRYLOV_LIMIT + 1)],
+            rotations: [(0.0, 0.0); KRYLOV_LIMIT],
+            projected: [0.0; KRYLOV_LIMIT + 1],
+            along: [0.0; KRYLOV_LIMIT],
+        }
+    }
+}
+
 struct Scratch {
     guess: Vec<f64>,
     before: Vec<f64>,
     correction: Vec<f64>,
     sizes: Vec<f64>,
     eval: EvaluationScratch,
+    krylov: Option<KrylovScratch>,
 }
 impl Scratch {
     fn new(problem: &CoupledProblem<'_>, rows: usize) -> Self {
@@ -335,6 +362,7 @@ impl Scratch {
             correction: vec![0.0; rows],
             sizes: (0..rows).map(|at| problem.row_size(at)).collect(),
             eval: problem.evaluation_scratch(),
+            krylov: None,
         }
     }
 }
@@ -567,115 +595,118 @@ impl<'a, 'p> Stages<'a, 'p> {
         per_second: f64,
         residuals: &[f64],
         unknowns: &[f64],
-        sizes: &[f64],
-    ) -> Option<Vec<f64>> {
+        scratch: &mut Scratch,
+    ) -> bool {
         let rows = residuals.len();
+        let ks = scratch.krylov.get_or_insert_with(|| KrylovScratch::new(rows));
         let seconds = self.ticket.length_ns() as f64 / NANOSECONDS_PER_SECOND;
-        let weights: Vec<f64> = unknowns
-            .iter()
-            .zip(sizes)
+        for (at, ((weight_out, &unknown), &row_size)) in ks
+            .weights
+            .iter_mut()
+            .zip(unknowns)
+            .zip(&scratch.sizes)
             .enumerate()
-            .map(|(at, (&unknown, &row_size))| {
-                let weight = 1.0 / scale(unknown, row_size);
-                if at < self.differential_end {
-                    seconds * weight
-                } else {
-                    weight
-                }
-            })
-            .collect();
+        {
+            let weight = 1.0 / scale(unknown, row_size);
+            *weight_out = if at < self.differential_end {
+                seconds * weight
+            } else {
+                weight
+            };
+        }
+        let dot = |a: &[f64], b: &[f64]| -> f64 { a.iter().zip(b).map(|(x, y)| x * y).sum() };
+        let b0 = &mut ks.basis[..rows];
+        for ((slot, &value), &weight) in b0.iter_mut().zip(residuals).zip(&ks.weights) {
+            *slot = value * weight;
+        }
+        let beta = dot(b0, b0).sqrt();
+        if beta == 0.0 {
+            scratch.correction.fill(0.0);
+            return true;
+        }
+        for slot in b0.iter_mut() {
+            *slot /= beta;
+        }
         let view = held.jacobian.view();
         let (offsets, cols, vals) = (view.row_offsets(), view.columns(), view.values());
         let shift = per_second - held.per_second;
-        let operate = |direction: &[f64], out: &mut [f64]| {
-            for (row, slot) in out.iter_mut().enumerate() {
+        let stride = KRYLOV_LIMIT + 1;
+        ks.projected[0] = beta;
+        let mut col_count = 0_usize;
+        for iter in 0..KRYLOV_LIMIT {
+            let basis_len = iter + 1;
+            let latest = &ks.basis[iter * rows..basis_len * rows];
+            for ((slot, &value), &weight) in ks.unweighted.iter_mut().zip(latest).zip(&ks.weights) {
+                *slot = value / weight;
+            }
+            if !held.solve_into(&ks.unweighted, &mut ks.lift) {
+                return false;
+            }
+            for (row, slot) in ks.next.iter_mut().enumerate() {
                 let entries = offsets[row]..offsets[row + 1];
                 let mut sum = 0.0;
                 for (&value, &col) in vals[entries.clone()].iter().zip(&cols[entries]) {
-                    sum += value * direction[col.index()];
+                    sum += value * ks.lift[col.index()];
                 }
                 if row < self.differential_end {
-                    sum += shift * direction[row];
+                    sum += shift * ks.lift[row];
                 }
-                *slot = sum * weights[row];
+                *slot = sum * ks.weights[row];
             }
-        };
-        let dot = |a: &[f64], b: &[f64]| -> f64 { a.iter().zip(b).map(|(x, y)| x * y).sum() };
-        let start: Vec<f64> = residuals
-            .iter()
-            .zip(&weights)
-            .map(|(value, weight)| value * weight)
-            .collect();
-        let beta = dot(&start, &start).sqrt();
-        if beta == 0.0 {
-            return Some(vec![0.0; rows]);
-        }
-        let mut basis = vec![start.iter().map(|value| value / beta).collect::<Vec<f64>>()];
-        let (mut lifted, mut columns, mut rotations) = (Vec::new(), Vec::new(), Vec::new());
-        let mut projected = vec![beta];
-        let mut unweighted = vec![0.0; rows];
-        let mut next = vec![0.0; rows];
-        for _ in 0..KRYLOV_LIMIT {
-            let latest = basis.last().expect("one direction at least");
-            for ((slot, &value), &weight) in unweighted.iter_mut().zip(latest).zip(&weights) {
-                *slot = value / weight;
-            }
-            let lift = held.solve(&unweighted)?;
-            operate(&lift, &mut next);
-            let mut column = Vec::with_capacity(basis.len() + 1);
-            for direction in &basis {
-                let along = dot(&next, direction);
-                for (value, part) in next.iter_mut().zip(direction) {
+            let col_slice = &mut ks.columns[iter * stride..][..basis_len + 1];
+            for (dir, slot) in col_slice[..basis_len].iter_mut().enumerate() {
+                let direction = &ks.basis[dir * rows..(dir + 1) * rows];
+                let along = dot(&ks.next, direction);
+                for (value, part) in ks.next.iter_mut().zip(direction) {
                     *value -= along * part;
                 }
-                column.push(along);
+                *slot = along;
             }
-            let length = dot(&next, &next).sqrt();
-            column.push(length);
-            for (at, &(cosine, sine)) in rotations.iter().enumerate() {
-                let (a, b) = (column[at], column[at + 1]);
-                column[at] = cosine * a + sine * b;
-                column[at + 1] = cosine * b - sine * a;
+            let length = dot(&ks.next, &ks.next).sqrt();
+            col_slice[basis_len] = length;
+            for (at, &(cosine, sine)) in ks.rotations[..iter].iter().enumerate() {
+                let (a, b) = (col_slice[at], col_slice[at + 1]);
+                col_slice[at] = cosine * a + sine * b;
+                col_slice[at + 1] = cosine * b - sine * a;
             }
-            let last = column.len() - 2;
-            let (a, b) = (column[last], column[last + 1]);
+            let (a, b) = (col_slice[iter], col_slice[iter + 1]);
             let radius = (a * a + b * b).sqrt();
             let (cosine, sine) = if radius == 0.0 {
                 (1.0, 0.0)
             } else {
                 (a / radius, b / radius)
             };
-            column[last] = radius;
-            column.truncate(last + 1);
-            rotations.push((cosine, sine));
-            let reached = projected[last];
-            projected[last] = cosine * reached;
-            projected.push(-sine * reached);
-            columns.push(column);
-            lifted.push(lift);
-            if projected[last + 1].abs() <= KRYLOV_REDUCTION * beta || length == 0.0 {
+            col_slice[iter] = radius;
+            ks.rotations[iter] = (cosine, sine);
+            let reached = ks.projected[iter];
+            ks.projected[iter] = cosine * reached;
+            ks.projected[iter + 1] = -sine * reached;
+            ks.lifted[iter * rows..(iter + 1) * rows].copy_from_slice(&ks.lift);
+            col_count = basis_len;
+            if ks.projected[iter + 1].abs() <= KRYLOV_REDUCTION * beta || length == 0.0 {
                 break;
             }
-            basis.push(next.iter().map(|value| value / length).collect());
-        }
-        let mut along = vec![0.0; columns.len()];
-        for at in (0..columns.len()).rev() {
-            let mut sum = projected[at];
-            for later in at + 1..columns.len() {
-                sum -= columns[later][at] * along[later];
+            for (slot, &value) in ks.basis[basis_len * rows..(basis_len + 1) * rows]
+                .iter_mut()
+                .zip(&ks.next)
+            {
+                *slot = value / length;
             }
-            along[at] = sum / columns[at][at];
         }
-        let mut correction = vec![0.0; rows];
-        for (share, lift) in along.iter().zip(&lifted) {
-            for (value, part) in correction.iter_mut().zip(lift) {
+        for at in (0..col_count).rev() {
+            let mut sum = ks.projected[at];
+            for later in at + 1..col_count {
+                sum -= ks.columns[later * stride + at] * ks.along[later];
+            }
+            ks.along[at] = sum / ks.columns[at * stride + at];
+        }
+        scratch.correction.fill(0.0);
+        for (&share, part_slice) in ks.along[..col_count].iter().zip(ks.lifted.chunks_exact(rows)) {
+            for (value, &part) in scratch.correction.iter_mut().zip(part_slice) {
                 *value += share * part;
             }
         }
-        correction
-            .iter()
-            .all(|value| value.is_finite())
-            .then_some(correction)
+        scratch.correction.iter().all(|value| value.is_finite())
     }
 
     fn update(
@@ -756,18 +787,7 @@ impl<'a, 'p> Stages<'a, 'p> {
             let solved = if held.fits(per_second) {
                 held.solve_into(residuals, &mut scratch.correction)
             } else if held.factors.is_some() {
-                if let Some(correction) = self.krylov(
-                    held,
-                    per_second,
-                    residuals,
-                    workspace.unknowns_mut(),
-                    &scratch.sizes,
-                ) {
-                    scratch.correction = correction;
-                    true
-                } else {
-                    false
-                }
+                self.krylov(held, per_second, residuals, workspace.unknowns_mut(), scratch)
             } else {
                 false
             };
