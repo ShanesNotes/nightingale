@@ -1,0 +1,17 @@
+[[mutant]]
+name = "step-leg-unchecked"
+path = "crates/ng-contract/src/admission.rs"
+old = '''        self.check(workspace).ok()?;
+        if scratch.system != self.identity {'''
+new = '''        if scratch.system != self.identity {'''
+test = "-p ng-contract --test stage_scratch step_leg_refuses_a_workspace_of_another_system_with_a_scratch_of_its_own"
+
+[[mutant]]
+name = "step-leg-takes-a-scratch-of-another-system"
+path = "crates/ng-contract/src/admission.rs"
+old = '''        if scratch.system != self.identity {
+            return None;
+        }
+        self.write_fitted_values(workspace, &mut scratch.values);'''
+new = '''        self.write_fitted_values(workspace, &mut scratch.values);'''
+test = "-p ng-contract --test stage_scratch a_scratch_of_another_packet_of_one_body_is_refused_and_moves_no_unknown"

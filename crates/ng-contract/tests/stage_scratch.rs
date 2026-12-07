@@ -1,0 +1,125 @@
+use core::num::{NonZeroU32, NonZeroU64};
+use ng_contract::*;
+
+const SECOND: u64 = 1_000_000_000;
+
+fn measure<U>(value: f64) -> Measure<U> {
+    Measure::new(value).expect("finite")
+}
+
+fn squares(rows: usize) -> CompiledBody {
+    let mut map = AnatomyBuilder::new();
+    map.site::<TissueSite>("body", Position::new(measure(0.0), measure(0.0), measure(0.0)));
+    let schema = Schema::new(map.finish().expect("an anatomy")).expect("a schema");
+    assemble(schema, |mut body| {
+        let (mut laws, _) = body.nervous()?.parts();
+        let base =
+            laws.parameter::<Dimensionless>(ParameterKey::new("synthetic.base"), Admissible::positive());
+        let target =
+            laws.parameter::<Dimensionless>(ParameterKey::new("synthetic.target"), Admissible::positive());
+        let class = RateClass::new(RateBand::Beat, SECOND / 10)?;
+        for &name in &["x", "y"][..rows] {
+            let unknown = laws.algebraic::<Dimensionless>(name, Admissible::finite());
+            let residual = laws.kernel(|mut k| {
+                let (x, b) = (k.algebraic(&unknown), k.parameter(&base));
+                let sum = k.add(b, x);
+                let square = k.scale(sum, sum);
+                let t = k.parameter(&target);
+                let value = k.subtract(square, t);
+                k.finish(value, laws.every_mode(), class)
+            });
+            laws.residual(&unknown, residual);
+        }
+        body.add(laws.finish());
+        body.compile()
+    })
+    .expect("compiled")
+}
+
+fn system(body: &CompiledBody, target: f64) -> InitializationSystem<'_> {
+    let cycle = Cycle::new(
+        NonZeroU64::new(SECOND).expect("a period"),
+        NonZeroU32::new(4).expect("four intervals"),
+    )
+    .expect("a cycle");
+    let mut packet = ParameterPacket::<SyntheticFixture>::periodic(cycle);
+    for (key, value) in [("synthetic.base", 1.0), ("synthetic.target", target)] {
+        let value = measure::<Dimensionless>(value);
+        packet
+            .synthetic(ParameterKey::new(key), Binding::Body, value, "synthetic")
+            .expect("once");
+    }
+    packet.start_rest(body, |_| 0.0, "synthetic").expect("every row");
+    let parameters = body.bind(packet).expect("bound");
+    let port = BoundaryPort::new(Vec::new()).expect("a port");
+    let request = InitializationRequest::at(SimTime::from_ns(0));
+    body.initialization(parameters, port, request).expect("a system")
+}
+
+fn seeded(system: &InitializationSystem<'_>) -> (AdmissionWorkspace, LegHandle) {
+    let mut workspace = system.workspace();
+    let leg = workspace.legs_of(1)[0];
+    system.seed(&mut workspace, leg);
+    (workspace, leg)
+}
+
+fn step(
+    system: &InitializationSystem<'_>,
+    workspace: &AdmissionWorkspace,
+    leg: LegHandle,
+    scratch: &mut StageScratch,
+) -> Option<LegStageStep> {
+    let (stop, contraction) = (measure(8.0 * f64::EPSILON), measure(0.5));
+    system.step_leg(workspace, leg, scratch, &mut None, &stop, &contraction)
+}
+
+fn stepped(system: &InitializationSystem<'_>) -> StageScratch {
+    let (mut workspace, leg) = seeded(system);
+    let mut scratch = system.stage_scratch();
+    assert!(step(system, &workspace, leg, &mut scratch).is_some());
+    let before = bits(&mut workspace);
+    system.apply_leg_scratch(&mut workspace, leg, &scratch);
+    assert_ne!(bits(&mut workspace), before, "the update moves its own leg");
+    scratch
+}
+
+fn bits(workspace: &mut AdmissionWorkspace) -> Vec<u64> {
+    workspace
+        .unknowns_mut()
+        .iter()
+        .map(|value| value.to_bits())
+        .collect()
+}
+
+#[test]
+fn a_scratch_of_another_packet_of_one_body_is_refused_and_moves_no_unknown() {
+    let body = squares(1);
+    let (four, nine) = (system(&body, 4.0), system(&body, 9.0));
+    let (mut workspace, leg) = seeded(&nine);
+    let before = bits(&mut workspace);
+    assert!(step(&nine, &workspace, leg, &mut four.stage_scratch()).is_none());
+    nine.apply_leg_scratch(&mut workspace, leg, &stepped(&four));
+    assert_eq!(bits(&mut workspace), before);
+}
+
+#[test]
+fn a_scratch_of_a_body_of_another_size_is_refused_both_ways_and_moves_no_unknown() {
+    let (one, two) = (squares(1), squares(2));
+    let (small, large) = (system(&one, 4.0), system(&two, 4.0));
+    for (stepper, maker) in [(&small, &large), (&large, &small)] {
+        let (mut workspace, leg) = seeded(stepper);
+        let before = bits(&mut workspace);
+        assert!(step(stepper, &workspace, leg, &mut maker.stage_scratch()).is_none());
+        stepper.apply_leg_scratch(&mut workspace, leg, &stepped(maker));
+        assert_eq!(bits(&mut workspace), before);
+    }
+}
+
+#[test]
+fn step_leg_refuses_a_workspace_of_another_system_with_a_scratch_of_its_own() {
+    let body = squares(1);
+    let (four, nine) = (system(&body, 4.0), system(&body, 9.0));
+    let ((own, leg), (foreign, _)) = (seeded(&four), seeded(&nine));
+    assert!(step(&four, &own, leg, &mut four.stage_scratch()).is_some());
+    assert!(step(&four, &foreign, leg, &mut four.stage_scratch()).is_none());
+}
