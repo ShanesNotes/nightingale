@@ -2439,7 +2439,7 @@ const LUNG_LYMPH_SHARE: f64 = 6e-4;
 /// lung's interstitial water and its lymph keep their admitted rates over whole breaths: the pleural swing moves the
 /// tissue's pressure and its enclosure's together. Judged against the run's own admitted state. Under the lining's
 /// draw the pool settles after admission toward a new level, so the minute moves it faster than later breaths do;
-/// ticket 12's "What 12f showed" gives the measure.
+/// nightingale#271 gives the measure.
 fn the_lungs_interstitial_water_and_lymph_keep_their_admitted_rates_over_the_awake_minutes_breaths(
     start: &Start,
     minute: &Session<'_, Running>,

@@ -2,6 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 python3 -I - <<'PY'
+import collections
 import pathlib
 import posixpath
 import re
@@ -122,6 +123,76 @@ caps = {'AGENTS.md': 60, 'README.md': 40}
 for doc, cap in caps.items():
     if doc in tree and (n := open(doc, encoding='utf-8').read().count('\n')) > cap:
         findings.append(f'{doc}:{n}: over its {cap}-line cap')
+
+SPEC = '.scratch/body/issues/01-rung-0-specification.md'
+ENGINE = ('.scratch/foundation/', '.scratch/native-contract/', '.scratch/body/', '.scratch/research/',
+          'docs/architecture/', 'docs/atlas/')
+ROW = r'[A-Z]{2}-\d{2}'
+CITE = re.compile(rf"(?<![\w:.])01:(?:({ROW})(?:\.\.({ROW}))?|\d{{1,4}}(?![\d:;]))"
+                  r"|\b[Bb]ody 01\b[^|.;:\n]{0,24}?\blines? \d")
+QUOTED = re.compile(r"['’] ?\(lines? \d")
+
+
+def cite_findings(spec, texts):
+    """Body 01 is cited by a row ID it defines once (`01:WA-04`, `01:NA-01..NA-08`), so a citation holds when a
+    line is added above its row. A line number is refused: `01:54`, `body 01 line 54`, or, in a table's `Rung 0:`
+    cell, which cites body 01, a quote of a row followed by `(line 54`. `01:55;` is a clock time in an expect trace."""
+    ids = collections.Counter(next(g for g in m.groups() if g) for m in
+                              re.finditer(rf'^(?:\| ({ROW}) \||- ({ROW})\. |({ROW})\. )', spec, re.M))
+    out = [f'{SPEC}:1: row ID defined twice: {i}' for i, n in ids.items() if n > 1]
+    for path, text in texts.items():
+        for m in CITE.finditer(text):
+            at = f'{path}:{text.count(chr(10), 0, m.start()) + 1}'
+            if m.group(1) is None:
+                out.append(f'{at}: body 01 cited by line; cite its row ID: {m.group(0)[-24:]}')
+            out += [f'{at}: body 01 has no row {g}' for g in m.group(1, 2) if g and g not in ids]
+        for i, row in enumerate(text.split('\n'), 1):
+            cells = row.split(' | ') if row.startswith('|') else []
+            out += [f'{path}:{i}: a quote of a body 01 row cited by line; cite its row ID: {m.group(0)}'
+                    for c in cells if 'Rung 0:' in c for m in QUOTED.finditer(c, c.find('Rung 0:'))]
+    return out
+
+
+if SPEC in tree:
+    citing = {f: open(f, encoding='utf-8').read() for f in sorted(tree) if f != SPEC
+              and f.startswith(ENGINE + ('crates/', 'tools/gate/')) and f.endswith(('.md', '.rs', '.toml'))}
+    findings += cite_findings(open(SPEC, encoding='utf-8').read(), citing)
+    probe = '| WA-01 | drinks |\n- RD-01. a list item\nNT-01. a note\n'
+    if cite_findings(probe, {'p.rs': '"01:WA-01, 01:RD-01..NT-01" at 01:55; core'}):
+        findings.append('10-docs: the citation probe refuses a good citation')
+    for stale in ('"01:WA-02"', '"01:54, 876"', 'body 01 RN (line 387)', '01:WA-01..WA-09',
+                  "| x | Rung 0: 'drinks' (line 54, ticket 13) |"):
+        if not cite_findings(probe, {'p.rs': stale}):
+            findings.append(f'10-docs: the citation probe does not refuse {stale}')
+
+PR_REPORT = re.compile(r'^\s*(?:\d+\.\s+|[-*]\s+)?\*\*What (?:\d{2}[a-z](?:-[a-z])?|the [^*\n]{0,30}?PRs?|'
+                       r'the merges? [^*\n]{0,60}?) (?:showed|built|measured)\b'
+                       r'|^#{2,4} What the (?:first |second )?PRs? (?:built|showed)')
+STATUS_NOTE = re.compile(r'\b(?:is|are) (?:now )?(?:resolved|claimed|in (?:flight|planning|review)|merged)\b'
+                         r'|^#{1,6} .*\b(?:where .* stands|status|progress)\b', re.I)
+LONG = 2000
+# The lines over LONG when this check landed, by file. A table row cannot wrap.
+LONG_BASELINE = {
+    'docs/architecture/solver-contract.md': 21, '.scratch/research/issues/13-law-forms-gut-and-fuels.md': 5,
+    '.scratch/body/issues/11-breathing-is-controlled.md': 3, '.scratch/research/issues/12-law-forms-heat.md': 3,
+    '.scratch/body/issues/08-blood-carries-gases.md': 2, '.scratch/body/issues/26-cost-budget.md': 1,
+    '.scratch/foundation/issues/18-the-full-runs-skip-is-held-by-what-the-harness-lists.md': 1,
+    '.scratch/native-contract/issues/04-record-transaction-and-reference-core.md': 1,
+    '.scratch/native-contract/issues/100-the-body-moves-after-admission-what-moves-and-why.md': 1,
+    '.scratch/research/issues/14-law-forms-volume-and-acid.md': 1,
+    '.scratch/research/issues/23-how-the-drive-splits-into-rate-and-depth.md': 1}
+for doc in sorted(f for f in tree if f.startswith(ENGINE) and f.endswith('.md')):
+    lines = open(doc, encoding='utf-8').read().split('\n')
+    for i, line in enumerate(lines, 1):
+        if '/issues/' in doc and PR_REPORT.match(line):
+            findings.append(f'{doc}:{i}: a PR report in a ticket; the PR holds it, cite it: {line.strip()[:50]}')
+        if doc.endswith('/map.md'):
+            findings += [f'{doc}:{i}: a status note in a wayfinder map; the ticket holds it: {m.group(0)}'
+                         for m in STATUS_NOTE.finditer(line)]
+    over = sum(len(line) > LONG for line in lines)
+    if over != LONG_BASELINE.get(doc, 0):
+        findings.append(f'{doc}:1: {over} lines over {LONG} characters against a baseline of '
+                        f'{LONG_BASELINE.get(doc, 0)}; split the new one, or lower the baseline')
 
 
 def srs_terms(text):
