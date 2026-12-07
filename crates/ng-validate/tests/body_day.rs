@@ -519,8 +519,7 @@ fn the_leaking_body_stops_at_its_first_failure_and_is_carried_on_to_61_s_with_no
 const ASLEEP: u64 = 57_900;
 const WAKES: u64 = 84_900;
 const DAY: u64 = 86_400;
-/// The set point admits on the set point's target and then lags it, so nothing is asserted of the first hour
-/// (nightingale#266).
+/// The set point admits on the set point's target and then lags it, so nothing is asserted of the first hour.
 const SETTLED: usize = 60;
 /// (d)'s floor, a model default set before any run: a seventh of 0.07 K, the core's daily range at the lower
 /// projection that nightingale#266 states.
@@ -673,8 +672,6 @@ fn pass(start: &Admitted, rows: &PairRows, events: Vec<BoundaryEvent>, end: SimT
     }
 }
 
-/// Body ticket 12's third box, as nightingale#266 states it: the control restates the clock at 06:55:00 each
-/// whole minute, so the core's difference answers the set point's daily swing alone.
 #[test]
 #[ignore = "two passes of the whole body through a day: a job's evidence, not the merge proof's"]
 fn the_set_points_daily_swing_shows_in_core_temperature() {

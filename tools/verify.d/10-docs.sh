@@ -128,15 +128,14 @@ SPEC = '.scratch/body/issues/01-rung-0-specification.md'
 ENGINE = ('.scratch/foundation/', '.scratch/native-contract/', '.scratch/body/', '.scratch/research/',
           'docs/architecture/', 'docs/atlas/')
 ROW = r'[A-Z]{2}-\d{2}'
-CITE = re.compile(rf"(?<![\w:.])01:(?:({ROW})(?:\.\.({ROW}))?|\d{{1,4}}(?![\d:;]))"
-                  r"|\b[Bb]ody 01\b[^|.;:\n]{0,24}?\blines? \d")
-QUOTED = re.compile(r"['’] ?\(lines? \d")
+BY_ID = rf'(?<![\w:.])01:({ROW})(?:\.\.({ROW}))?'
+BY_LINE_NOT_A_CLOCK = r'(?<![\w:.])01:\d{1,4}(?![\d:;])'
+BY_NAMED_LINE = r'\b[Bb]ody 01\b[^|.;:\n]{0,24}?\blines? \d'
+CITE = re.compile('|'.join((BY_ID, BY_LINE_NOT_A_CLOCK, BY_NAMED_LINE)))
+QUOTE_THEN_LINE = re.compile(r"['’] ?\(lines? \d")
 
 
 def cite_findings(spec, texts):
-    """Body 01 is cited by a row ID it defines once (`01:WA-04`, `01:NA-01..NA-08`), so a citation holds when a
-    line is added above its row. A line number is refused: `01:54`, `body 01 line 54`, or, in a table's `Rung 0:`
-    cell, which cites body 01, a quote of a row followed by `(line 54`. `01:55;` is a clock time in an expect trace."""
     ids = collections.Counter(next(g for g in m.groups() if g) for m in
                               re.finditer(rf'^(?:\| ({ROW}) \||- ({ROW})\. |({ROW})\. )', spec, re.M))
     out = [f'{SPEC}:1: row ID defined twice: {i}' for i, n in ids.items() if n > 1]
@@ -149,7 +148,7 @@ def cite_findings(spec, texts):
         for i, row in enumerate(text.split('\n'), 1):
             cells = row.split(' | ') if row.startswith('|') else []
             out += [f'{path}:{i}: a quote of a body 01 row cited by line; cite its row ID: {m.group(0)}'
-                    for c in cells if 'Rung 0:' in c for m in QUOTED.finditer(c, c.find('Rung 0:'))]
+                    for c in cells if 'Rung 0:' in c for m in QUOTE_THEN_LINE.finditer(c, c.find('Rung 0:'))]
     return out
 
 
@@ -171,7 +170,6 @@ PR_REPORT = re.compile(r'^\s*(?:\d+\.\s+|[-*]\s+)?\*\*What (?:\d{2}[a-z](?:-[a-z
 STATUS_NOTE = re.compile(r'\b(?:is|are) (?:now )?(?:resolved|claimed|in (?:flight|planning|review)|merged)\b'
                          r'|^#{1,6} .*\b(?:where .* stands|status|progress)\b', re.I)
 LONG = 2000
-# The lines over LONG when this check landed, by file. A table row cannot wrap.
 LONG_BASELINE = {
     'docs/architecture/solver-contract.md': 21, '.scratch/research/issues/13-law-forms-gut-and-fuels.md': 5,
     '.scratch/body/issues/11-breathing-is-controlled.md': 3, '.scratch/research/issues/12-law-forms-heat.md': 3,
