@@ -3,16 +3,17 @@ use crate::boundary::{Delivery, DriveFrame, PendingInputs};
 use crate::chance::{HELD_DRAW, HELD_FACTOR};
 use crate::conservation::AdmissionTotal;
 use crate::elimination::{Elimination, Factors, ZeroMask};
-use crate::evaluate::{GuardSlopes, Inputs, Undefined};
+use crate::evaluate::{GuardSlopes, Inputs, StageValues, Undefined};
 use crate::identity::{Canonical, Seal};
 use crate::packet::{BoundAnchor, Fit, Owed};
 use crate::problem::Jacobian;
 use crate::ring::eliminate_flat;
 use crate::{
     AdmissionError, AnchorId, AnchorStatistic, Book, BoundParameters, BoundaryPort, Candidate, Compensated,
-    CompiledBody, ConservedRowId, DenseSegment, Digest, ErrorScales, ImageParts, InitializationProvenance,
-    Lasting, LawName, Measure, MethodHistory, ModelHash, ObservationLens, PacketHash, QuantityId, Row, RowId,
-    RowKind, SimTime, Slot, Time, UnknownId, ValueName, ValueProvenance, ValueRecord,
+    CompiledBody, ConservedRowId, DenseSegment, Digest, Dimensionless, ErrorScales, ImageParts,
+    InitializationProvenance, Lasting, LawName, Measure, MethodHistory, ModelHash, ObservationLens,
+    PacketHash, QuantityId, Row, RowId, RowKind, SimTime, Slot, Time, UnknownId, ValueName, ValueProvenance,
+    ValueRecord,
 };
 use core::ops::Range;
 
@@ -543,6 +544,34 @@ pub struct LegHandle {
     index: usize,
 }
 
+pub struct StageScratch {
+    values: Vec<f64>,
+    still: Vec<f64>,
+    stages: [StageValues; 2],
+    origin: Vec<f64>,
+    slopes: [Vec<f64>; 2],
+    quad_slopes: Vec<f64>,
+    entries: Vec<f64>,
+    rows: Vec<f64>,
+    last: f64,
+}
+impl StageScratch {
+    pub fn reset_leg(&mut self) {
+        self.last = f64::INFINITY;
+    }
+}
+
+struct StageRowBuffers<'a> {
+    origin: &'a mut Vec<f64>,
+    still: &'a [f64],
+    stages: &'a mut [StageValues; 2],
+}
+
+pub enum LegStageStep {
+    SkipUpdate { drop_factor: bool },
+    TakeUpdate { drop_factor: bool, settled: bool },
+}
+
 pub struct Correction {
     slots: Vec<f64>,
     times: Vec<f64>,
@@ -667,12 +696,15 @@ impl InitializationSystem<'_> {
     }
     fn values(&self, workspace: &AdmissionWorkspace) -> Vec<f64> {
         let mut values = self.parameters.values.clone();
+        self.write_fitted_values(workspace, &mut values);
+        values
+    }
+    fn write_fitted_values(&self, workspace: &AdmissionWorkspace, values: &mut [f64]) {
         for (fit, &value) in self.parameters.owed.fits.iter().zip(self.fitted(workspace)) {
             for slot in &fit.slots {
                 values[slot.index()] = value;
             }
         }
-        values
     }
     fn inputs<'a>(&'a self, leg: &'a Leg, state: &'a [f64], values: &'a [f64]) -> Inputs<'a> {
         Inputs {
@@ -736,12 +768,17 @@ impl InitializationSystem<'_> {
             LatchOrigin::Packet => Ok(self.parameters.starts[row.index()]),
         }
     }
-    fn origin(&self, workspace: &AdmissionWorkspace, leg: usize) -> Vec<f64> {
+    fn write_origin_base(&self, workspace: &AdmissionWorkspace, leg: usize, origin: &mut Vec<f64>) {
         let previous = Self::previous(&workspace.legs, leg);
-        let mut origin = workspace.unknowns[self.slots(previous, END)].to_vec();
+        origin.clear();
+        origin.extend_from_slice(&workspace.unknowns[self.slots(previous, END)]);
         for row in &workspace.legs[leg].resets {
             origin[row.index()] = 0.0;
         }
+    }
+    fn origin(&self, workspace: &AdmissionWorkspace, leg: usize) -> Vec<f64> {
+        let mut origin = Vec::with_capacity(self.body.rows().len());
+        self.write_origin_base(workspace, leg, &mut origin);
         for row in &self.body.layout.latched {
             origin[row.index()] = workspace.unknowns[self.slots(leg, END).start + row.index()];
         }
@@ -941,11 +978,41 @@ impl InitializationSystem<'_> {
         workspace: &AdmissionWorkspace,
         values: &[f64],
     ) -> Result<Vec<f64>, InitializationFailure> {
+        let size = self.body.rows().len();
+        let cols = self.body.columns().len();
+        let still = vec![0.0; size];
+        let mut stages = [
+            StageValues::with_capacity(cols, size),
+            StageValues::with_capacity(cols, size),
+        ];
+        let mut origin = Vec::with_capacity(size);
         let mut out = Vec::with_capacity(workspace.unknowns.len());
+        let mut bufs = StageRowBuffers {
+            origin: &mut origin,
+            still: &still,
+            stages: &mut stages,
+        };
         for leg in 0..workspace.legs.len() {
-            self.stage_rows(workspace, values, leg, &mut out)?;
+            self.stage_rows_with(workspace, values, leg, &mut out, &mut bufs)?;
         }
         Ok(out)
+    }
+    fn eval_rates_into(
+        &self,
+        workspace: &AdmissionWorkspace,
+        values: &[f64],
+        leg: usize,
+        still: &[f64],
+        stages: &mut [StageValues; 2],
+    ) -> Result<(), InitializationFailure> {
+        let held = &workspace.legs[leg];
+        for &stage in self.stage_list() {
+            let inputs = self.inputs(held, &workspace.unknowns[self.slots(leg, stage)], values);
+            self.body
+                .evaluate_stage_with(&inputs, still, &mut stages[stage])
+                .map_err(undefined)?;
+        }
+        Ok(())
     }
     fn rates(
         &self,
@@ -953,15 +1020,54 @@ impl InitializationSystem<'_> {
         values: &[f64],
         leg: usize,
     ) -> Result<[Vec<f64>; 2], InitializationFailure> {
-        let mut rates = [Vec::new(), Vec::new()];
-        let still = vec![0.0; self.body.rows().len()];
+        let size = self.body.rows().len();
+        let cols = self.body.columns().len();
+        let still = vec![0.0; size];
+        let mut stages = [
+            StageValues::with_capacity(cols, size),
+            StageValues::with_capacity(cols, size),
+        ];
+        self.eval_rates_into(workspace, values, leg, &still, &mut stages)?;
+        let [interior, end] = stages;
+        Ok([interior.residuals, end.residuals])
+    }
+    fn stage_rows_with(
+        &self,
+        workspace: &AdmissionWorkspace,
+        values: &[f64],
+        leg: usize,
+        out: &mut Vec<f64>,
+        bufs: &mut StageRowBuffers<'_>,
+    ) -> Result<(), InitializationFailure> {
+        self.eval_rates_into(workspace, values, leg, bufs.still, bufs.stages)?;
         let held = &workspace.legs[leg];
-        for &stage in self.stage_list() {
-            let inputs = self.inputs(held, &workspace.unknowns[self.slots(leg, stage)], values);
-            let evaluated = self.body.evaluate_stage(&inputs, &still).map_err(undefined)?;
-            rates[stage] = evaluated.residuals;
+        bufs.origin.clear();
+        if self.interval.is_some() {
+            self.write_origin_base(workspace, leg, bufs.origin);
+            for &row in &self.body.layout.latched {
+                bufs.origin[row.index()] = self.latch_start(workspace, leg, row, values)?;
+            }
         }
-        Ok(rates)
+        let seconds = held.length;
+        for &stage in self.stage_list() {
+            let state = &workspace.unknowns[self.slots(leg, stage)];
+            for (at, row) in self.body.rows().iter().enumerate() {
+                out.push(if algebraic(row.kind()) {
+                    bufs.stages[stage].residuals[at]
+                } else if self.interval.is_some() && self.body.layout.is_latched(row.id()) {
+                    state[at] - bufs.origin[at]
+                } else if self.staged(at) {
+                    let [interior, end] = RADAU[stage];
+                    (state[at] - bufs.origin[at])
+                        + seconds
+                            * (interior * bufs.stages[INTERIOR].residuals[at]
+                                + end * bufs.stages[END].residuals[at])
+                } else {
+                    state[at] - self.parameters.starts[at]
+                });
+            }
+        }
+        Ok(())
     }
     fn stage_rows(
         &self,
@@ -970,34 +1076,20 @@ impl InitializationSystem<'_> {
         leg: usize,
         out: &mut Vec<f64>,
     ) -> Result<(), InitializationFailure> {
-        let rates = self.rates(workspace, values, leg)?;
-        let origin = if self.interval.is_some() {
-            let mut origin = self.origin(workspace, leg);
-            for &row in &self.body.layout.latched {
-                origin[row.index()] = self.latch_start(workspace, leg, row, values)?;
-            }
-            origin
-        } else {
-            Vec::new()
+        let size = self.body.rows().len();
+        let cols = self.body.columns().len();
+        let still = vec![0.0; size];
+        let mut stages = [
+            StageValues::with_capacity(cols, size),
+            StageValues::with_capacity(cols, size),
+        ];
+        let mut origin = Vec::with_capacity(size);
+        let mut bufs = StageRowBuffers {
+            origin: &mut origin,
+            still: &still,
+            stages: &mut stages,
         };
-        let seconds = workspace.legs[leg].length;
-        for &stage in self.stage_list() {
-            let state = &workspace.unknowns[self.slots(leg, stage)];
-            for (at, row) in self.body.rows().iter().enumerate() {
-                out.push(if algebraic(row.kind()) {
-                    rates[stage][at]
-                } else if self.interval.is_some() && self.body.layout.is_latched(row.id()) {
-                    state[at] - origin[at]
-                } else if self.staged(at) {
-                    let [interior, end] = RADAU[stage];
-                    (state[at] - origin[at])
-                        + seconds * (interior * rates[INTERIOR][at] + end * rates[END][at])
-                } else {
-                    state[at] - self.parameters.starts[at]
-                });
-            }
-        }
-        Ok(())
+        self.stage_rows_with(workspace, values, leg, out, &mut bufs)
     }
     fn root_column(&self, workspace: &AdmissionWorkspace, crossing: usize) -> usize {
         workspace.unknowns.len() + crossing
@@ -1285,6 +1377,40 @@ impl InitializationSystem<'_> {
         }
         eliminate_flat(&mut flat, size)
     }
+    fn fill_stage_entries(
+        &self,
+        pattern: &StagePattern,
+        held: &Leg,
+        slopes: &[Vec<f64>; 2],
+        entries: &mut Vec<f64>,
+    ) {
+        let base_offsets = self.body.sparsity().row_offsets();
+        let size = self.body.rows().len();
+        entries.clear();
+        for (stage, other) in [(END, INTERIOR), (INTERIOR, END)] {
+            let s_own = held.length * RADAU[stage][stage];
+            let s_other = held.length * RADAU[stage][other];
+            for row in 0..size {
+                let reads = base_offsets[row]..base_offsets[row + 1];
+                if pattern.algebraic[row] {
+                    entries.extend_from_slice(&slopes[stage][reads]);
+                } else if pattern.staged[row] {
+                    let start_pos = entries.len();
+                    entries.extend(slopes[stage][reads.clone()].iter().map(|&v| s_own * v));
+                    if let Some(diag) = pattern.diag_offset[row] {
+                        entries[start_pos + diag] += 1.0;
+                    }
+                    entries.extend(slopes[other][reads].iter().map(|&v| s_other * v));
+                } else {
+                    let start_pos = entries.len();
+                    entries.resize(start_pos + (reads.end - reads.start), 0.0);
+                    if let Some(diag) = pattern.diag_offset[row] {
+                        entries[start_pos + diag] = 1.0;
+                    }
+                }
+            }
+        }
+    }
     pub fn stage(
         &self,
         workspace: &AdmissionWorkspace,
@@ -1294,38 +1420,13 @@ impl InitializationSystem<'_> {
         let values = self.values(workspace);
         let block = if let Some(pattern) = &self.pattern {
             let held = &workspace.legs[leg.index];
-            let sparsity = self.body.sparsity();
-            let base_offsets = sparsity.row_offsets();
-            let size = self.body.rows().len();
             let mut slopes: [Vec<f64>; 2] = [Vec::new(), Vec::new()];
             for &stage in self.stage_list() {
                 let inputs = self.inputs(held, &workspace.unknowns[self.slots(leg.index, stage)], &values);
                 slopes[stage] = self.body.jacobian(&inputs, 0.0).map_err(undefined)?;
             }
             let mut entries = Vec::with_capacity(pattern.unknowns.len());
-            for (stage, other) in [(END, INTERIOR), (INTERIOR, END)] {
-                let s_own = held.length * RADAU[stage][stage];
-                let s_other = held.length * RADAU[stage][other];
-                for row in 0..size {
-                    let reads = base_offsets[row]..base_offsets[row + 1];
-                    if pattern.algebraic[row] {
-                        entries.extend_from_slice(&slopes[stage][reads]);
-                    } else if pattern.staged[row] {
-                        let start_pos = entries.len();
-                        entries.extend(slopes[stage][reads.clone()].iter().map(|&v| s_own * v));
-                        if let Some(diag) = pattern.diag_offset[row] {
-                            entries[start_pos + diag] += 1.0;
-                        }
-                        entries.extend(slopes[other][reads].iter().map(|&v| s_other * v));
-                    } else {
-                        let start_pos = entries.len();
-                        entries.resize(start_pos + (reads.end - reads.start), 0.0);
-                        if let Some(diag) = pattern.diag_offset[row] {
-                            entries[start_pos + diag] = 1.0;
-                        }
-                    }
-                }
-            }
+            self.fill_stage_entries(pattern, held, &slopes, &mut entries);
             Jacobian::of_parts(pattern.offsets.clone(), pattern.unknowns.clone(), entries)
         } else {
             let lines = self.leg_lines(workspace, &values, leg.index, Reach::Leg)?;
@@ -1359,6 +1460,145 @@ impl InitializationSystem<'_> {
         let mut rows = Vec::with_capacity(self.width());
         self.stage_rows(workspace, &values, leg.index, &mut rows)?;
         Ok(rows)
+    }
+    pub fn stage_scratch(&self) -> StageScratch {
+        let size = self.body.rows().len();
+        let cols = self.body.columns().len();
+        let jac_len = self.body.sparsity().unknowns().len();
+        let pattern_len = self.pattern.as_ref().map_or(0, |pattern| pattern.unknowns.len());
+        StageScratch {
+            values: self.parameters.values.clone(),
+            still: vec![0.0; size],
+            stages: [
+                StageValues::with_capacity(cols, size),
+                StageValues::with_capacity(cols, size),
+            ],
+            origin: Vec::with_capacity(size),
+            slopes: [Vec::with_capacity(jac_len), Vec::with_capacity(jac_len)],
+            quad_slopes: Vec::new(),
+            entries: Vec::with_capacity(pattern_len),
+            rows: Vec::with_capacity(self.width()),
+            last: f64::INFINITY,
+        }
+    }
+    pub fn step_leg<'s>(
+        &'s self,
+        workspace: &AdmissionWorkspace,
+        leg: LegHandle,
+        scratch: &mut StageScratch,
+        factored: &mut Option<Factors<'s>>,
+        stop: &Measure<Dimensionless>,
+        contraction: &Measure<Dimensionless>,
+    ) -> Option<LegStageStep> {
+        self.check(workspace).ok()?;
+        self.write_fitted_values(workspace, &mut scratch.values);
+        let reused = factored.is_some();
+        match factored {
+            Some(factors) => {
+                scratch.rows.clear();
+                let mut bufs = StageRowBuffers {
+                    origin: &mut scratch.origin,
+                    still: &scratch.still,
+                    stages: &mut scratch.stages,
+                };
+                self.stage_rows_with(
+                    workspace,
+                    &scratch.values,
+                    leg.index,
+                    &mut scratch.rows,
+                    &mut bufs,
+                )
+                .ok()?;
+                factors.solve(&mut scratch.rows);
+            }
+            None => {
+                if let Some(pattern) = &self.pattern {
+                    let held = &workspace.legs[leg.index];
+                    for &stage in self.stage_list() {
+                        let inputs = self.inputs(
+                            held,
+                            &workspace.unknowns[self.slots(leg.index, stage)],
+                            &scratch.values,
+                        );
+                        self.body
+                            .jacobian_into(&inputs, 0.0, &mut scratch.slopes[stage], &mut scratch.quad_slopes)
+                            .ok()?;
+                    }
+                    self.fill_stage_entries(pattern, held, &scratch.slopes, &mut scratch.entries);
+                    scratch.rows.clear();
+                    let mut bufs = StageRowBuffers {
+                        origin: &mut scratch.origin,
+                        still: &scratch.still,
+                        stages: &mut scratch.stages,
+                    };
+                    self.stage_rows_with(
+                        workspace,
+                        &scratch.values,
+                        leg.index,
+                        &mut scratch.rows,
+                        &mut bufs,
+                    )
+                    .ok()?;
+                    match pattern.plan.factor(&scratch.entries) {
+                        Ok(factors) => {
+                            factors.solve(&mut scratch.rows);
+                            *factored = Some(factors);
+                        }
+                        Err(_) => {
+                            let entries = core::mem::take(&mut scratch.entries);
+                            let block = Jacobian::of_parts(
+                                pattern.offsets.clone(),
+                                pattern.unknowns.clone(),
+                                entries,
+                            );
+                            scratch.rows = self.solve_stage(&block, &scratch.rows).ok()?;
+                        }
+                    }
+                } else {
+                    let (residuals, block) = self.stage(workspace, leg).ok()?;
+                    scratch.rows = residuals;
+                    match self.factor(&block) {
+                        Ok(factors) => {
+                            factors.solve(&mut scratch.rows);
+                            *factored = Some(factors);
+                        }
+                        Err(_) => {
+                            scratch.rows = self.solve_stage(&block, &scratch.rows).ok()?;
+                        }
+                    }
+                }
+            }
+        }
+        let slots = workspace.leg_slots(leg);
+        let state = &workspace.unknowns[slots.clone()];
+        let moved = (scratch.rows.iter().zip(state.iter()).zip(slots.clone()))
+            .map(|((change, unknown), slot)| change.abs() / (self.size(workspace, slot) + unknown.abs()))
+            .fold(0.0, |most, share| if share > most { share } else { most });
+        let stop_val = stop.value();
+        let contraction_val = contraction.value();
+        let mut drop_factor = false;
+        if reused && moved > stop_val && moved > contraction_val * scratch.last {
+            drop_factor = true;
+            if moved >= scratch.last || moved.is_nan() {
+                return Some(LegStageStep::SkipUpdate { drop_factor });
+            }
+        }
+        let settled = (scratch.rows.iter().zip(state.iter()).zip(slots)).all(|((change, unknown), slot)| {
+            change.abs() <= stop_val * self.size(workspace, slot) + stop_val * unknown.abs()
+        });
+        scratch.last = moved;
+        Some(LegStageStep::TakeUpdate { drop_factor, settled })
+    }
+    pub fn apply_leg_scratch(
+        &self,
+        workspace: &mut AdmissionWorkspace,
+        leg: LegHandle,
+        scratch: &StageScratch,
+    ) {
+        let slots = workspace.leg_slots(leg);
+        for (unknown, change) in workspace.unknowns[slots].iter_mut().zip(&scratch.rows) {
+            *unknown -= change;
+        }
     }
     pub fn seed(&self, workspace: &mut AdmissionWorkspace, leg: LegHandle) {
         let origin = if self.interval.is_some() {

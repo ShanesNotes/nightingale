@@ -39,6 +39,7 @@ fn march(
     relocating: bool,
 ) {
     let points = system.points();
+    let mut scratch = system.stage_scratch();
     for _ in 0..beats {
         for step in 1..=points {
             let point = step % points;
@@ -48,7 +49,7 @@ fn march(
                     return;
                 }
                 system.seed(workspace, leg);
-                if solve_leg(system, workspace, leg).is_none() {
+                if solve_leg(system, workspace, leg, &mut scratch).is_none() {
                     return;
                 }
                 if !relocating {
@@ -82,68 +83,49 @@ fn solve_leg(
     system: &InitializationSystem<'_>,
     workspace: &mut AdmissionWorkspace,
     leg: LegHandle,
+    scratch: &mut StageScratch,
 ) -> Option<LegSolve> {
+    let stop = Measure::new(NEWTON_STOP).expect("a finite constant");
+    let contraction = Measure::new(CONTRACTION).expect("a finite constant");
     let slots = workspace.leg_slots(leg);
     let mut held = Vec::with_capacity(NEWTON_LIMIT as usize * slots.len());
     let mut factored: Option<Factors<'_>> = None;
-    let mut last = f64::INFINITY;
     let mut taken = 0;
+    scratch.reset_leg();
     while taken < NEWTON_LIMIT {
-        let reused = factored.is_some();
-        let update = match &factored {
-            Some(factors) => {
-                let mut update = system.stage_residuals(workspace, leg).ok()?;
-                factors.solve(&mut update);
-                update
-            }
-            None => {
-                let (mut residuals, block) = system.stage(workspace, leg).ok()?;
-                match system.factor(&block) {
-                    Ok(factors) => {
-                        factors.solve(&mut residuals);
-                        factored = Some(factors);
-                        residuals
-                    }
-                    Err(_) => system.solve_stage(&block, &residuals).ok()?,
+        let outcome = system.step_leg(workspace, leg, scratch, &mut factored, &stop, &contraction)?;
+        match outcome {
+            LegStageStep::SkipUpdate { drop_factor } => {
+                if drop_factor {
+                    factored = None;
                 }
-            }
-        };
-        let now = workspace.unknowns_mut()[slots.clone()].to_vec();
-        let moved = (update.iter().zip(&now).zip(slots.clone()))
-            .map(|((change, unknown), slot)| change.abs() / (system.size(workspace, slot) + unknown.abs()))
-            .fold(0.0, |most, share| if share > most { share } else { most });
-        if reused && moved > NEWTON_STOP && moved > CONTRACTION * last {
-            factored = None;
-            if moved >= last || moved.is_nan() {
                 continue;
             }
-        }
-        last = moved;
-        taken += 1;
-        held.extend_from_slice(&now);
-        let settled = (update.iter().zip(&now).zip(slots.clone())).all(|((change, unknown), slot)| {
-            change.abs() <= NEWTON_STOP * system.size(workspace, slot) + NEWTON_STOP * unknown.abs()
-        });
-        let unknowns = &mut workspace.unknowns_mut()[slots.clone()];
-        for (unknown, change) in unknowns.iter_mut().zip(update) {
-            *unknown -= change;
-        }
-        if settled {
-            return Some(LegSolve {
-                #[cfg(test)]
-                updates: taken,
-                #[cfg(test)]
-                settled: true,
-            });
-        }
-        if let Some(state) = state_at_limit(&held, unknowns) {
-            unknowns.copy_from_slice(state);
-            return Some(LegSolve {
-                #[cfg(test)]
-                updates: taken,
-                #[cfg(test)]
-                settled: false,
-            });
+            LegStageStep::TakeUpdate { drop_factor, settled } => {
+                if drop_factor {
+                    factored = None;
+                }
+                taken += 1;
+                held.extend_from_slice(&workspace.unknowns_mut()[slots.clone()]);
+                system.apply_leg_scratch(workspace, leg, scratch);
+                if settled {
+                    return Some(LegSolve {
+                        #[cfg(test)]
+                        updates: taken,
+                        #[cfg(test)]
+                        settled: true,
+                    });
+                }
+                if let Some(state) = state_at_limit(&held, &workspace.unknowns_mut()[slots.clone()]) {
+                    workspace.unknowns_mut()[slots.clone()].copy_from_slice(state);
+                    return Some(LegSolve {
+                        #[cfg(test)]
+                        updates: taken,
+                        #[cfg(test)]
+                        settled: false,
+                    });
+                }
+            }
         }
     }
     Some(LegSolve {
@@ -502,7 +484,7 @@ mod tests {
         let mut workspace = system.workspace();
         let leg = workspace.legs_of(1)[0];
         system.seed(&mut workspace, leg);
-        let outcome = solve_leg(&system, &mut workspace, leg).expect("solved");
+        let outcome = solve_leg(&system, &mut workspace, leg, &mut system.stage_scratch()).expect("solved");
         assert!(
             outcome.settled && outcome.updates <= 4,
             "expected cancellation row to settle within 4 updates against its natural size, got settled={} updates={}",
@@ -575,7 +557,7 @@ mod tests {
         let mut workspace = system.workspace();
         let leg = workspace.legs_of(1)[0];
         system.seed(&mut workspace, leg);
-        let outcome = solve_leg(&system, &mut workspace, leg).expect("solved");
+        let outcome = solve_leg(&system, &mut workspace, leg, &mut system.stage_scratch()).expect("solved");
         let residuals = system.stage_residuals(&workspace, leg).expect("residuals");
         let worst = residuals
             .iter()

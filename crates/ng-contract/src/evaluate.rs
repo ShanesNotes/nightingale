@@ -3499,6 +3499,7 @@ impl CompiledBody {
             }
         }
     }
+    #[cfg(test)]
     pub(crate) fn evaluate_stage(
         &self,
         inputs: &Inputs<'_>,
@@ -3507,6 +3508,7 @@ impl CompiledBody {
         let clean = self.tape.clean_inputs(inputs);
         self.evaluate_stage_checked(inputs, derivative, clean)
     }
+    #[cfg(test)]
     pub(crate) fn evaluate_stage_checked(
         &self,
         inputs: &Inputs<'_>,
@@ -3520,6 +3522,15 @@ impl CompiledBody {
         };
         self.evaluate_stage_into(inputs, derivative, clean, &mut out)?;
         Ok(out)
+    }
+    pub(crate) fn evaluate_stage_with(
+        &self,
+        inputs: &Inputs<'_>,
+        derivative: &[f64],
+        out: &mut StageValues,
+    ) -> Result<(), Undefined> {
+        let clean = self.tape.clean_inputs(inputs);
+        self.evaluate_stage_into(inputs, derivative, clean, out)
     }
     #[inline(always)]
     fn load_quad_inputs(
@@ -4297,12 +4308,35 @@ impl CompiledBody {
         let clean = self.tape.clean_inputs(inputs);
         self.jacobian_checked(inputs, shift, clean)
     }
+    pub(crate) fn jacobian_into(
+        &self,
+        inputs: &Inputs<'_>,
+        shift: f64,
+        values: &mut Vec<f64>,
+        quad_slopes: &mut Vec<f64>,
+    ) -> Result<(), Undefined> {
+        let clean = self.tape.clean_inputs(inputs);
+        self.jacobian_checked_into(inputs, shift, clean, values, quad_slopes)
+    }
     pub(crate) fn jacobian_checked(
         &self,
         inputs: &Inputs<'_>,
         shift: f64,
         clean: bool,
     ) -> Result<Vec<f64>, Undefined> {
+        let mut values = Vec::new();
+        let mut quad_slopes = Vec::new();
+        self.jacobian_checked_into(inputs, shift, clean, &mut values, &mut quad_slopes)?;
+        Ok(values)
+    }
+    pub(crate) fn jacobian_checked_into(
+        &self,
+        inputs: &Inputs<'_>,
+        shift: f64,
+        clean: bool,
+        values: &mut Vec<f64>,
+        quad_slopes: &mut Vec<f64>,
+    ) -> Result<(), Undefined> {
         enum TargetKind<'a> {
             Column(&'a crate::body::Column),
             Row(f64),
@@ -4337,15 +4371,17 @@ impl CompiledBody {
             }
             Ok(())
         };
-        let mut values = vec![0.0; self.layout.sparsity.unknowns.len()];
+        values.clear();
+        values.resize(self.layout.sparsity.unknowns.len(), 0.0);
         let mut fast_done = false;
         if let Some(fast) = &self.tape.fast
             && clean
         {
             let partial_volume = self.partial_volume();
-            let mut quad_slopes = vec![0.0; fast.jac_quad_slopes_len];
+            quad_slopes.clear();
+            quad_slopes.resize(fast.jac_quad_slopes_len, 0.0);
             let quads_ok = fast.jac_quad_slopes_len == 0
-                || Self::eval_jac_quads(fast, inputs, partial_volume, &mut quad_slopes).is_ok();
+                || Self::eval_jac_quads(fast, inputs, partial_volume, quad_slopes).is_ok();
             if quads_ok {
                 fast_done = true;
                 let mut scratch = SlopeScratch {
@@ -4355,7 +4391,7 @@ impl CompiledBody {
                 for &op in &fast.ops {
                     match op {
                         FastOp::Batch(batch_at) => {
-                            self.jacobian_batch(fast.batches[batch_at as usize], fast, inputs, &mut values)?;
+                            self.jacobian_batch(fast.batches[batch_at as usize], fast, inputs, values)?;
                         }
                         FastOp::Single(at) => {
                             let at = at as usize;
@@ -4446,7 +4482,7 @@ impl CompiledBody {
                                             inputs,
                                             partial_volume,
                                             &mut scratch,
-                                            |swept| scatter(swept, &mut values),
+                                            |swept| scatter(swept, values),
                                         )?;
                                     }
                                 },
@@ -4591,7 +4627,7 @@ impl CompiledBody {
                                                             slopes: &scratch.slopes,
                                                             flat: false,
                                                         },
-                                                        &mut values,
+                                                        values,
                                                     )?;
                                                 }
                                             }
@@ -4646,7 +4682,7 @@ impl CompiledBody {
                                                         slopes: &scratch.slopes,
                                                         flat: false,
                                                     },
-                                                    &mut values,
+                                                    values,
                                                 )?;
                                             }
                                         }
@@ -4664,7 +4700,7 @@ impl CompiledBody {
                                                     slopes: &scratch.slopes,
                                                     flat,
                                                 },
-                                                &mut values,
+                                                values,
                                             )?;
                                         }
                                     }
@@ -4676,7 +4712,7 @@ impl CompiledBody {
                                         inputs,
                                         partial_volume,
                                         &mut scratch,
-                                        |swept| scatter(swept, &mut values),
+                                        |swept| scatter(swept, values),
                                     )?;
                                 }
                             }
@@ -4686,12 +4722,12 @@ impl CompiledBody {
             }
         }
         if !fast_done {
-            self.slopes(inputs, |swept| scatter(swept, &mut values))?;
+            self.slopes(inputs, |swept| scatter(swept, values))?;
         }
         for &entry in &self.tape.diagonals {
             values[entry as usize] += shift;
         }
-        Ok(values)
+        Ok(())
     }
     /// `dF/dp` per row, for one fit: every slot it fills moves together.
     pub(crate) fn parameter_slopes(
