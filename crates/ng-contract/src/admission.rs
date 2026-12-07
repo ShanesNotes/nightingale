@@ -545,6 +545,7 @@ pub struct LegHandle {
 }
 
 pub struct StageScratch {
+    system: Digest,
     values: Vec<f64>,
     still: Vec<f64>,
     stages: [StageValues; 2],
@@ -1467,6 +1468,7 @@ impl InitializationSystem<'_> {
         let jac_len = self.body.sparsity().unknowns().len();
         let pattern_len = self.pattern.as_ref().map_or(0, |pattern| pattern.unknowns.len());
         StageScratch {
+            system: self.identity,
             values: self.parameters.values.clone(),
             still: vec![0.0; size],
             stages: [
@@ -1491,6 +1493,9 @@ impl InitializationSystem<'_> {
         contraction: &Measure<Dimensionless>,
     ) -> Option<LegStageStep> {
         self.check(workspace).ok()?;
+        if scratch.system != self.identity {
+            return None;
+        }
         self.write_fitted_values(workspace, &mut scratch.values);
         let reused = factored.is_some();
         match factored {
@@ -1595,6 +1600,9 @@ impl InitializationSystem<'_> {
         leg: LegHandle,
         scratch: &StageScratch,
     ) {
+        if scratch.system != workspace.system {
+            return;
+        }
         let slots = workspace.leg_slots(leg);
         for (unknown, change) in workspace.unknowns[slots].iter_mut().zip(&scratch.rows) {
             *unknown -= change;

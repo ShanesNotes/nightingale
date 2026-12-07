@@ -823,3 +823,141 @@ impl<'a, 'p> Stages<'a, 'p> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ng_contract::{
+        Admissible, AnatomyBuilder, Attempt, Binding, BoundaryPort, CompiledBody, Dimensionless, ImageParts,
+        InitializationRequest, ParameterKey, ParameterPacket, Position, Rate, RateBand, RateClass,
+        RunIdentity, Schema, Seed, SimTime, SyntheticFixture, TissueSite, assemble,
+    };
+
+    const SECOND: u64 = 1_000_000_000;
+    const SPAN: u64 = SECOND / 10;
+
+    fn chain() -> (CompiledBody, ParameterPacket<SyntheticFixture>) {
+        let zero = || Measure::new(0.0).expect("finite");
+        let mut map = AnatomyBuilder::new();
+        map.site::<TissueSite>("synthetic body", Position::new(zero(), zero(), zero()));
+        let schema = Schema::new(map.finish().expect("an anatomy")).expect("a schema");
+        let keys = ["synthetic.slow", "synthetic.middle", "synthetic.fast"].map(ParameterKey::new);
+        let body = assemble(schema, |mut body| {
+            let (mut laws, _) = body.nervous()?.parts();
+            let class = RateClass::new(RateBand::Minutes, SECOND)?;
+            let held = ["first", "second", "third"]
+                .map(|name| laws.state::<Dimensionless>(name, Admissible::finite()));
+            let speeds = keys.map(|key| laws.parameter::<Rate<Dimensionless>>(key, Admissible::positive()));
+            for (at, (state, speed)) in held.iter().zip(&speeds).enumerate() {
+                let rate = laws.kernel(|mut k| {
+                    let target = match held.get(at + 1) {
+                        Some(next) => k.state(next),
+                        None => k.zero(),
+                    };
+                    let (current, speed) = (k.state(state), k.parameter(speed));
+                    let value = k.relax(target, current, speed);
+                    k.finish(value, laws.every_mode(), class)
+                });
+                laws.memory_rate(state, rate);
+            }
+            let sum = laws.algebraic::<Dimensionless>("sum", Admissible::finite());
+            let residual = laws.kernel(|mut k| {
+                let (total, first, second) = (k.algebraic(&sum), k.state(&held[0]), k.state(&held[1]));
+                let both = k.add(first, second);
+                let value = k.subtract(total, both);
+                k.finish(value, laws.every_mode(), class)
+            });
+            laws.residual(&sum, residual);
+            body.add(laws.finish());
+            body.compile()
+        })
+        .expect("compiled");
+        let mut packet = ParameterPacket::new();
+        for (key, speed) in keys.into_iter().zip([1.0, 10.0, 100.0]) {
+            let speed = Measure::<Rate<Dimensionless>>::new(speed).expect("finite");
+            packet
+                .synthetic(key, Binding::Body, speed, "synthetic")
+                .expect("once");
+        }
+        packet.start_rest(&body, |_| 0.0, "synthetic").expect("every row");
+        (body, packet)
+    }
+
+    fn directions(scratch: &Scratch) -> usize {
+        let krylov = scratch.krylov.as_ref().expect("a solve made it");
+        (krylov.rotations.iter())
+            .take_while(|&&rotation| rotation != (0.0, 0.0))
+            .count()
+    }
+
+    fn reuse(problem: &CoupledProblem<'_>, ticket: &StepTicket) -> Result<(), TrialFailure> {
+        let stages = Stages::new(problem, ticket, NEWTON_FRESH);
+        let span = ticket.length_ns();
+        let held = stages.linearized(&problem.workspace(), ticket.at(span)?, span)?;
+        let solve = |scratch: &mut Scratch, shift: f64, residuals: [f64; 4], unknowns: [f64; 4]| {
+            let per_second = shift * held.per_second;
+            assert!(stages.krylov(&held, per_second, &residuals, &unknowns, scratch));
+            scratch
+                .correction
+                .iter()
+                .map(|value| value.to_bits())
+                .collect::<Vec<_>>()
+        };
+        let mut reused = Scratch::new(problem, 4);
+        solve(
+            &mut reused,
+            10.0,
+            [0.3, -0.7, 0.2, 0.05],
+            [3.0, -50.0, 700.0, 2.0],
+        );
+        let many = directions(&reused);
+        let (shift, unknowns) = (1.1, [0.5, 9.0, -20.0, 4000.0]);
+        let again = solve(&mut reused, shift, [-0.4, 0.1, 0.9, -0.6], unknowns);
+        let mut fresh = Scratch::new(problem, 4);
+        assert_eq!(again, solve(&mut fresh, shift, [-0.4, 0.1, 0.9, -0.6], unknowns));
+        let few = directions(&fresh);
+        assert!(many > few && few > 1, "{many} and {few} directions");
+        assert!(again.iter().any(|&bits| f64::from_bits(bits) != 0.0));
+        let below = solve(&mut reused, shift, [1e-200; 4], unknowns);
+        assert_eq!(
+            below,
+            solve(&mut Scratch::new(problem, 4), shift, [1e-200; 4], unknowns)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_reused_krylov_scratch_gives_the_bits_a_fresh_one_gives() {
+        let (body, packet) = chain();
+        let core = Core::new(SPAN);
+        let resolution = core.resolution();
+        let port = BoundaryPort::new(Vec::new()).expect("a port");
+        let request = InitializationRequest::at(SimTime::from_ns(0));
+        let system = body
+            .initialization(body.bind(packet).expect("bound"), port, request)
+            .expect("a system");
+        let start = MethodHistory::new(resolution.policy(), SimTime::from_ns(0), Vec::new());
+        let guess = system.workspace();
+        let revision = system.admit(guess, start).expect("admitted");
+        let seed = Seed::new([1, 2, 3, 4]);
+        let identity = RunIdentity::new(body.model_hash(), revision.packet_hash(), seed, resolution);
+        let parts = revision.into_parts();
+        let ImageParts {
+            time,
+            state,
+            continuation,
+            dense,
+            pending,
+            ..
+        } = &parts;
+        let accepted = AcceptedStateView::new(*time, state, continuation, dense);
+        let base = Digest::of_canonical(b"krylov reuse");
+        let problem = CoupledProblem::new(&body, parts.parameters(), &identity, accepted, base);
+        pending
+            .attempt(&problem, Attempt::First { span_ns: SPAN }, |ticket| {
+                reuse(&problem, ticket)?;
+                Ok((core.solve(&problem, ticket)?.verify(&problem)?, ()))
+            })
+            .expect("verified");
+    }
+}
