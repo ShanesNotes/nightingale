@@ -128,10 +128,11 @@ SPEC = '.scratch/body/issues/01-rung-0-specification.md'
 ENGINE = ('.scratch/foundation/', '.scratch/native-contract/', '.scratch/body/', '.scratch/research/',
           'docs/architecture/', 'docs/atlas/')
 ROW = r'[A-Z]{2}-\d{2}'
-BY_ID = rf'(?<![\w:.])01:({ROW})(?:\.\.({ROW}))?'
+BY_ID = rf'(?<![\w:.])01:({ROW})(?:\.\.(?:01:)?({ROW}))?'
 BY_LINE_NOT_A_CLOCK = r'(?<![\w:.])01:\d{1,4}(?![\d:;])'
 BY_NAMED_LINE = r'\b[Bb]ody 01\b[^|.;:\n]{0,24}?\blines? \d'
-CITE = re.compile('|'.join((BY_ID, BY_LINE_NOT_A_CLOCK, BY_NAMED_LINE)))
+BY_LINE_ANCHOR = r'01-rung-0-specification\.md#L\d+'
+CITE = re.compile('|'.join((BY_ID, BY_LINE_NOT_A_CLOCK, BY_NAMED_LINE, BY_LINE_ANCHOR)))
 QUOTE_THEN_LINE = re.compile(r"['’] ?\(lines? \d")
 
 
@@ -157,9 +158,11 @@ if SPEC in tree:
               and f.startswith(ENGINE + ('crates/', 'tools/gate/')) and f.endswith(('.md', '.rs', '.toml'))}
     findings += cite_findings(open(SPEC, encoding='utf-8').read(), citing)
     probe = '| WA-01 | drinks |\n- RD-01. a list item\nNT-01. a note\n'
-    if cite_findings(probe, {'p.rs': '"01:WA-01, 01:RD-01..NT-01" at 01:55; core'}):
+    good = '"01:WA-01, 01:RD-01..NT-01, 01:RD-01..01:NT-01" at 01:55; [body 01](01-rung-0-specification.md) core'
+    if cite_findings(probe, {'p.rs': good}):
         findings.append('10-docs: the citation probe refuses a good citation')
-    for stale in ('"01:WA-02"', '"01:54, 876"', 'body 01 RN (line 387)', '01:WA-01..WA-09',
+    for stale in ('"01:WA-02"', '"01:54, 876"', 'body 01 RN (line 387)', '01:WA-01..WA-09', '01:WA-01..01:WA-09',
+                  '[body 01](../body/issues/01-rung-0-specification.md#L63)',
                   "| x | Rung 0: 'drinks' (line 54, ticket 13) |"):
         if not cite_findings(probe, {'p.rs': stale}):
             findings.append(f'10-docs: the citation probe does not refuse {stale}')
