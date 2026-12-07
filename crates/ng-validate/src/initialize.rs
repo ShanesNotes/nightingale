@@ -88,6 +88,7 @@ fn solve_leg(
 ) -> Option<LegSolve> {
     let stop = Measure::new(NEWTON_STOP).expect("a finite constant");
     let contraction = Measure::new(CONTRACTION).expect("a finite constant");
+    let noise = Measure::new(NOISE).expect("a finite constant");
     let slots = workspace.leg_slots(leg);
     held.clear();
     let needed = NEWTON_LIMIT as usize * slots.len();
@@ -98,7 +99,13 @@ fn solve_leg(
     let mut taken = 0;
     scratch.reset_leg();
     while taken < NEWTON_LIMIT {
-        let outcome = system.step_leg(workspace, leg, scratch, &mut factored, &stop, &contraction)?;
+        let outcome = system.step_leg(
+            workspace,
+            leg,
+            scratch,
+            &mut factored,
+            (&stop, &contraction, &noise),
+        )?;
         match outcome {
             LegStageStep::SkipUpdate { drop_factor } => {
                 if drop_factor {

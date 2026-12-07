@@ -69,8 +69,8 @@ fn step(
     leg: LegHandle,
     scratch: &mut StageScratch,
 ) -> Option<LegStageStep> {
-    let (stop, contraction) = (measure(8.0 * f64::EPSILON), measure(0.5));
-    system.step_leg(workspace, leg, scratch, &mut None, &stop, &contraction)
+    let (stop, contraction, noise) = (measure(8.0 * f64::EPSILON), measure(0.5), measure(1e-11));
+    system.step_leg(workspace, leg, scratch, &mut None, (&stop, &contraction, &noise))
 }
 
 fn stepped(system: &InitializationSystem<'_>) -> StageScratch {
