@@ -3873,3 +3873,88 @@ fn a_nonfinite_jacobian_on_an_unsolved_ring_names_undefined_not_fit_unread() {
         "expected Undefined from non-finite Jacobian, not a fallback diagnostic, got {refused:?}"
     );
 }
+
+#[test]
+fn pulsatile_admission_admits_high_elastance_anchor_the_base_admits() {
+    let store = MemoryStore::default();
+    let case = PulsatileCase::plain();
+    let core = reference(REFERENCE_NS);
+    let mut packet = case.packet_without_fit();
+    packet
+        .anchor(case.mean_anchor(MEAN, case.a(), 51.5048))
+        .expect("once");
+    packet
+        .calibrated(E, NETWORK, measure::<Elastance>(GUESS), MEAN)
+        .expect("once");
+    let admitted = admit_solved(case.body(), packet, port(0..1), &core, &case.lens, &store);
+    assert!(
+        admitted.is_ok(),
+        "expected admission to succeed as at base, got {:?}",
+        admitted.err()
+    );
+}
+
+#[test]
+fn admitted_value_does_not_drift_past_one_part_in_a_billion_from_base_under_kept_factors() {
+    let store = MemoryStore::default();
+    let mut map = AnatomyBuilder::new();
+    map.site::<TissueSite>("body", origin());
+    let schema = Schema::new(map.finish().expect("an anatomy")).expect("a schema");
+    let key_a = ParameterKey::new("ns.a");
+    let key_d = ParameterKey::new("ns.d");
+    let key_r = ParameterKey::new("ns.r");
+    let body = assemble(schema, |mut body| {
+        let (mut laws, _) = body.nervous()?.parts();
+        let reading = laws.algebraic::<Dimensionless>("reading", Admissible::finite());
+        let slope = laws.parameter::<Dimensionless>(key_a, Admissible::positive());
+        let knee = laws.parameter::<Dimensionless>(key_d, Admissible::positive());
+        let root = laws.parameter::<Dimensionless>(key_r, Admissible::finite());
+        let reflex = RateClass::new(RateBand::Reflex, SECOND)?;
+        let closure = laws.kernel(|mut k| {
+            let x = k.algebraic(&reading);
+            let r = k.parameter(&root);
+            let a = k.parameter(&slope);
+            let d = k.parameter(&knee);
+            let u = k.subtract(x, r);
+            let u2 = k.scale(u, u);
+            let u3 = k.scale(u2, u);
+            let den = k.add(d, u2);
+            let frac = k.divide(u3, den);
+            let frac = k.as_dimension::<_, Dimensionless>(frac);
+            let lin = k.scale(a, u);
+            let residual = k.add(lin, frac);
+            k.finish(residual, laws.every_mode(), reflex)
+        });
+        laws.residual(&reading, closure);
+        body.add(laws.finish());
+        body.compile()
+    })
+    .expect("compiled");
+    let mut packet = ParameterPacket::new();
+    packet.within(admission_tolerance());
+    for (key, value) in [(key_a, 1e-6), (key_d, 1e-6), (key_r, 1.0)] {
+        packet
+            .synthetic(key, Binding::Body, measure::<Dimensionless>(value), NOTE)
+            .expect("once");
+    }
+    let reading = RowKind::Algebraic(
+        LawName {
+            owner: "NS",
+            local: "reading",
+        }
+        .into(),
+    );
+    packet
+        .start(reading, measure::<Dimensionless>(2.0), NOTE)
+        .expect("once");
+    let lens = body.lens(Vec::new(), count(SECOND)).expect("a lens");
+    let core = reference(SECOND);
+    let solved = admit_solved(&body, packet, empty_port(), &core, &lens, &store).expect("solved");
+    let admitted = hi(solved.session.record().accepted().value(body.rows()[0].id()));
+    let base_admitted = 1.0_f64;
+    let diff = (admitted - base_admitted).abs();
+    assert!(
+        diff <= 1e-9 * base_admitted.abs(),
+        "admitted {admitted:.16}, differs from base {base_admitted:.16} by {diff:e} (limit 1e-9)"
+    );
+}

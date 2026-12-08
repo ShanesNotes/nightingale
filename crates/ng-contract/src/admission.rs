@@ -1615,19 +1615,16 @@ impl InitializationSystem<'_> {
         let contraction_val = contraction.value();
         let noise_val = noise.value();
         let mut drop_factor = false;
-        if reused
-            && moved > stop_val
-            && moved > contraction_val * scratch.last
-            && !(moved <= noise_val && scratch.last <= noise_val)
-        {
+        if reused && moved > contraction_val * scratch.last {
             drop_factor = true;
             if moved >= scratch.last || moved.is_nan() {
                 return Some(LegStageStep::SkipUpdate { drop_factor });
             }
         }
-        let settled = (scratch.rows.iter().zip(state.iter()).zip(slots)).all(|((change, unknown), slot)| {
-            change.abs() <= stop_val * self.size(workspace, slot) + stop_val * unknown.abs()
-        }) || (moved >= 0.5 * scratch.last && moved <= noise_val);
+        let settled = !drop_factor
+            && ((scratch.rows.iter().zip(state.iter()).zip(slots)).all(|((change, unknown), slot)| {
+                change.abs() <= stop_val * self.size(workspace, slot) + stop_val * unknown.abs()
+            }) || (moved > 0.0 && moved >= 0.5 * scratch.last && moved <= noise_val));
         scratch.last = moved;
         Some(LegStageStep::TakeUpdate { drop_factor, settled })
     }

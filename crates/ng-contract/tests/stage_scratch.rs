@@ -83,7 +83,7 @@ fn stepped(system: &InitializationSystem<'_>) -> StageScratch {
     scratch
 }
 
-fn a_kept_factor_move(times_the_last: f64, noise: f64) -> Option<LegStageStep> {
+fn a_second_move(times_the_last: f64, noise: f64, kept: bool) -> Option<LegStageStep> {
     let body = squares(1);
     let (root, last) = (1.0, 1e-11);
     let system = system(&body, (1.0 + root) * (1.0 + root));
@@ -102,6 +102,9 @@ fn a_kept_factor_move(times_the_last: f64, noise: f64) -> Option<LegStageStep> {
         })
     ));
     assert!(factored.is_some());
+    if !kept {
+        factored = None;
+    }
     workspace.unknowns_mut().fill(root + times_the_last * last);
     system.step_leg(&workspace, leg, &mut scratch, &mut factored, criteria)
 }
@@ -148,50 +151,114 @@ fn step_leg_refuses_a_workspace_of_another_system_with_a_scratch_of_its_own() {
 }
 
 #[test]
-fn a_leg_keeps_its_factors_while_two_moves_are_at_or_under_the_noise() {
+fn a_leg_move_at_or_under_the_noise_and_half_the_last_or_more_is_settled_only_on_fresh_factors() {
     assert!(matches!(
-        a_kept_factor_move(0.75, 1e-11),
-        Some(LegStageStep::TakeUpdate {
-            drop_factor: false,
-            ..
-        })
-    ));
-    assert!(matches!(
-        a_kept_factor_move(0.75, 0.0),
-        Some(LegStageStep::TakeUpdate {
-            drop_factor: true,
-            ..
-        })
-    ));
-}
-
-#[test]
-fn a_leg_drops_its_factors_when_the_last_move_is_over_the_noise() {
-    assert!(matches!(
-        a_kept_factor_move(0.75, 4.37e-12),
-        Some(LegStageStep::TakeUpdate {
-            drop_factor: true,
-            ..
-        })
-    ));
-}
-
-#[test]
-fn a_leg_drops_its_factors_and_skips_a_move_that_grows_past_the_noise() {
-    assert!(matches!(
-        a_kept_factor_move(3.0, 1e-11),
-        Some(LegStageStep::SkipUpdate { drop_factor: true })
-    ));
-}
-
-#[test]
-fn a_leg_move_at_or_under_the_noise_and_half_the_last_or_more_is_settled() {
-    assert!(matches!(
-        a_kept_factor_move(0.75, 1e-11),
+        a_second_move(0.75, 1e-11, false),
         Some(LegStageStep::TakeUpdate { settled: true, .. })
     ));
     assert!(matches!(
-        a_kept_factor_move(0.75, 0.0),
+        a_second_move(0.75, 0.0, false),
         Some(LegStageStep::TakeUpdate { settled: false, .. })
     ));
+    assert!(matches!(
+        a_second_move(0.75, 1e-11, true),
+        Some(LegStageStep::TakeUpdate {
+            drop_factor: true,
+            settled: false
+        })
+    ));
+}
+
+#[test]
+fn step_leg_with_zero_noise_does_not_settle_an_unconverged_large_scale_row() {
+    let origin = Position::new(measure(0.0), measure(0.0), measure(0.0));
+    let mut map = AnatomyBuilder::new();
+    map.site::<TissueSite>("body", origin);
+    let schema = Schema::new(map.finish().expect("anatomy")).expect("schema");
+    let scale_key = ParameterKey::new("fixture.scale");
+    let target_key = ParameterKey::new("fixture.target");
+    let body = assemble(schema, |mut body| {
+        let (mut laws, _) = body.cardiovascular()?.parts();
+        let scale = laws.parameter::<Dimensionless>(scale_key, Admissible::positive());
+        let target = laws.parameter::<Dimensionless>(target_key, Admissible::positive());
+        let unknown = laws.algebraic::<Dimensionless>("large", Admissible::finite());
+        let beat = RateClass::new(RateBand::Beat, 100_000_000)?;
+        let residual = laws.kernel(|mut k| {
+            let x = k.algebraic(&unknown);
+            let s = k.parameter(&scale);
+            let t = k.parameter(&target);
+            let sx = k.scale(s, x);
+            let sq = k.scale(sx, sx);
+            let diff = k.subtract(sq, t);
+            k.finish(diff, laws.every_mode(), beat)
+        });
+        laws.residual(&unknown, residual);
+        body.add(laws.finish());
+        body.compile()
+    })
+    .expect("compiled");
+    let period = NonZeroU64::new(SECOND).expect("non-zero");
+    let cycle = Cycle::new(period, NonZeroU32::new(4).expect("non-zero")).expect("cycle");
+    let mut packet = ParameterPacket::<SyntheticFixture>::periodic(cycle);
+    packet
+        .synthetic(
+            scale_key,
+            Binding::Body,
+            measure::<Dimensionless>(1e-308),
+            "synthetic",
+        )
+        .expect("once");
+    packet
+        .synthetic(
+            target_key,
+            Binding::Body,
+            measure::<Dimensionless>(0.81),
+            "synthetic",
+        )
+        .expect("once");
+    let row = body.rows()[0].kind();
+    packet
+        .start(row, measure::<Dimensionless>(1e308), "synthetic")
+        .expect("once");
+    packet
+        .row_scale(row, measure::<Dimensionless>(1e308))
+        .expect("once");
+    let parameters = body.bind(packet).expect("bound");
+    let port = BoundaryPort::new(Vec::new()).expect("port");
+    let request = InitializationRequest::at(SimTime::from_ns(0));
+    let system = body.initialization(parameters, port, request).expect("system");
+    let (mut workspace, leg) = seeded(&system);
+    let mut scratch = system.stage_scratch();
+    let mut factored = None;
+    let (stop, contraction, noise) = (measure(8.0 * f64::EPSILON), measure(0.5), measure(0.0));
+    let criteria = (&stop, &contraction, &noise);
+
+    let first = system.step_leg(&workspace, leg, &mut scratch, &mut factored, criteria);
+    assert!(matches!(
+        first,
+        Some(LegStageStep::TakeUpdate {
+            drop_factor: false,
+            settled: false
+        })
+    ));
+    system.apply_leg_scratch(&mut workspace, leg, &scratch);
+
+    let second = system.step_leg(&workspace, leg, &mut scratch, &mut factored, criteria);
+    match second {
+        Some(LegStageStep::TakeUpdate {
+            drop_factor: false,
+            settled: false,
+        }) => {}
+        Some(LegStageStep::TakeUpdate { drop_factor, settled }) => {
+            panic!(
+                "expected TakeUpdate {{ drop_factor: false, settled: false }}, got TakeUpdate {{ drop_factor: {drop_factor}, settled: {settled} }}"
+            );
+        }
+        Some(LegStageStep::SkipUpdate { drop_factor }) => {
+            panic!(
+                "expected TakeUpdate {{ drop_factor: false, settled: false }}, got SkipUpdate {{ drop_factor: {drop_factor} }}"
+            );
+        }
+        None => panic!("expected Some(TakeUpdate), got None"),
+    }
 }
