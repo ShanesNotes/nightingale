@@ -1614,12 +1614,12 @@ impl InitializationSystem<'_> {
         let stop_val = stop.value();
         let contraction_val = contraction.value();
         let noise_val = noise.value();
-        if reused && !(scratch.last.is_finite() && moved <= contraction_val * scratch.last) {
-            return Some(LegStageStep::SkipUpdate { drop_factor: true });
-        }
         let settled = (scratch.rows.iter().zip(state.iter()).zip(slots)).all(|((change, unknown), slot)| {
             change.abs() <= stop_val * self.size(workspace, slot) + stop_val * unknown.abs()
         }) || (moved > 0.0 && moved >= 0.5 * scratch.last && moved <= noise_val);
+        if reused && (!(scratch.last.is_finite() && moved <= contraction_val * scratch.last) || settled) {
+            return Some(LegStageStep::SkipUpdate { drop_factor: true });
+        }
         scratch.last = moved;
         Some(LegStageStep::TakeUpdate {
             drop_factor: false,

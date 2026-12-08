@@ -289,9 +289,14 @@ fn initialize(system: &InitializationSystem<'_>, body: &CompiledBody) -> Admissi
                 .fold(correction.time_share(&workspace), |most, share| {
                     if share > most { share } else { most }
                 });
-            // A move under kept factors that did not contract is the residual through a slope the state has left: it
-            // estimates no distance to the root, so it is not taken, and the step is made again on fresh factors.
-            if reused && !(last.is_finite() && moved <= CONTRACTION * last) {
+            // A move under kept factors is the residual through a slope the state has left, so it estimates no
+            // distance to the root: one that did not contract is not taken, and one small enough to stop on shows no
+            // root. Either is made again on fresh factors.
+            if reused
+                && (!(last.is_finite() && moved <= CONTRACTION * last)
+                    || moved <= NEWTON_STOP
+                    || (moved >= 0.5 * last && moved <= NOISE))
+            {
                 factored = None;
                 cached = Some(residuals);
                 continue;
