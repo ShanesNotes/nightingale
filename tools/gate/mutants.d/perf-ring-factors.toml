@@ -23,6 +23,20 @@ new = '''            && true'''
 test = "-p ng-contract --test stage_scratch a_leg_keeps_its_factors_while_two_moves_are_at_or_under_the_noise"
 
 [[mutant]]
+name = "leg-noise-keep-clause-reads-no-last"
+path = "crates/ng-contract/src/admission.rs"
+old = '''            && !(moved <= noise_val && scratch.last <= noise_val)'''
+new = '''            && !(moved <= noise_val)'''
+test = "-p ng-contract --test stage_scratch a_leg_drops_its_factors_when_the_last_move_is_over_the_noise"
+
+[[mutant]]
+name = "leg-noise-keep-clause-reads-no-move"
+path = "crates/ng-contract/src/admission.rs"
+old = '''            && !(moved <= noise_val && scratch.last <= noise_val)'''
+new = '''            && !(scratch.last <= noise_val)'''
+test = "-p ng-contract --test stage_scratch a_leg_drops_its_factors_and_skips_a_move_that_grows_past_the_noise"
+
+[[mutant]]
 name = "leg-noise-settled-clause-gone"
 path = "crates/ng-contract/src/admission.rs"
 old = '''        }) || (moved >= 0.5 * scratch.last && moved <= noise_val);'''
