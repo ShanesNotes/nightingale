@@ -253,6 +253,7 @@ fn initialize(system: &InitializationSystem<'_>, body: &CompiledBody) -> Admissi
     }
     for _ in 0..SWEEP_LIMIT {
         let mut last = f64::INFINITY;
+        let mut last_fresh = f64::INFINITY;
         let mut held_back = 0;
         let mut factored: Option<RingFactors<'_>> = None;
         let mut cached: Option<RingResiduals> = None;
@@ -313,10 +314,16 @@ fn initialize(system: &InitializationSystem<'_>, body: &CompiledBody) -> Admissi
             }
             cached = next_residuals;
             held_back = if stepped.leaving { held_back + 1 } else { 0 };
-            if held_back >= CLAMPED || moved <= NEWTON_STOP || (moved >= 0.5 * last && moved <= NOISE) {
+            if held_back >= CLAMPED
+                || moved <= NEWTON_STOP
+                || (!reused && moved >= 0.5 * last_fresh && moved <= NOISE)
+            {
                 break;
             }
             last = moved;
+            if !reused {
+                last_fresh = moved;
+            }
         }
         match system.sweep(&mut workspace) {
             Ok(true) => march(system, &mut workspace, RESEED_BEATS, false),
