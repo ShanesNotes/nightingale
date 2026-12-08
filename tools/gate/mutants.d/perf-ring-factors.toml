@@ -1,11 +1,21 @@
 [[mutant]]
-name = "ring-applies-a-kept-move-that-did-not-contract"
+name = "ring-applies-a-kept-move-within-twice-the-noise"
+path = "crates/ng-validate/src/initialize.rs"
+old = '''            if reused && !(last.is_finite() && moved <= CONTRACTION * last && moved > 2.0 * NOISE) {'''
+new = '''            if reused && !(last.is_finite() && moved <= CONTRACTION * last) {'''
+test = "-p ng-validate --test admission a_first_kept_move_below_stop_preserves_the_base_admitted_reading"
+
+[[mutant]]
+name = "ring-ends-on-a-kept-move-that-did-not-stand"
 path = "crates/ng-validate/src/initialize.rs"
 old = '''
-                cached = Some(residuals);
-                continue;'''
+                if reused {
+                    factored = None;
+                    cached = Some(residuals);
+                    continue;
+                }'''
 new = ''''''
-test = "-p ng-validate --test admission a_first_kept_move_below_stop_preserves_the_base_admitted_reading"
+test = "-p ng-validate --test admission admission_admits_rising_slope_logarithm_the_base_admits"
 
 [[mutant]]
 name = "dense-ring-factors-return-the-right-side"
