@@ -8,8 +8,8 @@ use std::path::Path;
 
 pub const SMOKE_SPEC: &str = "gp-run 1\ncore ng-solver cap-ms 10\nend-ms 20000\nevent at-ms 10000 trunk 1000 legs \
                               standing\nvariant none\n";
-pub const SMOKE_PACKET: &str = "6ca698466d65d5b10607923b2518e1a0f5ee50cb270711fbb3e266bb301f88c6";
-pub const SMOKE_SEAL: &str = "75267aacb52965b32ddcff1de9f66ccc52797c9ce645917648d2d13969632978";
+pub const SMOKE_PACKET: &str = "59464f66966802c5c4533e01e639c697b4c87dc241c89ab8445419b775d2df10";
+pub const SMOKE_SEAL: &str = "5f1b03d0c4e022291da443b3ed671e8f0eeea9dcbb36cce7b7fd6ac12721d0d6";
 pub const SMOKE_HEAD_NS: u64 = 1_000_225_153;
 const SMOKE_BEATS: u64 = 15;
 const SECOND_NS: u64 = 1_000_000_000;

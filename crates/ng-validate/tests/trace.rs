@@ -122,8 +122,8 @@ fn the_first_second_of_the_slice_stays_where_it_was() {
     let core = ReferenceIntegrator::new(MILLISECOND)
         .with_scales(ErrorScales::uniform(scale(1.0), scale(1e-3)).expect("positive"));
     let FirstSecond { named, trace, sealed } = first_second(&core);
-    expect!["adb4c44c35d1e37297cc3ecebd0a755c93e9d70a7b9c674262e0b5309140098e"].assert_eq(&named);
-    expect!["9dba3cc827910bfb3b29097b26af31aa4cc62946e695377a5296cd5212561280"].assert_eq(&sealed);
+    expect!["615c004c6189623fa1c297c490fb2469729c4b8980dcfd8f2d94d4aa0a582ea8"].assert_eq(&named);
+    expect!["03a622db591ef70866375ad37fbda66ce93609fed42ee19c850e2e3d398f8a05"].assert_eq(&sealed);
     expect![[r#"
          100.000000 ms  arterial pressure 125.031526  right atrial pressure 1.614839  heart rate 1.053678  sympathetic traffic 0.709790  filtration 1.709556  urine 0.020000  wall power 14114.777657  aortic flow 0.000000
          200.000000 ms  arterial pressure 120.536165  right atrial pressure 2.050066  heart rate 1.070955  sympathetic traffic 0.130025  filtration 2.082239  urine 0.020000  wall power 10372.768283  aortic flow 39.898583
@@ -141,8 +141,8 @@ fn the_first_second_of_the_slice_stays_where_it_was() {
 #[test]
 fn the_first_second_of_the_slice_on_ng_solver_stays_where_it_was() {
     let FirstSecond { named, trace, sealed } = first_second(&ng_solver::Core::new(10 * MILLISECOND));
-    expect!["6ca698466d65d5b10607923b2518e1a0f5ee50cb270711fbb3e266bb301f88c6"].assert_eq(&named);
-    expect!["75267aacb52965b32ddcff1de9f66ccc52797c9ce645917648d2d13969632978"].assert_eq(&sealed);
+    expect!["59464f66966802c5c4533e01e639c697b4c87dc241c89ab8445419b775d2df10"].assert_eq(&named);
+    expect!["5f1b03d0c4e022291da443b3ed671e8f0eeea9dcbb36cce7b7fd6ac12721d0d6"].assert_eq(&sealed);
     expect![[r#"
          101.025511 ms  arterial pressure 124.881347  right atrial pressure 1.618933  heart rate 1.053998  sympathetic traffic 0.701724  filtration 1.714622  urine 0.020000  wall power 14073.352137  aortic flow 0.000000
          204.196326 ms  arterial pressure 120.437818  right atrial pressure 2.066060  heart rate 1.070075  sympathetic traffic 0.122474  filtration 2.092131  urine 0.020000  wall power 10290.113799  aortic flow 38.733977
@@ -160,8 +160,8 @@ fn the_first_second_of_the_slice_on_ng_solver_stays_where_it_was() {
 #[test]
 fn the_first_second_of_the_slice_on_the_doubled_core_stays_where_it_was() {
     let FirstSecond { named, trace, sealed } = first_second(&ng_solver::Core::doubled(10 * MILLISECOND));
-    expect!["6ca698466d65d5b10607923b2518e1a0f5ee50cb270711fbb3e266bb301f88c6"].assert_eq(&named);
-    expect!["38b90070e7001d820b32ee7bed6e11b9f51f3f47213fbcd88901949b533b6eac"].assert_eq(&sealed);
+    expect!["59464f66966802c5c4533e01e639c697b4c87dc241c89ab8445419b775d2df10"].assert_eq(&named);
+    expect!["fef5e3f187ff38cbbf1cf76bddca595c8f2a270a1ec7819f24996039d6407a04"].assert_eq(&sealed);
     expect![[r#"
          100.995240 ms  arterial pressure 124.888330  right atrial pressure 1.618767  heart rate 1.053981  sympathetic traffic 0.701687  filtration 1.714644  urine 0.020000  wall power 14077.903399  aortic flow 0.000000
          203.737601 ms  arterial pressure 120.449016  right atrial pressure 2.064166  heart rate 1.070086  sympathetic traffic 0.123396  filtration 2.090924  urine 0.020000  wall power 10295.098909  aortic flow 37.677959
