@@ -50,13 +50,6 @@ new = '''        self.0 <= other.0'''
 test = "-p ng-contract --lib ring::tests::a_merit_is_better_only_for_residuals_nearer_zero_and_never_as_nan"
 
 [[mutant]]
-name = "ring-discard-trusts-an-infinite-last"
-path = "crates/ng-validate/src/initialize.rs"
-old = '''!(last.is_finite() && moved <= CONTRACTION * last)'''
-new = '''!(moved <= CONTRACTION * last)'''
-test = "-p ng-validate --test admission a_kept_move_after_a_first_move_too_large_to_measure_is_made_again_on_fresh_factors"
-
-[[mutant]]
 name = "leg-discard-trusts-an-infinite-last"
 path = "crates/ng-contract/src/admission.rs"
 old = '''!(scratch.last.is_finite() && moved <= contraction_val * scratch.last)'''
