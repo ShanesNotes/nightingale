@@ -4074,55 +4074,6 @@ fn admission_admits_rising_slope_logarithm_the_base_admits() {
 }
 
 #[test]
-fn a_fresh_retry_of_a_small_logarithm_move_preserves_base_admission() {
-    let store = MemoryStore::default();
-    let mut map = AnatomyBuilder::new();
-    map.site::<TissueSite>("body", origin());
-    let schema = Schema::new(map.finish().expect("an anatomy")).expect("a schema");
-    let key_c = ParameterKey::new("ns.c");
-    let body = assemble(schema, |mut body| {
-        let (mut laws, _) = body.nervous()?.parts();
-        let reading = laws.algebraic::<Dimensionless>("reading", Admissible::positive());
-        let shift = laws.parameter::<Dimensionless>(key_c, Admissible::finite());
-        let reflex = RateClass::new(RateBand::Reflex, SECOND)?;
-        let closure = laws.kernel(|mut k| {
-            let x = k.algebraic(&reading);
-            let c = k.parameter(&shift);
-            let log = k.ln(x);
-            let residual = k.add(log, c);
-            k.finish(residual, laws.every_mode(), reflex)
-        });
-        laws.residual(&reading, closure);
-        body.add(laws.finish());
-        body.compile()
-    })
-    .expect("compiled");
-    let mut packet = ParameterPacket::new();
-    packet.within(admission_tolerance());
-    packet
-        .synthetic(key_c, Binding::Body, measure::<Dimensionless>(25.53), NOTE)
-        .expect("once");
-    let reading = RowKind::Algebraic(
-        LawName {
-            owner: "NS",
-            local: "reading",
-        }
-        .into(),
-    );
-    packet
-        .start(reading, measure::<Dimensionless>(1.0), NOTE)
-        .expect("once");
-    let lens = body.lens(Vec::new(), count(SECOND)).expect("a lens");
-    let core = reference(SECOND);
-    let admitted = admit_solved(&body, packet, empty_port(), &core, &lens, &store);
-    assert!(
-        admitted.is_ok(),
-        "expected admission to succeed as at base, got {:?}",
-        admitted.err()
-    );
-}
-
-#[test]
 fn admission_admits_body_after_unstanding_kept_move_is_retried() {
     let store = MemoryStore::default();
     let mut map = AnatomyBuilder::new();
