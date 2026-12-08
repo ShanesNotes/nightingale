@@ -151,7 +151,7 @@ fn step_leg_refuses_a_workspace_of_another_system_with_a_scratch_of_its_own() {
 }
 
 #[test]
-fn a_leg_move_at_or_under_the_noise_and_half_the_last_or_more_is_settled_only_on_fresh_factors() {
+fn a_leg_move_at_or_under_the_noise_and_half_the_last_or_more_settles_fresh_and_skips_kept() {
     assert!(matches!(
         a_second_move(0.75, 1e-11, false),
         Some(LegStageStep::TakeUpdate { settled: true, .. })
@@ -162,10 +162,7 @@ fn a_leg_move_at_or_under_the_noise_and_half_the_last_or_more_is_settled_only_on
     ));
     assert!(matches!(
         a_second_move(0.75, 1e-11, true),
-        Some(LegStageStep::TakeUpdate {
-            drop_factor: true,
-            settled: false
-        })
+        Some(LegStageStep::SkipUpdate { drop_factor: true })
     ));
 }
 
