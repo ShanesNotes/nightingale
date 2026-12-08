@@ -4023,3 +4023,70 @@ fn a_first_kept_move_below_stop_preserves_the_base_admitted_reading() {
         "admitted {admitted:.16}, differs from base {base_admitted:.16} by {diff:e} (limit 1e-9)"
     );
 }
+
+#[test]
+fn a_kept_move_after_a_first_move_too_large_to_measure_is_made_again_on_fresh_factors() {
+    let store = MemoryStore::default();
+    let mut map = AnatomyBuilder::new();
+    map.site::<TissueSite>("body", origin());
+    let schema = Schema::new(map.finish().expect("an anatomy")).expect("a schema");
+    let key_a = ParameterKey::new("ns.a");
+    let key_d = ParameterKey::new("ns.d");
+    let key_r = ParameterKey::new("ns.r");
+    let body = assemble(schema, |mut body| {
+        let (mut laws, _) = body.nervous()?.parts();
+        let reading = laws.algebraic::<Dimensionless>("reading", Admissible::finite());
+        let slope = laws.parameter::<Dimensionless>(key_a, Admissible::positive());
+        let knee = laws.parameter::<Dimensionless>(key_d, Admissible::positive());
+        let root = laws.parameter::<Dimensionless>(key_r, Admissible::finite());
+        let reflex = RateClass::new(RateBand::Reflex, SECOND)?;
+        let closure = laws.kernel(|mut k| {
+            let x = k.algebraic(&reading);
+            let r = k.parameter(&root);
+            let a = k.parameter(&slope);
+            let d = k.parameter(&knee);
+            let u = k.subtract(x, r);
+            let u2 = k.scale(u, u);
+            let u3 = k.scale(u2, u);
+            let den = k.add(d, u2);
+            let frac = k.divide(u3, den);
+            let frac = k.as_dimension::<_, Dimensionless>(frac);
+            let lin = k.scale(a, u);
+            let residual = k.add(lin, frac);
+            k.finish(residual, laws.every_mode(), reflex)
+        });
+        laws.residual(&reading, closure);
+        body.add(laws.finish());
+        body.compile()
+    })
+    .expect("compiled");
+    let mut packet = ParameterPacket::new();
+    packet.within(admission_tolerance());
+    for (key, value) in [(key_a, 1e-9), (key_d, 5e-7), (key_r, 10.0)] {
+        packet
+            .synthetic(key, Binding::Body, measure::<Dimensionless>(value), NOTE)
+            .expect("once");
+    }
+    let reading = RowKind::Algebraic(
+        LawName {
+            owner: "NS",
+            local: "reading",
+        }
+        .into(),
+    );
+    packet
+        .start(reading, measure::<Dimensionless>(0.0), NOTE)
+        .expect("once");
+    packet
+        .row_scale(reading, measure::<Dimensionless>(f64::MIN_POSITIVE))
+        .expect("once");
+    let lens = body.lens(Vec::new(), count(SECOND)).expect("a lens");
+    let core = reference(SECOND);
+    let solved = admit_solved(&body, packet, empty_port(), &core, &lens, &store).expect("solved");
+    let admitted = hi(solved.session.record().accepted().value(body.rows()[0].id()));
+    let diff = (admitted - 10.0).abs();
+    assert!(
+        diff <= 1e-9 * 10.0,
+        "admitted {admitted:.16}, differs from the root 10 by {diff:e} (limit 1e-8)"
+    );
+}

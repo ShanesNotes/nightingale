@@ -638,4 +638,70 @@ mod tests {
             outcome.updates
         );
     }
+
+    #[test]
+    fn a_leg_solved_twice_on_one_held_buffer_reads_only_its_own_states() {
+        fn measure<U>(value: f64) -> Measure<U> {
+            Measure::new(value).expect("finite")
+        }
+        let origin = Position::new(measure(0.0), measure(0.0), measure(0.0));
+        let mut map = AnatomyBuilder::new();
+        map.site::<TissueSite>("body", origin);
+        let schema = Schema::new(map.finish().expect("anatomy")).expect("schema");
+        let base_key = ParameterKey::new("fixture.base");
+        let target_key = ParameterKey::new("fixture.target");
+        let body = assemble(schema, |mut body| {
+            let (mut laws, _) = body.cardiovascular()?.parts();
+            let base = laws.parameter::<Dimensionless>(base_key, Admissible::positive());
+            let target = laws.parameter::<Dimensionless>(target_key, Admissible::positive());
+            let delta = laws.algebraic::<Dimensionless>("delta", Admissible::finite());
+            let beat = RateClass::new(RateBand::Beat, 100_000_000)?;
+            let residual = laws.kernel(|mut k| {
+                let x = k.algebraic(&delta);
+                let b = k.parameter(&base);
+                let t = k.parameter(&target);
+                let sum = k.add(b, x);
+                let sq = k.scale(sum, sum);
+                let diff = k.subtract(sq, t);
+                k.finish(diff, laws.every_mode(), beat)
+            });
+            laws.residual(&delta, residual);
+            body.add(laws.finish());
+            body.compile()
+        })
+        .expect("compiled");
+        let period = NonZeroU64::new(1_000_000_000).expect("non-zero");
+        let cycle = Cycle::new(period, NonZeroU32::new(4).expect("non-zero")).expect("cycle");
+        let mut packet = ParameterPacket::<SyntheticFixture>::periodic(cycle);
+        packet.within(admission_tolerance());
+        for (key, value) in [(base_key, 1.0), (target_key, 2.25)] {
+            packet
+                .synthetic(key, Binding::Body, measure::<Dimensionless>(value), "synthetic")
+                .expect("once");
+        }
+        let row = body.rows()[0].kind();
+        packet
+            .start(row, measure::<Dimensionless>(0.0), "synthetic")
+            .expect("once");
+        let lens = body.lens(Vec::new(), period).expect("lens");
+        let port = BoundaryPort::new(Vec::new()).expect("port");
+        let system = system(&body, packet, port, &lens, SimTime::from_ns(0)).expect("system");
+        let mut workspace = system.workspace();
+        let leg = workspace.legs_of(1)[0];
+        let (mut held, mut scratch) = (Vec::new(), system.stage_scratch());
+        let mut solve = |workspace: &mut AdmissionWorkspace| {
+            system.seed(workspace, leg);
+            let outcome = solve_leg(&system, workspace, leg, &mut held, &mut scratch).expect("solved");
+            let bits: Vec<u64> = workspace
+                .unknowns_mut()
+                .iter()
+                .map(|value| value.to_bits())
+                .collect();
+            (outcome.updates, outcome.settled, bits)
+        };
+        let first = solve(&mut workspace);
+        let second = solve(&mut workspace);
+        assert!(first.0 > 1, "the leg takes more than one update");
+        assert_eq!(first, second, "the second solve read the first solve's states");
+    }
 }
