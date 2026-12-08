@@ -1614,7 +1614,7 @@ impl InitializationSystem<'_> {
         let stop_val = stop.value();
         let contraction_val = contraction.value();
         let noise_val = noise.value();
-        if reused && moved > contraction_val * scratch.last {
+        if reused && !(scratch.last.is_finite() && moved <= contraction_val * scratch.last) {
             return Some(LegStageStep::SkipUpdate { drop_factor: true });
         }
         let settled = (scratch.rows.iter().zip(state.iter()).zip(slots)).all(|((change, unknown), slot)| {
