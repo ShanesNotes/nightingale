@@ -555,12 +555,10 @@ pub struct StageScratch {
     entries: Vec<f64>,
     rows: Vec<f64>,
     last: f64,
-    last_fresh: f64,
 }
 impl StageScratch {
     pub fn reset_leg(&mut self) {
         self.last = f64::INFINITY;
-        self.last_fresh = f64::INFINITY;
     }
 }
 
@@ -1511,7 +1509,6 @@ impl InitializationSystem<'_> {
             entries: Vec::with_capacity(pattern_len),
             rows: Vec::with_capacity(self.width()),
             last: f64::INFINITY,
-            last_fresh: f64::INFINITY,
         }
     }
     pub fn step_leg<'s>(
@@ -1520,11 +1517,8 @@ impl InitializationSystem<'_> {
         leg: LegHandle,
         scratch: &mut StageScratch,
         factored: &mut Option<Factors<'s>>,
-        criteria: (
-            &Measure<Dimensionless>,
-            &Measure<Dimensionless>,
-            &Measure<Dimensionless>,
-        ),
+        stop: &Measure<Dimensionless>,
+        contraction: &Measure<Dimensionless>,
     ) -> Option<LegStageStep> {
         self.check(workspace).ok()?;
         if scratch.system != self.identity {
@@ -1613,25 +1607,20 @@ impl InitializationSystem<'_> {
         let moved = (scratch.rows.iter().zip(state.iter()).zip(slots.clone()))
             .map(|((change, unknown), slot)| change.abs() / (self.size(workspace, slot) + unknown.abs()))
             .fold(0.0, |most, share| if share > most { share } else { most });
-        let (stop, contraction, noise) = criteria;
         let stop_val = stop.value();
         let contraction_val = contraction.value();
-        let noise_val = noise.value();
-        let noise_last = if reused { scratch.last } else { scratch.last_fresh };
+        let mut drop_factor = false;
+        if reused && moved > stop_val && moved > contraction_val * scratch.last {
+            drop_factor = true;
+            if moved >= scratch.last || moved.is_nan() {
+                return Some(LegStageStep::SkipUpdate { drop_factor });
+            }
+        }
         let settled = (scratch.rows.iter().zip(state.iter()).zip(slots)).all(|((change, unknown), slot)| {
             change.abs() <= stop_val * self.size(workspace, slot) + stop_val * unknown.abs()
-        }) || (moved > 0.0 && moved >= 0.5 * noise_last && moved <= noise_val);
-        if reused && (!(scratch.last.is_finite() && moved <= contraction_val * scratch.last) || settled) {
-            return Some(LegStageStep::SkipUpdate { drop_factor: true });
-        }
+        });
         scratch.last = moved;
-        if !reused {
-            scratch.last_fresh = moved;
-        }
-        Some(LegStageStep::TakeUpdate {
-            drop_factor: false,
-            settled,
-        })
+        Some(LegStageStep::TakeUpdate { drop_factor, settled })
     }
     pub fn apply_leg_scratch(
         &self,
