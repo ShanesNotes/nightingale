@@ -303,6 +303,12 @@ fn initialize(system: &InitializationSystem<'_>, body: &CompiledBody) -> Admissi
             }
             let (stepped, next_residuals) = step(system, &amounts, &mut workspace, &residuals, &correction);
             if !stepped.stood {
+                // The old slope alone can throw a kept move past every place the laws have a value.
+                if reused {
+                    factored = None;
+                    cached = Some(residuals);
+                    continue;
+                }
                 return workspace;
             }
             cached = next_residuals;
