@@ -240,7 +240,6 @@ fn initialize(system: &InitializationSystem<'_>, body: &CompiledBody) -> Admissi
     }
     for _ in 0..SWEEP_LIMIT {
         let mut last = f64::INFINITY;
-        let mut last_fresh = f64::INFINITY;
         let mut held_back = 0;
         let mut factored: Option<RingFactors<'_>> = None;
         let mut cached: Option<RingResiduals> = None;
@@ -278,13 +277,9 @@ fn initialize(system: &InitializationSystem<'_>, body: &CompiledBody) -> Admissi
                     if share > most { share } else { most }
                 });
             // A move under kept factors is the residual through a slope the state has left, so it estimates no
-            // distance to the root: one that did not contract is not taken, and one small enough to stop on shows no
-            // root. Either is made again on fresh factors.
-            if reused
-                && (!(last.is_finite() && moved <= CONTRACTION * last)
-                    || moved <= NEWTON_STOP
-                    || (moved >= 0.5 * last && moved <= NOISE))
-            {
+            // distance to the root. One that did not contract, or is within twice the noise (the largest `last` the
+            // noise clause stops against, so only fresh moves meet a convergence clause), is made again fresh.
+            if reused && !(last.is_finite() && moved <= CONTRACTION * last && moved > 2.0 * NOISE) {
                 factored = None;
                 cached = Some(residuals);
                 continue;
@@ -300,17 +295,13 @@ fn initialize(system: &InitializationSystem<'_>, body: &CompiledBody) -> Admissi
                 return workspace;
             }
             cached = next_residuals;
+            // Rounding keeps a store moving past where any row can improve, so an update that has stopped
+            // shrinking this close to rounding has nothing left to give.
             held_back = if stepped.leaving { held_back + 1 } else { 0 };
-            if held_back >= CLAMPED
-                || moved <= NEWTON_STOP
-                || (!reused && moved >= 0.5 * last_fresh && moved <= NOISE)
-            {
+            if held_back >= CLAMPED || moved <= NEWTON_STOP || (moved >= 0.5 * last && moved <= NOISE) {
                 break;
             }
             last = moved;
-            if !reused {
-                last_fresh = moved;
-            }
         }
         match system.sweep(&mut workspace) {
             Ok(true) => march(system, &mut workspace, RESEED_BEATS, false),

@@ -27,10 +27,3 @@ path = "crates/ng-contract/src/admission.rs"
 old = '''        self.0 < other.0'''
 new = '''        self.0 <= other.0'''
 test = "-p ng-contract --lib ring::tests::a_merit_is_better_only_for_residuals_nearer_zero_and_never_as_nan"
-
-[[mutant]]
-name = "ring-noise-compares-a-fresh-move-with-a-kept-one"
-path = "crates/ng-validate/src/initialize.rs"
-old = '''                || (!reused && moved >= 0.5 * last_fresh && moved <= NOISE)'''
-new = '''                || (moved >= 0.5 * last && moved <= NOISE)'''
-test = "-p ng-validate --test admission a_fresh_retry_of_a_small_logarithm_move_preserves_base_admission"
