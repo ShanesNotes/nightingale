@@ -167,6 +167,38 @@ fn a_leg_move_at_or_under_the_noise_and_half_the_last_or_more_settles_fresh_and_
 }
 
 #[test]
+fn a_fresh_move_at_the_noise_after_an_applied_kept_move_does_not_settle_against_it() {
+    let body = squares(1);
+    let (root, first) = (1.0, 1e-11);
+    let system = system(&body, (1.0 + root) * (1.0 + root));
+    let (mut workspace, leg) = seeded(&system);
+    let mut scratch = system.stage_scratch();
+    let mut factored = None;
+    let (stop, contraction, noise) = (measure(8.0 * f64::EPSILON), measure(0.5), measure(1e-11));
+    let criteria = (&stop, &contraction, &noise);
+    workspace.unknowns_mut().fill(root + first);
+    let fresh = system.step_leg(&workspace, leg, &mut scratch, &mut factored, criteria);
+    assert!(matches!(
+        fresh,
+        Some(LegStageStep::TakeUpdate { settled: false, .. })
+    ));
+    assert!(factored.is_some());
+    workspace.unknowns_mut().fill(root + 0.4 * first);
+    let kept = system.step_leg(&workspace, leg, &mut scratch, &mut factored, criteria);
+    assert!(matches!(
+        kept,
+        Some(LegStageStep::TakeUpdate { settled: false, .. })
+    ));
+    factored = None;
+    workspace.unknowns_mut().fill(root + 0.3 * first);
+    let third = system.step_leg(&workspace, leg, &mut scratch, &mut factored, criteria);
+    assert!(matches!(
+        third,
+        Some(LegStageStep::TakeUpdate { settled: false, .. })
+    ));
+}
+
+#[test]
 fn step_leg_with_zero_noise_does_not_settle_an_unconverged_large_scale_row() {
     let origin = Position::new(measure(0.0), measure(0.0), measure(0.0));
     let mut map = AnatomyBuilder::new();

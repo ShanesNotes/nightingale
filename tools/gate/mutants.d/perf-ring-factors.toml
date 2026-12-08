@@ -5,7 +5,7 @@ old = '''
                 cached = Some(residuals);
                 continue;'''
 new = ''''''
-test = "-p ng-validate --test admission admitted_value_does_not_drift_past_one_part_in_a_billion_from_base_under_kept_factors"
+test = "-p ng-validate --test admission a_first_kept_move_below_stop_preserves_the_base_admitted_reading"
 
 [[mutant]]
 name = "leg-never-discards-a-kept-move"
@@ -17,15 +17,15 @@ test = "-p ng-contract --test stage_scratch a_leg_move_at_or_under_the_noise_and
 [[mutant]]
 name = "leg-noise-settled-clause-gone"
 path = "crates/ng-contract/src/admission.rs"
-old = '''        }) || (moved > 0.0 && moved >= 0.5 * scratch.last && moved <= noise_val);'''
+old = '''        }) || (moved > 0.0 && moved >= 0.5 * noise_last && moved <= noise_val);'''
 new = '''        });'''
 test = "-p ng-contract --test stage_scratch a_leg_move_at_or_under_the_noise_and_half_the_last_or_more_settles_fresh_and_skips_kept"
 
 [[mutant]]
 name = "leg-noise-settles-a-move-of-zero"
 path = "crates/ng-contract/src/admission.rs"
-old = '''        }) || (moved > 0.0 && moved >= 0.5 * scratch.last && moved <= noise_val);'''
-new = '''        }) || (moved >= 0.5 * scratch.last && moved <= noise_val);'''
+old = '''        }) || (moved > 0.0 && moved >= 0.5 * noise_last && moved <= noise_val);'''
+new = '''        }) || (moved >= 0.5 * noise_last && moved <= noise_val);'''
 test = "-p ng-contract --test stage_scratch step_leg_with_zero_noise_does_not_settle_an_unconverged_large_scale_row"
 
 [[mutant]]
@@ -63,3 +63,17 @@ old = '''    held.clear();
 '''
 new = ''''''
 test = "-p ng-validate --lib initialize::tests::a_leg_solved_twice_on_one_held_buffer_reads_only_its_own_states"
+
+[[mutant]]
+name = "ring-noise-compares-a-fresh-move-with-a-kept-one"
+path = "crates/ng-validate/src/initialize.rs"
+old = '''                || (!reused && moved >= 0.5 * last_fresh && moved <= NOISE)'''
+new = '''                || (moved >= 0.5 * last && moved <= NOISE)'''
+test = "-p ng-validate --test admission a_fresh_retry_of_a_small_logarithm_move_preserves_base_admission"
+
+[[mutant]]
+name = "leg-noise-compares-a-fresh-move-with-a-kept-one"
+path = "crates/ng-contract/src/admission.rs"
+old = '''        let noise_last = if reused { scratch.last } else { scratch.last_fresh };'''
+new = '''        let noise_last = scratch.last;'''
+test = "-p ng-contract --test stage_scratch a_fresh_move_at_the_noise_after_an_applied_kept_move_does_not_settle_against_it"
