@@ -259,3 +259,27 @@ fn step_leg_with_zero_noise_does_not_settle_an_unconverged_large_scale_row() {
         None => panic!("expected Some(TakeUpdate), got None"),
     }
 }
+
+#[test]
+fn a_kept_move_against_an_infinite_last_move_is_discarded() {
+    let body = squares(1);
+    let system = system(&body, 4.0);
+    let (mut workspace, leg) = seeded(&system);
+    let mut scratch = system.stage_scratch();
+    let mut factored = None;
+    let (stop, contraction, noise) = (measure(8.0 * f64::EPSILON), measure(0.5), measure(1e-11));
+    let criteria = (&stop, &contraction, &noise);
+    let first = system.step_leg(&workspace, leg, &mut scratch, &mut factored, criteria);
+    assert!(matches!(
+        first,
+        Some(LegStageStep::TakeUpdate { settled: false, .. })
+    ));
+    assert!(factored.is_some());
+    system.apply_leg_scratch(&mut workspace, leg, &scratch);
+    scratch.reset_leg();
+    let kept = system.step_leg(&workspace, leg, &mut scratch, &mut factored, criteria);
+    assert!(
+        matches!(kept, Some(LegStageStep::SkipUpdate { drop_factor: true })),
+        "a kept move against an infinite last move was not discarded"
+    );
+}
