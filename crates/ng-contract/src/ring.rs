@@ -2516,6 +2516,14 @@ mod tests {
         for (a, b) in d_direct.slots().iter().zip(d_reused.slots()) {
             assert!((a - b).abs() / (1.0 + a.abs()) < 1e-12);
         }
+        let d_rhs2: Vec<f64> = (0..d_res.as_slice().len())
+            .map(|i| ((i % 3) as f64 - 2.0) * 0.75)
+            .collect();
+        let d_direct2 = dense_sys.ring(&dense_ws, &d_jac, &d_rhs2).expect("ring2");
+        let d_reused2 = d_factors.solve(&RingResiduals::from_vec(d_rhs2));
+        for (a, b) in d_direct2.iter().zip(d_reused2.slots()) {
+            assert!((a - b).abs() / (1.0 + a.abs()) < 1e-12);
+        }
 
         for intervals in [2_u32, 6_u32] {
             let period = NonZeroU64::new(600_000_000).unwrap();
@@ -2577,5 +2585,77 @@ mod tests {
                 assert!(rel < 1e-11, "rhs2 intervals={intervals} slot={i}: {rel:e}");
             }
         }
+    }
+
+    fn still_chain(body: &crate::CompiledBody) -> crate::InitializationSystem<'_> {
+        use crate::*;
+        let mut packet = ParameterPacket::<SyntheticFixture>::new();
+        (packet.synthetic(
+            ParameterKey::new("synthetic p"),
+            Binding::Body,
+            Measure::<Dimensionless>::new(0.5).expect("finite"),
+            "synthetic",
+        ))
+        .expect("a parameter");
+        packet.start_rest(body, |_| 0.0, "synthetic").expect("a start");
+        (body.initialization(
+            body.bind(packet).expect("bound"),
+            BoundaryPort::new(vec![]).expect("no inputs"),
+            InitializationRequest::at(SimTime::from_ns(0)),
+        ))
+        .expect("a system")
+    }
+
+    #[test]
+    fn factor_ring_names_the_slot_no_row_reads() {
+        let body = chain_body().expect("a chain");
+        let system = still_chain(&body);
+        let workspace = system.workspace();
+        let laid = system.linearize(&workspace).expect("a ring");
+        let view = laid.view();
+        let total = view.row_offsets().len() - 1;
+        let (mut offsets, mut columns, mut values) = (vec![0], Vec::new(), Vec::new());
+        for row in 0..total {
+            for entry in view.row_offsets()[row]..view.row_offsets()[row + 1] {
+                let column = view.columns()[entry].index();
+                if column != 2 {
+                    columns.push(UnknownId::at(column));
+                    values.push(view.values()[entry]);
+                }
+            }
+            offsets.push(columns.len());
+        }
+        let singular = Jacobian::of_parts(offsets, columns, values);
+        assert!(system.factor_ring(&workspace, &laid).is_ok());
+        assert_eq!(system.factor_ring(&workspace, &singular).err(), Some(2));
+        assert_eq!(
+            system.ring(&workspace, &singular, &vec![0.0; total]).err(),
+            Some(2)
+        );
+    }
+
+    #[test]
+    fn a_merit_is_better_only_for_residuals_nearer_zero_and_never_as_nan() {
+        use crate::RingResiduals;
+        let body = chain_body().expect("a chain");
+        let system = still_chain(&body);
+        let (mut far, mut near) = (system.workspace(), system.workspace());
+        for (at, (out, inside)) in (far.unknowns_mut().iter_mut())
+            .zip(near.unknowns_mut())
+            .enumerate()
+        {
+            *out = 1.0 + 0.25 * at as f64;
+            *inside = 0.01 * *out;
+        }
+        let merit = |residuals: &RingResiduals| system.merit_of(&far, residuals);
+        let farther = system.evaluate_ring(&far).expect("far");
+        let nearer = system.evaluate_ring(&near).expect("near");
+        let again = system.evaluate_ring(&far).expect("far again");
+        assert!(merit(&nearer).is_better_than(merit(&farther)));
+        assert!(!merit(&farther).is_better_than(merit(&nearer)));
+        assert!(!merit(&again).is_better_than(merit(&farther)));
+        assert!(!merit(&farther).is_better_than(merit(&again)));
+        let nan = RingResiduals::from_vec(vec![f64::NAN; farther.as_slice().len()]);
+        assert!(!merit(&nan).is_better_than(merit(&farther)));
     }
 }
