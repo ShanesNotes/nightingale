@@ -1,47 +1,16 @@
 [[mutant]]
 name = "ring-never-drops-kept-factors"
 path = "crates/ng-validate/src/initialize.rs"
-old = '''            if reused
-                && moved > NEWTON_STOP'''
-new = '''            if false
-                && reused
-                && moved > NEWTON_STOP'''
+old = '''            let stale = reused && moved > CONTRACTION * last;'''
+new = '''            let stale = false && reused && moved > CONTRACTION * last;'''
 test = "-p ng-validate --test admission a_cycle_mean_anchor_is_met_as_a_cycle_mean_not_an_instant"
-
-[[mutant]]
-name = "ring-noise-clause-gone"
-path = "crates/ng-validate/src/initialize.rs"
-old = '''                && !(moved <= NOISE && last <= NOISE)'''
-new = '''                && true'''
-test = "-p ng-validate --test body_run the_whole_body_admits_runs_its_first_minute_and_holds_its_pins"
-
-[[mutant]]
-name = "leg-noise-keep-clause-gone"
-path = "crates/ng-contract/src/admission.rs"
-old = '''            && !(moved <= noise_val && scratch.last <= noise_val)'''
-new = '''            && true'''
-test = "-p ng-contract --test stage_scratch a_leg_keeps_its_factors_while_two_moves_are_at_or_under_the_noise"
-
-[[mutant]]
-name = "leg-noise-keep-clause-reads-no-last"
-path = "crates/ng-contract/src/admission.rs"
-old = '''            && !(moved <= noise_val && scratch.last <= noise_val)'''
-new = '''            && !(moved <= noise_val)'''
-test = "-p ng-contract --test stage_scratch a_leg_drops_its_factors_when_the_last_move_is_over_the_noise"
-
-[[mutant]]
-name = "leg-noise-keep-clause-reads-no-move"
-path = "crates/ng-contract/src/admission.rs"
-old = '''            && !(moved <= noise_val && scratch.last <= noise_val)'''
-new = '''            && !(scratch.last <= noise_val)'''
-test = "-p ng-contract --test stage_scratch a_leg_drops_its_factors_and_skips_a_move_that_grows_past_the_noise"
 
 [[mutant]]
 name = "leg-noise-settled-clause-gone"
 path = "crates/ng-contract/src/admission.rs"
-old = '''        }) || (moved >= 0.5 * scratch.last && moved <= noise_val);'''
-new = '''        });'''
-test = "-p ng-contract --test stage_scratch a_leg_move_at_or_under_the_noise_and_half_the_last_or_more_is_settled"
+old = '''            }) || (moved > 0.0 && moved >= 0.5 * scratch.last && moved <= noise_val));'''
+new = '''            }));'''
+test = "-p ng-contract --test stage_scratch a_leg_move_at_or_under_the_noise_and_half_the_last_or_more_is_settled_only_on_fresh_factors"
 
 [[mutant]]
 name = "dense-ring-factors-return-the-right-side"
