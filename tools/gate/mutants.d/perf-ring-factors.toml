@@ -1,0 +1,51 @@
+[[mutant]]
+name = "ring-never-drops-kept-factors"
+path = "crates/ng-validate/src/initialize.rs"
+old = '''            if reused
+                && moved > NEWTON_STOP'''
+new = '''            if false
+                && reused
+                && moved > NEWTON_STOP'''
+test = "-p ng-validate --test admission a_cycle_mean_anchor_is_met_as_a_cycle_mean_not_an_instant"
+
+[[mutant]]
+name = "ring-noise-clause-gone"
+path = "crates/ng-validate/src/initialize.rs"
+old = '''                && !(moved <= NOISE && last <= NOISE)'''
+new = '''                && true'''
+test = "-p ng-validate --test body_run the_whole_body_admits_runs_its_first_minute_and_holds_its_pins"
+
+[[mutant]]
+name = "leg-noise-keep-clause-gone"
+path = "crates/ng-contract/src/admission.rs"
+old = '''            && !(moved <= noise_val && scratch.last <= noise_val)'''
+new = '''            && true'''
+test = "-p ng-contract --test stage_scratch a_leg_keeps_its_factors_while_two_moves_are_at_or_under_the_noise"
+
+[[mutant]]
+name = "leg-noise-settled-clause-gone"
+path = "crates/ng-contract/src/admission.rs"
+old = '''        }) || (moved >= 0.5 * scratch.last && moved <= noise_val);'''
+new = '''        });'''
+test = "-p ng-contract --test stage_scratch a_leg_move_at_or_under_the_noise_and_half_the_last_or_more_is_settled"
+
+[[mutant]]
+name = "dense-ring-factors-return-the-right-side"
+path = "crates/ng-contract/src/ring.rs"
+old = '''            RingKind::Dense { lu } => lu.solve(right),'''
+new = '''            RingKind::Dense { .. } => right.to_vec(),'''
+test = "-p ng-contract --lib ring::tests::factor_ring_solve_matches_direct_ring_solve_on_periodic_and_dense_systems"
+
+[[mutant]]
+name = "factor-ring-names-slot-zero"
+path = "crates/ng-contract/src/ring.rs"
+old = '''            let lu = CornerLu::factor(matrix, total)?;'''
+new = '''            let lu = CornerLu::factor(matrix, total).map_err(|_| 0_usize)?;'''
+test = "-p ng-contract --lib ring::tests::factor_ring_names_the_slot_no_row_reads"
+
+[[mutant]]
+name = "merit-equal-is-better"
+path = "crates/ng-contract/src/admission.rs"
+old = '''        self.0 < other.0'''
+new = '''        self.0 <= other.0'''
+test = "-p ng-contract --lib ring::tests::a_merit_is_better_only_for_residuals_nearer_zero_and_never_as_nan"

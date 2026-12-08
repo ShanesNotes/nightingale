@@ -83,6 +83,29 @@ fn stepped(system: &InitializationSystem<'_>) -> StageScratch {
     scratch
 }
 
+fn a_kept_factor_move_three_quarters_of_the_last(noise: f64) -> Option<LegStageStep> {
+    let body = squares(1);
+    let (root, last) = (1.0, 1e-11);
+    let system = system(&body, (1.0 + root) * (1.0 + root));
+    let (mut workspace, leg) = seeded(&system);
+    let mut scratch = system.stage_scratch();
+    let mut factored = None;
+    let (stop, contraction, noise) = (measure(8.0 * f64::EPSILON), measure(0.5), measure(noise));
+    let criteria = (&stop, &contraction, &noise);
+    workspace.unknowns_mut().fill(root + last);
+    let first = system.step_leg(&workspace, leg, &mut scratch, &mut factored, criteria);
+    assert!(matches!(
+        first,
+        Some(LegStageStep::TakeUpdate {
+            drop_factor: false,
+            settled: false
+        })
+    ));
+    assert!(factored.is_some());
+    workspace.unknowns_mut().fill(root + 0.75 * last);
+    system.step_leg(&workspace, leg, &mut scratch, &mut factored, criteria)
+}
+
 fn bits(workspace: &mut AdmissionWorkspace) -> Vec<u64> {
     workspace
         .unknowns_mut()
@@ -122,4 +145,34 @@ fn step_leg_refuses_a_workspace_of_another_system_with_a_scratch_of_its_own() {
     let ((own, leg), (foreign, _)) = (seeded(&four), seeded(&nine));
     assert!(step(&four, &own, leg, &mut four.stage_scratch()).is_some());
     assert!(step(&four, &foreign, leg, &mut four.stage_scratch()).is_none());
+}
+
+#[test]
+fn a_leg_keeps_its_factors_while_two_moves_are_at_or_under_the_noise() {
+    assert!(matches!(
+        a_kept_factor_move_three_quarters_of_the_last(1e-11),
+        Some(LegStageStep::TakeUpdate {
+            drop_factor: false,
+            ..
+        })
+    ));
+    assert!(matches!(
+        a_kept_factor_move_three_quarters_of_the_last(0.0),
+        Some(LegStageStep::TakeUpdate {
+            drop_factor: true,
+            ..
+        })
+    ));
+}
+
+#[test]
+fn a_leg_move_at_or_under_the_noise_and_half_the_last_or_more_is_settled() {
+    assert!(matches!(
+        a_kept_factor_move_three_quarters_of_the_last(1e-11),
+        Some(LegStageStep::TakeUpdate { settled: true, .. })
+    ));
+    assert!(matches!(
+        a_kept_factor_move_three_quarters_of_the_last(0.0),
+        Some(LegStageStep::TakeUpdate { settled: false, .. })
+    ));
 }
