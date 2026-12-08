@@ -57,6 +57,7 @@ fn march(
                     continue;
                 }
                 match system.relocate(workspace, leg) {
+                    // A guess far from the orbit can hold a guard at its zero; a later pass or the sweep settles it.
                     Err(InitializationFailure::Unresolved { .. }) => (at, moves) = (at + 1, 0),
                     Err(_) => return,
                     Ok(Relocated::Settled) => (at, moves) = (at + 1, 0),
