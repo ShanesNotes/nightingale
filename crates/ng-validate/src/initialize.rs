@@ -296,7 +296,7 @@ fn initialize(system: &InitializationSystem<'_>, body: &CompiledBody) -> Admissi
                 && !(moved <= NOISE && last <= NOISE)
             {
                 factored = None;
-                if moved >= last || moved.is_nan() {
+                if moved >= last {
                     cached = Some(residuals);
                     continue;
                 }
