@@ -257,8 +257,7 @@ fn initialize(system: &InitializationSystem<'_>, body: &CompiledBody) -> Admissi
         let mut factored: Option<RingFactors<'_>> = None;
         let mut cached: Option<RingResiduals> = None;
         let mut fresh_steps = 0;
-        let mut updates = 0;
-        while fresh_steps < NEWTON_LIMIT && updates < 2 * NEWTON_LIMIT {
+        while fresh_steps < NEWTON_LIMIT {
             let residuals = match cached.take() {
                 Some(residuals) => residuals,
                 None => match system.evaluate_ring(&workspace) {
@@ -305,7 +304,6 @@ fn initialize(system: &InitializationSystem<'_>, body: &CompiledBody) -> Admissi
                 return workspace;
             }
             cached = next_residuals;
-            updates += 1;
             held_back = if stepped.leaving { held_back + 1 } else { 0 };
             if held_back >= CLAMPED
                 || (!stale && (moved <= NEWTON_STOP || (moved >= 0.5 * last && moved <= NOISE)))
