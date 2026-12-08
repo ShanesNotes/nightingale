@@ -291,7 +291,7 @@ fn initialize(system: &InitializationSystem<'_>, body: &CompiledBody) -> Admissi
                 });
             // A move under kept factors that did not contract is the residual through a slope the state has left: it
             // estimates no distance to the root, so it is not taken, and the step is made again on fresh factors.
-            if reused && moved > CONTRACTION * last {
+            if reused && !(last.is_finite() && moved <= CONTRACTION * last) {
                 factored = None;
                 cached = Some(residuals);
                 continue;
