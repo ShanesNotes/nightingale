@@ -10,8 +10,8 @@ test = "-p ng-validate --test admission admitted_value_does_not_drift_past_one_p
 [[mutant]]
 name = "leg-never-discards-a-kept-move"
 path = "crates/ng-contract/src/admission.rs"
-old = '''        if reused && !(scratch.last.is_finite() && moved <= contraction_val * scratch.last) {'''
-new = '''        if false && reused && !(scratch.last.is_finite() && moved <= contraction_val * scratch.last) {'''
+old = '''        if reused && (!(scratch.last.is_finite() && moved <= contraction_val * scratch.last) || settled) {'''
+new = '''        if false && reused && (!(scratch.last.is_finite() && moved <= contraction_val * scratch.last) || settled) {'''
 test = "-p ng-contract --test stage_scratch a_leg_move_at_or_under_the_noise_and_half_the_last_or_more_settles_fresh_and_skips_kept"
 
 [[mutant]]
