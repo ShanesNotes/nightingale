@@ -17,8 +17,8 @@ use ng_record::{AuthorizedInput, Checkpoint, Curve, Running, Session, Step};
 use ng_validate::*;
 
 const LONGEST_STEP: u64 = 10 * MILLISECOND;
-const PACKET: &str = "bf061a43fa2802cf1585fa37f3005a7a56ca9e9f63e0a1e546f382216efd4f79";
-const ADMITTED_SEAL: &str = "cd90388431808f7d29bbe40e02d66fc97e6ee41c317b6b7fd755eadf2bf782a2";
+const PACKET: &str = "3d907dff3cde0de0af3e54c2987ebc58ae00236010c3383fb41ae9409b140616";
+const ADMITTED_SEAL: &str = "1ada13fd69924f22e4de4dd14c72d20801886592928fa1a718befe6fb71ce4a3";
 
 /// The body's admission costs minutes, so one solve serves every check, each from a checkpoint of the admitted start.
 struct Start {
@@ -2115,8 +2115,8 @@ fn the_first_second_of_the_body_on_ng_solver_stays_where_it_was(start: &Start) {
         record.revision()
     );
     expect![[r#"
-        packet bf061a43fa2802cf1585fa37f3005a7a56ca9e9f63e0a1e546f382216efd4f79
-        seal 5827d9bb01559468039760dcbd0be8c1e7ae792ef35e29cf6b46a7c85ac01888
+        packet 3d907dff3cde0de0af3e54c2987ebc58ae00236010c3383fb41ae9409b140616
+        seal 97d977ed927fab55f7a693aa42e1af1dcb154c07e9e84de80d659155556d8a6e
         steps 198
         viscosity over its reference at the start 1.001511631
     "#]]
@@ -3429,7 +3429,7 @@ fn the_held_body_matches_admission_and_the_awake_loop_drives_ventilation() {
     expect![[r#"
         controlled admission: aortic valve shuts 0.285426229 s into the beat, leg veins 0.284659153 s
         held admission: aortic valve shuts 0.285426229 s into the beat, leg veins 0.284659153 s
-        largest difference over every row but the drive scale 6.551e-10, 6.327e-3 of admission's tolerance, at Some(Amount { site: SiteId { key: "systemic arteries", class: VesselSegment }, space: Lumen, species: Vasopressin }); over the 3 calibrated parameters 2.558e-12, 9.327e-15 of its value and 8.999e-5 of admission's tolerance, at Some(Parameter { key: ParameterKey { key: "rn.sodium-capacity" }, binding: Edge { from: SiteId { key: "renal tubule", class: VesselSegment }, to: SiteId { key: "peritubular bed", class: CapillaryBed } } })
+        largest difference over every row but the drive scale 5.899e-10, 1.640e-2 of admission's tolerance, at Some(Amount { site: SiteId { key: "collecting duct", class: VesselSegment }, space: Lumen, species: Chloride }); over the 3 calibrated parameters 1.421e-12, 5.182e-15 of its value and 5.000e-5 of admission's tolerance, at Some(Parameter { key: ParameterKey { key: "rn.sodium-capacity" }, binding: Edge { from: SiteId { key: "renal tubule", class: VesselSegment }, to: SiteId { key: "peritubular bed", class: CapillaryBed } } })
         held run: the drive scale is its rest's bits at all 11652 accepted steps
         held Energy: worst 5.4382e5, from admission 5.4380e5, steady 4.5953e5, inside a breath 4.9984e5
         held Element(Carbon): worst 4.6132e1, from admission 3.8301e1, steady 4.3082e1, inside a breath 2.0174e2
@@ -4390,9 +4390,9 @@ fn over_admissions_cycle_each_tissue_heat_stores_transfers_net_within_its_tolera
         MethodHistory::new(core.resolution().policy(), at, Vec::new()),
     )?;
     expect![[r#"
-        body: nets +6.061e-11 over the cycle against 1.31441e-1
-        skin heat site: nets -2.260e-10 over the cycle against 2e-3
-        conducting airway: nets +8.101e-11 over the cycle against 2e-3
+        body: nets +1.513e-11 over the cycle against 1.31441e-1
+        skin heat site: nets -4.340e-11 over the cycle against 2e-3
+        conducting airway: nets -2.025e-11 over the cycle against 2e-3
     "#]]
     .assert_eq(&report);
     Ok(())
