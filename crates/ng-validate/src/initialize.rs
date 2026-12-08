@@ -290,14 +290,11 @@ fn initialize(system: &InitializationSystem<'_>, body: &CompiledBody) -> Admissi
                     if share > most { share } else { most }
                 });
             // A move under kept factors that did not contract is the residual through a slope the state has left: it
-            // estimates no distance to the root, so it ends no loop.
-            let stale = reused && moved > CONTRACTION * last;
-            if stale {
+            // estimates no distance to the root, so it is not taken, and the step is made again on fresh factors.
+            if reused && moved > CONTRACTION * last {
                 factored = None;
-                if moved >= last {
-                    cached = Some(residuals);
-                    continue;
-                }
+                cached = Some(residuals);
+                continue;
             }
             let (stepped, next_residuals) = step(system, &amounts, &mut workspace, &residuals, &correction);
             if !stepped.stood {
@@ -305,9 +302,7 @@ fn initialize(system: &InitializationSystem<'_>, body: &CompiledBody) -> Admissi
             }
             cached = next_residuals;
             held_back = if stepped.leaving { held_back + 1 } else { 0 };
-            if held_back >= CLAMPED
-                || (!stale && (moved <= NEWTON_STOP || (moved >= 0.5 * last && moved <= NOISE)))
-            {
+            if held_back >= CLAMPED || moved <= NEWTON_STOP || (moved >= 0.5 * last && moved <= NOISE) {
                 break;
             }
             last = moved;

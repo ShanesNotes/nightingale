@@ -1,16 +1,16 @@
 [[mutant]]
 name = "ring-never-drops-kept-factors"
 path = "crates/ng-validate/src/initialize.rs"
-old = '''            let stale = reused && moved > CONTRACTION * last;'''
-new = '''            let stale = false && reused && moved > CONTRACTION * last;'''
+old = '''            if reused && moved > CONTRACTION * last {'''
+new = '''            if false && reused && moved > CONTRACTION * last {'''
 test = "-p ng-validate --test admission a_cycle_mean_anchor_is_met_as_a_cycle_mean_not_an_instant"
 
 [[mutant]]
 name = "leg-noise-settled-clause-gone"
 path = "crates/ng-contract/src/admission.rs"
-old = '''            }) || (moved > 0.0 && moved >= 0.5 * scratch.last && moved <= noise_val));'''
-new = '''            }));'''
-test = "-p ng-contract --test stage_scratch a_leg_move_at_or_under_the_noise_and_half_the_last_or_more_is_settled_only_on_fresh_factors"
+old = '''        }) || (moved > 0.0 && moved >= 0.5 * scratch.last && moved <= noise_val);'''
+new = '''        });'''
+test = "-p ng-contract --test stage_scratch a_leg_move_at_or_under_the_noise_and_half_the_last_or_more_settles_fresh_and_skips_kept"
 
 [[mutant]]
 name = "dense-ring-factors-return-the-right-side"
