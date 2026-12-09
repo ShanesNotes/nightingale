@@ -234,7 +234,8 @@ enum RingEnd {
 }
 
 /// Newton on the whole ring from where the workspace stands. Each correction is the ring's direct solve, or, keeping,
-/// comes through the factors of an earlier one.
+/// comes through the factors of an earlier one. It breaks only on a fresh move, so a clamp the sweep reads
+/// comes from a slope the state has.
 fn solve_ring(
     system: &InitializationSystem<'_>,
     amounts: &[bool],
@@ -288,8 +289,9 @@ fn solve_ring(
                 if share > most { share } else { most }
             });
         // A move under kept factors is the residual through a slope the state has left, so it estimates no
-        // distance to the root. One that did not contract, or is within twice the noise (the largest `last` the
-        // noise clause stops against, so only fresh moves meet a convergence clause), is made again fresh.
+        // distance to the root, nor where a crossing's root lies. One that did not contract, or is within
+        // twice the noise (the largest `last` the noise clause stops against, so only fresh moves meet a
+        // convergence clause), is made again fresh, and one the clamp breaks on stops the loop.
         if reused && !(last.is_finite() && moved <= CONTRACTION * last && moved > 2.0 * NOISE) {
             factored = None;
             cached = Some(residuals);
@@ -304,6 +306,9 @@ fn solve_ring(
         // shrinking this close to rounding has nothing left to give.
         held_back = if stepped.leaving { held_back + 1 } else { 0 };
         if held_back >= CLAMPED || moved <= NEWTON_STOP || (moved >= 0.5 * last && moved <= NOISE) {
+            if reused && held_back >= CLAMPED {
+                return RingEnd::Stopped;
+            }
             return RingEnd::Broke { held_back };
         }
         last = moved;
