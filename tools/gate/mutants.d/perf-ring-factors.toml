@@ -31,6 +31,13 @@ new = '''        if true {'''
 test = "-p ng-validate --test trace the_first_second_of_the_slice_stays_where_it_was"
 
 [[mutant]]
+name = "ring-loop-made-again-from-where-the-first-ended"
+path = "crates/ng-validate/src/initialize.rs"
+old = '''            workspace = start;'''
+new = '''            drop(start);'''
+test = "-p ng-validate --test admission_crossings a_guard_on_a_swing_far_below_its_level_keeps_both_crossings"
+
+[[mutant]]
 name = "dense-ring-factors-return-the-right-side"
 path = "crates/ng-contract/src/ring.rs"
 old = '''            RingKind::Dense { lu } => lu.solve(right),'''
