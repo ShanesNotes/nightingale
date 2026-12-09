@@ -6,6 +6,13 @@ new = '''        if reused && !(last.is_finite() && moved <= CONTRACTION * last)
 test = "-p ng-validate --test admission a_first_kept_move_below_stop_preserves_the_base_admitted_reading"
 
 [[mutant]]
+name = "ring-applies-a-kept-move-between-the-noise-and-twice-it"
+path = "crates/ng-validate/src/initialize.rs"
+old = '''        if reused && !(last.is_finite() && moved <= CONTRACTION * last && moved > 2.0 * NOISE) {'''
+new = '''        if reused && !(last.is_finite() && moved <= CONTRACTION * last && moved > NOISE) {'''
+test = "-p ng-validate --test body_run the_whole_body_admits_runs_its_first_minute_and_holds_its_pins"
+
+[[mutant]]
 name = "ring-loop-that-failed-is-not-made-again"
 path = "crates/ng-validate/src/initialize.rs"
 old = '''
