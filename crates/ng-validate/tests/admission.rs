@@ -4288,3 +4288,142 @@ fn a_kept_move_within_twice_the_noise_is_made_again_fresh_and_admits_as_at_base(
         admitted.err()
     );
 }
+
+#[test]
+fn a_loop_kept_moves_carried_to_the_cap_is_made_again_so_the_logistic_body_admits() {
+    let store = MemoryStore::default();
+    let mut map = AnatomyBuilder::new();
+    map.site::<TissueSite>("body", origin());
+    let schema = Schema::new(map.finish().expect("an anatomy")).expect("a schema");
+    let key_r = ParameterKey::new("ns.r");
+    let key_b = ParameterKey::new("ns.b");
+    let key_k = ParameterKey::new("ns.k");
+    let key_c = ParameterKey::new("ns.c");
+    let body = assemble(schema, |mut body| {
+        let (mut laws, _) = body.nervous()?.parts();
+        let x_slot = laws.algebraic::<Dimensionless>("reading_x", Admissible::finite());
+        let y_slot = laws.algebraic::<Dimensionless>("reading_y", Admissible::finite());
+        let root = laws.parameter::<Dimensionless>(key_r, Admissible::finite());
+        let b_p = laws.parameter::<Dimensionless>(key_b, Admissible::positive());
+        let k_p = laws.parameter::<Dimensionless>(key_k, Admissible::positive());
+        let c_p = laws.parameter::<Dimensionless>(key_c, Admissible::finite());
+        let reflex = RateClass::new(RateBand::Reflex, SECOND)?;
+        let closure_x = laws.kernel(|mut k| {
+            let x = k.algebraic(&x_slot);
+            let r = k.parameter(&root);
+            let residual = k.subtract(x, r);
+            k.finish(residual, laws.every_mode(), reflex)
+        });
+        laws.residual(&x_slot, closure_x);
+        let closure_y = laws.kernel(|mut k| {
+            let y = k.algebraic(&y_slot);
+            let r = k.parameter(&root);
+            let b = k.parameter(&b_p);
+            let kv = k.parameter(&k_p);
+            let c = k.parameter(&c_p);
+            let u = k.subtract(y, r);
+            let d = k.subtract(y, c);
+            let arg = k.scale(kv, d);
+            let sig = k.logistic(arg);
+            let bump = k.scale(b, sig);
+            let residual = k.add(u, bump);
+            k.finish(residual, laws.every_mode(), reflex)
+        });
+        laws.residual(&y_slot, closure_y);
+        body.add(laws.finish());
+        body.compile()
+    })
+    .expect("compiled");
+    let mut packet = ParameterPacket::new();
+    packet.within(admission_tolerance());
+    for (key, value) in [(key_r, 5001.0), (key_b, 10_000.0), (key_k, 10.0), (key_c, 1.0)] {
+        packet
+            .synthetic(key, Binding::Body, measure::<Dimensionless>(value), NOTE)
+            .expect("once");
+    }
+    let rx = RowKind::Algebraic(
+        LawName {
+            owner: "NS",
+            local: "reading_x",
+        }
+        .into(),
+    );
+    let ry = RowKind::Algebraic(
+        LawName {
+            owner: "NS",
+            local: "reading_y",
+        }
+        .into(),
+    );
+    packet
+        .start(rx, measure::<Dimensionless>(5001.0), NOTE)
+        .expect("once");
+    packet
+        .start(ry, measure::<Dimensionless>(4.5), NOTE)
+        .expect("once");
+    let lens = body.lens(Vec::new(), count(SECOND)).expect("a lens");
+    let core = reference(SECOND);
+    let admitted = admit_solved(&body, packet, empty_port(), &core, &lens, &store);
+    assert!(
+        admitted.is_ok(),
+        "expected admission to succeed as at base, got {:?}",
+        admitted.err()
+    );
+}
+
+#[test]
+fn a_loop_kept_moves_carried_to_the_cap_is_made_again_so_the_cubic_body_admits() {
+    let store = MemoryStore::default();
+    let mut map = AnatomyBuilder::new();
+    map.site::<TissueSite>("body", origin());
+    let schema = Schema::new(map.finish().expect("an anatomy")).expect("a schema");
+    let key_a = ParameterKey::new("ns.a");
+    let key_d = ParameterKey::new("ns.d");
+    let body = assemble(schema, |mut body| {
+        let (mut laws, _) = body.nervous()?.parts();
+        let reading = laws.algebraic::<Dimensionless>("reading", Admissible::finite());
+        let lin = laws.parameter::<Dimensionless>(key_a, Admissible::positive());
+        let shift = laws.parameter::<Dimensionless>(key_d, Admissible::positive());
+        let reflex = RateClass::new(RateBand::Reflex, SECOND)?;
+        let closure = laws.kernel(|mut k| {
+            let x = k.algebraic(&reading);
+            let a = k.parameter(&lin);
+            let d = k.parameter(&shift);
+            let x2 = k.scale(x, x);
+            let x3 = k.scale(x2, x);
+            let ax = k.scale(a, x);
+            let diff = k.subtract(x3, ax);
+            let residual = k.add(diff, d);
+            k.finish(residual, laws.every_mode(), reflex)
+        });
+        laws.residual(&reading, closure);
+        body.add(laws.finish());
+        body.compile()
+    })
+    .expect("compiled");
+    let mut packet = ParameterPacket::new();
+    packet.within(admission_tolerance());
+    for (key, value) in [(key_a, 2.0), (key_d, 2.0)] {
+        packet
+            .synthetic(key, Binding::Body, measure::<Dimensionless>(value), NOTE)
+            .expect("once");
+    }
+    let reading = RowKind::Algebraic(
+        LawName {
+            owner: "NS",
+            local: "reading",
+        }
+        .into(),
+    );
+    packet
+        .start(reading, measure::<Dimensionless>(1.6), NOTE)
+        .expect("once");
+    let lens = body.lens(Vec::new(), count(SECOND)).expect("a lens");
+    let core = reference(SECOND);
+    let admitted = admit_solved(&body, packet, empty_port(), &core, &lens, &store);
+    assert!(
+        admitted.is_ok(),
+        "expected admission to succeed as at base, got {:?}",
+        admitted.err()
+    );
+}
