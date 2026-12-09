@@ -297,12 +297,6 @@ fn solve_ring(
         }
         let (stepped, next_residuals) = step(system, amounts, workspace, &residuals, &correction);
         if !stepped.stood {
-            // The old slope alone can throw a kept move past every place the laws have a value.
-            if reused {
-                factored = None;
-                cached = Some(residuals);
-                continue;
-            }
             return RingEnd::Stopped;
         }
         cached = next_residuals;
