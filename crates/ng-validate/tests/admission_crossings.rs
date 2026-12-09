@@ -428,14 +428,14 @@ impl Relaxer {
     ) -> Result<Vec<f64>, InitializationFailure> {
         Ok(self.admission(intervals, shape, scale, rows)?.0)
     }
-    /// The admitted start's `rows` and how many crossings it located.
+    /// The admitted start's `rows` and the times of the crossings it located.
     fn admission(
         &self,
         intervals: u32,
         shape: Shape,
         scale: f64,
         rows: &[RowKind],
-    ) -> Result<(Vec<f64>, usize), InitializationFailure> {
+    ) -> Result<(Vec<f64>, Vec<f64>), InitializationFailure> {
         let core = ReferenceIntegrator::new(SECOND / u64::from(intervals));
         let store = MemoryStore::default();
         let lens = self.lens(intervals);
@@ -443,7 +443,10 @@ impl Relaxer {
         let admitted = admit_solved(&self.body, packet, port_at(2, shape.levels), &core, &lens, &store)?;
         let start = admitted.session.record().accepted();
         let read = rows.iter().map(|&kind| hi(start.value(self.row(kind)))).collect();
-        Ok((read, admitted.provenance.crossings().len()))
+        let crossings = (admitted.provenance.crossings().iter())
+            .map(|crossing| hi(Compensated::of(&crossing.at())))
+            .collect();
+        Ok((read, crossings))
     }
 }
 
@@ -587,9 +590,13 @@ fn a_guard_on_a_swing_far_below_its_level_keeps_both_crossings() {
         ..shape
     };
     let (small, kept) = relaxer.admission(16, moved, 1.0, &rows).expect("admitted");
-    assert_eq!((located, kept), (2, 2), "crossings");
+    assert_eq!((located.len(), kept.len()), (2, 2), "crossings");
     let back = (small[0] - narrow.base) / narrow.gain;
     assert!((back - plain[0]).abs() < 1e-6, "{back} against {}", plain[0]);
+    assert!(
+        (kept.iter().zip(&located)).all(|(at, was)| (at - was).abs() <= 1e-12 * was),
+        "{kept:?} against {located:?}"
+    );
 }
 
 /// `seen` follows the pulse's rate, which steps up at the wrap and down at the half beat, both on the grid. The guard
