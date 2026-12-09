@@ -1745,7 +1745,7 @@ pub use problem::*;
 pub use provenance::*;
 pub use quadrature::*;
 pub use quantity::*;
-pub use ring::eliminate;
+pub use ring::{RingFactors, eliminate};
 pub use scheme::*;
 pub use scope::*;
 pub use seam::*;

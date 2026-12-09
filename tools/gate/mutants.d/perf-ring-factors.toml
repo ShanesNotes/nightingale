@@ -1,0 +1,69 @@
+[[mutant]]
+name = "ring-applies-a-kept-move-within-twice-the-noise"
+path = "crates/ng-validate/src/initialize.rs"
+old = '''        if reused && !(last.is_finite() && moved <= CONTRACTION * last && moved > 2.0 * NOISE) {'''
+new = '''        if reused && !(last.is_finite() && moved <= CONTRACTION * last) {'''
+test = "-p ng-validate --test admission a_first_kept_move_below_stop_preserves_the_base_admitted_reading"
+
+[[mutant]]
+name = "ring-applies-a-kept-move-between-the-noise-and-twice-it"
+path = "crates/ng-validate/src/initialize.rs"
+old = '''        if reused && !(last.is_finite() && moved <= CONTRACTION * last && moved > 2.0 * NOISE) {'''
+new = '''        if reused && !(last.is_finite() && moved <= CONTRACTION * last && moved > NOISE) {'''
+test = "-p ng-validate --test body_run the_whole_body_admits_runs_its_first_minute_and_holds_its_pins"
+
+[[mutant]]
+name = "ring-breaks-on-the-clamp-of-a-kept-move"
+path = "crates/ng-validate/src/initialize.rs"
+old = '''
+            if reused && held_back >= CLAMPED {
+                return RingEnd::Stopped;
+            }'''
+new = ''''''
+test = "-p ng-validate --test admission_crossings a_kept_ring_move_that_clamps_the_gate_still_admits"
+
+[[mutant]]
+name = "ring-loop-that-failed-is-not-made-again"
+path = "crates/ng-validate/src/initialize.rs"
+old = '''
+        if !matches!(end, RingEnd::Broke { .. }) {
+            workspace = start;
+            end = solve_ring(system, &amounts, &mut workspace, false);
+        }'''
+new = ''''''
+test = "-p ng-validate --test admission a_loop_kept_moves_carried_to_the_cap_is_made_again_so_the_logistic_body_admits"
+
+[[mutant]]
+name = "ring-loop-that-broke-is-made-again"
+path = "crates/ng-validate/src/initialize.rs"
+old = '''        if !matches!(end, RingEnd::Broke { .. }) {'''
+new = '''        if true {'''
+test = "-p ng-validate --test trace the_first_second_of_the_slice_stays_where_it_was"
+
+[[mutant]]
+name = "ring-loop-made-again-from-where-the-first-ended"
+path = "crates/ng-validate/src/initialize.rs"
+old = '''            workspace = start;'''
+new = '''            drop(start);'''
+test = "-p ng-validate --test admission_crossings a_guard_on_a_swing_far_below_its_level_keeps_both_crossings"
+
+[[mutant]]
+name = "dense-ring-factors-return-the-right-side"
+path = "crates/ng-contract/src/ring.rs"
+old = '''            RingKind::Dense { lu } => lu.solve(right),'''
+new = '''            RingKind::Dense { .. } => right.to_vec(),'''
+test = "-p ng-contract --lib ring::tests::factor_ring_solve_matches_direct_ring_solve_on_periodic_and_dense_systems"
+
+[[mutant]]
+name = "factor-ring-names-slot-zero"
+path = "crates/ng-contract/src/ring.rs"
+old = '''            let lu = CornerLu::factor(matrix, total)?;'''
+new = '''            let lu = CornerLu::factor(matrix, total).map_err(|_| 0_usize)?;'''
+test = "-p ng-contract --lib ring::tests::factor_ring_names_the_slot_no_row_reads"
+
+[[mutant]]
+name = "merit-equal-is-better"
+path = "crates/ng-contract/src/admission.rs"
+old = '''        self.0 < other.0'''
+new = '''        self.0 <= other.0'''
+test = "-p ng-contract --lib ring::tests::a_merit_is_better_only_for_residuals_nearer_zero_and_never_as_nan"

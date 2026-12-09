@@ -428,14 +428,14 @@ impl Relaxer {
     ) -> Result<Vec<f64>, InitializationFailure> {
         Ok(self.admission(intervals, shape, scale, rows)?.0)
     }
-    /// The admitted start's `rows` and how many crossings it located.
+    /// The admitted start's `rows` and the times of the crossings it located.
     fn admission(
         &self,
         intervals: u32,
         shape: Shape,
         scale: f64,
         rows: &[RowKind],
-    ) -> Result<(Vec<f64>, usize), InitializationFailure> {
+    ) -> Result<(Vec<f64>, Vec<f64>), InitializationFailure> {
         let core = ReferenceIntegrator::new(SECOND / u64::from(intervals));
         let store = MemoryStore::default();
         let lens = self.lens(intervals);
@@ -443,7 +443,10 @@ impl Relaxer {
         let admitted = admit_solved(&self.body, packet, port_at(2, shape.levels), &core, &lens, &store)?;
         let start = admitted.session.record().accepted();
         let read = rows.iter().map(|&kind| hi(start.value(self.row(kind)))).collect();
-        Ok((read, admitted.provenance.crossings().len()))
+        let crossings = (admitted.provenance.crossings().iter())
+            .map(|crossing| hi(Compensated::of(&crossing.at())))
+            .collect();
+        Ok((read, crossings))
     }
 }
 
@@ -587,9 +590,13 @@ fn a_guard_on_a_swing_far_below_its_level_keeps_both_crossings() {
         ..shape
     };
     let (small, kept) = relaxer.admission(16, moved, 1.0, &rows).expect("admitted");
-    assert_eq!((located, kept), (2, 2), "crossings");
+    assert_eq!((located.len(), kept.len()), (2, 2), "crossings");
     let back = (small[0] - narrow.base) / narrow.gain;
     assert!((back - plain[0]).abs() < 1e-6, "{back} against {}", plain[0]);
+    assert!(
+        (kept.iter().zip(&located)).all(|(at, was)| (at - was).abs() <= 1e-12 * was),
+        "{kept:?} against {located:?}"
+    );
 }
 
 /// `seen` follows the pulse's rate, which steps up at the wrap and down at the half beat, both on the grid. The guard
@@ -1038,4 +1045,177 @@ fn a_guard_that_reads_a_fit_has_the_slopes_its_differences_give() {
         }
         dense::cross_check(&system, &mut workspace, &format!("{intervals} intervals"));
     }
+}
+
+#[test]
+fn a_kept_ring_move_that_clamps_the_gate_still_admits() {
+    let mut map = AnatomyBuilder::new();
+    let root = map.site::<TissueSite>("body", origin());
+    let vessel = map.site::<VesselSegment>("vessel", origin());
+    map.contain(root.id(), vessel.id());
+    let mut schema = Schema::new(map.finish().expect("an anatomy")).expect("a schema");
+    schema
+        .boundary::<Water>(PULSE, BoundaryDirection::IntoBody, vessel.id(), Space::Lumen)
+        .expect("pulse");
+    schema
+        .boundary::<Water>(DRAIN, BoundaryDirection::OutOfBody, vessel.id(), Space::Lumen)
+        .expect("drain");
+    let body = assemble(schema, |mut body| {
+        let (mut laws, ports) = body.boundary()?.parts();
+        let class = RateClass::new(RateBand::Wave, SECOND)?;
+        for route in [PULSE, DRAIN] {
+            let BoundaryRoute { route, drive } = ports.route::<Water>(route)?;
+            let rate = laws.kernel(|mut k| {
+                let value = k.read(&drive);
+                k.finish(value, laws.every_mode(), class)
+            });
+            laws.transfer(Transfer::new(&route, rate));
+        }
+        let pulse = ports.route::<Water>(PULSE)?.drive;
+        let y = laws.state::<Rate<Water>>("y", Admissible::finite());
+        let z = laws.state::<Rate<Water>>("z", Admissible::finite());
+        let slow = laws.parameter::<Rate<Dimensionless>>(key("synthetic.slow"), Admissible::positive());
+        let opening = laws.parameter::<Rate<Dimensionless>>(key("synthetic.opening"), Admissible::positive());
+        let middle = laws.parameter::<Rate<Water>>(key("synthetic.middle"), Admissible::positive());
+        let p = laws.parameter::<Dimensionless>(key("synthetic.p"), Admissible::positive());
+        let w0 = laws.parameter::<Rate<Water>>(key("synthetic.w0"), Admissible::positive());
+        let w_slope = laws.parameter::<Rate<Water>>(key("synthetic.w_slope"), Admissible::positive());
+        let u_one = laws.parameter::<Rate<Water>>(key("synthetic.u_one"), Admissible::positive());
+        let b_param = laws.parameter::<Dimensionless>(key("synthetic.b"), Admissible::positive());
+        let k_param = laws.parameter::<Dimensionless>(key("synthetic.k"), Admissible::positive());
+        let c_param = laws.parameter::<Dimensionless>(key("synthetic.c"), Admissible::positive());
+        let relaxing = laws.kernel(|mut k| {
+            let (target, current, speed) = (k.read(&pulse), k.state(&y), k.parameter(&slow));
+            let value = k.relax(target, current, speed);
+            k.finish(value, laws.every_mode(), class)
+        });
+        laws.memory_rate(&y, relaxing);
+        let [shut, open] = laws.modes("gate", ["shut", "open"]);
+        let z_shut = laws.kernel(|mut k| {
+            let zero = k.zero();
+            let (current, speed) = (k.state(&z), k.parameter(&opening));
+            let value = k.relax(zero, current, speed);
+            k.finish(value, shut.only(), class)
+        });
+        laws.memory_rate(&z, z_shut);
+        let z_open = laws.kernel(|mut k| {
+            let (now_y, pv, cv) = (k.state(&y), k.parameter(&p), k.parameter(&c_param));
+            let (kv, bv, u1) = (k.parameter(&k_param), k.parameter(&b_param), k.parameter(&u_one));
+            let diff = k.subtract(pv, cv);
+            let arg = k.scale(diff, kv);
+            let sig = k.logistic(arg);
+            let bump = k.scale(bv, sig);
+            let sum = k.add(pv, bump);
+            let scaled = k.scale(u1, sum);
+            let target = k.add(now_y, scaled);
+            let (current, speed) = (k.state(&z), k.parameter(&opening));
+            let value = k.relax(target, current, speed);
+            k.finish(value, open.only(), class)
+        });
+        laws.memory_rate(&z, z_open);
+        let inside = laws.kernel(|mut k| {
+            let off = band(&mut k, &y, &middle);
+            let (pv, w0v, ws) = (k.parameter(&p), k.parameter(&w0), k.parameter(&w_slope));
+            let shrink = k.scale(ws, pv);
+            let width = k.subtract(w0v, shrink);
+            let gap = k.subtract(width, off);
+            k.finish(gap, shut.only(), class)
+        });
+        laws.event(Guard::new(inside, Crossing::Rising, shut.to(&open)?));
+        let outside = laws.kernel(|mut k| {
+            let off = band(&mut k, &y, &middle);
+            let (pv, w0v, ws) = (k.parameter(&p), k.parameter(&w0), k.parameter(&w_slope));
+            let shrink = k.scale(ws, pv);
+            let width = k.subtract(w0v, shrink);
+            let gap = k.subtract(off, width);
+            k.finish(gap, open.only(), class)
+        });
+        laws.event(Guard::new(outside, Crossing::Rising, open.to(&shut)?));
+        body.add(laws.finish());
+        body.compile()
+    })
+    .expect("compiled");
+
+    let intervals = 4_u32;
+    let z_row = RowKind::Memory(name("z").into());
+    let lumen = RowKind::Amount {
+        site: vessel.id(),
+        space: Space::Lumen,
+        species: Species::Water,
+    };
+    let lens = body
+        .lens(
+            vec![ChannelSpec::new(GAUGE, z_row).time_averaged(count(SECOND))],
+            count(SECOND / u64::from(intervals)),
+        )
+        .expect("a lens");
+    let cycle = Cycle::new(count(SECOND), NonZeroU32::new(intervals).expect("not zero")).expect("even");
+    let mut packet = ParameterPacket::<SyntheticFixture>::periodic(cycle);
+    packet.within(admission_tolerance());
+    for (local, value) in [("synthetic.slow", SLOW), ("synthetic.opening", 2.0)] {
+        packet
+            .synthetic(
+                key(local),
+                Binding::Body,
+                measure::<Rate<Dimensionless>>(value),
+                NOTE,
+            )
+            .expect("once");
+    }
+    for (local, value) in [
+        ("synthetic.middle", 2.0),
+        ("synthetic.w0", 0.17),
+        ("synthetic.w_slope", 0.12),
+        ("synthetic.u_one", 10.0),
+    ] {
+        packet
+            .synthetic(key(local), Binding::Body, measure::<Rate<Water>>(value), NOTE)
+            .expect("once");
+    }
+    for (local, value) in [("synthetic.b", 4.0), ("synthetic.k", 100.0), ("synthetic.c", 1.0)] {
+        packet
+            .synthetic(key(local), Binding::Body, measure::<Dimensionless>(value), NOTE)
+            .expect("once");
+    }
+    packet
+        .row_scale(z_row, measure::<Rate<Water>>(200.0))
+        .expect("once");
+    packet.start(lumen, measure::<Water>(WATER), NOTE).expect("once");
+    packet.start_mode(name("gate"), "shut", NOTE).expect("once");
+    packet
+        .start_rest(
+            &body,
+            |kind| match kind {
+                RowKind::Memory(slot) if slot.law == name("y") => 2.0,
+                _ => 0.5,
+            },
+            NOTE,
+        )
+        .expect("rest");
+    let anchor = AnchorId::new("synthetic.mean-z");
+    let snapshot = Snapshot::new(
+        z_row,
+        GAUGE,
+        AnchorStatistic::CycleTimeMean,
+        measure::<Rate<Water>>(4.0),
+    );
+    packet
+        .anchor(Synthetic::new(anchor, snapshot, NOTE))
+        .expect("once");
+    packet
+        .calibrated(
+            key("synthetic.p"),
+            Binding::Body,
+            measure::<Dimensionless>(0.6),
+            anchor,
+        )
+        .expect("once");
+    let core = ReferenceIntegrator::new(SECOND / u64::from(intervals));
+    let store = MemoryStore::default();
+    let admitted = admit_solved(&body, packet, port(2), &core, &lens, &store);
+    assert!(
+        admitted.is_ok(),
+        "expected admission to succeed as at base, got {:?}",
+        admitted.err()
+    );
 }
