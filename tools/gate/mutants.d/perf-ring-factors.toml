@@ -1,21 +1,39 @@
 [[mutant]]
 name = "ring-applies-a-kept-move-within-twice-the-noise"
 path = "crates/ng-validate/src/initialize.rs"
-old = '''            if reused && !(last.is_finite() && moved <= CONTRACTION * last && moved > 2.0 * NOISE) {'''
-new = '''            if reused && !(last.is_finite() && moved <= CONTRACTION * last) {'''
+old = '''        if reused && !(last.is_finite() && moved <= CONTRACTION * last && moved > 2.0 * NOISE) {'''
+new = '''        if reused && !(last.is_finite() && moved <= CONTRACTION * last) {'''
 test = "-p ng-validate --test admission a_first_kept_move_below_stop_preserves_the_base_admitted_reading"
 
 [[mutant]]
 name = "ring-ends-on-a-kept-move-that-did-not-stand"
 path = "crates/ng-validate/src/initialize.rs"
 old = '''
-                if reused {
-                    factored = None;
-                    cached = Some(residuals);
-                    continue;
-                }'''
+            if reused {
+                factored = None;
+                cached = Some(residuals);
+                continue;
+            }'''
 new = ''''''
 test = "-p ng-validate --test admission admission_admits_rising_slope_logarithm_the_base_admits"
+
+[[mutant]]
+name = "ring-loop-that-failed-is-not-made-again"
+path = "crates/ng-validate/src/initialize.rs"
+old = '''
+        if !matches!(end, RingEnd::Broke { .. }) {
+            workspace = start;
+            end = solve_ring(system, &amounts, &mut workspace, false);
+        }'''
+new = ''''''
+test = "-p ng-validate --test admission a_loop_kept_moves_carried_to_the_cap_is_made_again_so_the_logistic_body_admits"
+
+[[mutant]]
+name = "ring-loop-that-broke-is-made-again"
+path = "crates/ng-validate/src/initialize.rs"
+old = '''        if !matches!(end, RingEnd::Broke { .. }) {'''
+new = '''        if true {'''
+test = "-p ng-validate --test trace the_first_second_of_the_slice_stays_where_it_was"
 
 [[mutant]]
 name = "dense-ring-factors-return-the-right-side"
