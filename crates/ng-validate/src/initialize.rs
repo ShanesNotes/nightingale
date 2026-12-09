@@ -227,6 +227,96 @@ fn step(
     }
 }
 
+enum RingEnd {
+    Broke { held_back: u32 },
+    Capped { held_back: u32 },
+    Stopped,
+}
+
+/// Newton on the whole ring from where the workspace stands. Each correction is the ring's direct solve, or, keeping,
+/// comes through the factors of an earlier one.
+fn solve_ring(
+    system: &InitializationSystem<'_>,
+    amounts: &[bool],
+    workspace: &mut AdmissionWorkspace,
+    keeping: bool,
+) -> RingEnd {
+    let mut last = f64::INFINITY;
+    let mut held_back = 0;
+    let mut factored: Option<RingFactors<'_>> = None;
+    let mut cached: Option<RingResiduals> = None;
+    let mut fresh_steps = 0;
+    while fresh_steps < NEWTON_LIMIT {
+        let residuals = match cached.take() {
+            Some(residuals) => residuals,
+            None => match system.evaluate_ring(workspace) {
+                Ok(residuals) => residuals,
+                Err(_) => return RingEnd::Stopped,
+            },
+        };
+        let reused = factored.is_some();
+        let correction = match &factored {
+            Some(factors) => factors.solve(&residuals),
+            None => {
+                let Ok(jacobian) = system.linearize(workspace) else {
+                    return RingEnd::Stopped;
+                };
+                let correction = if keeping {
+                    let Ok(factors) = system.factor_ring(workspace, &jacobian) else {
+                        return RingEnd::Stopped;
+                    };
+                    let correction = factors.solve(&residuals);
+                    factored = Some(factors);
+                    correction
+                } else {
+                    let Ok(right) = system.evaluate(workspace) else {
+                        return RingEnd::Stopped;
+                    };
+                    let Ok(correction) = system.solve(workspace, &jacobian, &right) else {
+                        return RingEnd::Stopped;
+                    };
+                    correction
+                };
+                fresh_steps += 1;
+                correction
+            }
+        };
+        let unknowns = workspace.unknowns_mut().to_vec();
+        let moved = (correction.slots().iter().zip(&unknowns).enumerate())
+            .map(|(slot, (change, unknown))| change.abs() / (system.size(workspace, slot) + unknown.abs()))
+            .fold(correction.time_share(workspace), |most, share| {
+                if share > most { share } else { most }
+            });
+        // A move under kept factors is the residual through a slope the state has left, so it estimates no
+        // distance to the root. One that did not contract, or is within twice the noise (the largest `last` the
+        // noise clause stops against, so only fresh moves meet a convergence clause), is made again fresh.
+        if reused && !(last.is_finite() && moved <= CONTRACTION * last && moved > 2.0 * NOISE) {
+            factored = None;
+            cached = Some(residuals);
+            continue;
+        }
+        let (stepped, next_residuals) = step(system, amounts, workspace, &residuals, &correction);
+        if !stepped.stood {
+            // The old slope alone can throw a kept move past every place the laws have a value.
+            if reused {
+                factored = None;
+                cached = Some(residuals);
+                continue;
+            }
+            return RingEnd::Stopped;
+        }
+        cached = next_residuals;
+        // Rounding keeps a store moving past where any row can improve, so an update that has stopped
+        // shrinking this close to rounding has nothing left to give.
+        held_back = if stepped.leaving { held_back + 1 } else { 0 };
+        if held_back >= CLAMPED || moved <= NEWTON_STOP || (moved >= 0.5 * last && moved <= NOISE) {
+            return RingEnd::Broke { held_back };
+        }
+        last = moved;
+    }
+    RingEnd::Capped { held_back }
+}
+
 /// The one admission solve. No core reaches it, so every core starts from one start state.
 ///
 /// It judges nothing. It stops where it stands at a point outside a law's domain, on a singular update, when no
@@ -240,70 +330,18 @@ fn initialize(system: &InitializationSystem<'_>, body: &CompiledBody) -> Admissi
         march(system, &mut workspace, MARCH_BEATS, true);
     }
     for _ in 0..SWEEP_LIMIT {
-        let mut last = f64::INFINITY;
-        let mut held_back = 0;
-        let mut factored: Option<RingFactors<'_>> = None;
-        let mut cached: Option<RingResiduals> = None;
-        let mut fresh_steps = 0;
-        while fresh_steps < NEWTON_LIMIT {
-            let residuals = match cached.take() {
-                Some(residuals) => residuals,
-                None => match system.evaluate_ring(&workspace) {
-                    Ok(residuals) => residuals,
-                    Err(_) => return workspace,
-                },
-            };
-            let reused = factored.is_some();
-            let correction = match &factored {
-                Some(factors) => factors.solve(&residuals),
-                None => {
-                    let Ok(jacobian) = system.linearize(&workspace) else {
-                        return workspace;
-                    };
-                    let Ok(factors) = system.factor_ring(&workspace, &jacobian) else {
-                        return workspace;
-                    };
-                    let correction = factors.solve(&residuals);
-                    factored = Some(factors);
-                    fresh_steps += 1;
-                    correction
-                }
-            };
-            let unknowns = workspace.unknowns_mut().to_vec();
-            let moved = (correction.slots().iter().zip(&unknowns).enumerate())
-                .map(|(slot, (change, unknown))| {
-                    change.abs() / (system.size(&workspace, slot) + unknown.abs())
-                })
-                .fold(correction.time_share(&workspace), |most, share| {
-                    if share > most { share } else { most }
-                });
-            // A move under kept factors is the residual through a slope the state has left, so it estimates no
-            // distance to the root. One that did not contract, or is within twice the noise (the largest `last` the
-            // noise clause stops against, so only fresh moves meet a convergence clause), is made again fresh.
-            if reused && !(last.is_finite() && moved <= CONTRACTION * last && moved > 2.0 * NOISE) {
-                factored = None;
-                cached = Some(residuals);
-                continue;
-            }
-            let (stepped, next_residuals) = step(system, &amounts, &mut workspace, &residuals, &correction);
-            if !stepped.stood {
-                // The old slope alone can throw a kept move past every place the laws have a value.
-                if reused {
-                    factored = None;
-                    cached = Some(residuals);
-                    continue;
-                }
-                return workspace;
-            }
-            cached = next_residuals;
-            // Rounding keeps a store moving past where any row can improve, so an update that has stopped
-            // shrinking this close to rounding has nothing left to give.
-            held_back = if stepped.leaving { held_back + 1 } else { 0 };
-            if held_back >= CLAMPED || moved <= NEWTON_STOP || (moved >= 0.5 * last && moved <= NOISE) {
-                break;
-            }
-            last = moved;
+        let start = workspace.clone();
+        let mut end = solve_ring(system, &amounts, &mut workspace, true);
+        // Kept factors can carry the loop to where fresh moves only cycle, so a loop that ends without its break is
+        // made again from its start on the direct solve alone, and ends where that solve ends.
+        if !matches!(end, RingEnd::Broke { .. }) {
+            workspace = start;
+            end = solve_ring(system, &amounts, &mut workspace, false);
         }
+        let held_back = match end {
+            RingEnd::Broke { held_back } | RingEnd::Capped { held_back } => held_back,
+            RingEnd::Stopped => return workspace,
+        };
         match system.sweep(&mut workspace) {
             Ok(true) => march(system, &mut workspace, RESEED_BEATS, false),
             Ok(false) if held_back > 0 => march(system, &mut workspace, RESEED_BEATS, false),
