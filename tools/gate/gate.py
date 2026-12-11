@@ -1991,6 +1991,18 @@ PLAN_CASES = (
     ),
     PlanCase("merge", "tools/generative-physiology/.cargo/config.toml", "everything"),
     PlanCase("merge", "tools/generative-physiology/driver/clippy.toml", "everything"),
+    PlanCase(
+        "merge",
+        "tools/gate/mutants.d/body-13a.toml",
+        "affected",
+        frozenset(),
+        steps=frozenset({"05-seam", "40-mutants"}),
+        forbids=frozenset({"10-rust", "15-f64", "20-sketch", "30-data", "50-workspace"}),
+    ),
+    PlanCase("merge", "tools/gate/mutants.d/nested/row.toml", "everything"),
+    PlanCase("merge", "tools/gate/mutants.d/extra.py", "everything"),
+    PlanCase("merge", "tools/gate/mutants.d/.cargo/config.toml", "everything"),
+    PlanCase("merge", "tools/gate/must-fail.toml", "everything"),
     PlanCase("merge", "AGENTS.md", "docs-only", frozenset(), steps=frozenset({"10-docs"})),
     PlanCase("merge", CONTRACT, "docs-only", frozenset(), steps=frozenset({"05-seam", "10-docs", "20-sketch"})),
     PlanCase(
@@ -2042,6 +2054,21 @@ def plan_cases(ws: Workspace) -> list[Violation]:
         if p.rest != (tuple(sorted(tests - set(c.first))) if c.first else ()):
             want = "every other test target of the planned crates" if c.first else "none"
             out.append(Violation("plan", subject, f"rest {' '.join(p.rest) or 'none'}, expected {want}"))
+    combined = {
+        "crates/ng-validate/tests/window.rs": (REGULAR, REGULAR),
+        "tools/gate/mutants.d/body-13a.toml": (REGULAR, REGULAR),
+    }
+    cp = split_tests(ws, plan_changes(ws, "merge", "base", combined), combined)
+    if cp.scope != "affected" or set(cp.crates) != {"ng-validate"} or cp.first != ("window",):
+        out.append(
+            Violation(
+                "plan",
+                "merge crate + mutants.d",
+                f"got scope={cp.scope} crates={cp.crates} first={cp.first}; expected affected ng-validate first=window",
+            )
+        )
+    if forbidden := {"20-sketch", "30-data", "50-workspace"} & set(cp.steps):
+        out.append(Violation("plan", "merge crate + mutants.d", f"selects {' '.join(sorted(forbidden))}"))
     return out
 
 
@@ -3191,9 +3218,11 @@ def sweep_parts(
     if mode == "changed":
         return SweepParts((), ())
     whole = mode == "full" or scope == "everything" or base is None
-    pool = [r for r in rows if whole or mutate_py().touched(r, changed)]
     was = {r["name"]: r for r in base_rows}
-    first = {r["name"] for r in pool if base is not None and (r["path"] in changed or was.get(r["name"]) != r)}
+    edited = {r["name"] for r in rows if base is not None and was.get(r["name"]) != r}
+    bin_cache: dict = {}
+    pool = [r for r in rows if whole or r["name"] in edited or mutate_py().touched(r, changed, _bin_cache=bin_cache)]
+    first = {r["name"] for r in pool if base is not None and (r["path"] in changed or r["name"] in edited)}
     return SweepParts(
         tuple(r["name"] for r in pool if r["name"] in first), tuple(r["name"] for r in pool if r["name"] not in first)
     )
@@ -3374,11 +3403,14 @@ PART_ROWS = (
     {"name": "edited", "path": "crates/ng-a/src/three.rs", "old": "a", "new": "c", "test": "-p ng-a --test alpha"},
     {"name": "idle", "path": "crates/ng-b/src/four.rs", "old": "a", "new": "b", "test": "-p ng-b --test beta"},
     {"name": "tested", "path": "crates/ng-a/src/five.rs", "old": "a", "new": "b", "test": "-p ng-a --test alpha"},
+    {"name": "added_alone", "path": "crates/ng-c/src/seven.rs", "old": "a", "new": "b", "test": "-p ng-c --test gamma"},
+    {"name": "edited_alone", "path": "crates/ng-c/src/eight.rs", "old": "a", "new": "c", "test": "-p ng-c --test gamma"},
 )
 PART_BASE = (
     PART_ROWS[1],
     {**PART_ROWS[2], "new": "b"},
-    *PART_ROWS[3:],
+    *PART_ROWS[3:5],
+    {**PART_ROWS[6], "new": "b"},
     {"name": "gone", "path": "crates/ng-a/src/six.rs", "old": "a", "new": "b", "test": "-p ng-a --test alpha"},
 )
 PART_CHANGED = frozenset({"crates/ng-b/src/two.rs", "crates/ng-a/tests/alpha.rs"})
@@ -3387,8 +3419,8 @@ PART_CASES: tuple[tuple[str, str, str | None, frozenset[str], tuple[str, ...]], 
     ("changed", "affected", "base", frozenset(), ()),
     ("full", "everything", None, EVERY_ROW, ()),
     ("merge", "everything", None, EVERY_ROW, ()),
-    ("merge", "everything", "base", EVERY_ROW, ("added", "pathed", "edited")),
-    ("merge", "affected", "base", EVERY_ROW - {"idle"}, ("added", "pathed", "edited")),
+    ("merge", "everything", "base", EVERY_ROW, ("added", "pathed", "edited", "added_alone", "edited_alone")),
+    ("merge", "affected", "base", EVERY_ROW - {"idle"}, ("added", "pathed", "edited", "added_alone", "edited_alone")),
 )
 
 

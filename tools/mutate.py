@@ -287,10 +287,10 @@ def _test_bin_paths(crate, bin_name, root):
                         return None
                     if cand.is_file() and cand not in seen:
                         queue.append(cand)
-    return paths
+    return frozenset(paths)
 
 
-def touched(row, changed, root=ROOT):
+def touched(row, changed, root=ROOT, _bin_cache=None):
     if row["path"] in changed:
         return True
     crates, targets, filters, broad = parse_test_command(row["test"])
@@ -309,7 +309,13 @@ def touched(row, changed, root=ROOT):
                 tests_prefix = f"{prefix}tests/"
                 exact = f"{tests_prefix}{name}.rs"
                 nested = f"{tests_prefix}{name}/"
-                bin_paths = _test_bin_paths(crate, name, root)
+                key = (crate, name, root)
+                if _bin_cache is not None and key in _bin_cache:
+                    bin_paths = _bin_cache[key]
+                else:
+                    bin_paths = _test_bin_paths(crate, name, root)
+                    if _bin_cache is not None:
+                        _bin_cache[key] = bin_paths
                 if bin_paths is None:
                     if any(path.startswith(tests_prefix) for path in changed):
                         return True
@@ -610,7 +616,8 @@ def main():
         if code != 0:
             refuse(f"git diff failed:\n{found.decode(errors='replace')}")
         changed = set(found.decode().split("\0")) - {""}
-        rows = [row for row in rows if touched(row, changed)]
+        bin_cache = {}
+        rows = [row for row in rows if touched(row, changed, _bin_cache=bin_cache)]
         if not rows:
             print(f"no row is touched after {args.since}")
             sys.exit(0)
