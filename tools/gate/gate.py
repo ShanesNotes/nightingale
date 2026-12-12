@@ -1996,7 +1996,7 @@ PLAN_CASES = (
         "tools/gate/mutants.d/body-13a.toml",
         "affected",
         frozenset(),
-        steps=frozenset({"05-seam", "40-mutants"}),
+        steps=frozenset({"05-seam", "10-docs", "40-mutants"}),
         forbids=frozenset({"10-rust", "15-f64", "20-sketch", "30-data", "50-workspace"}),
     ),
     PlanCase("merge", "tools/gate/mutants.d/nested/row.toml", "everything"),
