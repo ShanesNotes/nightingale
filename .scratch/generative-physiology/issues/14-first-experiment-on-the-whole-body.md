@@ -2,7 +2,7 @@
 
 Type: research
 Status: open
-Blocked by: `.scratch/body/issues/13-gut-absorbs-a-meal.md`, `.scratch/body/issues/14-liver-glucose-hub.md`, `.scratch/body/issues/15-insulin-and-glucagon.md`, `.scratch/body/issues/16-fuel-stores.md`
+Blocked by: `.scratch/body/issues/13-gut-absorbs-a-meal.md`, `.scratch/body/issues/14-liver-glucose-hub.md`, `.scratch/body/issues/15-insulin-and-glucagon.md`, `.scratch/body/issues/16-fuel-stores.md`, `.scratch/body/issues/17-volume-hormones.md`, `.scratch/body/issues/39-a-capillary-bed-below-its-unstressed-volume-slows-its-outflow.md`
 
 **Question:** Once the whole body answers a meal, which first experiment tests the most about a generative physiology model of the whole body? What does it need from the engine, and which parts of tickets 02 to 12 carry over to it?
 

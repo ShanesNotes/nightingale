@@ -16,6 +16,7 @@ Blocked by: 09, 15, `.scratch/research/issues/13-law-forms-gut-and-fuels.md`
 - [ ] From [research 13](../../research/issues/13-law-forms-gut-and-fuels.md): fatty acids, glycerol, lactate, ketones, amino acids, urea and creatinine cross between a bed's interstitium and its cells by the crossing row in research 13's table for ticket 14, which ticket 14 writes at the liver bed, except fatty acids and ketones, which this ticket writes there (01:FU-16..FU-17), and this ticket at every other bed
 - [ ] From [research 12](../../research/issues/12-law-forms-heat.md) and [research 13](../../research/issues/13-law-forms-gut-and-fuels.md): the meal's heat meets research 12's checks, about 8% of a liquid mixed meal's energy over 8 h and linear in it (D'Alessio), 60, 78 and 91% of a 6 h total by 3, 4 and 5 h (Reed and Hill), and the basal rate again 8 h after dinner (Westerterp). A run that misses D'Alessio's 8% earns the alternative of a fixed share of each macronutrient's energy, paid by an oxidation reaction of its own
 - [ ] Cost: unknowns and rows before and after, and wall time for each simulated second against ticket 26's budget
+- [ ] Release or reassign the three interstitial fuel holds (`Glucose`, `FattyAcids`, `Lactate`) in `crates/ng-validate/src/body/table.rs` (lines 420 to 422) that still name `Ticket(9, FL)`
 
 **Non-goals:** exercise, amino acids one by one, and lipoproteins.
 

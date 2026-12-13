@@ -2,7 +2,7 @@
 
 Type: task
 Status: open
-Blocked by: 06, 26, `.scratch/research/issues/14-law-forms-volume-and-acid.md`, `.scratch/native-contract/issues/100-the-body-moves-after-admission-what-moves-and-why.md`, `.scratch/native-contract/issues/101-the-pumps-work-is-paid-by-a-beds-fuel.md`
+Blocked by: 06, 26, `.scratch/research/issues/14-law-forms-volume-and-acid.md`, `.scratch/native-contract/issues/100-the-body-moves-after-admission-what-moves-and-why.md`, `.scratch/native-contract/issues/101-the-pumps-work-is-paid-by-a-beds-fuel.md`, `.scratch/native-contract/issues/108-admission-checks-charges-net-flow.md`
 
 **What to build:** The kidney releases renin, which becomes angiotensin II and raises aldosterone. Wall stress releases a natriuretic peptide, from the owner [ticket 01](01-rung-0-specification.md) names. Vasopressin is already a species with a first-order clearance. Its secretion stops being a held logistic of sodium: it answers osmolality and volume and rises at night. The kidney's sodium excretion answers pressure and these hormones, and its potassium excretion answers aldosterone. The clock scales filtration. Cell water follows tonicity across the cell membrane, which replaces the slice's hold on cell water. A pump and a leak hold potassium inside cells, so what insulin moves in can return, and the pump's energy is charged to metabolism.
 
