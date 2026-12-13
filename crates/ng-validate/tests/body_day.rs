@@ -806,7 +806,7 @@ fn the_set_points_daily_swing_shows_in_core_temperature() {
     assert!(failures.is_empty(), "{}\n{report}", failures.join("\n"));
     expect![[r#"
         running pass: stopped at 518.767 s on Drift of Some(Of(Chloride)); 16769762 accepted steps, 972457 refused attempts; 1440 minutes traced
-        control: stopped at 523.137 s on Drift of Some(Of(Chloride)); 16786674 accepted steps, 974024 refused attempts; 1440 minutes traced
+        control: stopped at 523.137 s on Drift of Some(Of(Chloride)); 16786675 accepted steps, 974024 refused attempts; 1440 minutes traced
         06:55; core 310.135704 310.135704 +0.000e0; skin 306.130286 306.130286 +0.000e0; set point 309.783801 309.783801 +0.000e0; sudomotor 3.318352e-3 3.318352e-3 +0.000e0; constrictor 4.158822e-3 4.158822e-3 +0.000e0
         07:55; core 310.130674 310.130321 +3.533e-4; skin 306.074136 306.076312 -2.175e-3; set point 309.802997 309.783801 +1.920e-2; sudomotor 3.192433e-3 3.271736e-3 -7.930e-5; constrictor 4.439312e-3 4.292651e-3 +1.467e-4
         08:55; core 310.134743 310.132361 +2.383e-3; skin 306.220064 306.228224 -8.160e-3; set point 309.858136 309.783801 +7.433e-2; sudomotor 3.050876e-3 3.346879e-3 -2.960e-4; constrictor 4.556397e-3 4.018438e-3 +5.380e-4
