@@ -1045,3 +1045,10 @@ _Avoid_: noise floor (the day checks' baseline standard deviation)
 **Teacher audit**:
 The check, before any training data exists, that the slice on one solver core is a usable and informative teacher. Its technical gate holds the core to its pins, to itself across checkpoints, variants, prefixes and a closed loop's replay, and to every ledger and beat; its informativeness gate asks whether start histories and the slow component can show anything.
 _Avoid_: validation (ticket 09's cases)
+
+**Belief**:
+A distribution over hidden traits, reduced state and counterfactual challenge responses inferred outside the engine from the observations and chart entries available up to one simulated instant, together with each next reading's or maneuver's expected information gain. It is a fourth kind of fact beside state, observations and chart entries (rule 1): it carries an untested, approximate or validated provenance label and never writes state, observations or the chart.
+_Avoid_: physiology truth, chart entry, reading
+
+**Metamer**:
+Two lawful pairs of patient traits and start histories whose engine runs stay indistinguishable within observation error up to a simulated instant on the readings so far, and diverge beyond the teacher's numerical floor afterward or under a challenge.

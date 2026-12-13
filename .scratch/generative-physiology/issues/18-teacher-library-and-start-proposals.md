@@ -2,7 +2,7 @@
 
 Type: research
 Status: open
-Blocked by: 14, `.scratch/native-contract/issues/86-admission-reaches-a-moved-rest.md`
+Blocked by: 14, `.scratch/native-contract/issues/86-admission-reaches-a-moved-rest.md`, `.scratch/native-contract/issues/107-what-admission-does-with-a-jacobian-entry-that-is-not-finite.md`, `.scratch/native-contract/issues/111-public-checkpoint-branch-and-varied-day-host-ingress.md`
 
 **Question:** What buildable architecture governs the first two engine-facing builds beyond the slice posture experiment (`5.1` Teacher Library and `5.2` Start Proposals with multi-rest detection), and what empirical protocol settles `5.4`'s structural-mask pre-check on `whole_body()` without fabricating unmeasured density numbers?
 
@@ -350,3 +350,4 @@ From a review of this ticket. Its probes ran at `9a7469ff` on the two-reservoir 
 - **Section 2.** The claim that `5.2` is decoupled from native-contract 86 is withdrawn, with what each route needs. The multi-rest test states its own bound.
 - **Section 3.2.** The measurement the first draft deferred is in, at the finest cut.
 - **Not checked.** `edges.npy` across a branch. Native-contract 95's trimmed store, which is not built. Any admission refusal, since the driver admits one fixed packet.
+- **Continuation sidecar for paired branches ([ticket 19](19-slice-inference-and-headroom-pilot.md)).** `Capture::create` starts cumulative integrals at zero and `beat_edge` at none (`tools/generative-physiology/driver/src/capture.rs`, line 463), so checkpoint-resumed paired branches and challenge-headroom (`C`) branches require a host-side continuation sidecar carrying `Capture` integrals, `beat_edge`, and `ObserverCheckpoint`, checked for byte-for-byte equality on `edges.npy` and `beats.npy` as well as seals.

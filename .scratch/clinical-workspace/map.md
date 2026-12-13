@@ -8,7 +8,7 @@ One chart holds every kind of entry a care team writes about one patient, in one
 
 - The package is `clinical-workspace/`: a chart service on Postgres, a standalone bedside monitor and a chart screen. It reads the engine's output and never builds or runs the engine. The `verify-clinical-workspace` skill drives it.
 - The workspace's vision stays outside the repo ([governance section 2](../../docs/governance.md#2-what-belongs-in-the-repo)). This map holds build tickets only, and each ticket states its own reason.
-- State, chart entries and observations are different kinds of fact and never merge ([SRS rule 1](../../docs/srs.md#3-hard-rules)). A clinician writes chart entries. A device's readings reach the chart as device messages and stay apart from entries.
+- State, chart entries, observations and beliefs are different kinds of fact and never merge ([SRS rule 1](../../docs/srs.md#3-hard-rules), `GLOSSARY.md`). A clinician writes chart entries. A device's readings reach the chart as device messages and stay apart from entries. A belief is inferred outside the engine and shown read-only with its provenance label.
 - The chart only appends. An edit is a new version that names the version it replaces, and the database refuses an update, a delete and a stale version.
 - Every screen is a pure function of the chart's read model and keeps no facts of its own.
 - Values are synthetic. A vital the engine does not produce shows "no source", never a number.
@@ -26,6 +26,7 @@ One chart holds every kind of entry a care team writes about one patient, in one
 
 ## Not yet specified
 
+- **Causal `as_of(now)` chart snapshots and debrief belief view.** [Ticket 05](issues/05-the-chart-as-known-at-a-simulated-instant.md) bounds `readModel(now)` by version `charted_ns` and device `available_ns` / `arrived_ns` and strips future `index.txt` metadata for encounter reads; [ticket 06](issues/06-as-of-scrubber-and-labeled-belief-display.md) adds a replay time-scrubber and a read-only `ng.yin-yang/1` belief display.
 - **Which vitals have a source.** Heart rate and arterial pressure (systolic, diastolic and mean) do. SpO2 and respiratory rate wait for the body's gas loop, and temperature for its heat loop ([body map](../body/map.md)) through a whole-body bedside lens.
 - **The ECG.** [SRS section 6](../../docs/srs.md#6-fidelity-aims) requires the waveform on the monitor, and no ticket plans one ([body map](../body/map.md), "Not yet specified").
 - **Saved waveform strips.** [Ticket 04](issues/04-live-feed-and-waveform.md) shows the live rolling arterial pressure trace on the monitor; keeping strips in the chart needs a storage shape of its own.
