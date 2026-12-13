@@ -161,25 +161,22 @@ struct Stepped {
 /// stands when none is nearer than the start.
 fn step(
     system: &InitializationSystem<'_>,
-    body: &CompiledBody,
+    amounts: &[bool],
     workspace: &mut AdmissionWorkspace,
-    residuals: &[f64],
+    residuals: &RingResiduals,
     correction: &Correction,
-) -> Stepped {
+) -> (Stepped, Option<RingResiduals>) {
     let size = system.rows();
     let fits = workspace.fitted_slots().start;
-    let amounts: Vec<bool> = (body.rows().iter())
-        .map(|row| matches!(row.kind(), RowKind::Amount { .. }))
-        .collect();
     let start = workspace.clone();
     let update = correction.slots();
-    let was_unknowns = start.clone().unknowns_mut().to_vec();
+    let was_unknowns = workspace.unknowns_mut().to_vec();
     let mut share = (update[fits..].iter().zip(&was_unknowns[fits..]))
         .filter(|(change, _)| change.abs() > 0.0)
         .map(|(change, fit)| FIT_REACH * (1.0 + fit.abs()) / change.abs())
         .fold(1.0, |least, reach| if reach < least { reach } else { least });
-    let was = system.merit(&start, residuals);
-    let mut best: Option<(f64, AdmissionWorkspace, bool)> = None;
+    let was = system.merit_of(&start, residuals);
+    let mut best: Option<(Merit, AdmissionWorkspace, RingResiduals, bool)> = None;
     for _ in 0..HALVINGS {
         let mut trial = start.clone();
         let clamped = system.apply(&mut trial, correction, share) != Applied::Inside;
@@ -188,34 +185,135 @@ fn step(
                 *unknown = FLOOR * was;
             }
         }
-        if let Ok(residuals) = system.evaluate(&trial) {
-            let now = system.merit(&start, &residuals);
-            if now < was {
+        if let Ok(residuals) = system.evaluate_ring(&trial) {
+            let now = system.merit_of(&start, &residuals);
+            if now.is_better_than(was) {
                 *workspace = trial;
-                return Stepped {
-                    stood: true,
-                    leaving: clamped,
-                };
+                return (
+                    Stepped {
+                        stood: true,
+                        leaving: clamped,
+                    },
+                    Some(residuals),
+                );
             }
-            if best.as_ref().is_none_or(|(known, _, _)| now < *known) {
-                best = Some((now, trial, clamped));
+            if best
+                .as_ref()
+                .is_none_or(|(known, _, _, _)| now.is_better_than(*known))
+            {
+                best = Some((now, trial, residuals, clamped));
             }
         }
         share /= 2.0;
     }
     match best {
-        Some((_, trial, clamped)) => {
+        Some((_, trial, residuals, clamped)) => {
             *workspace = trial;
-            Stepped {
-                stood: true,
-                leaving: clamped,
-            }
+            (
+                Stepped {
+                    stood: true,
+                    leaving: clamped,
+                },
+                Some(residuals),
+            )
         }
-        None => Stepped {
-            stood: false,
-            leaving: false,
-        },
+        None => (
+            Stepped {
+                stood: false,
+                leaving: false,
+            },
+            None,
+        ),
     }
+}
+
+enum RingEnd {
+    Broke { held_back: u32 },
+    Capped { held_back: u32 },
+    Stopped,
+}
+
+/// Newton on the whole ring from where the workspace stands. Each correction is the ring's direct solve, or, keeping,
+/// comes through the factors of an earlier one. It breaks only on a fresh move, so a clamp the sweep reads
+/// comes from a slope the state has.
+fn solve_ring(
+    system: &InitializationSystem<'_>,
+    amounts: &[bool],
+    workspace: &mut AdmissionWorkspace,
+    keeping: bool,
+) -> RingEnd {
+    let mut last = f64::INFINITY;
+    let mut held_back = 0;
+    let mut factored: Option<RingFactors<'_>> = None;
+    let mut cached: Option<RingResiduals> = None;
+    let mut fresh_steps = 0;
+    while fresh_steps < NEWTON_LIMIT {
+        let residuals = match cached.take() {
+            Some(residuals) => residuals,
+            None => match system.evaluate_ring(workspace) {
+                Ok(residuals) => residuals,
+                Err(_) => return RingEnd::Stopped,
+            },
+        };
+        let reused = factored.is_some();
+        let correction = match &factored {
+            Some(factors) => factors.solve(&residuals),
+            None => {
+                let Ok(jacobian) = system.linearize(workspace) else {
+                    return RingEnd::Stopped;
+                };
+                let correction = if keeping {
+                    let Ok(factors) = system.factor_ring(workspace, &jacobian) else {
+                        return RingEnd::Stopped;
+                    };
+                    let correction = factors.solve(&residuals);
+                    factored = Some(factors);
+                    correction
+                } else {
+                    let Ok(right) = system.evaluate(workspace) else {
+                        return RingEnd::Stopped;
+                    };
+                    let Ok(correction) = system.solve(workspace, &jacobian, &right) else {
+                        return RingEnd::Stopped;
+                    };
+                    correction
+                };
+                fresh_steps += 1;
+                correction
+            }
+        };
+        let unknowns = workspace.unknowns_mut().to_vec();
+        let moved = (correction.slots().iter().zip(&unknowns).enumerate())
+            .map(|(slot, (change, unknown))| change.abs() / (system.size(workspace, slot) + unknown.abs()))
+            .fold(correction.time_share(workspace), |most, share| {
+                if share > most { share } else { most }
+            });
+        // A move under kept factors is the residual through a slope the state has left, so it estimates no
+        // distance to the root, nor where a crossing's root lies. One that did not contract, or is within
+        // twice the noise (the largest `last` the noise clause stops against, so only fresh moves meet a
+        // convergence clause), is made again fresh, and one the clamp breaks on stops the loop.
+        if reused && !(last.is_finite() && moved <= CONTRACTION * last && moved > 2.0 * NOISE) {
+            factored = None;
+            cached = Some(residuals);
+            continue;
+        }
+        let (stepped, next_residuals) = step(system, amounts, workspace, &residuals, &correction);
+        if !stepped.stood {
+            return RingEnd::Stopped;
+        }
+        cached = next_residuals;
+        // Rounding keeps a store moving past where any row can improve, so an update that has stopped
+        // shrinking this close to rounding has nothing left to give.
+        held_back = if stepped.leaving { held_back + 1 } else { 0 };
+        if held_back >= CLAMPED || moved <= NEWTON_STOP || (moved >= 0.5 * last && moved <= NOISE) {
+            if reused && held_back >= CLAMPED {
+                return RingEnd::Stopped;
+            }
+            return RingEnd::Broke { held_back };
+        }
+        last = moved;
+    }
+    RingEnd::Capped { held_back }
 }
 
 /// The one admission solve. No core reaches it, so every core starts from one start state.
@@ -223,41 +321,26 @@ fn step(
 /// It judges nothing. It stops where it stands at a point outside a law's domain, on a singular update, when no
 /// trial of an update has a value or when a sweep cannot settle a crossing, and `admit` is the one judge of a start.
 fn initialize(system: &InitializationSystem<'_>, body: &CompiledBody) -> AdmissionWorkspace {
+    let amounts: Vec<bool> = (body.rows().iter())
+        .map(|row| matches!(row.kind(), RowKind::Amount { .. }))
+        .collect();
     let mut workspace = system.workspace();
     if system.cycles() {
         march(system, &mut workspace, MARCH_BEATS, true);
     }
     for _ in 0..SWEEP_LIMIT {
-        let mut last = f64::INFINITY;
-        let mut held_back = 0;
-        for _ in 0..NEWTON_LIMIT {
-            let (Ok(residuals), Ok(jacobian)) = (system.evaluate(&workspace), system.linearize(&workspace))
-            else {
-                return workspace;
-            };
-            let Ok(correction) = system.solve(&workspace, &jacobian, &residuals) else {
-                return workspace;
-            };
-            let unknowns = workspace.unknowns_mut().to_vec();
-            let moved = (correction.slots().iter().zip(&unknowns).enumerate())
-                .map(|(slot, (change, unknown))| {
-                    change.abs() / (system.size(&workspace, slot) + unknown.abs())
-                })
-                .fold(correction.time_share(&workspace), |most, share| {
-                    if share > most { share } else { most }
-                });
-            let stepped = step(system, body, &mut workspace, &residuals, &correction);
-            if !stepped.stood {
-                return workspace;
-            }
-            // Rounding keeps a store moving past where any row can improve, so an update that has stopped
-            // shrinking this close to rounding has nothing left to give.
-            held_back = if stepped.leaving { held_back + 1 } else { 0 };
-            if held_back >= CLAMPED || moved <= NEWTON_STOP || (moved >= 0.5 * last && moved <= NOISE) {
-                break;
-            }
-            last = moved;
+        let start = workspace.clone();
+        let mut end = solve_ring(system, &amounts, &mut workspace, true);
+        // Kept factors can carry the loop to where fresh moves only cycle, so a loop that ends without its break is
+        // made again from its start on the direct solve alone, and ends where that solve ends.
+        if !matches!(end, RingEnd::Broke { .. }) {
+            workspace = start;
+            end = solve_ring(system, &amounts, &mut workspace, false);
         }
+        let held_back = match end {
+            RingEnd::Broke { held_back } | RingEnd::Capped { held_back } => held_back,
+            RingEnd::Stopped => return workspace,
+        };
         match system.sweep(&mut workspace) {
             Ok(true) => march(system, &mut workspace, RESEED_BEATS, false),
             Ok(false) if held_back > 0 => march(system, &mut workspace, RESEED_BEATS, false),
