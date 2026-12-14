@@ -256,11 +256,11 @@ function validatedEarlier<K extends EntryKind>(
   rawEarlier: readonly EntryVersion[],
 ): readonly EntryVersion<K>[] {
   const earlier: EntryVersion<K>[] = []
-  for (const [i, v] of rawEarlier.entries()) {
+  for (const v of rawEarlier) {
     if (v.entry !== current.entry) fail('earlier version entry does not match current entry')
     if (v.patient !== current.patient) fail('earlier version patient does not match current patient')
     if (!isKindVersion(v, kind)) fail('earlier version kind does not match current kind')
-    if (v.number !== i + 1) fail('earlier versions must be numbered consecutively from 1')
+    if (v.number <= (earlier.at(-1)?.number ?? 0) || v.number >= current.number) fail('earlier versions must be in number order below the current one')
     for (const field of fixedFields(kind)) {
       if (Reflect.get(v.content, field.name) !== Reflect.get(current.content, field.name)) {
         fail(`earlier version changed fixed field ${field.name}`)
@@ -275,7 +275,6 @@ function entryView(value: unknown): EntryView {
   const json = object(value, 'an entry')
   const current = entryVersion(json)
   const versions = count(json, 'versions')
-  if (current.number !== versions) fail('current version number must equal versions count')
   const rawEarlier = list(json['earlier'], 'earlier').map(entryVersion)
   if (rawEarlier.length !== versions - 1) fail('earlier versions length must equal versions - 1')
   switch (current.kind) {
