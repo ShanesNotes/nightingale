@@ -77,15 +77,25 @@ const fn pool<Q: Substance, C: SiteSet>(
 use Release::{Kept, Ticket};
 use Space::{Cells, Interstitium};
 
+/// The five species the gut's absorbing edge takes up by a first-order stand-in until the named ticket's law replaces
+/// it. Each compiles as an ordinary transfer, so the hold table cannot list them.
+pub const DEFERRED_ABSORPTION: [(Species, Release); 5] = [
+    (Species::DietBase, Ticket(18, GI)),
+    (Species::Calcium, Ticket(19, GI)),
+    (Species::Phosphate, Ticket(19, GI)),
+    (Species::Magnesium, Ticket(19, GI)),
+    (Species::Iron, Ticket(21, GI)),
+];
+
 /// Every hold of the whole body, by card. Its rows equal the compiled body's coverage manifest.
 pub const HOLD_TABLE: &[Hold] = &[
-    route(GI, "feces glucose", CONSTANT, Ticket(13, GI), "01:FU-26"),
-    route(GI, "feces triglyceride", CONSTANT, Ticket(13, GI), "01:FU-26"),
+    route(GI, "feces glucose", CONSTANT, Ticket(16, GI), "01:FU-26"),
+    route(GI, "feces triglyceride", CONSTANT, Ticket(16, GI), "01:FU-26"),
     route(
         GI,
         "feces amino acids",
         CONSTANT,
-        Ticket(13, GI),
+        Ticket(16, GI),
         "01:FU-26, 01:NI-10",
     ),
     route(

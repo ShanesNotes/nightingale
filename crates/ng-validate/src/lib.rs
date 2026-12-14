@@ -455,11 +455,11 @@ pub use accuracy::{
 };
 pub use arena::{Arena, ArenaProtocol};
 pub use body::{
-    BodyBreath, BodyCase, FluidRoute, HOLD_TABLE, Held, Hold, KEEP_BACKS, KeepBack, Release, WholeBody,
-    body_anatomy, body_awake, body_breath, body_certificate, body_clock, body_lens, body_packet,
-    body_packet_at_viscosity_exponent, body_packet_with_steady_evaporation,
-    body_packet_with_the_drive_scale_held, body_room, body_schema, body_start_guess, whole_body,
-    whole_body_leaking,
+    BodyBreath, BodyCase, DEFERRED_ABSORPTION, FluidRoute, HOLD_TABLE, Held, Hold, KEEP_BACKS, KeepBack,
+    Release, WholeBody, body_anatomy, body_awake, body_breath, body_certificate, body_clock, body_lens,
+    body_packet, body_packet_at_viscosity_exponent, body_packet_with_steady_evaporation,
+    body_packet_with_the_drive_scale_held, body_room, body_schema, body_standing_intake, body_start_guess,
+    whole_body, whole_body_leaking,
 };
 pub use body::{
     DayEnd, DayRun, DayRunError, DayRunSpec, DayStop, Minute, MinuteTrace, TracedRow, body_day_run,

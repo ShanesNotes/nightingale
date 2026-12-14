@@ -75,7 +75,7 @@ pub fn body_schema() -> Result<Schema, AdmissionError> {
         [CellAnion] in [CapillaryBed: Cells];
         [Glycogen, BodyProtein] in [Beds<Liver>: Cells, Beds<Muscle>: Cells];
         [Triglyceride] in [
-            Blood: Plasma, Blood: Lumen, Alimentary: Lumen, Beds<Gut>: Interstitium, Beds<Fat>: Cells
+            Blood: Plasma, Blood: Lumen, Alimentary: Lumen, CapillaryBed: Interstitium, Beds<Fat>: Cells
         ];
         [Iron] in [
             Blood: Plasma, Blood: Lumen, Alimentary: Lumen, Beds<Liver>: Interstitium,
@@ -185,19 +185,20 @@ pub(super) fn leaks(schema: &mut Schema) -> Result<(), AdmissionError> {
 
 fn boundaries(schema: &mut Schema) -> Result<(), AdmissionError> {
     let portal = site::<VesselSegment>("portal vein")?;
+    let stomach = site::<VesselSegment>("stomach")?;
     let into = BoundaryDirection::IntoBody;
-    schema.boundary::<Water>("gut water", into, portal, Space::Lumen)?;
-    schema.boundary::<Sodium>("gut sodium", into, portal, Space::Lumen)?;
-    schema.boundary::<Potassium>("gut potassium", into, portal, Space::Lumen)?;
-    schema.boundary::<Chloride>("gut chloride", into, portal, Space::Lumen)?;
-    schema.boundary::<Glucose>("gut glucose", into, portal, Space::Lumen)?;
-    schema.boundary::<Triglyceride>("gut triglyceride", into, portal, Space::Lumen)?;
-    schema.boundary::<AminoAcids>("gut amino acids", into, portal, Space::Lumen)?;
-    schema.boundary::<DietBase>("gut diet base", into, portal, Space::Lumen)?;
-    schema.boundary::<Calcium>("gut calcium", into, portal, Space::Lumen)?;
-    schema.boundary::<Phosphate>("gut phosphate", into, portal, Space::Lumen)?;
-    schema.boundary::<Magnesium>("gut magnesium", into, portal, Space::Lumen)?;
-    schema.boundary::<Iron>("gut iron", into, portal, Space::Lumen)?;
+    schema.boundary::<Water>("gut water", into, stomach, Space::Lumen)?;
+    schema.boundary::<Sodium>("gut sodium", into, stomach, Space::Lumen)?;
+    schema.boundary::<Potassium>("gut potassium", into, stomach, Space::Lumen)?;
+    schema.boundary::<Chloride>("gut chloride", into, stomach, Space::Lumen)?;
+    schema.boundary::<Glucose>("gut glucose", into, stomach, Space::Lumen)?;
+    schema.boundary::<Triglyceride>("gut triglyceride", into, stomach, Space::Lumen)?;
+    schema.boundary::<AminoAcids>("gut amino acids", into, stomach, Space::Lumen)?;
+    schema.boundary::<DietBase>("gut diet base", into, stomach, Space::Lumen)?;
+    schema.boundary::<Calcium>("gut calcium", into, stomach, Space::Lumen)?;
+    schema.boundary::<Phosphate>("gut phosphate", into, stomach, Space::Lumen)?;
+    schema.boundary::<Magnesium>("gut magnesium", into, stomach, Space::Lumen)?;
+    schema.boundary::<Iron>("gut iron", into, stomach, Space::Lumen)?;
     let out = BoundaryDirection::OutOfBody;
     schema.drain("urine", site::<VesselSegment>("bladder")?, Space::Lumen)?;
     for (((bed, glucose), fat), water) in BEDS

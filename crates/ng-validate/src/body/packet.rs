@@ -319,6 +319,21 @@ fn start_guess(row: RowKind) -> f64 {
                 (Species::Energy, Space::Thermal) => 2e7,
                 (Species::Energy, _) => 16_000.0,
                 (_, Space::Vesicle) => 100.0,
+                // A bed's interstitial triglyceride leaves by lymph alone, and the standing intake carries none of
+                // these into the gut's lumens, so each holds nothing at admission. A guess of 0.5 sits in the blood's
+                // triglyceride total and the amount floor walks it down a tenth a Newton update.
+                (Species::Triglyceride, Space::Interstitium) => 0.0,
+                (
+                    Species::Glucose
+                    | Species::Triglyceride
+                    | Species::AminoAcids
+                    | Species::DietBase
+                    | Species::Calcium
+                    | Species::Phosphate
+                    | Species::Magnesium
+                    | Species::Iron,
+                    Space::Lumen,
+                ) if matches!(site.key(), "stomach" | "small intestine") => 0.0,
                 _ => 0.5,
             }
         }
@@ -708,6 +723,7 @@ fn packet_of(
     thermostat(&mut packet)?;
     skin_bed(&mut packet)?;
     sweat(&mut packet)?;
+    gut(&mut packet)?;
     zero_stand_ins(&mut packet, body)?;
     packet.start_rest(body, start_guess, NOTE)?;
     for row in body.rows() {
@@ -1247,6 +1263,54 @@ fn sweat(packet: &mut ParameterPacket<SyntheticFixture>) -> Result<(), Admission
     set::<Quotient<Sodium, Water>>(packet, "mt.sweat-sodium-slope", body, SWEAT_SLOPE)?;
     set::<Quotient<Chloride, Water>>(packet, "mt.sweat-chloride-floor", body, SWEAT_FLOOR)?;
     set::<Quotient<Chloride, Water>>(packet, "mt.sweat-chloride-slope", body, SWEAT_SLOPE)
+}
+
+/// The gut's values, each synthetic with no cited source.
+fn gut(packet: &mut ParameterPacket<SyntheticFixture>) -> Result<(), AdmissionError> {
+    type Lag = Quotient<Dimensionless, Rate<Dimensionless>>;
+    let body = Binding::Body;
+    for key in [
+        "gi.reflection-sodium",
+        "gi.reflection-potassium",
+        "gi.reflection-chloride",
+        "gi.reflection-glucose",
+        "gi.reflection-amino-acids",
+        "gi.reflection-diet-base",
+        "gi.reflection-calcium",
+        "gi.reflection-phosphate",
+        "gi.reflection-magnesium",
+        "gi.drag-sodium",
+        "gi.drag-potassium",
+    ] {
+        set::<Dimensionless>(packet, key, body, 0.5)?;
+    }
+    for key in [
+        "gi.unabsorbed-water",
+        "gi.unabsorbed-sodium",
+        "gi.unabsorbed-potassium",
+    ] {
+        set::<Dimensionless>(packet, key, body, 0.05)?;
+    }
+    set::<Quotient<Rate<Water>, Concentration<Osmoles>>>(packet, "gi.filtration", body, 1e-2)?;
+    set::<Water>(packet, "gi.reference-water", body, 100.0)?;
+    set::<Rate<Sodium>>(packet, "gi.sodium-carrier-most", body, 2.0)?;
+    set::<Quotient<Sodium, Water>>(packet, "gi.sodium-carrier-half", body, 50.0)?;
+    set::<Quotient<Sodium, Glucose>>(packet, "gi.sodium-per-glucose", body, 2.0)?;
+    set::<Rate<Water>>(packet, "gi.chloride-clearance", body, 0.02)?;
+    set::<Rate<Glucose>>(packet, "gi.glucose-carrier-most", body, 1.0)?;
+    set::<Quotient<Glucose, Water>>(packet, "gi.glucose-carrier-half", body, 1.0)?;
+    set::<Rate<AminoAcids>>(packet, "gi.amino-acid-carrier-most", body, 1.0)?;
+    set::<Quotient<AminoAcids, Water>>(packet, "gi.amino-acid-carrier-half", body, 1.0)?;
+    set::<Rate<Dimensionless>>(packet, "gi.chyle-rate", body, 1e-3)?;
+    set::<Rate<Dimensionless>>(packet, "gi.deferred-absorption", body, 1e-3)?;
+    set::<Quotient<Lag, Volume>>(packet, "gi.emptying-a", body, 10.0)?;
+    set::<Quotient<Lag, Volume>>(packet, "gi.emptying-b", body, 9.0)?;
+    set::<Dimensionless>(packet, "gi.emptying-half", body, 0.5)?;
+    set::<Volume>(packet, "gi.emptying-volume", body, 25.0)?;
+    set::<Quotient<Energy, Volume>>(packet, "gi.emptying-density", body, 1e5)?;
+    set::<Quotient<Energy, Glucose>>(packet, "gi.energy-glucose", body, 1e5)?;
+    set::<Quotient<Energy, Triglyceride>>(packet, "gi.energy-triglyceride", body, 1e6)?;
+    set::<Quotient<Energy, AminoAcids>>(packet, "gi.energy-amino-acids", body, 1e5)
 }
 
 /// The debt's oxygen to each lactate is the lactate burn's own counts, read from the compiled body.

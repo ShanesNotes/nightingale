@@ -172,6 +172,7 @@ pub fn body_anatomy() -> Result<Anatomy, AdmissionError> {
     map.connect(Network::Reclaim, tubule.id(), peritubular.id());
     map.connect(Network::Reclaim, duct.id(), peritubular.id());
     map.connect(Network::Gut, stomach.id(), intestine.id());
+    map.connect(Network::Gut, intestine.id(), gut.id());
     map.connect(Network::Airway, airway.id(), lung.id());
 
     map.supply(&myocardial, &[right_ventricle.id(), left_ventricle.id()]);
