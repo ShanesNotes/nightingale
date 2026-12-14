@@ -1078,10 +1078,12 @@ fn emptying_reads_the_stomach_alone_and_carries_all_twelve_species() -> Result<(
     Ok(())
 }
 
+type Ends = BTreeSet<(&'static str, Space, i64)>;
+
 #[test]
 fn each_deferred_absorption_is_one_gi_column_from_the_small_intestine_to_the_gut_beds_plasma() {
     let body = whole_body().expect("compiled");
-    let mut absorbed: BTreeMap<Species, Vec<BTreeSet<(&str, Space, i64)>>> = BTreeMap::new();
+    let mut absorbed: BTreeMap<Species, Vec<Ends>> = BTreeMap::new();
     for column in body.columns() {
         let origin = column.origin();
         if origin.owner != Gastrointestinal::CARD || !origin.local.starts_with("absorb ") {
