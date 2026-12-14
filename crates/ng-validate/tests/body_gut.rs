@@ -21,7 +21,6 @@ const STANDING: [Species; 4] = [
     Species::Chloride,
 ];
 const FUELS: [Species; 3] = [Species::Glucose, Species::Triglyceride, Species::AminoAcids];
-/// The packet's synthetic `gi.unabsorbed-water`.
 const UNABSORBED_WATER: f64 = 0.05;
 /// Each amount and extent is read to its leading binary64 and summed in binary64, at most 16 reads and 16 operations
 /// each off by at most `2^-53` of the sum of the terms' magnitudes; the bound is twice that.
@@ -65,8 +64,8 @@ fn meal() -> BoundaryEvent {
     eaten(b"a meal", 5, meal)
 }
 
-/// One admission. Each pass resumes its checkpoint on a store that keeps nothing, so a column's extents at a pass's
-/// head are its extents since admission.
+/// Each pass resumes its checkpoint on a store that keeps nothing, so a column's extents at a pass's head are its
+/// extents since admission.
 struct Start {
     body: CompiledBody,
     core: ng_solver::Core,
@@ -74,8 +73,6 @@ struct Start {
     identity: RunIdentity,
 }
 
-/// A pass's rows at admission, at each read and at its end, every column's gross forward and reverse extents at its
-/// end, and each meal species' largest balance residual over its bound at any accepted step.
 struct Pass {
     opened: Vec<f64>,
     reads: Vec<(f64, Vec<f64>)>,
@@ -199,8 +196,6 @@ enum Route {
     Fecal,
 }
 
-/// One meal species in the stomach and the small intestine, and every column that moves either with its count on
-/// each.
 struct Lumen {
     species: Species,
     rows: [RowId; 2],
@@ -263,8 +258,6 @@ impl Lumen {
             .collect()
     }
 
-    /// What the routes of one kind moved: into the lumens for a delivery, out of the stomach for emptying, out of the
-    /// lumens for an absorption or a fecal exit.
     fn moved(&self, kind: Route, gross: &dyn Fn(ColumnId) -> [f64; 2]) -> f64 {
         (self.routes.iter())
             .filter(|(route, ..)| *route == kind)
@@ -280,8 +273,6 @@ impl Lumen {
             .sum()
     }
 
-    /// The opening lumens plus the delivered, less the absorbed, less the fecal exit, less the closing lumens, and its
-    /// bound over the four amounts and every route's gross extents.
     fn balance(
         &self,
         opened: &[f64],
@@ -327,7 +318,6 @@ fn pool(body: &CompiledBody, key: &str, space: Space, species: Species) -> RowKi
     kind.unwrap_or_else(|| panic!("no {species:?} in the {key}'s {space:?}"))
 }
 
-/// The one column of `law` on the edge from `from` to `to` that moves `species`.
 fn column(body: &CompiledBody, law: LawName, (from, to): (&str, &str), species: Species) -> ColumnId {
     let found: Vec<ColumnId> = (every_column(body).into_iter())
         .filter(|column| {

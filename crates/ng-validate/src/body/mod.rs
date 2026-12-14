@@ -151,8 +151,6 @@ fn exits(body: &mut Assembly<'_>, leaking: bool) -> Result<(), AdmissionError> {
     Ok(())
 }
 
-/// A meal's delivery into the stomach, its input's own drive. The boundary serves it, as it serves the urine's drain,
-/// so no card holds it.
 fn deliver<'b, Q: Substance>(
     laws: &mut FragmentBuilder<'b, Boundary>,
     ports: &BoundaryPorts<'b>,

@@ -1,7 +1,6 @@
 use ng_contract::*;
 
 type Gi = Gastrointestinal;
-/// A time written as one over a rate, so a declared number divided by it is a rate.
 type Lag = Quotient<Dimensionless, Rate<Dimensionless>>;
 
 fn class() -> Result<RateClass, AdmissionError> {
@@ -86,7 +85,6 @@ fn declared<'b>(laws: &mut FragmentBuilder<'b, Gi>) -> Params<'b> {
     }
 }
 
-/// Where a kernel reads a lumen: a gut or absorbing edge's upstream end, or a pair's pool.
 trait Lumen<'b> {
     type At;
     fn of<'k, R: Substance>(&self, k: &mut Kernel<'b, 'k, Gi, Self::At>) -> Expr<'b, 'k, Gi, R>;
@@ -110,7 +108,6 @@ impl<'b, Q> Lumen<'b> for Pair<'b, Gi, Q> {
     }
 }
 
-/// `sum_s sigma_s n_s`, in osmoles, over the nine osmotic species a lumen holds, each read by `$at!`.
 macro_rules! osmoles {
     ($k:ident, $p:ident, $at:ident) => {{
         let mut sum = osmoles!(@one $k, $p.reflection.sodium, $at!(Sodium));
@@ -139,7 +136,6 @@ macro_rules! osmoles {
     }};
 }
 
-/// The effective osmolality of the gut bed's plasma, `sum sigma_s c_s`.
 fn plasma_osmolality<'b, 'k, Q>(
     k: &mut Kernel<'b, 'k, Gi, AbsorbingEdge>,
     route: &EdgeRoute<'b, Gi, Q, AbsorbingEdge>,
@@ -157,27 +153,23 @@ fn plasma_osmolality<'b, 'k, Q>(
     k.as_dimension(value)
 }
 
-/// The lumen's water `W`, and `W + W_r`, the water every concentration in the lumen divides by.
 struct Shape<'b, 'k> {
     water: Expr<'b, 'k, Gi, Water>,
-    reach: Expr<'b, 'k, Gi, Water>,
+    divisor: Expr<'b, 'k, Gi, Water>,
 }
 impl<'b, 'k> Shape<'b, 'k> {
     fn of<S, L: Lumen<'b, At = S>>(k: &mut Kernel<'b, 'k, Gi, S>, at: &L, p: &Params<'b>) -> Self {
         let water = at.of::<Water>(k);
         let reference = k.parameter(&p.reference_water);
-        let reach = k.add(water, reference);
-        Self { water, reach }
+        let divisor = k.add(water, reference);
+        Self { water, divisor }
     }
-    /// `W / (W + W_r)`.
     fn wetted<S>(&self, k: &mut Kernel<'b, 'k, Gi, S>) -> Expr<'b, 'k, Gi, Dimensionless> {
-        let share = k.divide(self.water, self.reach);
+        let share = k.divide(self.water, self.divisor);
         k.as_dimension(share)
     }
 }
 
-/// The osmotic water row from the lumen into the gut bed's plasma, `L_f (f Phi_p - S / (W + W_r))`, which is `f`
-/// times the literal row with `W` cancelled.
 fn osmotic<'b, 'k, S, L: Lumen<'b, At = S>>(
     k: &mut Kernel<'b, 'k, Gi, S>,
     at: &L,
@@ -193,7 +185,7 @@ fn osmotic<'b, 'k, S, L: Lumen<'b, At = S>>(
         }
         osmoles!(k, p, at)
     };
-    let volume = k.volume(shape.reach);
+    let volume = k.volume(shape.divisor);
     let lumen = k.divide(sum, volume);
     let lumen = k.as_dimension::<_, Concentration<Osmoles>>(lumen);
     let filtration = k.parameter(&p.filtration);
@@ -204,7 +196,6 @@ fn osmotic<'b, 'k, S, L: Lumen<'b, At = S>>(
     k.as_dimension::<_, Rate<Water>>(flow)
 }
 
-/// A saturable carrier written in amounts, `f most n / (half (W + W_r) + n)`.
 fn carrier<'b, 'k, S, Q: Substance, L: Lumen<'b, At = S>>(
     k: &mut Kernel<'b, 'k, Gi, S>,
     at: &L,
@@ -219,9 +210,9 @@ where
     let shape = Shape::of(k, at, p);
     let amount = at.of::<Q>(k);
     let half = k.parameter(half);
-    let reach = k.multiply(half, shape.reach);
-    let reach = k.as_dimension::<_, Q>(reach);
-    let below = k.add(reach, amount);
+    let half = k.multiply(half, shape.divisor);
+    let half = k.as_dimension::<_, Q>(half);
+    let below = k.add(half, amount);
     let share = k.divide(amount, below);
     let share = k.as_dimension::<_, Dimensionless>(share);
     let most = k.parameter(most);
@@ -230,7 +221,6 @@ where
     k.scale(value, wetted)
 }
 
-/// Solvent drag, `share J_w n / (W + W_r)`, with `J_w` the osmotic row.
 fn drag<'b, 'k, S, Q: Substance, L: Lumen<'b, At = S>>(
     k: &mut Kernel<'b, 'k, Gi, S>,
     at: &L,
@@ -243,7 +233,7 @@ where
 {
     let shape = Shape::of(k, at, p);
     let amount = at.of::<Q>(k);
-    let concentration = k.divide(amount, shape.reach);
+    let concentration = k.divide(amount, shape.divisor);
     let carried = k.multiply(flow, concentration);
     let carried = k.as_dimension::<_, Rate<Q>>(carried);
     let share = k.parameter(share);
@@ -274,7 +264,6 @@ fn sodium_rate<'b, 'k, S, L: Lumen<'b, At = S>>(
     k.add(value, carried)
 }
 
-/// `k_Cl n / (W + W_r)` for one species, the chloride row's clearance of its amount.
 fn cleared<'b, 'k, S, Q: Substance, L: Lumen<'b, At = S>>(
     k: &mut Kernel<'b, 'k, Gi, S>,
     at: &L,
@@ -285,14 +274,12 @@ where
 {
     let shape = Shape::of(k, at, p);
     let amount = at.of::<Q>(k);
-    let concentration = k.divide(amount, shape.reach);
+    let concentration = k.divide(amount, shape.divisor);
     let clearance = k.parameter(&p.chloride_clearance);
     let linear = k.multiply(clearance, concentration);
     k.as_dimension::<_, Rate<Q>>(linear)
 }
 
-/// `J_Cl = J_Na + J_K + k_Cl (n_Cl - n_Na - n_K) / (W + W_r)`: chloride follows the cations it pairs, and the linear
-/// term reads only the lumen's unpaired chloride, so the lumen's charge relaxes to none.
 fn chloride_rate<'b, 'k, S, L: Lumen<'b, At = S>>(
     k: &mut Kernel<'b, 'k, Gi, S>,
     at: &L,
@@ -333,8 +320,6 @@ fn fat_rate<'b, 'k, S, L: Lumen<'b, At = S>>(
     k.relax(fat, none, pace)
 }
 
-/// `J_i = q(K) n_i / (V_h + V)` with `q = 1 / (2 (a - b exp(-K)))` and `K = E / (V_h + V)` over a declared density,
-/// read from the stomach at `at`: the gut edge's upstream end, or the stomach's intake pair.
 fn emptied<'b, 'k, S, Q: Substance, L: Lumen<'b, At = S>>(
     k: &mut Kernel<'b, 'k, Gi, S>,
     at: &L,
@@ -379,8 +364,6 @@ fn emptied<'b, 'k, S, Q: Substance, L: Lumen<'b, At = S>>(
     k.relax(amount, none, pace)
 }
 
-/// Emptying: each species leaves the stomach for the small intestine as the same share of its amount a second
-/// (`emptied`).
 fn emptying<'b, Q: Ingested>(
     laws: &mut FragmentBuilder<'b, Gi>,
     ports: &GastrointestinalPorts<'b>,
@@ -431,7 +414,6 @@ fn absorption<'b>(
 
     let route = ports.absorption::<Chloride>(laws);
     let rate = laws.edge_kernel(|mut k| {
-        // No law reads another law's flow, so chloride's kernel computes the cations' rows again.
         let plasma = plasma_osmolality(&mut k, &route, p);
         let flow = osmotic(&mut k, &route, p, plasma);
         let glucose = glucose_rate(&mut k, &route, p);
@@ -463,7 +445,6 @@ fn absorption<'b>(
     Ok(())
 }
 
-/// One fecal exit: a declared share of what the stomach empties of `Q`, read through the stomach's intake pair.
 fn share_exit<'b, Q: Substance>(
     laws: &mut FragmentBuilder<'b, Gi>,
     pair: &Pair<'b, Gi, Q>,
@@ -482,8 +463,6 @@ fn share_exit<'b, Q: Substance>(
     Ok(())
 }
 
-/// The fecal exits of water, sodium and potassium at their declared shares of what the stomach empties, each leaving
-/// the small intestine, and chloride's as sodium's plus potassium's.
 fn fecal_exits<'b>(
     laws: &mut FragmentBuilder<'b, Gi>,
     ports: &GastrointestinalPorts<'b>,
@@ -503,7 +482,6 @@ fn fecal_exits<'b>(
     share_exit(laws, &sodium, stomach, &sodium_share, p)?;
     let potassium = ports.boundary::<Feces<Potassium>>()?.route;
     share_exit(laws, &potassium, stomach, &potassium_share, p)?;
-    // Chloride leaves with the cations, one for one, so the exit moves no charge.
     let pair = ports.boundary::<Feces<Chloride>>()?.route;
     let rate = laws.kernel(|mut k| {
         let with_sodium = emptied::<_, Sodium, _>(&mut k, stomach, p);

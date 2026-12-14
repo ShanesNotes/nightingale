@@ -319,9 +319,6 @@ fn start_guess(row: RowKind) -> f64 {
                 (Species::Energy, Space::Thermal) => 2e7,
                 (Species::Energy, _) => 16_000.0,
                 (_, Space::Vesicle) => 100.0,
-                // A bed's interstitial triglyceride leaves by lymph alone, and the standing intake carries none of
-                // these into the gut's lumens, so each holds nothing at admission. A guess of 0.5 sits in the blood's
-                // triglyceride total and the amount floor walks it down a tenth a Newton update.
                 (Species::Triglyceride, Space::Interstitium) => 0.0,
                 (
                     Species::Glucose

@@ -77,8 +77,6 @@ const fn pool<Q: Substance, C: SiteSet>(
 use Release::{Kept, Ticket};
 use Space::{Cells, Interstitium};
 
-/// The five species the gut's absorbing edge takes up by a first-order stand-in until the named ticket's law replaces
-/// it. Each compiles as an ordinary transfer, so the hold table cannot list them.
 pub const DEFERRED_ABSORPTION: [(Species, Release); 5] = [
     (Species::DietBase, Ticket(18, GI)),
     (Species::Calcium, Ticket(19, GI)),

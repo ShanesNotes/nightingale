@@ -1,8 +1,3 @@
-//! A synthetic test assembly of a stomach, a small intestine and one gut bed holds each of the gut's laws to its form
-//! at stated amounts: emptying, the absorption of water, sodium, potassium, chloride, glucose and amino acids, fat by
-//! the lymph route, and the fecal exits. Every packet value differs from every other, so a law that read another's
-//! constant shows.
-
 use core::cell::RefCell;
 use core::f64::consts::LN_2;
 use core::num::NonZeroU64;
@@ -16,7 +11,6 @@ const INTESTINE: &str = "small intestine";
 const GUT: &str = "gut bed";
 const GUT_WATER: &str = "gut water";
 
-/// The meal's twelve species, in the order every lumen below lists them.
 const MEAL: [Species; 12] = [
     Species::Water,
     Species::Sodium,
@@ -38,10 +32,8 @@ const CHLORIDE: usize = 3;
 const GLUCOSE: usize = 4;
 const FAT: usize = 5;
 const AMINO: usize = 6;
-/// The stomach's amounts that set emptying's pace: its water, then the three fuels.
 const EMPTIED: [usize; 4] = [WATER, GLUCOSE, FAT, AMINO];
 
-/// Each osmotic species with its reflection coefficient, in the order the bed's plasma lists them after its water.
 const REFLECTION: [(&str, Species, f64); 9] = [
     ("gi.reflection-sodium", Species::Sodium, 0.55),
     ("gi.reflection-potassium", Species::Potassium, 0.65),
@@ -57,29 +49,23 @@ const REFERENCE_WATER: f64 = 64.0;
 const FILTRATION: f64 = 2.5;
 const DRAG_SODIUM: f64 = 0.375;
 const DRAG_POTASSIUM: f64 = 0.3;
-/// Each carrier's most and half, the half per unit of `W + W_r`.
 const SODIUM_CARRIER: [f64; 2] = [1.25, 0.07];
 const GLUCOSE_CARRIER: [f64; 2] = [0.9, 0.011];
 const AMINO_CARRIER: [f64; 2] = [0.4, 0.023];
 const PER_GLUCOSE: f64 = 2.0;
 const CHLORIDE_CLEARANCE: f64 = 0.75;
 const CHYLE: f64 = 0.0013;
-/// Eqn 2's `a` and `b`, the half of `q` and `V_h`: the plan's table integrated the form at these four.
 const A: f64 = 10.0;
 const B: f64 = 9.0;
 const HALF: f64 = 0.5;
 const EMPTYING_VOLUME: f64 = 25.0;
 const DENSITY: f64 = 1.75;
-/// Glucose's, triglyceride's and amino acids' energy toward `E`.
 const ENERGY: [f64; 3] = [1.5, 6.5, 2.25];
-/// The unabsorbed shares of water, sodium and potassium.
 const UNABSORBED: [f64; 3] = [0.04, 0.06, 0.15];
 
 const STOMACH_AMOUNTS: [f64; 12] = [300.0, 40.0, 6.0, 35.0, 20.0, 9.0, 12.0, 3.0, 2.0, 1.5, 0.8, 0.05];
 const INTESTINE_AMOUNTS: [f64; 12] = [192.0, 30.0, 4.0, 26.0, 6.0, 5.0, 3.0, 0.8, 0.5, 0.6, 0.2, 0.03];
-/// The bed's plasma water, then its osmotic species in `REFLECTION` order.
 const PLASMA_AMOUNTS: [f64; 10] = [100.0, 14.0, 0.45, 10.5, 0.55, 0.35, 2.5, 0.24, 0.12, 0.09];
-/// The bed's interstitial water, and its triglyceride in plasma and interstitium alike.
 const INTERSTITIAL_WATER: f64 = 50.0;
 const BED_FAT: f64 = 2.0;
 
@@ -145,7 +131,6 @@ fn compiled() -> Result<CompiledBody, AdmissionError> {
         let (laws, _) = body.hold(held)?.parts();
         body.add(laws.finish());
 
-        // The schema owes the gut water boundary a law: its delivery reads the drive, zero with no event.
         let (mut laws, ports) = body.boundary()?.parts();
         let BoundaryRoute { route, drive } = ports.route::<Water>(GUT_WATER)?;
         let class = RateClass::new(RateBand::Minutes, 60 * SECOND)?;
@@ -200,7 +185,6 @@ fn osmotic(species: Species) -> usize {
         .unwrap_or_else(|| panic!("{species:?} is not osmotic"))
 }
 
-/// Stated amounts in the two lumens, in `MEAL` order, and in the bed's plasma, its water first.
 #[derive(Clone, Copy)]
 struct Point {
     stomach: [f64; 12],
@@ -228,7 +212,6 @@ impl Point {
     }
 }
 
-/// Each row's pool and species, by row.
 struct Layout(Vec<Option<(Pool, Species)>>);
 impl Layout {
     fn of(body: &CompiledBody) -> Self {
@@ -252,7 +235,6 @@ impl Layout {
         let at = self.0.iter().position(|&at| at == Some((pool, species)));
         rates[at.unwrap_or_else(|| panic!("no row of {species:?} in {pool:?}"))]
     }
-    /// What leaves the body of one species: with nothing delivered, minus the sum of its rows' rates.
     fn leaving(&self, rates: &[f64], species: Species) -> f64 {
         -(self.0.iter().zip(rates))
             .filter(|(at, _)| at.is_some_and(|(_, known)| known == species))
@@ -330,7 +312,6 @@ fn packet(
 
 type Rates<'r> = &'r mut dyn FnMut(&[f64]) -> Vec<f64>;
 
-/// A core that reads the body once, at its first ticket, at whatever amounts its reader states, and solves nothing.
 /// With the tangent at zero an amount row's residual is minus the net rate into it, so a law is read with no solve.
 struct Probe<F, T> {
     inner: ReferenceIntegrator,
@@ -361,8 +342,6 @@ impl<F: FnOnce(Rates<'_>) -> T, T> CoupledSolver for Probe<F, T> {
     }
 }
 
-/// Admits the fixture with `drag_sodium` as sodium's drag share and hands `read` the net rate into every row at any
-/// stated amounts.
 fn read<T>(drag_sodium: f64, read: impl FnOnce(&Layout, Rates<'_>) -> T) -> Result<T, InitializationFailure> {
     let body = compiled()?;
     let layout = Layout::of(&body);
@@ -386,7 +365,6 @@ fn close(what: &str, got: f64, want: f64) {
     );
 }
 
-/// `h n / ((a - b exp(-K)) (V_h + V))` for the species at `at`, with `K = E / (rho (V_h + V))`.
 fn emptied(stomach: &[f64; 12], at: usize) -> f64 {
     let held = EMPTYING_VOLUME + stomach[WATER];
     let energy = ENERGY[0] * stomach[GLUCOSE] + ENERGY[1] * stomach[FAT] + ENERGY[2] * stomach[AMINO];
@@ -394,7 +372,6 @@ fn emptied(stomach: &[f64; 12], at: usize) -> f64 {
     HALF * stomach[at] / ((A - B * exp(-density)) * held)
 }
 
-/// `W + W_r`, the water every concentration in the small intestine is read over.
 fn divisor(point: &Point) -> f64 {
     point.intestine[WATER] + REFERENCE_WATER
 }
@@ -403,14 +380,12 @@ fn wetted(point: &Point) -> f64 {
     point.intestine[WATER] / divisor(point)
 }
 
-/// `S = sum sigma_s n_s` over a lumen's osmotic species.
 fn osmoles(lumen: &[f64; 12]) -> f64 {
     (REFLECTION.iter())
         .map(|&(_, species, sigma)| sigma * lumen[slot(species)])
         .sum()
 }
 
-/// `L_f (f Phi_p - S / (W + W_r))`.
 fn water(point: &Point) -> f64 {
     let plasma = (REFLECTION.iter().enumerate())
         .map(|(at, &(_, _, sigma))| sigma * point.plasma[1 + at])
@@ -437,13 +412,11 @@ fn potassium(point: &Point) -> f64 {
     drag(point, DRAG_POTASSIUM, POTASSIUM)
 }
 
-/// The chloride row's linear term, `k_Cl (n_Cl - n_Na - n_K) / (W + W_r)`.
 fn unpaired(point: &Point) -> f64 {
     let lumen = &point.intestine;
     CHLORIDE_CLEARANCE * (lumen[CHLORIDE] - lumen[SODIUM] - lumen[POTASSIUM]) / divisor(point)
 }
 
-/// One fourth-order Runge-Kutta step of `h` seconds.
 fn runge_kutta(slope: &mut impl FnMut([f64; 4]) -> [f64; 4], y: [f64; 4], h: f64) -> [f64; 4] {
     let along = |k: [f64; 4], by: f64| -> [f64; 4] { core::array::from_fn(|i| y[i] + by * k[i]) };
     let k1 = slope(y);
@@ -453,9 +426,6 @@ fn runge_kutta(slope: &mut impl FnMut([f64; 4]) -> [f64; 4], y: [f64; 4], h: f64
     core::array::from_fn(|i| y[i] + h / 6.0 * (k1[i] + 2.0 * k2[i] + 2.0 * k3[i] + k4[i]))
 }
 
-/// When the stomach's water first reaches half, from `start` in `EMPTIED` order, nothing else in it and nothing
-/// delivered, by one-second steps whose every stage is read from the body, with the step that reaches half bisected:
-/// the plan's table integrated the form this way.
 fn half_time(layout: &Layout, rates: Rates<'_>, start: [f64; 4]) -> f64 {
     let mut slope = |y: [f64; 4]| {
         let mut point = Point::base();
@@ -487,7 +457,6 @@ fn half_time(layout: &Layout, rates: Rates<'_>, start: [f64; 4]) -> f64 {
     panic!("the stomach never empties to half of {}", start[0]);
 }
 
-/// At zero density every species leaves at `h n / ((a - b) (V_h + V))`, and at a stated density at its form's share.
 #[test]
 fn emptying_moves_each_species_at_its_share_of_the_stomach() -> Result<(), InitializationFailure> {
     let mut lean = Point::base();
@@ -527,8 +496,6 @@ fn emptying_with_no_energy_halves_the_stomach_later_than_eqn_2_by_its_closed_for
     })
 }
 
-/// A meal of `V0` at density `K`, its energy `K rho V0` in equal amounts of the three fuels, halves at the ratio to eqn
-/// 2's `V0 (a - b exp(-K))` that the form's own integration gave in the plan's table, to its four places.
 #[test]
 fn emptying_halves_a_meal_at_its_forms_integrated_ratio_to_eqn_2() -> Result<(), InitializationFailure> {
     read(DRAG_SODIUM, |layout, rates| {
@@ -600,8 +567,8 @@ fn potassium_is_absorbed_by_drag_alone() -> Result<(), InitializationFailure> {
     })
 }
 
-/// Where the lumen's chloride is its sodium and potassium, chloride is absorbed as they are, to the last bit. The paired
-/// point's amounts over `W + W_r` and their products with `k_Cl` are exact in binary, so the linear term is zero there.
+/// The paired point's amounts over `W + W_r` and their products with `k_Cl` are exact in binary, so the linear term is
+/// zero there.
 #[test]
 fn chloride_follows_its_cations_and_clears_the_unpaired_rest() -> Result<(), InitializationFailure> {
     let mut paired = Point::base();
@@ -695,8 +662,6 @@ fn fat_moves_into_the_gut_beds_interstitium_and_never_its_plasma() -> Result<(),
     })
 }
 
-/// With no sodium, potassium, chloride or glucose in the small intestine none of the salts is absorbed, so what leaves
-/// each species' rows is its fecal exit alone.
 #[test]
 fn the_fecal_exits_take_their_shares_of_what_empties_and_chloride_leaves_with_its_cations()
 -> Result<(), InitializationFailure> {

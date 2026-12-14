@@ -1040,7 +1040,6 @@ fn the_body_anchors_sleep_the_room_the_clock_and_the_standing_intake_from_that_t
             body_standing_intake(at, exponent),
         ]
     };
-    // The intake's length is the body's own private constant, so any length the builder can state may match.
     let lengths: Vec<u32> = (0..32)
         .filter(|&exponent| BoundaryPort::new(stated(exponent)).is_ok_and(|port| port.digest() == held))
         .collect();

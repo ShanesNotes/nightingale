@@ -11,7 +11,6 @@ constant_routes! {Gastrointestinal;
     Feces<Iron> => "gi.feces-iron",
 }
 
-/// A first-order stand-in absorption for a species whose own ticket absorbs it, as `DEFERRED_ABSORPTION` names.
 fn deferred<'b, Q: Absorbed>(
     laws: &mut FragmentBuilder<'b, Gastrointestinal>,
     ports: &GastrointestinalPorts<'b>,
