@@ -2,7 +2,7 @@
 
 Type: research
 Status: open
-Blocked by: 03, `.scratch/native-contract/issues/28-admission-energy-at-balance.md`, `.scratch/native-contract/issues/33-leg-veins-empty-head-down.md`
+Blocked by: 03, `.scratch/native-contract/issues/28-admission-energy-at-balance.md`, `.scratch/native-contract/issues/33-leg-veins-empty-head-down.md`, `.scratch/native-contract/issues/112-right-atrium-empties-on-head-down-to-stand-jump.md`
 Runs on: the code is written on the workstation; the audit runs only on the heavy-run machine
 
 **What it builds and answers:** `gp.py audit`, the audit plan below as `tools/generative-physiology/spec/audit-v1.txt`, the report that turns the runs into verdicts, and the driver's capture version 2, which writes what the report reads and capture version 1 did not: each run's catalogue of names, the sympathetic traffic after every accepted step, each hazard firing, the bytes of links, and on a branch its first seal and the time of the resume or rewind alone. Then it runs the audit and records the filled template as this ticket's Answer. Before any training data exists, the audit answers one question. Is the slice on `ng_solver::Core` a usable and informative teacher for posture runs?
@@ -271,3 +271,78 @@ This ticket once quoted A0's pins and their line numbers as they stood at 84744a
 The question above is answered. When the line was parked, the developer reviewer accepted the oversight seat's recommendation, which is this ticket's model default: the audit waits, and head-down stays in the plan. The line is parked until the point that [the map](../map.md) states. This audit stands outside the parking, because its first run found a defect that the engine's own gates missed. It runs again on the slice once native-contract 33 and the arena's pick land. The Blocked by line names native-contract 33. The pick has no ticket of its own ([foundation map](../../foundation/map.md), "Where the route stands", item 2), so a seat checks there that the pick has landed before it starts. The rerun's derived settings serve the slice's posture experiment, and [ticket 14](14-first-experiment-on-the-whole-body.md) decides whether that experiment stays.
 
 Since the first run, the heavy-run machine has been rebuilt to run Linux with no disk image, and that run's directories went with the rebuild. The report's text and both digests are above, and the next run makes new data. With no WSL, the rerun leaves `--disk` out, and the audit checks the free space of its data directory (`tools/generative-physiology/audit.py:873-879`).
+
+---
+
+### Rerun at `bd5f6a3bbeffcbe90430ab8e2c7ba1403b1189b2` (with `native-contract 42` landed)
+
+The audit ran again on `beelink` (16 logical processors, 27.2 GiB RAM limit, `803 s` wall time at 3 workers, `oom_kill 0`) from `bd5f6a3bbeffcbe90430ab8e2c7ba1403b1189b2` after `nightingale#292` and [native-contract 42](../../native-contract/issues/42-veins-collapse-branch.md).
+
+**What changed from `bd38c0a5`:**
+- [Native-contract 42](../../native-contract/issues/42-veins-collapse-branch.md) resolved [native-contract 33](../../native-contract/issues/33-leg-veins-empty-head-down.md): `B1` to `B6` now survive the entire `head-down` interval (`480 -> 510 s` / `540 s`), with leg-vein water holding at `~380.2 mL` before the jump and `~450–458 mL` at the fault.
+- `B1` to `B6` then fault `1.77–2.13 s` **after** the instantaneous `head-down (trunk -0.2, legs horizontal) -> stand/sit (trunk 1.0)` step jump (`B1`/`B4`/`B5`/`B6` at `512.125 s`, `rev 108,379`; `B2` at `512.090 s`, `rev 108,367`; `B3` at `541.770 s`, `rev 113,682`), all with `NoAdmissibleStep` and `TrialDomain { source: SourceId { index: 250 } }` as `amount/right atrium/Lumen/Water` drains from `50.2427 mL` (`509.726 s`) to `0.0009 mL` (`512.125 s`). [Native-contract 112](../../native-contract/issues/112-right-atrium-empties-on-head-down-to-stand-jump.md) records this new fault and stays parked under Seat Freeze Rule `G`.
+- Every other technical row (`A0–A5`, `B7/B8` over 18 actions and `179,022` revisions, `Closure` max residual `1.53608e-12`, `Beat identity` max gap `0.000816045 < 1e-3`) and both informativeness rows (`Histories differ` on all 4 features with `C3` vs `G1` pressure-fall floor down from `1.47056` to `0.616638`; `Slow component` resolved with `tau 630.957 s`) pass, at `10.9x` to `14.4x` real time on `Core`.
+
+Workstation facts and digests at `C = bd5f6a3bbeffcbe90430ab8e2c7ba1403b1189b2`: archive `nightingale-bd5f6a3bbeffcbe90430ab8e2c7ba1403b1189b2.tar` sha256 `e58f02d602bc586a04ca9c645d0656af1ce9ab76b4811aa7fee8f42ea8181f5a`; crates tree `31fc73c607b2bc4ecf1fbd58db405daf297d6543`; `engine-moved-since-design` vs `84744af` (`141` engine commits); `summaries.sha256` sha256 `043c442a1521fa6e232ec080f09992a5694dacdc1cee63d579fd4a569bb38a8d`; `report.txt` sha256 `02fc24b4c9bc66ab312abc73af1db4388bb64c1e2720dbd237081a1cd0d95b13`.
+
+```text
+Input: commit C bd5f6a3bbeffcbe90430ab8e2c7ba1403b1189b2; archive sha256, crates tree and engine as designed (against 84744af): the Answer records them from the workstation
+Toolchain: rustc 1.98.1 (48a229cea 2026-09-01), cargo 1.98.1 (797e8a9bc 2026-08-05), python3 3.14.7; rust-src present: yes
+Machine: the heavy-run machine; logical processors 16; memory limit 29181476864 bytes; swap limit 8589930496 bytes
+
+| Check | Runs | Measured | Criterion | Verdict |
+| A0 pinned second | A0 | packet 8f96fa37..1b47, seal 03437c98..48e0, head 1000.225153 ms | trace.rs:135-136, 147 | pass |
+| A1 across checkpoint | A1 | equal seals from revision 290 to 13437 | all equal | pass |
+| A2, A3 reflex | A2, A3 | traffic 0.718541 vs 0.449966; rate 1.76243 vs 1.01549; leg-vein water 565.472 vs 470.545; stretch gap 0.105000000000 | the bars of the_body_answers_a_stand_through_its_own_baroreflex | pass |
+| A4 late checkpoint | A4 | equal seals from revision 61785 to 89386; resume 3.278 s | all equal | pass |
+| A5 rewind | A5 | equal seals from revision 61785 to 89386 | all equal | pass |
+| B1/B2, B1/B3 prefixes | B1, B2, B3 | B1 faulted (NoAdmissibleStep) | 510 000 / just before | fail |
+| B4, B5, B6 | B1, B4, B5, B6 | B1 faulted (NoAdmissibleStep) | equal | fail |
+| B7/B8 closed loop | B7, B8 | equal end to end, 179022 revisions; actions 18 | equal | pass |
+| Faults, identities | all | 6: B1 NoAdmissibleStep, B2 NoAdmissibleStep, B3 NoAdmissibleStep, B4 NoAdmissibleStep, B5 NoAdmissibleStep, B6 NoAdmissibleStep; shared | 0; shared | fail |
+| Closure, beat identity | all | max residual 1.53608e-12 of its bound (Charge at amount/bladder/Lumen/Sodium, 123297d1 edges 1 to 2); max beat gap 0.000816045 (75017ae2 beat 643) | bound; 1e-3 | pass |
+| Histories differ | C1-C6 | ranges 0.126331, 4.32267, 0.0662876, 0.660574 against floors 0.02, 1.1547, 0.00440029, 0.204124 | two of four | pass |
+| Slow component | D0, D1 | tau 630.957 s, b -87.8726, residual over abs(b) 0.0016582, span 1.05925 | resolved or not | resolved |
+| Tilt | F1, F2 | F1 stroke 3.52328/2.72458 s, rate 3.52328/1.82982 s; F2 stroke 8.3172/7.95389 s, rate 8.3172/7.95389 s | measured | measured |
+| Cores | G3, G4 | max d pressure 0.899203, max d rate 0.0528112; G4's stand: fall 6.24749, rise 0.88854 | flag above 2% | flagged |
+| Numerical variation | G1, G2 | per feature rate rise 0.0115661, pressure fall 0.616638, late rate 0.00440029, late pressure 0.0834818; leg interstitium 0.0110174 | measured | measured |
+| Ripple | C1-C6 | RMS 1.04594 over 5388 windows against the stand response 6.05302 to 10.3757 | measured | measured |
+| Accumulated postures | C7, C3 | wall per simulated s 0.0876555 against 0.0865087 | measured | measured |
+
+| Run | simulated s | accepted steps | per simulated s | refusals | admission s | wall s | times real time | peak MB | links GB | stir s | skin factor |
+| A0 | 1.10017 | 254 | 230.874 | 18 | 5.046 | 0.079 | 13.9262 | 60.5839 | 0.00237681 | 0.528060 | no beat |
+| A1 | 118.748 | 26584 | 223.868 | 2248 | 5.036 | 8.877 | 13.3771 | 54.9601 | 0.125256 | 0.528060 | 1.10178 to 1.15358 |
+| A2 | 6.00083 | 1168 | 194.64 | 82 | 6.081 | 0.445 | 13.485 | 60.4242 | 0.0108962 | 0.528060 | 1.15103 to 1.15357 |
+| A3 | 6.0009 | 1302 | 216.967 | 108 | 5.113 | 0.418 | 14.3562 | 55.0584 | 0.0121452 | 0.528060 | 1.15108 to 1.15358 |
+| A4 | 550 | 116987 | 212.704 | 9053 | 5.16 | 43.751 | 12.5711 | 59.4289 | 0.833176 | 0.528060 | 0.838135 to 1.1536 |
+| A5 | 550 | 116987 | 212.704 | 9053 | 4.94 | 46.097 | 11.9314 | 55.0216 | 0.833176 | 0.528060 | 0.838135 to 1.1536 |
+| B1 | 512.125 | 108379 | 211.626 | 8482 | 4.909 | 44.422 | 11.5286 | 60.8133 | 1.01021 | 0.528060 | 0.838133 to 1.1536 |
+| B2 | 512.09 | 108367 | 211.617 | 8475 | 5.395 | 43.813 | 11.6881 | 60.4774 | 1.0101 | 0.528060 | 0.838133 to 1.1536 |
+| B3 | 541.77 | 113682 | 209.835 | 8800 | 6.144 | 46.105 | 11.7508 | 60.3791 | 1.05964 | 0.528060 | 0.838133 to 1.1536 |
+| B4 | 512.125 | 108379 | 211.626 | 8482 | 5.766 | 42.582 | 12.0268 | 60.6577 | 1.01021 | 0.528060 | 0.838133 to 1.1536 |
+| B5 | 512.125 | 108379 | 211.626 | 8482 | 5.213 | 43.656 | 11.7309 | 59.3551 | 1.01021 | 0.528060 | 0.838133 to 1.1536 |
+| B6 | 512.125 | 108379 | 211.626 | 8482 | 6.133 | 45.23 | 11.3227 | 55.2632 | 1.01021 | 0.528060 | 0.838133 to 1.1536 |
+| B7 | 900.002 | 179022 | 198.913 | 13085 | 6.059 | 70.36 | 12.7914 | 59.8835 | 1.66867 | 0.528060 | 0.838133 to 1.27989 |
+| B8 | 900.002 | 179022 | 198.913 | 13085 | 5.613 | 69.597 | 12.9316 | 55.1854 | 1.66867 | 0.528060 | 0.838133 to 1.27989 |
+| C1 | 900.001 | 183635 | 204.039 | 13633 | 5.168 | 72.609 | 12.3952 | 59.6828 | 1.71167 | 0.528060 | 0.838134 to 1.27989 |
+| C2 | 900.004 | 191133 | 212.369 | 14794 | 5.77 | 77.898 | 11.5536 | 63.2095 | 1.78156 | 0.528060 | 0.838134 to 1.27989 |
+| C3 | 900.002 | 193876 | 215.417 | 14950 | 6.16 | 77.858 | 11.5595 | 55.1731 | 1.80713 | 0.528060 | 0.838135 to 1.27989 |
+| C4 | 900.004 | 189286 | 210.317 | 14494 | 6.417 | 73.872 | 12.1833 | 55.4066 | 1.76434 | 0.528060 | 0.838135 to 1.27989 |
+| C5 | 900.006 | 192589 | 213.986 | 14793 | 5.769 | 76.643 | 11.7428 | 62.1363 | 1.79513 | 0.528060 | 0.838134 to 1.27989 |
+| C6 | 900.006 | 187820 | 208.687 | 14814 | 5.193 | 69.578 | 12.9352 | 62.3616 | 1.75068 | 0.528060 | 0.838133 to 1.27989 |
+| C7 | 900.001 | 196612 | 218.458 | 15160 | 5.917 | 78.89 | 11.4083 | 55.9923 | 1.83263 | 0.528060 | 0.838135 to 1.27989 |
+| D0 | 1800 | 347592 | 193.107 | 23413 | 5.311 | 133.163 | 13.5173 | 62.7712 | 3.23991 | 0.528060 | 0.838134 to 1.27989 |
+| D1 | 1800 | 411395 | 228.552 | 31532 | 5.388 | 165.692 | 10.8636 | 81.58 | 3.83462 | 0.528060 | 0.838134 to 1.27989 |
+| F1 | 900.008 | 176678 | 196.307 | 13302 | 6.161 | 63.512 | 14.1707 | 60.6085 | 1.64682 | 0.528060 | 0.838134 to 1.27989 |
+| F2 | 900.001 | 176683 | 196.314 | 13320 | 6.126 | 64.535 | 13.9459 | 55.0707 | 1.64687 | 0.528060 | 0.838134 to 1.27989 |
+| G1 | 900.001 | 242930 | 269.922 | 9186 | 6.516 | 91.239 | 9.86421 | 55.3533 | 2.26436 | 0.528060 | 0.838134 to 1.27989 |
+| G2 | 1800 | 502339 | 279.077 | 21209 | 6.064 | 192.268 | 9.36194 | 81.7521 | 4.68231 | 0.528060 | 0.838134 to 1.27989 |
+| G3 | 180 | 181907 | 1010.59 | 0 | 4.973 | 187.683 | 0.959065 | 60.5716 | 1.69556 | 0.528053 | 0.945169 to 1.15357 |
+| G4 | 180.001 | 38674 | 214.854 | 3117 | 6.093 | 13.996 | 12.8609 | 55.0584 | 0.36049 | 0.528060 | 0.945714 to 1.15357 |
+
+Technical gate: fail. Informativeness gate: pass.
+Derived: teaching core none: the technical gate failed and the experiment stops here.
+Evidence: summaries.sha256 043c442a1521fa6e232ec080f09992a5694dacdc1cee63d579fd4a569bb38a8d; report.txt's sha256 is recorded beside it; the data stay on the heavy-run machine.
+```
+
+**Human ruling under Acceptance Box 3:** The developer reviewer keeps this ticket `Status: open` until [native-contract 112](../../native-contract/issues/112-right-atrium-empties-on-head-down-to-stand-jump.md) resolves (parked under Seat Freeze Rule `G`), and scopes [ticket 19](19-slice-inference-and-headroom-pilot.md)'s slice pilot posture set to `{flat, sit, tilt, stand}` (all verified green in the `bd5f6a3b` rerun with `0.616638` pressure-fall floor and `tau 630.957 s`), unblocking ticket 19 from ticket 04.
