@@ -34,33 +34,34 @@ All 32 `{flat, sit, tilt, stand}` histories (`20 train`, `6 heldout_novel_histor
 
 - **Inputs & verification artifacts:**
   - `dataset.json` (`1,210,442` bytes): sha256 `e9d44b9ea42600b12ef052172857ed33fbae267ebb4b447ebe385ed045f5adad`
-  - `trained_artifact.json`: sha256 `1920ce4f8f87e4d10b2e4099b540fcdb6fb0a6883b342f191cfdf91960d0b764`
-  - `pilot_report.json`: sha256 `739b62daa56fe11cf09c8963fee7a03a34d703674794cd7c4836c060209eaf09`
-  - `L3` observation-seed bit-invariance kernel digest: `622447c2deb1a581a465e379cbd226aedfdc9fa4c8a9addbb5352ef84486afc4`
-  - `ng.yin-yang/1` validation: `36/36` held-out messages (`ask`, `belief`, `readout`) and `artifact_manifest` validated.
+  - `trained_artifact.json`: sha256 `dac09ceeab582a92980d3cba438625ba33405e1f8eb9e68ed44cbf69a249a9ae`
+  - `pilot_report.json`: sha256 `7c14d1fd21a705f817fdba43be5da3a039e0ab02ceb3b37f84f6becb0f2bd262`
+  - `L3` observation-seed bit-invariance kernel digest: `f24a02d771f617b32698e3e09dabe31450130ffda75f17b7635cfb6fdd67730d`
+  - `ng.yin-yang/1` validation: `36/36` held-out messages (`ask`, `belief`, `readout`, with raw un-clamped particle support diagnostics and train-calibrated live belief floors) and `artifact_manifest` (`claim_level: direction_only`, noting independent outside physiological checks remain an unmet prerequisite beyond synthetic teacher calibration).
+  - Ablation note: Rows 3 and 4 operate as pool-initialized RK4 ablations (`m_300 = 0` prior to the `5 s` control pre-step, carrying only the 6 physical slice water pools + conserved `rest_of_body` pool through unbroken `270 s` `fp64` `gp-driver rollout`).
 
 ### `2x2` attribution matrix, SBC, and TARP (`12` held-out histories, `64` particles)
 
 | Row | `novel` MAE | `novel` RMSE | `offgrid` MAE | `offgrid` RMSE | All MAE | All RMSE | SBC KS (mean) | TARP `50%` / `90%` |
 |---|---|---|---|---|---|---|---|---|
-| 1. Retrieval x Engine Branch | `0.1669` | `0.4315` | `0.1903` | `0.3860` | `0.1786` | `0.4094` | `0.271–0.347` (`0.449–0.506`) | `50.0%` / `75.0%` |
-| 2. Yin Flow x Direct | `0.2016` | `0.3981` | `0.3167` | `0.6359` | `0.2591` | `0.5305` | `0.164–0.401` (`0.456–0.686`) | `50.0%` / `75.0%` |
-| 3. Retrieval x `fp64` RK4 | `0.2239` | `0.4863` | `0.5960` | `1.1330` | `0.4100` | `0.8718` | `0.228–0.271` (`0.415–0.504`) | `41.7%` / `83.3%` |
-| 4. Yin Flow x `fp64` RK4 | `0.1542` | `0.3087` | `0.6988` | `1.3223` | `0.4265` | `0.9601` | `0.155–0.363` (`0.463–0.551`) | `33.3%` / `75.0%` |
+| 1. Retrieval x Engine Branch | `0.1669` | `0.4315` | `0.1903` | `0.3860` | `0.1786` | `0.4094` | `0.271-0.347` (`0.449-0.506`) | `50.0%` / `75.0%` |
+| 2. Yin Flow x Direct | `0.2006` | `0.3904` | `0.3078` | `0.6176` | `0.2542` | `0.5167` | `0.155-0.379` (`0.459-0.692`) | `50.0%` / `75.0%` |
+| 3. Retrieval x `fp64` RK4 | `0.1626` | `0.3324` | `0.6030` | `1.3295` | `0.3828` | `0.9690` | `0.242-0.301` (`0.499-0.573`) | `41.7%` / `91.7%` |
+| 4. Yin Flow x `fp64` RK4 | `0.1586` | `0.3559` | `0.6187` | `1.3662` | `0.3887` | `0.9983` | `0.278-0.400` (`0.446-0.649`) | `41.7%` / `91.7%` |
 
 ### Two-step-cap floor margins (`all_heldout` MAE vs $|C_t(h) - C_t(h/2)|$)
 
-- `rate_rise`: teacher signal-to-floor SNR `71.3x` (floor `0.0096` Hz); Row 1 MAE `0.0195` (`2.04x` floor), Row 2 `0.0400` (`4.19x`), Row 3 `0.0858` (`8.98x`), Row 4 `0.0976` (`10.22x`).
-- `pressure_fall`: teacher signal-to-floor SNR `18.1x` (floor `0.3724` mmHg); Row 1 MAE `0.5864` (`1.57x` floor), Row 2 `0.4706` (`1.26x`), Row 3 `1.3197` (`3.54x`), Row 4 `1.2974` (`3.48x`; on `novel` split `1.56x` floor at `0.4423` mmHg).
-- `late_rate`: teacher SNR `149.4x` (floor `0.0028` Hz); Row 1 `0.0083` (`2.94x`), Row 2 `0.0384` (`13.60x`), Row 3 `0.0309` (`10.97x`), Row 4 `0.0354` (`12.53x`).
-- `late_pressure`: teacher SNR `26.2x` (floor `0.0531` mmHg); Row 1 `0.1002` (`1.89x`), Row 2 `0.4876` (`9.19x`), Row 3 `0.2034` (`3.83x`), Row 4 `0.2756` (`5.19x`).
+- `rate_rise`: teacher signal-to-floor SNR `71.3x` (floor `0.0096` Hz); Row 1 MAE `0.0195` (`2.04x` floor), Row 2 `0.0407` (`4.27x`), Row 3 `0.0961` (`10.06x`), Row 4 `0.0952` (`9.97x`).
+- `pressure_fall`: teacher signal-to-floor SNR `18.1x` (floor `0.3724` mmHg); Row 1 MAE `0.5864` (`1.57x` floor), Row 2 `0.4561` (`1.22x`), Row 3 `1.3166` (`3.54x`), Row 4 `1.2982` (`3.49x`; on `novel` split `1.73x` floor at `0.4900` mmHg).
+- `late_rate`: teacher SNR `149.4x` (floor `0.0028` Hz); Row 1 `0.0083` (`2.94x`), Row 2 `0.0406` (`14.40x`), Row 3 `0.0180` (`6.38x`), Row 4 `0.0192` (`6.81x`).
+- `late_pressure`: teacher SNR `26.2x` (floor `0.0531` mmHg); Row 1 `0.1002` (`1.89x`), Row 2 `0.4792` (`9.03x`), Row 3 `0.1005` (`1.89x`), Row 4 `0.1421` (`2.68x`).
 
 ### Unscored internal state (`S_t`) & closed-loop EIG
 
-- Unscored `S_t` held-out MAE / RMSE (`Row 2` Yin): `leg_interstitium_water` `3.171 / 3.660` mL, `leg_veins_water` `4.788 / 10.383` mL, `central_veins_water` `0.729 / 1.696` mL, `sympathetic_traffic` `0.352 / 0.450`, `arterial_pressure` `0.718 / 1.644` mmHg.
-- Closed-loop EIG vs baselines (`all_heldout` MAE / RMSE): `passive_observation` `0.2591 / 0.5305`, `random_maneuver` `0.2636 / 0.5436`, `eig_selected` `0.2637 / 0.5416` (`eig_selected` beat `random_maneuver` on RMSE and selected matching posture challenges such as `sit` on `offgrid_04` with `EIG = 1.4134` and `tilt` on `offgrid_03`/`05` with `EIG = 0.7238` / `0.6123`).
+- Unscored `S_t` held-out MAE / RMSE (`Row 2` Yin): `leg_interstitium_water` `3.267 / 3.848` mL, `leg_veins_water` `4.461 / 10.293` mL, `central_veins_water` `0.722 / 1.687` mL, `sympathetic_traffic` `0.346 / 0.447`, `arterial_pressure` `0.693 / 1.647` mmHg.
+- Closed-loop EIG vs baselines (`all_heldout` MAE / RMSE, shared case/action seeded measurements): `passive_observation` `0.2542 / 0.5167`, `random_maneuver` `0.2481 / 0.5155`, `eig_selected` `0.2486 / 0.5194` (both active diagnostic policies reduced MAE vs `passive_observation` at `N = 20` training cases; larger multi-posture libraries enter `GP 20`).
 
 ### Pace-1 hardware latency & numerical closure
 
-- `ryzen` RTX 4060 Ti (`1,098,258` Yin params, `bf16` autocast / `fp32` master weights): peak VRAM `54.575 MiB` (`<= 6.0 GiB`), `p50` belief + EIG `63.996 ms`, `p95 = 68.256 ms` (`<= 250 ms`).
-- `beelink` Rust `fp64` RK4 (`64` particles x `300 s`, `25` repeats): `p50 = 32.443 ms`, `p95 = 33.948 ms` (`<= 2,000 ms`), `batch_bit_parity: true`, `max_ledger_ratio: 0.0`, `total_halvings: 0`, `total_excursions: 0`.
+- `ryzen` RTX 4060 Ti (`1,098,258` Yin params, `bf16` autocast / `fp32` master weights): peak VRAM `54.575 MiB` (`<= 6.0 GiB`), `p50` belief + EIG `59.890 ms`, `p95 = 64.997 ms` (`<= 250 ms`).
+- `beelink` Rust `fp64` RK4 (`64` particles x `300 s`, `25` repeats): `p50 = 56.377 ms`, `p95 = 63.671 ms` (`<= 2,000 ms`), `batch_bit_parity: true`, `max_ledger_ratio: 0.0`, `total_halvings: 0`, `total_excursions: 0`.

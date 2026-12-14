@@ -156,11 +156,15 @@ def extract_causal_snapshot(
     posture_at_as_of: str = "flat",
 ) -> dict[str, Any]:
     """Cuts causal [as_of - window, as_of] lens rows with strict available_ns <= as_of_ns filtering."""
+    if window_s < 0.0:
+        raise ValueError(f"window_s must be non-negative, got {window_s}")
     catalogue = Catalogue.parse((artifact_dir / "catalogue.txt").read_text())
     rows, cols, cells = read_table(artifact_dir / "lens.npy", "Q")
     if cols != 6:
         raise CaptureError(f"lens.npy has {cols} columns, expected 6")
-    min_ns = max(0, as_of_ns - int(round(window_s * 1e9)))
+    cadence_ns = int(round(OBS_CADENCE_S * 1e9))
+    n_steps = int(round(window_s / OBS_CADENCE_S))
+    min_ns = max(0, as_of_ns - n_steps * cadence_ns)
     channel_to_key = {}
     for key, row_name in LENS_CHANNELS:
         channel_to_key[catalogue.channel(row_name)] = key
@@ -183,15 +187,19 @@ def extract_causal_snapshot(
     for key in series:
         series[key].sort(key=lambda item: item[0])
     times_ns = sorted({t for entries in series.values() for t, _, _ in entries})
-    grid_times_s = [round((as_of_ns - int(window_s * 1e9)) / 1e9 + idx * OBS_CADENCE_S, 3) for idx in range(61)]
+    grid_times_s = [round((as_of_ns - (n_steps - idx) * cadence_ns) / 1e9, 3) for idx in range(n_steps + 1)]
     aligned: dict[str, list[float]] = {key: [] for key, _ in LENS_CHANNELS}
+    observed_mask: dict[str, list[float]] = {key: [] for key, _ in LENS_CHANNELS}
     for key, _ in LENS_CHANNELS:
         by_s = {round(t / 1e9, 3): v for t, _, v in series[key]}
-        last = next(iter(by_s.values()), 0.0)
+        last = 0.0
+        seen = False
         for ts in grid_times_s:
             if ts in by_s:
-                last = by_s[ts]
-            aligned[key].append(float(last))
+                last = float(by_s[ts])
+                seen = True
+            aligned[key].append(float(last) if seen else 0.0)
+            observed_mask[key].append(1.0 if seen else 0.0)
     raw_rows.sort()
     payload = {
         "as_of_ns": as_of_ns,
@@ -199,6 +207,7 @@ def extract_causal_snapshot(
         "posture_at_as_of": posture_at_as_of,
         "grid_times_s": grid_times_s,
         "aligned": aligned,
+        "observed_mask": observed_mask,
         "raw_count": len(raw_rows),
         "latest_collected_ns": times_ns[-1] if times_ns else None,
     }

@@ -192,6 +192,7 @@ def fit_decoupled_rk4_kernel(
     both_z = np.concatenate([ctrl_z, chal_z], axis=0)
     z0_t = torch.tensor(both_z[:, 0, :], dtype=dtype, device=dev)
     target_t = torch.tensor(both_z, dtype=dtype, device=dev)
+    pre_drives_t = torch.tensor(np.concatenate([ctrl_drives, ctrl_drives], axis=0), dtype=dtype, device=dev)
     drives_t = torch.tensor(np.concatenate([ctrl_drives, chal_drives], axis=0), dtype=dtype, device=dev)
     m0_t = torch.zeros((2 * n_cases, N_MEMORIES), dtype=dtype, device=dev)
     traits_t = torch.zeros((2 * n_cases, 1), dtype=dtype, device=dev)
@@ -249,7 +250,18 @@ def fit_decoupled_rk4_kernel(
 
     for _ in range(epochs):
         opt.zero_grad(set_to_none=True)
-        tz, _ = _rk4_integrate_batch(torch, params, z0_t, m0_t, traits_t, drives_t, n_steps=60, dt_s=5.0)
+        tz_pre, tm_pre = _rk4_integrate_batch(torch, params, z0_t, m0_t, traits_t, pre_drives_t, n_steps=1, dt_s=5.0)
+        tz_post, _ = _rk4_integrate_batch(
+            torch,
+            params,
+            tz_pre[:, -1, :],
+            tm_pre[:, -1, :],
+            traits_t,
+            drives_t,
+            n_steps=59,
+            dt_s=5.0,
+        )
+        tz = torch.cat([tz_pre[:, :1, :], tz_post], dim=1)
         pred_s = tz[:, sample_idx, :6]
         true_s = target_t[:, sample_idx, :6]
         loss = torch.mean(((pred_s - true_s) / pool_scale[:6]) ** 2)
@@ -628,12 +640,12 @@ def train_and_infer_yin(
             c_list.append({f: float(draws[p, k]) for k, f in enumerate(C_FIELDS)})
             s_list.append({f: float(draws[p, 4 + k]) for k, f in enumerate(S_FIELDS)})
             z6 = [
-                max(5.0, float(draws[p, 9])),
-                max(5.0, float(draws[p, 10])),
-                max(5.0, float(draws[p, 11])),
-                max(5.0, float(draws[p, 6])),
-                max(5.0, float(draws[p, 5])),
-                max(5.0, float(draws[p, 4])),
+                float(draws[p, 9]),
+                float(draws[p, 10]),
+                float(draws[p, 11]),
+                float(draws[p, 6]),
+                float(draws[p, 5]),
+                float(draws[p, 4]),
             ]
             z300_list.append(split_pool_initial(z6))
             for a_i, act in enumerate(("sit", "tilt", "stand")):

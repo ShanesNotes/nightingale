@@ -1814,6 +1814,26 @@ class GP19PilotUnitTests(unittest.TestCase):
         self.assertEqual(snap_a["aligned"], snap_b["aligned"])
         self.assertEqual(snap_a["latest_collected_ns"], 300 * SECOND)
 
+        snap_30 = pilot_library.extract_causal_snapshot(
+            dir_a, as_of_ns=pilot_library.AS_OF_NS, window_s=30.0, posture_at_as_of="flat"
+        )
+        self.assertEqual(snap_30["grid_times_s"][0], 270.0)
+        self.assertEqual(snap_30["grid_times_s"][-1], 300.0)
+        self.assertEqual(len(snap_30["grid_times_s"]), 31)
+        self.assertEqual(snap_30["observed_mask"]["rate"][0], 1.0)
+
+        (dir_a / "lens.npy").write_bytes(
+            npy("<u8", [[0, capture.ANCHOR_NS + 280 * SECOND, capture.ANCHOR_NS + 280 * SECOND, 0, bits(1.25), 0]], 6)
+        )
+        snap_missing = pilot_library.extract_causal_snapshot(
+            dir_a, as_of_ns=pilot_library.AS_OF_NS, window_s=30.0, posture_at_as_of="flat"
+        )
+        self.assertEqual(snap_missing["observed_mask"]["rate"][0], 0.0)
+        self.assertEqual(snap_missing["aligned"]["rate"][0], 0.0)
+        self.assertEqual(snap_missing["observed_mask"]["rate"][10], 1.0)
+        self.assertEqual(snap_missing["aligned"]["rate"][10], 1.25)
+        self.assertEqual(snap_missing["observed_mask"]["blood_pressure"], [0.0] * 31)
+
     def test_eig_selection_prefers_informative_maneuver_and_passive_when_uncostly(self) -> None:
         import pilot_eval
 
@@ -1908,6 +1928,27 @@ class GP19PilotUnitTests(unittest.TestCase):
         )
         for msg in msgs.values():
             yinyang.validate_message(msg)
+
+        k_bounds = {"support_min": [10.0] * 7, "support_max": [5000.0] * 7}
+        sup_ok = pilot_eval.compute_support_diagnostics([[100.0] * 7], k_bounds)
+        self.assertEqual(sup_ok["status"], "inside_support")
+        self.assertEqual(sup_ok["excursion_count"], 0)
+        self.assertFalse(sup_ok["clamped"])
+        sup_bad = pilot_eval.compute_support_diagnostics([[2.0, 100.0, 100.0, 100.0, 100.0, 100.0, 100.0]], k_bounds)
+        self.assertEqual(sup_bad["status"], "outside_support")
+        self.assertEqual(sup_bad["excursion_count"], 1)
+        self.assertGreater(sup_bad["distance"], 0.0)
+        with self.assertRaises(ValueError):
+            pilot_eval.rollout_c_via_rust(
+                pathlib.Path("unused-driver"),
+                {},
+                [[-1.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0]],
+                [[0.0] * 4],
+                [[0.0]],
+                "flat",
+                "stand",
+                305_000,
+            )
 
     def test_pilot_train_imports_without_torch_and_rollout_spec_works(self) -> None:
         import pilot_eval, pilot_train

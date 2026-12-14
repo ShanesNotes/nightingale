@@ -195,8 +195,11 @@ def rollout_c_via_rust(
     as_of_ms: int = 300_000,
     noise_seed_key: str | None = None,
 ) -> dict[str, Any]:
-    """Propagates particles under control vs challenge via Rust fp64 RK4 and applies linear C_t readout."""
+    """Propagates particles under control vs challenge via unbroken Rust fp64 RK4 and applies linear C_t readout."""
     n_p = len(particles_z300)
+    for p_idx, pools in enumerate(particles_z300):
+        if any((not math.isfinite(v) or v <= 0.0) for v in pools):
+            raise ValueError(f"particle {p_idx} has non-positive or non-finite pool before rollout")
     ctrl_drive = POSTURE_DRIVES[posture_ctrl]
     chal_drive = POSTURE_DRIVES[posture_chal]
     wait_ns = max(0, (change_ms - as_of_ms) * 1_000_000)
@@ -208,13 +211,11 @@ def rollout_c_via_rust(
         p_change = p_init
 
     early_ns = 15_000_000_000
-    late_ns = 255_000_000_000
+    late_ns = 270_000_000_000
     ctrl_early = run_rust_rk4_batch(driver, write_stoich_spec(kernel_params, ctrl_drive, p_change, early_ns))
     chal_early = run_rust_rk4_batch(driver, write_stoich_spec(kernel_params, chal_drive, p_change, early_ns))
-    p_ctrl_e = [(ctrl_early["states"][i], ctrl_early["memories"][i], particles_traits[i]) for i in range(n_p)]
-    p_chal_e = [(chal_early["states"][i], chal_early["memories"][i], particles_traits[i]) for i in range(n_p)]
-    ctrl_late = run_rust_rk4_batch(driver, write_stoich_spec(kernel_params, ctrl_drive, p_ctrl_e, late_ns))
-    chal_late = run_rust_rk4_batch(driver, write_stoich_spec(kernel_params, chal_drive, p_chal_e, late_ns))
+    ctrl_late = run_rust_rk4_batch(driver, write_stoich_spec(kernel_params, ctrl_drive, p_change, late_ns))
+    chal_late = run_rust_rk4_batch(driver, write_stoich_spec(kernel_params, chal_drive, p_change, late_ns))
 
     for meta in (ctrl_early, chal_early, ctrl_late, chal_late):
         if not meta.get("batch_bit_parity", False):
@@ -515,6 +516,34 @@ def _weighted_quantile_draws(values: list[float], weights: list[float] | None) -
     }
 
 
+def compute_support_diagnostics(
+    particles_z300: list[list[float]],
+    kernel_params: dict[str, Any],
+) -> dict[str, Any]:
+    lo_bounds = kernel_params["support_min"]
+    hi_bounds = kernel_params["support_max"]
+    excursions = 0
+    max_dist = 0.0
+    for pools in particles_z300:
+        outside = False
+        for val, lo, hi in zip(pools, lo_bounds, hi_bounds):
+            span = max(hi - lo, 1.0)
+            if val < lo:
+                outside = True
+                max_dist = max(max_dist, (lo - val) / span)
+            elif val > hi:
+                outside = True
+                max_dist = max(max_dist, (val - hi) / span)
+        if outside:
+            excursions += 1
+    return {
+        "status": "outside_support" if excursions > 0 else "inside_support",
+        "distance": float(max_dist),
+        "excursion_count": int(excursions),
+        "clamped": False,
+    }
+
+
 def build_pilot_yinyang_messages(
     case: dict[str, Any],
     engine_commit: str,
@@ -525,8 +554,10 @@ def build_pilot_yinyang_messages(
     c_particles: list[dict[str, float]],
     s_particles: list[dict[str, float]],
     eig_result: dict[str, Any],
+    support: dict[str, Any] | None = None,
+    floor_bounds: dict[str, float] | None = None,
     provenance: str = "approximate",
-    claim_mode: str = "calibrated_synthetic",
+    claim_mode: str = "direction_only",
 ) -> dict[str, dict[str, Any]]:
     """Constructs and validates ng.yin-yang/1 ask, belief, and readout messages for a pilot case."""
     ask_id = f"gp19-{case['case_id']}-ask"
@@ -541,7 +572,12 @@ def build_pilot_yinyang_messages(
         "as_of_ns": str(case["snapshot"]["as_of_ns"]),
         "non_clinical_notice": "Synthetic fixture exploratory belief; not clinical guidance.",
     }
-    support = {"status": "inside_support", "distance": 0.0, "excursion_count": 0, "clamped": False}
+    support_obj = dict(support) if support is not None else {
+        "status": "inside_support",
+        "distance": 0.0,
+        "excursion_count": 0,
+        "clamped": False,
+    }
     action_costs = {"passive_observation": 0.0, "sit": 0.002, "tilt": 0.003, "stand": 0.004}
     candidate_actions = [
         {
@@ -571,7 +607,12 @@ def build_pilot_yinyang_messages(
     s_summary = {
         field: _weighted_quantile_draws([p[field] for p in s_particles], None) for field in S_FIELDS
     }
-    floors = (case.get("two_step_cap") or {}).get("abs_diff", {})
+    floors = floor_bounds if floor_bounds is not None else {
+        "rate_rise": 0.015,
+        "pressure_fall": 0.5,
+        "late_rate": 0.005,
+        "late_pressure": 0.1,
+    }
     headroom_quantiles = [
         {
             "target": field,
@@ -604,7 +645,7 @@ def build_pilot_yinyang_messages(
             "ask_id": ask_id,
             "provenance": provenance,
             "claim_mode": claim_mode,
-            "support": support,
+            "support": support_obj,
             "headroom_quantiles": headroom_quantiles,
             "gain_ranking": gain_ranking,
             "binding": binding,
@@ -630,7 +671,7 @@ def build_pilot_yinyang_messages(
                 {"channel": field, "value": s_summary[field]["q50"], "unit": s_units[field]}
                 for field in S_FIELDS
             ],
-            "support": support,
+            "support": support_obj,
             "binding": binding,
         }
     )
@@ -866,8 +907,8 @@ def evaluate_pilot(
             driver,
             kernel_params,
             yp["z300_particles"],
-            m0,
-            tr0,
+            [[0.0] * N_MEMORIES for _ in range(len(yp["z300_particles"]))],
+            [[0.0] * N_TRAITS for _ in range(len(yp["z300_particles"]))],
             c["posture_at_as_of"],
             c["challenge_posture"],
             c["challenge_ms"],
@@ -916,7 +957,7 @@ def evaluate_pilot(
             "artifact_kind": "gp_model",
             "family": "gp19_yin_rk4_slice",
             "claim_label": "approximate",
-            "claim_level": "calibrated_synthetic",
+            "claim_level": "direction_only",
             "conserving": True,
             "continuous_rate": True,
             "engine_commit": dataset["source_commit"],
@@ -932,12 +973,16 @@ def evaluate_pilot(
             "weights_sha256": artifact["yin_summary"]["weights_sha256"],
             "outside_checks": [
                 {
-                    "citation": "synthetic-gp19-holdout-v1",
-                    "source_set_tag": "gp19_heldout_splits",
-                    "claim_mode": "calibrated_synthetic",
+                    "citation": "unmet-independent-outside-physiology-synthetic-teacher-only",
+                    "source_set_tag": "gp19-slice-synthetic-calibration-v1",
+                    "claim_mode": "direction_only",
                 }
             ],
-            "feature_accounting": {"c_targets": list(C_FIELDS), "s_targets": list(S_FIELDS)},
+            "feature_accounting": {
+                "c_targets": list(C_FIELDS),
+                "s_targets": list(S_FIELDS),
+                "rk4_memory_ablation": "pool_initialized_m300_zero_prior_to_ctrl_prestep",
+            },
         }
     )
     validate_artifact_manifest(
@@ -948,16 +993,32 @@ def evaluate_pilot(
     )
 
     noise_diag = {"rate_rise": 0.03, "pressure_fall": 2.0}
+    calib_floor_bounds = {
+        "rate_rise": max(artifact["kernel_params"]["c_readout"]["residual_std"][0], 0.015),
+        "pressure_fall": max(artifact["kernel_params"]["c_readout"]["residual_std"][1], 0.5),
+        "late_rate": max(artifact["kernel_params"]["c_readout"]["residual_std"][2], 0.005),
+        "late_pressure": max(artifact["kernel_params"]["c_readout"]["residual_std"][3], 0.1),
+    }
     eig_passive_preds = []
     eig_selected_preds = []
     eig_random_preds = []
     eig_choices = []
-    rng = random.Random(2026)
     yinyang_messages_validated = 0
+    support_diagnostics = {}
 
-    for idx, c in enumerate(heldout):
+    def measured_diag_obs(case_rec: dict[str, Any], action: str) -> dict[str, float]:
+        obs_true = case_rec["diag_targets"][action]
+        draw_rng = random.Random(int(hashlib.sha256(f"{case_rec['case_id']}:{action}".encode("utf-8")).hexdigest()[:16], 16))
+        return {
+            "rate_rise": obs_true["rate_rise"] + draw_rng.gauss(0.0, 0.015),
+            "pressure_fall": obs_true["pressure_fall"] + draw_rng.gauss(0.0, 1.0),
+        }
+
+    for c in heldout:
         cid = c["case_id"]
         yp = yin_preds[cid]
+        support_diag = compute_support_diagnostics(yp["z300_particles"], kernel_params)
+        support_diagnostics[cid] = support_diag
         c_eval_parts = adapt_yin_posture(yp, c["challenge_posture"])
         eig_res = select_maneuver_eig(
             c_eval_parts, yp["diag_particles"], noise_diag, posture_at_as_of=c["posture_at_as_of"]
@@ -972,6 +1033,8 @@ def evaluate_pilot(
             c_particles=c_eval_parts,
             s_particles=yp["s_particles"],
             eig_result=eig_res,
+            support=support_diag,
+            floor_bounds=calib_floor_bounds,
         )
         for m in msgs.values():
             validate_message(m)
@@ -985,22 +1048,15 @@ def evaluate_pilot(
         if act == "passive_observation":
             eig_selected_preds.append(prior_mean)
         else:
-            obs_true = c["diag_targets"][act]
-            obs_meas = {
-                "rate_rise": obs_true["rate_rise"] + rng.gauss(0.0, 0.015),
-                "pressure_fall": obs_true["pressure_fall"] + rng.gauss(0.0, 1.0),
-            }
+            obs_meas = measured_diag_obs(c, act)
             eig_selected_preds.append(
                 update_belief_with_maneuver_obs(c_eval_parts, yp["diag_particles"][act], obs_meas, noise_diag)
             )
 
         avail_acts = [a for a in ("sit", "tilt", "stand") if a != c["posture_at_as_of"]]
-        rand_act = avail_acts[idx % len(avail_acts)]
-        rand_true = c["diag_targets"][rand_act]
-        rand_meas = {
-            "rate_rise": rand_true["rate_rise"] + rng.gauss(0.0, 0.015),
-            "pressure_fall": rand_true["pressure_fall"] + rng.gauss(0.0, 1.0),
-        }
+        rand_idx = int(hashlib.sha256(cid.encode("utf-8")).hexdigest()[:8], 16) % len(avail_acts)
+        rand_act = avail_acts[rand_idx]
+        rand_meas = measured_diag_obs(c, rand_act)
         eig_random_preds.append(
             update_belief_with_maneuver_obs(c_eval_parts, yp["diag_particles"][rand_act], rand_meas, noise_diag)
         )
