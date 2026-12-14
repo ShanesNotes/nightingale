@@ -802,18 +802,17 @@ impl<'a, 'p> Stages<'a, 'p> {
             }
             let size = self.norm(&scratch.correction, workspace.unknowns_mut(), &scratch.sizes);
             let stalled = size >= 0.5 * last;
-            let updated = updates > 0 || !weighted;
-            if updated
-                && size <= tolerance
-                && (stalled
-                    || self.defect(residuals, workspace.unknowns_mut(), &scratch.sizes) <= DEFECT_LIMIT)
-            {
-                return Ok(evaluation);
-            }
             if rebuild && stalled {
                 *linear = Some(self.linearized(workspace, time, span_ns)?);
                 (rebuilds, built_here) = (rebuilds + 1, true);
                 continue;
+            }
+            let updated = updates > 0 || !weighted;
+            if updated
+                && size <= tolerance
+                && self.defect(residuals, workspace.unknowns_mut(), &scratch.sizes) <= DEFECT_LIMIT
+            {
+                return Ok(evaluation);
             }
             if updates == NEWTON_LIMIT || size >= last {
                 return Err(refused());
@@ -926,9 +925,69 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn a_reused_krylov_scratch_gives_the_bits_a_fresh_one_gives() {
-        let (body, packet) = chain();
+    fn flat_near_its_root(gain: f64) -> (CompiledBody, ParameterPacket<SyntheticFixture>) {
+        let zero = || Measure::new(0.0).expect("finite");
+        let mut map = AnatomyBuilder::new();
+        map.site::<TissueSite>("synthetic body", Position::new(zero(), zero(), zero()));
+        let schema = Schema::new(map.finish().expect("an anatomy")).expect("a schema");
+        let keys = ["synthetic.root", "synthetic.gain"].map(ParameterKey::new);
+        let body = assemble(schema, |mut body| {
+            let (mut laws, _) = body.nervous()?.parts();
+            let class = RateClass::new(RateBand::Minutes, SECOND)?;
+            let row = laws.algebraic::<Dimensionless>("flat", Admissible::finite());
+            let [root, gain] = keys.map(|key| laws.parameter::<Dimensionless>(key, Admissible::positive()));
+            let residual = laws.kernel(|mut k| {
+                let (x, root, gain) = (k.algebraic(&row), k.parameter(&root), k.parameter(&gain));
+                let off = k.subtract(x, root);
+                let square = k.scale(off, off);
+                let cube = k.scale(square, off);
+                let steep = k.scale(cube, gain);
+                let value = k.add(steep, off);
+                k.finish(value, laws.every_mode(), class)
+            });
+            laws.residual(&row, residual);
+            body.add(laws.finish());
+            body.compile()
+        })
+        .expect("compiled");
+        let mut packet = ParameterPacket::new();
+        for (key, value) in keys.into_iter().zip([1.0, gain]) {
+            let value = Measure::<Dimensionless>::new(value).expect("finite");
+            packet
+                .synthetic(key, Binding::Body, value, "synthetic")
+                .expect("once");
+        }
+        packet.start_rest(&body, |_| 1.0, "synthetic").expect("every row");
+        (body, packet)
+    }
+
+    fn stage(
+        problem: &CoupledProblem<'_>,
+        ticket: &StepTicket,
+        guess: f64,
+    ) -> Result<(f64, f64), TrialFailure> {
+        let stages = Stages::new(problem, ticket, NEWTON_FRESH);
+        let mut workspace = problem.workspace();
+        let from = workspace.unknowns_mut().to_vec();
+        let mut scratch = Scratch::new(problem, 1);
+        scratch.guess[0] = guess;
+        let length = ticket.length_ns();
+        let leg = Leg::weighted(&from, length, length, NEWTON_FRESH);
+        let reached = stages.settle(&mut workspace, leg, &mut None, &mut scratch)?;
+        let value = workspace.unknowns_mut()[0];
+        Ok((value, reached.residuals()[0].abs() / scale(value, 1.0)))
+    }
+
+    fn refused(outcome: &Result<(f64, f64), TrialFailure>) -> bool {
+        matches!(outcome, Err(TrialFailure::Refused(refusal))
+            if refusal.reason() == NumericalRefusal::IterationLimit)
+    }
+
+    fn attempted(
+        (body, packet): (CompiledBody, ParameterPacket<SyntheticFixture>),
+        base: Digest,
+        probe: impl Fn(&CoupledProblem<'_>, &StepTicket) -> Result<(), TrialFailure>,
+    ) {
         let core = Core::new(SPAN);
         let resolution = core.resolution();
         let port = BoundaryPort::new(Vec::new()).expect("a port");
@@ -951,13 +1010,45 @@ mod tests {
             ..
         } = &parts;
         let accepted = AcceptedStateView::new(*time, state, continuation, dense);
-        let base = Digest::of_canonical(b"krylov reuse");
         let problem = CoupledProblem::new(&body, parts.parameters(), &identity, accepted, base);
         pending
             .attempt(&problem, Attempt::First { span_ns: SPAN }, |ticket| {
-                reuse(&problem, ticket)?;
+                probe(&problem, ticket)?;
                 Ok((core.solve(&problem, ticket)?.verify(&problem)?, ()))
             })
             .expect("verified");
+    }
+
+    #[test]
+    fn a_reused_krylov_scratch_gives_the_bits_a_fresh_one_gives() {
+        attempted(chain(), Digest::of_canonical(b"krylov reuse"), reuse);
+    }
+
+    #[test]
+    fn a_stage_stalled_on_a_reused_linearization_rebuilds_it_before_any_return() {
+        for gain in [5e11, 2e11] {
+            attempted(
+                flat_near_its_root(gain),
+                Digest::of_canonical(b"stalled on a reused linearization"),
+                |problem, ticket| {
+                    let outcome = stage(problem, ticket, 1.0 + 1e-4);
+                    assert!(refused(&outcome), "gain {gain}: reached and defect {outcome:?}");
+                    Ok(())
+                },
+            );
+        }
+    }
+
+    #[test]
+    fn a_stage_over_its_defect_limit_is_never_accepted() {
+        attempted(
+            flat_near_its_root(3e12),
+            Digest::of_canonical(b"stalled on a fresh linearization"),
+            |problem, ticket| {
+                let outcome = stage(problem, ticket, 1.0 + 5e-5);
+                assert!(refused(&outcome), "reached and defect {outcome:?}");
+                Ok(())
+            },
+        );
     }
 }

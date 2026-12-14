@@ -1,0 +1,42 @@
+[[mutant]]
+name = "stalled-stage-returns-before-its-rebuild"
+path = "crates/ng-solver/src/lib.rs"
+old = '''
+            if rebuild && stalled {
+                *linear = Some(self.linearized(workspace, time, span_ns)?);
+                (rebuilds, built_here) = (rebuilds + 1, true);
+                continue;
+            }
+            let updated = updates > 0 || !weighted;
+            if updated
+                && size <= tolerance
+                && self.defect(residuals, workspace.unknowns_mut(), &scratch.sizes) <= DEFECT_LIMIT
+            {
+                return Ok(evaluation);
+            }'''
+new = '''
+            let updated = updates > 0 || !weighted;
+            if updated
+                && size <= tolerance
+                && self.defect(residuals, workspace.unknowns_mut(), &scratch.sizes) <= DEFECT_LIMIT
+            {
+                return Ok(evaluation);
+            }
+            if rebuild && stalled {
+                *linear = Some(self.linearized(workspace, time, span_ns)?);
+                (rebuilds, built_here) = (rebuilds + 1, true);
+                continue;
+            }'''
+test = "-p ng-solver --lib tests::a_stage_stalled_on_a_reused_linearization_rebuilds_it_before_any_return"
+
+[[mutant]]
+name = "stage-over-its-defect-limit-returns-when-stalled"
+path = "crates/ng-solver/src/lib.rs"
+old = '''
+                && self.defect(residuals, workspace.unknowns_mut(), &scratch.sizes) <= DEFECT_LIMIT
+'''
+new = '''
+                && (stalled
+                    || self.defect(residuals, workspace.unknowns_mut(), &scratch.sizes) <= DEFECT_LIMIT)
+'''
+test = "-p ng-solver --lib tests::a_stage_over_its_defect_limit_is_never_accepted"
