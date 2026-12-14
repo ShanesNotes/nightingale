@@ -50,6 +50,33 @@ impl LinkFile {
         })
     }
 
+    /// Reopens a copied link file from a checkpoint bundle, restoring `newest` and `end`.
+    pub fn open_existing(path: &Path) -> io::Result<Self> {
+        let file = File::options().read(true).write(true).open(path)?;
+        let end = file.metadata()?.len();
+        let store = Self {
+            path: path.to_path_buf(),
+            file,
+            end: Cell::new(end),
+            cursors: Cell::new([0; 2]),
+            newer: Cell::new(0),
+            newest: RefCell::new(None),
+            replay: Cell::new(end),
+            failure: RefCell::new(None),
+        };
+        if end > 0 {
+            let last = store
+                .record_before(end)
+                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "corrupt trailing link record"))?;
+            let kept = store
+                .compact_link(&last)
+                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "corrupt trailing link payload"))?;
+            *store.newest.borrow_mut() = Some((last.seal, kept));
+        }
+        store.check()?;
+        Ok(store)
+    }
+
     pub fn check(&self) -> io::Result<()> {
         match self.failure.borrow_mut().take() {
             Some(error) => Err(error),
@@ -198,5 +225,40 @@ impl HistoryStore for LinkFile {
                 CheckpointError::StoreFailed { seal }
             }),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::LinkFile;
+    use ng_contract::Digest;
+    use ng_record::HistoryStore;
+    use std::fs;
+
+    #[test]
+    fn open_existing_restores_tail_and_resolves_prior_seals() {
+        let dir = std::env::temp_dir().join(format!("gp-driver-linkfile-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("temp dir");
+        let path = dir.join("links");
+        let s0 = Digest::of_canonical(b"seal-0");
+        let s1 = Digest::of_canonical(b"seal-1");
+        let s2 = Digest::of_canonical(b"seal-2");
+        let l0 = vec![1u8; 64];
+        let mut l1 = s0.as_bytes().to_vec();
+        l1.extend_from_slice(&[2u8; 32]);
+        let mut l2 = s1.as_bytes().to_vec();
+        l2.extend_from_slice(&[3u8; 32]);
+        {
+            let store = LinkFile::create(&path).expect("create");
+            store.keep(s0, &l0).expect("keep 0");
+            store.keep(s1, &l1).expect("keep 1");
+        }
+        let reopened = LinkFile::open_existing(&path).expect("reopen");
+        assert_eq!(reopened.resolve(&s0), Some(l0.clone()));
+        assert_eq!(reopened.resolve(&s1), Some(l1.clone()));
+        reopened.keep(s2, &l2).expect("keep 2");
+        assert_eq!(reopened.resolve(&s2), Some(l2));
+        fs::remove_dir_all(&dir).expect("cleanup");
     }
 }

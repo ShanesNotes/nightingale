@@ -1,21 +1,22 @@
 use crate::archive::{
     BranchSummary, Course, FaultKind, FaultSummary, IdentityDigests, PartialRun, RunState, RunSummary,
-    SUMMARY, Settled, write_synced,
+    SUMMARY, Settled, write_synced, write_synced_bytes,
 };
 use crate::capture::{
     Arrival, BeatReading, Capture, Catalogue, CatalogueError, EventIndex, STEP_COLUMNS, lens_metadata_fields,
     step_row,
 };
-use crate::lens::{LensChoice, observer};
+use crate::lens::{LensChoice, observer, resume_observer};
 use crate::link_file::LinkFile;
 use crate::npy::NpyWriter;
-use crate::spec::{CAPTURE_VERSION, CoreChoice, PostureEvent, RunSpec, SpecError, Stamp, Variant};
+use crate::sidecar::{ContinuationSidecar, SidecarError, SnapshotMeta};
+use crate::spec::{CAPTURE_VERSION, CoreChoice, PostureEvent, RunSpec, SpecError, Stamp, Variant, hex};
 use core::fmt;
 use ng_contract::{
     AdmissionError, BoundaryPort, CompiledBody, CoupledSolver, Digest, EngineFaultKind,
-    InitializationFailure, ObservationLens, ParameterPacket, SimTime, SyntheticFixture,
+    InitializationFailure, ObservationLens, ParameterPacket, RunIdentity, SimTime, SyntheticFixture,
 };
-use ng_observe::{Observation, Observer};
+use ng_observe::{Observation, Observer, ObserverCheckpoint};
 use ng_record::{
     AuthorizedInput, BranchId, Checkpoint, CheckpointError, Faulted, HistoryStore, ObservationRefusal,
     RecordDigests, Running, Session, Step, StepReceipt,
@@ -25,6 +26,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 const NS_PER_MS: u64 = 1_000_000;
 const STEPS_BETWEEN_READS: u64 = 10_000;
@@ -93,6 +95,7 @@ pub enum TeachError {
     StreamFault(EngineFaultKind),
     OtherCore,
     NoCheckpoint,
+    Sidecar(SidecarError),
 }
 impl fmt::Display for TeachError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -118,7 +121,13 @@ impl fmt::Display for TeachError {
             Self::StreamFault(kind) => write!(f, "stream ended on engine fault {kind:?}"),
             Self::OtherCore => write!(f, "the spec names another core than the teacher's"),
             Self::NoCheckpoint => write!(f, "the run ended without its checkpoint"),
+            Self::Sidecar(error) => write!(f, "sidecar: {error}"),
         }
+    }
+}
+impl From<SidecarError> for TeachError {
+    fn from(error: SidecarError) -> Self {
+        Self::Sidecar(error)
     }
 }
 impl From<io::Error> for TeachError {
@@ -753,6 +762,7 @@ pub struct Teacher {
     core: Box<dyn CoupledSolver>,
     catalogue: Catalogue,
     built: Stopwatch,
+    identity_cache: OnceLock<RunIdentity>,
 }
 impl Teacher {
     pub fn new(core: &CoreChoice) -> Result<Self, TeachError> {
@@ -765,10 +775,25 @@ impl Teacher {
             body,
             catalogue,
             built,
+            identity_cache: OnceLock::new(),
         })
     }
     pub fn catalogue(&self) -> &Catalogue {
         &self.catalogue
+    }
+    fn base_identity(&self) -> Result<&RunIdentity, TeachError> {
+        if let Some(identity) = self.identity_cache.get() {
+            return Ok(identity);
+        }
+        let (admitted, _) = SliceAdmission::prepare(&self.body, &[])?.start(
+            self.core.as_ref(),
+            &KeepsNothing,
+            LensChoice::Arena,
+        )?;
+        let _ = self
+            .identity_cache
+            .set(admitted.session.record().identity().clone());
+        Ok(self.identity_cache.get().expect("identity initialized"))
     }
     pub fn run(&self, spec: &RunSpec, options: &Options, out: &Path) -> Result<Outcome, TeachError> {
         if spec.closed_loop().is_some() {
@@ -787,6 +812,332 @@ impl Teacher {
             return Err(TeachError::Loop);
         }
         self.teach(spec, Some(link), options, out)
+    }
+    /// Runs `spec` up to the first accepted head at or after `at`, saving `checkpoint.bin`, `sidecar.bin`, `links`, and prefix tables into `bundle_dir`.
+    pub fn save_checkpoint(
+        &self,
+        spec: &RunSpec,
+        at: Stamp,
+        options: &Options,
+        bundle_dir: &Path,
+    ) -> Result<PathBuf, TeachError> {
+        if *spec.core() != self.choice {
+            return Err(TeachError::OtherCore);
+        }
+        if spec.closed_loop().is_some() {
+            return Err(TeachError::Loop);
+        }
+        if !matches!(spec.variant(), Variant::None | Variant::Replica(_)) {
+            return Err(TeachError::StreamSpec);
+        }
+        if at > spec.end() {
+            return Err(TeachError::Spec(SpecError::InstantAfterEnd { line: 1 }));
+        }
+        if bundle_dir.exists() {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                format!("bundle already exists at {}", bundle_dir.display()),
+            )
+            .into());
+        }
+        let parent = bundle_dir
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        fs::create_dir_all(parent)?;
+        let name = bundle_dir
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or_else(|| io::Error::other("invalid bundle directory name"))?;
+        let staging = parent.join(format!(".{name}.partial-{}", std::process::id()));
+        if staging.exists() {
+            fs::remove_dir_all(&staging)?;
+        }
+        fs::create_dir_all(&staging)?;
+        let result = (|| -> Result<PathBuf, TeachError> {
+            let target = at.sim_time();
+            let beyond = target.nanoseconds().saturating_add(self.body.longest_step_ns());
+            let prefix_len = (spec.events().iter())
+                .position(|event| event.at.sim_time().nanoseconds() >= beyond)
+                .unwrap_or(spec.events().len());
+            let prefix_events = &spec.events()[..prefix_len];
+            write_synced(&staging.join("spec.txt"), &spec.canonical())?;
+            let links = LinkFile::create(&staging.join("links"))?;
+            let admission = SliceAdmission::prepare(&self.body, prefix_events)?;
+            let (admitted, lens) = admission.start(self.core.as_ref(), &links, spec.lens())?;
+            let Admitted {
+                mut session,
+                provenance,
+            } = admitted;
+            let identity = session.record().identity().clone();
+            let _ = self.identity_cache.set(identity.clone());
+            let identity_digests = IdentityDigests {
+                model: identity.model().digest(),
+                packet: identity.packet().digest(),
+                resolution: identity.resolution().digest(),
+                run_identity: identity.digest(),
+            };
+            let first_seal = session.record().seal().digest();
+            write_synced(
+                &staging.join("catalogue.txt"),
+                &self.catalogue.text(&self.body, &lens, provenance.values()),
+            )?;
+            let mut capture = Capture::create(&staging, &self.body, &self.catalogue, &session)?;
+            let mut obs = observer(&lens);
+            observe_head(&session, &lens, &mut obs, |_, _, rows| capture.observed(rows))?;
+            if let Some(kind) = over_cap(options.cap)? {
+                return Err(io::Error::other(format!("memory cap exceeded: {kind:?}")).into());
+            }
+            let mut refusals = 0u64;
+            let mut accepted = 0u64;
+            while session.record().accepted().time() < target {
+                let (next, receipt, step_refusals) = match step(session) {
+                    Stepped::Accepted {
+                        session,
+                        receipt,
+                        refusals,
+                    } => (session, receipt, refusals),
+                    Stepped::Faulted { .. } => return Err(TeachError::NoCheckpoint),
+                };
+                session = next;
+                refusals += step_refusals;
+                capture.accepted(&session, &receipt, step_refusals)?;
+                observe_head(&session, &lens, &mut obs, |_, _, rows| capture.observed(rows))?;
+                links.check()?;
+                accepted += 1;
+                if accepted.is_multiple_of(STEPS_BETWEEN_READS)
+                    && let Some(kind) = over_cap(options.cap)?
+                {
+                    return Err(io::Error::other(format!("memory cap exceeded: {kind:?}")).into());
+                }
+            }
+            let saved = session.checkpoint()?;
+            let sidecar = capture.snapshot(
+                &session,
+                &saved,
+                SnapshotMeta {
+                    identity: identity_digests,
+                    lens: spec.lens(),
+                    first_seal,
+                    refusals,
+                    prefix_events,
+                },
+                Some(&obs),
+            )?;
+            let sidecar_bytes = sidecar.encode();
+            write_synced_bytes(&staging.join("checkpoint.bin"), saved.as_bytes())?;
+            write_synced_bytes(&staging.join("sidecar.bin"), &sidecar_bytes)?;
+            let manifest = format!(
+                "capture_version {CAPTURE_VERSION}\nspec_id {}\nrevision {}\ntime_ns {}\nseal {}\nlens {}\ncheckpoint_sha256 {}\nsidecar_sha256 {}\nprefix_events {}\n",
+                spec.id(),
+                sidecar.revision,
+                sidecar.at.nanoseconds(),
+                hex(&sidecar.seal),
+                spec.lens().name(),
+                hex(&sidecar.checkpoint_sha256),
+                hex(&Digest::of_canonical(&sidecar_bytes)),
+                prefix_len
+            );
+            write_synced(&staging.join("bundle.txt"), &manifest)?;
+            capture.finish_prefix()?;
+            drop(links);
+            fs::rename(&staging, bundle_dir)?;
+            Ok(bundle_dir.to_path_buf())
+        })();
+        if result.is_err() {
+            let _ = fs::remove_dir_all(&staging);
+        }
+        result
+    }
+    /// Branches a saved checkpoint bundle into `out`, verifying checkpoint SHA-256 (`L1`) before calling `Session::resume`.
+    pub fn resume_branch(
+        &self,
+        bundle_dir: &Path,
+        spec: &RunSpec,
+        options: &Options,
+        out: &Path,
+    ) -> Result<Outcome, TeachError> {
+        if *spec.core() != self.choice {
+            return Err(TeachError::OtherCore);
+        }
+        if spec.closed_loop().is_some() {
+            return Err(TeachError::Loop);
+        }
+        if !matches!(spec.variant(), Variant::None | Variant::Replica(_)) {
+            return Err(TeachError::StreamSpec);
+        }
+        let sidecar_bytes = fs::read(bundle_dir.join("sidecar.bin"))?;
+        let sidecar = ContinuationSidecar::decode(&sidecar_bytes, &self.body)?;
+        let ckpt_bytes = fs::read(bundle_dir.join("checkpoint.bin"))?;
+        sidecar.verify_checkpoint(&ckpt_bytes)?;
+        if spec.lens() != sidecar.lens {
+            return Err(TeachError::Sidecar(SidecarError::Malformed));
+        }
+        if !spec.events().starts_with(&sidecar.prefix_events) {
+            return Err(TeachError::Sidecar(SidecarError::Malformed));
+        }
+        if spec.end().sim_time() < sidecar.at {
+            return Err(TeachError::Spec(SpecError::InstantAfterEnd { line: 1 }));
+        }
+        let id = spec.id();
+        fs::create_dir_all(out)?;
+        match RunState::of(out, id)? {
+            RunState::Present(_) => return Ok(Outcome::AlreadyPresent(out.join(id.to_string()))),
+            RunState::Fault(path) => return Ok(Outcome::AlreadyFaulted(path)),
+            RunState::Partial { paths, held: true } => {
+                return Err(TeachError::Held(paths.into_iter().next().unwrap_or_default()));
+            }
+            RunState::Partial { paths, held: false } => {
+                for path in paths {
+                    fs::remove_dir_all(path)?;
+                }
+            }
+            RunState::Missing => {}
+        }
+        let partial = PartialRun::create(out, id)?;
+        write_synced(&partial.file("spec.txt"), &spec.canonical())?;
+        fs::copy(bundle_dir.join("catalogue.txt"), partial.file("catalogue.txt"))?;
+        fs::copy(bundle_dir.join("links"), partial.file("links"))?;
+        let links = LinkFile::open_existing(&partial.file("links"))?;
+        let identity = self.base_identity()?.clone();
+        if identity.digest() != sidecar.identity.run_identity
+            || identity.packet().digest() != sidecar.identity.packet
+            || identity.resolution().digest() != sidecar.identity.resolution
+        {
+            return Err(TeachError::Checkpoint(CheckpointError::IdentityMismatch));
+        }
+        let restore_clock = Stopwatch::start();
+        let mut session = Session::resume(
+            &Checkpoint::from_bytes(ckpt_bytes),
+            &identity,
+            &self.body,
+            self.core.as_ref(),
+            &links,
+        )?;
+        let _restore_s = restore_clock.seconds();
+        let lens = spec.lens().for_observer(&self.body, arena_lens(&self.body)?)?;
+        let obs_bytes = sidecar
+            .observer
+            .as_ref()
+            .ok_or(TeachError::Sidecar(SidecarError::Malformed))?;
+        let mut obs = resume_observer(&lens, &ObserverCheckpoint::from_bytes(obs_bytes.clone()))?;
+        let mut capture = Capture::resume_from_bundle(
+            partial.directory(),
+            bundle_dir,
+            &self.body,
+            &self.catalogue,
+            &sidecar,
+        )?;
+        let prefix_len = sidecar.prefix_events.len();
+        for (offset, event) in spec.events()[prefix_len..].iter().enumerate() {
+            enqueue(&mut session, event, prefix_len + offset)?;
+        }
+        let mut refusals = sidecar.refusals;
+        let mut accepted = 0u64;
+        let step_clock = Stopwatch::start();
+        let end_time = spec.end().sim_time();
+        let (head, fault) = 'stepping: loop {
+            if session.record().accepted().time() >= end_time {
+                capture.end(&session)?;
+                break 'stepping (Head::of(&session), None);
+            }
+            if let Some(kind) = over_cap(options.cap)? {
+                let stopped = halt(Course::Original, &session, kind);
+                capture.end(&session)?;
+                break 'stepping (Head::of(&session), Some(stopped));
+            }
+            let (next, receipt, step_refusals) = match step(session) {
+                Stepped::Accepted {
+                    session,
+                    receipt,
+                    refusals,
+                } => (session, receipt, refusals),
+                Stepped::Faulted {
+                    session,
+                    refusals: these,
+                } => {
+                    refusals += these;
+                    let fault = engine_fault(Course::Original, &session, these);
+                    capture.end(&session)?;
+                    break 'stepping (Head::of(&session), Some(fault));
+                }
+            };
+            session = next;
+            refusals += step_refusals;
+            capture.accepted(&session, &receipt, step_refusals)?;
+            observe_head(&session, &lens, &mut obs, |_, _, rows| capture.observed(rows))?;
+            links.check()?;
+            accepted += 1;
+            if accepted.is_multiple_of(STEPS_BETWEEN_READS)
+                && let Some(kind) = over_cap(options.cap)?
+            {
+                let stopped = halt(Course::Original, &session, kind);
+                capture.end(&session)?;
+                break 'stepping (Head::of(&session), Some(stopped));
+            }
+        };
+        let step_wall_s = step_clock.seconds();
+        let beats = capture.beats();
+        let finished = capture.finish(spec.events())?;
+        let mut files = vec![
+            "spec.txt",
+            "catalogue.txt",
+            "edges.npy",
+            "beats.npy",
+            "steps.npy",
+            "samples.npy",
+            "applied.npy",
+            "lens.npy",
+        ];
+        if spec.lens() == LensChoice::Bedside {
+            let fields = lens_metadata_fields(&self.body, spec, &lens);
+            write_synced(&partial.file("lens.json"), &format!("{{{fields}}}\n"))?;
+            files.push("lens.json");
+        }
+        let file_digests = (files.into_iter())
+            .map(|name| {
+                Ok((
+                    name.to_string(),
+                    Digest::of_canonical(&fs::read(partial.file(name))?),
+                ))
+            })
+            .collect::<io::Result<Vec<_>>>()?;
+        let summary = RunSummary {
+            id,
+            capture_version: CAPTURE_VERSION,
+            source_commit: options.source_commit.clone(),
+            identity: sidecar.identity,
+            first_seal: sidecar.first_seal,
+            last_seal: head.seal,
+            revisions: head.revision,
+            refusals,
+            beats,
+            enqueued: finished.arrivals,
+            fired: finished.fired,
+            fault,
+            admission_s: 0.0,
+            step_wall_s,
+            run_wall_s: self.built.seconds(),
+            peak_rss_bytes: status_bytes("VmHWM:")?,
+            links_bytes: links.bytes(),
+            files: file_digests,
+            memory_cap_gb: options.cap.gigabytes(),
+            variant: spec.variant().words(),
+            end: head.digests,
+            branch: None,
+        };
+        links.remove()?;
+        write_synced(&partial.file(SUMMARY), &summary.render())?;
+        Ok(match summary.fault {
+            None => match partial.complete()? {
+                Settled::Renamed(path) => Outcome::Complete(path),
+                Settled::FinishedByAnother(path) => Outcome::AlreadyPresent(path),
+            },
+            Some(_) => match partial.fault()? {
+                Settled::Renamed(path) => Outcome::Faulted(path),
+                Settled::FinishedByAnother(path) => Outcome::AlreadyFaulted(path),
+            },
+        })
     }
     fn teach(
         &self,
@@ -847,6 +1198,7 @@ impl Teacher {
         let names = self.catalogue.text(&self.body, &lens, provenance.values());
         write_synced(&partial.file("catalogue.txt"), &names)?;
         let identity = session.record().identity().clone();
+        let _ = self.identity_cache.set(identity.clone());
         let identity_digests = IdentityDigests {
             model: identity.model().digest(),
             packet: identity.packet().digest(),

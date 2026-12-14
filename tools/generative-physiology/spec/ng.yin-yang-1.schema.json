@@ -1,0 +1,275 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "ng.yin-yang/1",
+  "title": "Nightingale Yin-Yang Belief Seam Contract v1",
+  "oneOf": [
+    { "$ref": "#/definitions/ask" },
+    { "$ref": "#/definitions/belief" },
+    { "$ref": "#/definitions/readout" },
+    { "$ref": "#/definitions/refusal" }
+  ],
+  "definitions": {
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9_.:/-]+$"
+    },
+    "ns": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)$"
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "provenance": {
+      "type": "string",
+      "enum": ["untested", "approximate", "validated"]
+    },
+    "claim_mode": {
+      "type": "string",
+      "enum": ["direction_only", "calibrated_synthetic", "clinical_magnitude"]
+    },
+    "support": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "distance", "excursion_count", "clamped"],
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": ["inside_support", "outside_support"]
+        },
+        "distance": {
+          "type": "number",
+          "minimum": 0
+        },
+        "excursion_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "clamped": {
+          "type": "boolean",
+          "const": false
+        }
+      }
+    },
+    "binding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "engine_commit",
+        "model_hash",
+        "packet_hashes_digest",
+        "artifact_digest",
+        "frozen_digest",
+        "snapshot_digest",
+        "as_of_ns",
+        "non_clinical_notice"
+      ],
+      "properties": {
+        "engine_commit": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{7,40}$"
+        },
+        "model_hash": { "$ref": "#/definitions/sha256" },
+        "packet_hashes_digest": { "$ref": "#/definitions/sha256" },
+        "artifact_digest": { "$ref": "#/definitions/sha256" },
+        "frozen_digest": {
+          "oneOf": [
+            { "$ref": "#/definitions/sha256" },
+            { "type": "null" }
+          ]
+        },
+        "snapshot_digest": { "$ref": "#/definitions/sha256" },
+        "as_of_ns": { "$ref": "#/definitions/ns" },
+        "non_clinical_notice": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 240
+        }
+      }
+    },
+    "candidate_action": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "action_kind", "delay_ns", "cost"],
+      "properties": {
+        "id": { "$ref": "#/definitions/id" },
+        "action_kind": {
+          "type": "string",
+          "enum": ["passive_observation", "diagnostic_maneuver"]
+        },
+        "delay_ns": { "$ref": "#/definitions/ns" },
+        "cost": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    },
+    "gain": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "action_kind", "bits", "se_bits", "delay_ns", "utility"],
+      "properties": {
+        "id": { "$ref": "#/definitions/id" },
+        "action_kind": {
+          "type": "string",
+          "enum": ["passive_observation", "diagnostic_maneuver"]
+        },
+        "bits": { "type": "number", "minimum": 0 },
+        "se_bits": { "type": "number", "minimum": 0 },
+        "delay_ns": { "$ref": "#/definitions/ns" },
+        "utility": { "type": "number" }
+      }
+    },
+    "headroom_quantile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["target", "q05", "median", "q95", "two_step_cap_floor"],
+      "properties": {
+        "target": { "$ref": "#/definitions/id" },
+        "q05": { "type": "number" },
+        "median": { "type": "number" },
+        "q95": { "type": "number" },
+        "two_step_cap_floor": { "type": "number", "minimum": 0 }
+      }
+    },
+    "attribution_entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["channel", "value", "unit"],
+      "properties": {
+        "channel": { "$ref": "#/definitions/id" },
+        "value": { "type": "number" },
+        "unit": { "type": "string", "minLength": 1, "maxLength": 32 }
+      }
+    },
+    "ask": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "kind",
+        "ask_id",
+        "horizon_ns",
+        "requested_headroom",
+        "candidate_actions",
+        "binding",
+        "payload_sha256"
+      ],
+      "properties": {
+        "schema_version": { "const": "ng.yin-yang/1" },
+        "kind": { "const": "ask" },
+        "ask_id": { "$ref": "#/definitions/id" },
+        "horizon_ns": { "$ref": "#/definitions/ns" },
+        "requested_headroom": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/definitions/id" }
+        },
+        "candidate_actions": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/candidate_action" }
+        },
+        "binding": { "$ref": "#/definitions/binding" },
+        "payload_sha256": { "$ref": "#/definitions/sha256" }
+      }
+    },
+    "belief": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "kind",
+        "ask_id",
+        "provenance",
+        "claim_mode",
+        "support",
+        "headroom_quantiles",
+        "gain_ranking",
+        "binding",
+        "payload_sha256"
+      ],
+      "properties": {
+        "schema_version": { "const": "ng.yin-yang/1" },
+        "kind": { "const": "belief" },
+        "ask_id": { "$ref": "#/definitions/id" },
+        "provenance": { "$ref": "#/definitions/provenance" },
+        "claim_mode": { "$ref": "#/definitions/claim_mode" },
+        "support": { "$ref": "#/definitions/support" },
+        "headroom_quantiles": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/definitions/headroom_quantile" }
+        },
+        "gain_ranking": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/gain" }
+        },
+        "binding": { "$ref": "#/definitions/binding" },
+        "payload_sha256": { "$ref": "#/definitions/sha256" }
+      }
+    },
+    "readout": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "kind",
+        "ask_id",
+        "provenance",
+        "claim_mode",
+        "attributions",
+        "support",
+        "binding",
+        "payload_sha256"
+      ],
+      "properties": {
+        "schema_version": { "const": "ng.yin-yang/1" },
+        "kind": { "const": "readout" },
+        "ask_id": { "$ref": "#/definitions/id" },
+        "provenance": { "$ref": "#/definitions/provenance" },
+        "claim_mode": { "$ref": "#/definitions/claim_mode" },
+        "attributions": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/attribution_entry" }
+        },
+        "support": { "$ref": "#/definitions/support" },
+        "binding": { "$ref": "#/definitions/binding" },
+        "payload_sha256": { "$ref": "#/definitions/sha256" }
+      }
+    },
+    "refusal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "kind",
+        "ask_id",
+        "reason_code",
+        "detail",
+        "binding",
+        "payload_sha256"
+      ],
+      "properties": {
+        "schema_version": { "const": "ng.yin-yang/1" },
+        "kind": { "const": "refusal" },
+        "ask_id": { "$ref": "#/definitions/id" },
+        "reason_code": {
+          "type": "string",
+          "enum": [
+            "artifact_mismatch",
+            "corrupt_artifact",
+            "outside_support",
+            "schema_violation",
+            "untrusted_checkpoint"
+          ]
+        },
+        "detail": { "type": "string", "minLength": 1, "maxLength": 512 },
+        "binding": { "$ref": "#/definitions/binding" },
+        "payload_sha256": { "$ref": "#/definitions/sha256" }
+      }
+    }
+  }
+}

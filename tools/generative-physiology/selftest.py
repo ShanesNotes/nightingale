@@ -1287,6 +1287,320 @@ class RealDriver(unittest.TestCase):
         self.assertEqual(replayed.spec_text, looped.realized_text)
         self.assertEqual(audit.same_log_check(looped, [replayed]).verdict, "pass")
 
+    def test_checkpoint_sidecar_branch_matches_fresh_run_byte_for_byte(self) -> None:
+        import capture, spec, subprocess
+
+        prefix_spec = spec.RunSpec(
+            "ng-solver cap-ms 10",
+            3500,
+            (spec.PostureEvent(1000, spec.SETTINGS["flat"]),),
+            None,
+            "none",
+        )
+        challenge_spec = spec.RunSpec(
+            "ng-solver cap-ms 10",
+            3500,
+            (
+                spec.PostureEvent(1000, spec.SETTINGS["flat"]),
+                spec.PostureEvent(2000, spec.SETTINGS["stand"]),
+            ),
+            None,
+            "none",
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            p_path = root / "prefix.spec"
+            c_path = root / "challenge.spec"
+            p_path.write_text(prefix_spec.text())
+            c_path.write_text(challenge_spec.text())
+            bundle = root / "bundle"
+            branch_out = root / "branched"
+            fresh_out = root / "fresh"
+
+            subprocess.run(
+                [str(REAL_DRIVER), "checkpoint", str(p_path), "--at-ms", "1500", "--out", str(bundle)],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            branch_res = subprocess.run(
+                [str(REAL_DRIVER), "branch", "--from", str(bundle), "--out", str(branch_out), str(p_path), str(c_path)],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            branch_dirs = [pathlib.Path(line.split(" ", 2)[2]) for line in branch_res.stdout.strip().splitlines()]
+            for (label, sp_path), b_dir in zip((("control", p_path), ("challenge", c_path)), branch_dirs):
+                fresh_res = subprocess.run(
+                    [str(REAL_DRIVER), "run", str(sp_path), "--out", str(fresh_out)],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                )
+                f_dir = pathlib.Path(fresh_res.stdout.strip().split(" ", 2)[2])
+                for name in ("edges.npy", "beats.npy", "steps.npy", "samples.npy", "applied.npy", "lens.npy"):
+                    self.assertEqual((f_dir / name).read_bytes(), (b_dir / name).read_bytes(), f"{label} {name}")
+                self.assertEqual(
+                    capture.RunData.open(f_dir).summary.last_seal,
+                    capture.RunData.open(b_dir).summary.last_seal,
+                )
+
+            tampered = root / "tampered"
+            tampered.mkdir()
+            for item in bundle.iterdir():
+                data = item.read_bytes()
+                if item.name == "checkpoint.bin":
+                    buf = bytearray(data)
+                    buf[-1] ^= 1
+                    data = bytes(buf)
+                (tampered / item.name).write_bytes(data)
+            refused = subprocess.run(
+                [str(REAL_DRIVER), "branch", "--from", str(tampered), "--out", str(root / "refused"), str(p_path)],
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(refused.returncode, 0)
+            self.assertIn("L1", refused.stderr)
+
+    def test_stoich_rk4_rollout_batch_parity_closure_and_speed(self) -> None:
+        import json, subprocess
+
+        done = subprocess.run(
+            [str(REAL_DRIVER), "rollout", "--benchmark", "--particles", "64", "--steps", "3000", "--dt-ms", "100"],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        metrics = json.loads(done.stdout.strip())
+        self.assertTrue(metrics["batch_bit_parity"], metrics)
+        self.assertLessEqual(metrics["max_ledger_ratio"], 1.0, metrics)
+        self.assertLessEqual(metrics["wall_ms"], 2000.0, metrics)
+
+
+def _sample_binding(as_of_ns: str = "1000000000") -> dict:
+    return {
+        "engine_commit": "bd5f6a3bbeffcbe90430ab8e2c7ba1403b1189b2",
+        "model_hash": seal("synthetic model"),
+        "packet_hashes_digest": seal("synthetic packet hashes"),
+        "artifact_digest": seal("synthetic artifact"),
+        "frozen_digest": None,
+        "snapshot_digest": seal("synthetic snapshot"),
+        "as_of_ns": as_of_ns,
+        "non_clinical_notice": "Synthetic research simulation only; not clinical care.",
+    }
+
+
+class YinYangSchema(unittest.TestCase):
+    def test_accepts_signed_ask_belief_readout_and_refusal(self) -> None:
+        import yinyang
+
+        schema = yinyang.load_schema()
+        support = {"status": "inside_support", "distance": 0.12, "excursion_count": 0, "clamped": False}
+        binding = _sample_binding()
+        messages = [
+            {
+                "schema_version": "ng.yin-yang/1",
+                "kind": "ask",
+                "ask_id": "ask-01",
+                "horizon_ns": "300000000000",
+                "requested_headroom": ["delta_map_stand"],
+                "candidate_actions": [
+                    {"id": "obs_hr", "action_kind": "passive_observation", "delay_ns": "1000000000", "cost": 0.0},
+                    {"id": "maneuver_stand", "action_kind": "diagnostic_maneuver", "delay_ns": "5000000000", "cost": 0.25},
+                ],
+                "binding": binding,
+            },
+            {
+                "schema_version": "ng.yin-yang/1",
+                "kind": "belief",
+                "ask_id": "ask-01",
+                "provenance": "approximate",
+                "claim_mode": "direction_only",
+                "support": support,
+                "headroom_quantiles": [
+                    {"target": "delta_map_stand", "q05": -9.5, "median": -6.2, "q95": -3.1, "two_step_cap_floor": 0.616638}
+                ],
+                "gain_ranking": [
+                    {"id": "maneuver_stand", "action_kind": "diagnostic_maneuver", "bits": 0.85, "se_bits": 0.04, "delay_ns": "5000000000", "utility": 0.6},
+                    {"id": "obs_hr", "action_kind": "passive_observation", "bits": 0.22, "se_bits": 0.02, "delay_ns": "1000000000", "utility": 0.22},
+                ],
+                "binding": binding,
+            },
+            {
+                "schema_version": "ng.yin-yang/1",
+                "kind": "readout",
+                "ask_id": "ask-01",
+                "provenance": "validated",
+                "claim_mode": "calibrated_synthetic",
+                "attributions": [{"channel": "sympathetic_headroom", "value": 0.41, "unit": "ratio"}],
+                "support": support,
+                "binding": binding,
+            },
+            {
+                "schema_version": "ng.yin-yang/1",
+                "kind": "refusal",
+                "ask_id": "ask-01",
+                "reason_code": "untrusted_checkpoint",
+                "detail": "Checkpoint SHA-256 did not match archive digest.",
+                "binding": binding,
+            },
+        ]
+        for msg in messages:
+            signed = yinyang.sign_message(msg)
+            yinyang.validate_message(signed, schema)
+
+    def test_refuses_tampered_digest_numeric_ns_missing_action_kind_clamping_or_command_keys(self) -> None:
+        import json, yinyang
+
+        schema = yinyang.load_schema()
+        base = yinyang.sign_message(
+            {
+                "schema_version": "ng.yin-yang/1",
+                "kind": "belief",
+                "ask_id": "ask-02",
+                "provenance": "untested",
+                "claim_mode": "direction_only",
+                "support": {"status": "outside_support", "distance": 4.2, "excursion_count": 2, "clamped": False},
+                "headroom_quantiles": [
+                    {"target": "delta_hr_stand", "q05": 0.1, "median": 0.2, "q95": 0.3, "two_step_cap_floor": 0.02}
+                ],
+                "gain_ranking": [
+                    {"id": "stand", "action_kind": "diagnostic_maneuver", "bits": 0.5, "se_bits": 0.05, "delay_ns": "2000000000", "utility": 0.4}
+                ],
+                "binding": _sample_binding(),
+            }
+        )
+
+        tampered = dict(base)
+        tampered["ask_id"] = "ask-tampered"
+        with self.assertRaises(yinyang.YinYangError):
+            yinyang.validate_message(tampered, schema)
+
+        bad_ns = json.loads(json.dumps(base))
+        bad_ns["gain_ranking"][0]["delay_ns"] = 2000000000
+        with self.assertRaises(yinyang.YinYangError):
+            yinyang.validate_message(yinyang.sign_message(bad_ns), schema)
+
+        missing_action_kind = json.loads(json.dumps(base))
+        del missing_action_kind["gain_ranking"][0]["action_kind"]
+        with self.assertRaises(yinyang.YinYangError):
+            yinyang.validate_message(yinyang.sign_message(missing_action_kind), schema)
+
+        command_leak = json.loads(json.dumps(base))
+        command_leak["set_state"] = {"pool_0": 100.0}
+        with self.assertRaises(yinyang.YinYangError):
+            yinyang.validate_message(yinyang.sign_message(command_leak), schema)
+
+        clamped_msg = json.loads(json.dumps(base))
+        clamped_msg["support"]["clamped"] = True
+        with self.assertRaises(yinyang.YinYangError):
+            yinyang.validate_message(yinyang.sign_message(clamped_msg), schema)
+
+
+class RuleChecksGP19(unittest.TestCase):
+    def test_l1_l3_l4_l5_l10_and_l11_positive_and_refusals(self) -> None:
+        import yinyang
+
+        # L1: host checkpoint SHA-256 binding
+        ckpt = b"synthetic-checkpoint-payload"
+        digest = hashlib.sha256(ckpt).hexdigest()
+        yinyang.verify_checkpoint_binding(ckpt, digest)
+        with self.assertRaisesRegex(yinyang.YinYangError, "L1"):
+            yinyang.verify_checkpoint_binding(ckpt + b"\x00", digest)
+
+        # L3: advance signature + cadence invariance
+        def clean_advance(state, traits, until_ns):
+            return state
+
+        def leaky_advance(state, observation_lens, until_ns):
+            return state
+
+        yinyang.check_advance_signature(clean_advance)
+        with self.assertRaisesRegex(yinyang.YinYangError, "L3"):
+            yinyang.check_advance_signature(leaky_advance)
+        yinyang.check_cadence_invariance(b"state-bytes", b"state-bytes")
+        with self.assertRaisesRegex(yinyang.YinYangError, "L3"):
+            yinyang.check_cadence_invariance(b"state-a", b"state-b")
+
+        # L4: domain-separated key & AST scan for unkeyed randomness
+        k1 = yinyang.derive_inference_key(seal("art"), seal("snap"), "ask-1", 0)
+        k2 = yinyang.derive_inference_key(seal("art"), seal("snap"), "ask-1", 1)
+        self.assertEqual(len(k1), 64)
+        self.assertNotEqual(k1, k2)
+        self.assertEqual(yinyang.scan_unkeyed_randomness("x = torch.randn(4, generator=gen)\n"), [])
+        self.assertTrue(yinyang.scan_unkeyed_randomness("x = random.random()\n"))
+        self.assertTrue(yinyang.scan_unkeyed_randomness("x = torch.randn(4)\n"))
+
+        # L5: full == chunked == checkpoint-resumed bitwise
+        yinyang.check_replay_bitwise(b"0123", b"0123", b"0123")
+        with self.assertRaisesRegex(yinyang.YinYangError, "L5"):
+            yinyang.check_replay_bitwise(b"0123", b"0124", b"0123")
+
+        # L10: artifact manifest binding & refusals
+        weights = b"synthetic-weights"
+        manifest = yinyang.sign_artifact_manifest(
+            {
+                "schema_version": 1,
+                "artifact_kind": "gp_model",
+                "family": "C4a",
+                "claim_label": "approximate",
+                "claim_level": 3,
+                "conserving": True,
+                "continuous_rate": True,
+                "engine_commit": "bd5f6a3b",
+                "crates_tree_digest": seal("crates"),
+                "model_hash": seal("model"),
+                "dataset_manifest_digest": seal("dataset"),
+                "packet_hashes_digest": seal("packets"),
+                "reduction_digest": seal("reduction"),
+                "frozen_digest": seal("frozen"),
+                "train_script_sha256": seal("train"),
+                "training_seed": "packet:1",
+                "runtime_env_digest": seal("env"),
+                "weights_sha256": hashlib.sha256(weights).hexdigest(),
+                "outside_checks": [{"citation": "Smith 1994 Tilt", "source_set_tag": "outside", "claim_mode": "direction_only"}],
+                "feature_accounting": None,
+            }
+        )
+        yinyang.validate_artifact_manifest(
+            manifest,
+            active_frozen_digest=seal("frozen"),
+            expected_model_hash=seal("model"),
+            expected_reduction_digest=seal("reduction"),
+            weights_bytes=weights,
+            engine_law_sources={"Toro 2021"},
+        )
+        with self.assertRaisesRegex(yinyang.YinYangError, "L10"):
+            yinyang.validate_artifact_manifest(manifest, expected_model_hash=seal("other-model"))
+        with self.assertRaisesRegex(yinyang.YinYangError, "L10"):
+            yinyang.validate_artifact_manifest(manifest, active_frozen_digest=seal("other-frozen"))
+        with self.assertRaisesRegex(yinyang.YinYangError, "CorruptArtifact"):
+            yinyang.validate_artifact_manifest(manifest, weights_bytes=weights + b"!")
+        with self.assertRaisesRegex(yinyang.YinYangError, "L7"):
+            yinyang.validate_artifact_manifest(manifest, engine_law_sources={"Smith 1994 Tilt"})
+
+        # L11: support cutoff invariance & outside_support stratum check
+        yinyang.check_support_invariance_and_strata(
+            {"clamped": False, "excursion_count": 3},
+            {"strata": {"inside_support": {}, "outside_support": {}, "all": {}}},
+            b"same",
+            b"same",
+        )
+        with self.assertRaisesRegex(yinyang.YinYangError, "L11"):
+            yinyang.check_support_invariance_and_strata(
+                {"clamped": False, "excursion_count": 3},
+                {"strata": {"inside_support": {}, "all": {}}},
+                b"same",
+                b"same",
+            )
+        with self.assertRaisesRegex(yinyang.YinYangError, "L11"):
+            yinyang.check_support_invariance_and_strata(
+                {"clamped": True, "excursion_count": 0},
+                {"strata": {"inside_support": {}, "all": {}}},
+                b"same",
+                b"same",
+            )
+
 
 RULE_TRANSCRIPTS = {1: "1e8441f9d6f1995be152340880c6fc2aa85396dbc6e6dc2ed1966db3e9beb0ba"}
 
