@@ -1,7 +1,8 @@
 # 05: The chart as known at a simulated instant
 
 Type: task
-Status: open
+Status: claimed
+Claimed by: cw05-a
 Blocked by: none
 
 **Why.** `Chart.readModel(now)` in `clinical-workspace/src/chart.ts` (line 431) passes no time bound to `CHART_JSON`: `now` only stamps `model.now` and caps `missingSpans`. While the live service clock only advances and refuses future care times, the leak stays latent; as soon as a replay scrubber, an offline evaluation harness, or a clinical agent asks for the chart at an earlier instant `t`, `readModel(t)` leaks future entries, future amendments, future device readings and statements, and future run-end metadata in `tree(model)` (`clinical-workspace/src/tree.ts`, line 215).
