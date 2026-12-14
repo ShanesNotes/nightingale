@@ -1,7 +1,7 @@
 # 05: The chart as known at a simulated instant
 
 Type: task
-Status: claimed
+Status: resolved
 Claimed by: cw05-a
 Blocked by: none
 
@@ -9,8 +9,12 @@ Blocked by: none
 
 To preserve causal evaluation and avoid MIMIC's `charttime`-versus-`storetime` hindsight leak, the cut at `t` must rest strictly on documentation and arrival timestamps (`charted_ns`, `available_ns`, `arrived_ns`), never on retrospective `care_ns` or `collected_ns`.
 
-- [ ] Parameterize `readModel(now)`'s query by `$1 = now` (`bigint` nanoseconds): select only entries with at least one `entry_version` where `charted_ns <= $1`, pick the highest `entry_version.number` satisfying `charted_ns <= $1` as current, and build `earlier` strictly from versions with `charted_ns <= $1`
-- [ ] Filter `device_message` vitals readings by `GREATEST((message->>'available')::bigint, arrived_ns) <= $1` and monitor statements by `GREATEST((message->>'at')::bigint, arrived_ns) <= $1`, recomputing `missingSpans` strictly over `[run.start, min(now, run.end)]`
-- [ ] Add an encounter-facing projection option to `tree(model, options)` in `clinical-workspace/src/tree.ts` that strips future `run.end` bounds and scenario-identifying headers from `index.txt` so an agent or learner reading at `t` receives zero hindsight cues
-- [ ] Tests on PGlite: writing a new entry at `20 s`, amending an `8 s` entry at `20 s`, and delivering a delayed device reading or statement at `15 s` leave `await chart.readModel(10_000_000_000n)` and its encounter `tree(...)` byte-identical before and after those later writes
-- [ ] `tools/verify.d/50-workspace.sh` passes clean
+- [x] Parameterize `readModel(now)`'s query by `$1 = now` (`bigint` nanoseconds): select only entries with at least one `entry_version` where `charted_ns <= $1`, pick the highest `entry_version.number` satisfying `charted_ns <= $1` as current, and build `earlier` strictly from versions with `charted_ns <= $1`
+- [x] Filter `device_message` vitals readings by `GREATEST((message->>'available')::bigint, arrived_ns) <= $1` and monitor statements by `GREATEST((message->>'at')::bigint, arrived_ns) <= $1`, recomputing `missingSpans` strictly over `[run.start, min(now, run.end)]`
+- [x] Add an encounter-facing projection option to `tree(model, options)` in `clinical-workspace/src/tree.ts` that strips future `run.end` bounds and scenario-identifying headers from `index.txt` so an agent or learner reading at `t` receives zero hindsight cues
+- [x] Tests on PGlite: writing a new entry at `20 s`, amending an `8 s` entry at `20 s`, and delivering a delayed device reading or statement at `15 s` leave `await chart.readModel(10_000_000_000n)` and its encounter `tree(...)` byte-identical before and after those later writes
+- [x] `tools/verify.d/50-workspace.sh` passes clean
+
+## Answer
+
+Built in nightingale#297.
