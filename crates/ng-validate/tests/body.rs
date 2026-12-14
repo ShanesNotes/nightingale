@@ -120,10 +120,7 @@ fn body_01() -> Vec<Row> {
         row(
             "01:SP-07 triglyceride",
             &[Triglyceride],
-            &[
-                BLOOD,
-                &[GUT, (&["gut bed"], Space::Interstitium), cells(&["fat bed"])],
-            ],
+            &[BLOOD, &[GUT, INTERSTITIUM, cells(&["fat bed"])]],
         ),
         row(
             "01:SP-08 fatty acids, in every bed's cells: the brain burns at the body's share until ticket 16",
@@ -1042,6 +1039,174 @@ fn the_clock_stated_one_and_two_days_past_midnight_after_noon_off_the_whole_seco
             "{past} past 18:55:07 and 1 ns, the clock states 18:55:07 and 1 ns"
         );
     }
+}
+
+#[test]
+fn emptying_reads_the_stomach_alone_and_carries_all_twelve_species() -> Result<(), AdmissionError> {
+    let body = whole_body()?;
+    let lumen = |row: RowId| match body.rows()[row.index()].kind() {
+        RowKind::Amount {
+            site,
+            space: Space::Lumen,
+            species,
+        } => Some((site.key(), species)),
+        _ => None,
+    };
+    let emptied: Vec<Species> = (body.columns().iter())
+        .filter_map(|column| match column.terms() {
+            &[(from, -1), (to, 1)] | &[(to, 1), (from, -1)] => match (lumen(from), lumen(to)) {
+                (Some(("stomach", species)), Some(("small intestine", into))) if species == into => {
+                    Some(species)
+                }
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect();
+    let species: BTreeSet<Species> = emptied.iter().copied().collect();
+    assert_eq!(
+        (emptied.len(), species.len()),
+        (12, 12),
+        "the stomach empties {emptied:?}"
+    );
+    let intestine: Vec<UnknownId> = (body.rows().iter())
+        .filter(|row| matches!(row.kind(), RowKind::Amount { site, .. } if site.key() == "small intestine"))
+        .map(|row| row.unknown())
+        .collect();
+    let (offsets, unknowns) = (body.sparsity().row_offsets(), body.sparsity().unknowns());
+    let mut read = 0;
+    for row in body.rows() {
+        let Some(("stomach", of)) = lumen(row.id()) else {
+            continue;
+        };
+        if species.contains(&of) {
+            let at = row.id().index();
+            let reads = &unknowns[offsets[at]..offsets[at + 1]];
+            assert!(
+                !reads.iter().any(|unknown| intestine.contains(unknown)),
+                "the stomach's {of:?} reads the small intestine"
+            );
+            read += 1;
+        }
+    }
+    assert_eq!(read, 12, "a stomach row for each species it empties");
+    Ok(())
+}
+
+#[test]
+fn each_deferred_absorption_is_one_gi_column_from_the_small_intestine_to_the_gut_beds_plasma() {
+    let body = whole_body().expect("compiled");
+    let mut absorbed: BTreeMap<Species, Vec<BTreeSet<(&str, Space, i64)>>> = BTreeMap::new();
+    for column in body.columns() {
+        let origin = column.origin();
+        if origin.owner != Gastrointestinal::CARD || !origin.local.starts_with("absorb ") {
+            continue;
+        }
+        let mut species = BTreeSet::new();
+        let mut ends = BTreeSet::new();
+        for &(row, sign) in column.terms() {
+            if let RowKind::Amount {
+                site,
+                space,
+                species: moved,
+            } = body.rows()[row.index()].kind()
+            {
+                species.insert(moved);
+                ends.insert((site.key(), space, sign));
+            }
+        }
+        assert_eq!(species.len(), 1, "{origin:?} moves one species, not {species:?}");
+        let moved = *species.first().expect("one species");
+        absorbed.entry(moved).or_default().push(ends);
+    }
+    let own: BTreeSet<Species> = [
+        Species::Water,
+        Species::Sodium,
+        Species::Potassium,
+        Species::Chloride,
+        Species::Glucose,
+        Species::AminoAcids,
+    ]
+    .into();
+    let deferred: BTreeSet<Species> = DEFERRED_ABSORPTION.iter().map(|&(species, _)| species).collect();
+    assert_eq!(
+        deferred.len(),
+        DEFERRED_ABSORPTION.len(),
+        "a species is mapped twice"
+    );
+    let found: BTreeSet<Species> = absorbed.keys().copied().collect();
+    assert_eq!(
+        found,
+        own.union(&deferred).copied().collect(),
+        "every absorption column is ticket 13's own or a mapped stand-in"
+    );
+    let expected: BTreeSet<(&str, Space, i64)> = [
+        ("small intestine", Space::Lumen, -1),
+        ("gut bed", Space::Plasma, 1),
+    ]
+    .into();
+    for (species, release) in DEFERRED_ABSORPTION {
+        let columns = &absorbed[&species];
+        assert_eq!(columns.len(), 1, "{species:?} has one absorption column");
+        assert_eq!(
+            columns[0], expected,
+            "{species:?} leaves the lumen for the gut bed's plasma"
+        );
+        assert!(
+            matches!(release, Release::Ticket(18 | 19 | 21, card) if card == Gastrointestinal::CARD),
+            "{species:?} is released by ticket 18, 19 or 21 on the GI card, not {release:?}"
+        );
+    }
+    let pin: Vec<String> = DEFERRED_ABSORPTION
+        .iter()
+        .map(|(s, r)| format!("{s:?} {r:?}"))
+        .collect();
+    assert_eq!(
+        pin.join(", "),
+        "DietBase Ticket(18, \"GI\"), Calcium Ticket(19, \"GI\"), Phosphate Ticket(19, \"GI\"), \
+         Magnesium Ticket(19, \"GI\"), Iron Ticket(21, \"GI\")"
+    );
+}
+
+#[test]
+fn the_meals_twelve_species_enter_the_stomachs_lumen() -> Result<(), AdmissionError> {
+    use Species::*;
+    let meal = [
+        (Water, "gut water"),
+        (Sodium, "gut sodium"),
+        (Potassium, "gut potassium"),
+        (Chloride, "gut chloride"),
+        (Glucose, "gut glucose"),
+        (Triglyceride, "gut triglyceride"),
+        (AminoAcids, "gut amino acids"),
+        (DietBase, "gut diet base"),
+        (Calcium, "gut calcium"),
+        (Phosphate, "gut phosphate"),
+        (Magnesium, "gut magnesium"),
+        (Iron, "gut iron"),
+    ];
+    let body = whole_body()?;
+    let mut delivered = Vec::new();
+    for column in body.columns() {
+        let receipt = column.receipt().map(|receipt| receipt.boundary());
+        let Some(name) = receipt.filter(|name| meal.iter().any(|&(_, eaten)| eaten == *name)) else {
+            continue;
+        };
+        let terms: Vec<_> = (column.terms().iter())
+            .map(|&(row, count)| {
+                let (site, space, species) = pool_of(&body, row);
+                (site.key(), space, species, count)
+            })
+            .collect();
+        delivered.push((name, column.origin().owner, terms));
+    }
+    delivered.sort_unstable();
+    let mut expected: Vec<_> = (meal.into_iter())
+        .map(|(species, name)| (name, Boundary::CARD, vec![("stomach", Space::Lumen, species, 1)]))
+        .collect();
+    expected.sort_unstable();
+    assert_eq!(delivered, expected, "(receipt, owner, terms) of each delivery");
+    Ok(())
 }
 
 #[test]
