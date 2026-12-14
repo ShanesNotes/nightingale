@@ -287,6 +287,9 @@ name = "ng-musculoskeletal"
 name = "ng-respiratory"
 
 [[crate]]
+name = "ng-gastrointestinal"
+
+[[crate]]
 name = "ng-solver"
 
 [[crate]]

@@ -37,7 +37,7 @@ A swallow or vomit as an event, gastric emptying in 15 min to 4 h, small bowel t
 | | |
 |---|---|
 | Pulse reference | `GastrointestinalModel.cpp` in Pulse REL_4_3_2; today's crate cites it line by line in its source headers |
-| Proposed crate | `ng-gastrointestinal` (see the [crate map](https://github.com/ShanesNotes/nightingale-pulse/blob/bdc01c567f6cadacbd96728c0600a2e052882a59/docs/atlas/crate-map.md)) |
+| Crate | `ng-gastrointestinal` (see the [crate map](https://github.com/ShanesNotes/nightingale-pulse/blob/bdc01c567f6cadacbd96728c0600a2e052882a59/docs/atlas/crate-map.md)) |
 
 ## Decided
 
