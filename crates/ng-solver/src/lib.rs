@@ -1043,4 +1043,19 @@ mod tests {
             );
         }
     }
+
+    /// Rebuilt where the guess's own linearization stalls, the correction is within tolerance and outgrew the
+    /// last one, with the defect over its limit.
+    #[test]
+    fn a_stage_over_its_defect_limit_is_never_accepted() {
+        attempted(
+            flat(3e12),
+            b"stalled on a fresh linearization",
+            |problem, ticket| {
+                let outcome = stage(problem, ticket, 1.0 + 5e-5);
+                assert!(refused(&outcome), "reached and defect {outcome:?}");
+                Ok(())
+            },
+        );
+    }
 }
