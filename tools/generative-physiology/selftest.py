@@ -1753,6 +1753,200 @@ class ReviewFindings(unittest.TestCase):
         self.assertEqual(audit.manifest_digest(self.out), hashlib.sha256(listed).hexdigest())
 
 
+class GP19PilotUnitTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.scratch = tempfile.TemporaryDirectory()
+        self.out = pathlib.Path(self.scratch.name)
+
+    def tearDown(self) -> None:
+        self.scratch.cleanup()
+
+    def test_pilot_cases_exclude_head_down_and_cover_32_splits(self) -> None:
+        import pilot_library
+
+        cases = pilot_library.build_pilot_cases()
+        self.assertEqual(len(cases), 32)
+        splits = {}
+        for c in cases:
+            splits[c.split] = splits.get(c.split, 0) + 1
+            for _, label in c.prefix_schedule:
+                self.assertNotEqual(label, "head-down")
+            self.assertNotEqual(c.challenge_posture, "head-down")
+            self.assertNotEqual(c.challenge_posture, c.posture_at_as_of)
+        self.assertEqual(
+            splits,
+            {"train": 20, "heldout_novel_history": 6, "heldout_offgrid_timing": 6},
+        )
+
+    def test_causal_snapshot_cuts_off_post_as_of_observations(self) -> None:
+        import capture, pilot_library
+
+        def write_lens_dir(directory: pathlib.Path, future_val: float, late_avail_val: float) -> None:
+            directory.mkdir(parents=True, exist_ok=True)
+            cat_lines = [
+                "gp-catalogue 1",
+                "model deadbeef",
+                "row algebraic/CV/rate/body",
+                "lens algebraic/CV/rate/body 1000000000",
+                "lens algebraic/CV/blood pressure/systemic arteries 1000000000",
+                "lens algebraic/RN/filtration/glomerular bed>renal tubule 1000000000",
+            ]
+            (directory / "catalogue.txt").write_text("\n".join(cat_lines) + "\n")
+            rows = []
+            for sec in (240, 270, 300):
+                t = capture.ANCHOR_NS + sec * SECOND
+                rows.append([0, t, t, 0, bits(1.0 + sec * 1e-4), 0])
+                rows.append([1, t, t, 0, bits(98.0 + sec * 1e-3), 0])
+                rows.append([2, t, t, 0, bits(1.9), 0])
+            t_future = capture.ANCHOR_NS + 305 * SECOND
+            rows.append([0, t_future, t_future, 0, bits(future_val), 0])
+            t_late = capture.ANCHOR_NS + 295 * SECOND
+            rows.append([0, t_late, capture.ANCHOR_NS + 302 * SECOND, 0, bits(late_avail_val), 0])
+            (directory / "lens.npy").write_bytes(npy("<u8", rows, 6))
+
+        dir_a = self.out / "a"
+        dir_b = self.out / "b"
+        write_lens_dir(dir_a, 9.5, 8.8)
+        write_lens_dir(dir_b, 999.0, -42.0)
+        snap_a = pilot_library.extract_causal_snapshot(dir_a, as_of_ns=pilot_library.AS_OF_NS, posture_at_as_of="flat")
+        snap_b = pilot_library.extract_causal_snapshot(dir_b, as_of_ns=pilot_library.AS_OF_NS, posture_at_as_of="flat")
+        self.assertEqual(snap_a["snapshot_digest"], snap_b["snapshot_digest"])
+        self.assertEqual(snap_a["aligned"], snap_b["aligned"])
+        self.assertEqual(snap_a["latest_collected_ns"], 300 * SECOND)
+
+    def test_eig_selection_prefers_informative_maneuver_and_passive_when_uncostly(self) -> None:
+        import pilot_eval
+
+        noise = {"rate_rise": 0.02, "pressure_fall": 0.5}
+        c_parts = []
+        y_sit = []
+        y_tilt = []
+        y_stand = []
+        for idx in range(32):
+            sig = -0.3 if idx < 16 else 0.3
+            c_parts.append(
+                {
+                    "rate_rise": 0.4 + sig,
+                    "pressure_fall": 12.0 - 4.0 * sig,
+                    "late_rate": 0.25 + sig,
+                    "late_pressure": -4.0 * sig,
+                }
+            )
+            y_sit.append({"rate_rise": 0.05 + 0.01 * sig, "pressure_fall": 2.0})
+            y_tilt.append({"rate_rise": 0.1 + 1.5 * sig, "pressure_fall": 6.0 - 8.0 * sig})
+            y_stand.append({"rate_rise": 0.12, "pressure_fall": 7.0})
+        res = pilot_eval.select_maneuver_eig(
+            c_parts,
+            {"sit": y_sit, "tilt": y_tilt, "stand": y_stand},
+            noise,
+            posture_at_as_of="flat",
+        )
+        self.assertEqual(res["best_action"], "tilt")
+
+        identical_c = [{"rate_rise": 0.2, "pressure_fall": 5.0, "late_rate": 0.1, "late_pressure": 0.0}] * 16
+        res_passive = pilot_eval.select_maneuver_eig(
+            identical_c,
+            {a: [{"rate_rise": 0.1, "pressure_fall": 2.0}] * 16 for a in ("sit", "tilt", "stand")},
+            noise,
+            posture_at_as_of="flat",
+        )
+        self.assertEqual(res_passive["best_action"], "passive_observation")
+
+    def test_sbc_tarp_and_pilot_yinyang_messages(self) -> None:
+        import pilot_eval, yinyang
+
+        truths = [
+            {"rate_rise": 0.20, "pressure_fall": 8.0, "late_rate": 0.10, "late_pressure": -1.0},
+            {"rate_rise": 0.35, "pressure_fall": 11.0, "late_rate": 0.22, "late_pressure": -2.5},
+        ]
+        ensembles = [
+            [
+                {
+                    "rate_rise": tr["rate_rise"] + (p - 31.5) * 0.004,
+                    "pressure_fall": tr["pressure_fall"] + (p - 31.5) * 0.08,
+                    "late_rate": tr["late_rate"] + (p - 31.5) * 0.003,
+                    "late_pressure": tr["late_pressure"] + (p - 31.5) * 0.05,
+                }
+                for p in range(64)
+            ]
+            for tr in truths
+        ]
+        sbc = pilot_eval.compute_sbc_ranks(truths, ensembles)
+        for stats in sbc.values():
+            self.assertAlmostEqual(stats["mean"], 0.5, places=1)
+        tarp = pilot_eval.compute_tarp_coverage(truths, ensembles)
+        self.assertIn("50pct", tarp)
+        self.assertIn("90pct", tarp)
+
+        case = {
+            "case_id": "unit_00",
+            "posture_at_as_of": "flat",
+            "challenge_ms": 305_000,
+            "challenge_posture": "stand",
+            "snapshot": {"as_of_ns": 300_000_000_000, "snapshot_digest": "a" * 64},
+        }
+        s_parts = [
+            {
+                "leg_interstitium_water": 2650.0,
+                "leg_veins_water": 480.0,
+                "central_veins_water": 325.0,
+                "sympathetic_traffic": 1.1,
+                "arterial_pressure": 98.0,
+            }
+        ] * 16
+        eig = {"best_action": "passive_observation", "info_gains": {"passive_observation": 0.0}, "utilities": {"passive_observation": 0.0}}
+        msgs = pilot_eval.build_pilot_yinyang_messages(
+            case,
+            "0123456789abcdef" * 2 + "01234567",
+            "b" * 64,
+            "d" * 64,
+            "c" * 64,
+            "e" * 64,
+            ensembles[0],
+            s_parts,
+            eig,
+        )
+        for msg in msgs.values():
+            yinyang.validate_message(msg)
+
+    def test_pilot_train_imports_without_torch_and_rollout_spec_works(self) -> None:
+        import pilot_eval, pilot_train
+
+        self.assertTrue(callable(pilot_train.fit_decoupled_rk4_kernel))
+        if REAL_DRIVER is None:
+            return
+        kernel = {
+            "support_min": [1.0] * 7,
+            "support_max": [10000.0] * 7,
+            "reactions": [
+                {
+                    "base_rate": 0.5,
+                    "bias": 0.0,
+                    "km": 10.0,
+                    "w_pool": [0.0] * 7,
+                    "w_mem": [0.0] * 4,
+                    "w_trait": [0.0],
+                    "w_drive": [0.0] * 3,
+                }
+                for _ in pilot_eval.REACTION_EDGES
+            ],
+            "memories": [
+                {"decay": 0.1, "bias": 0.0, "w_pool": [0.0] * 7, "w_mem": [0.0] * 4, "w_trait": [0.0], "w_drive": [0.0] * 3}
+                for _ in range(pilot_eval.N_MEMORIES)
+            ],
+        }
+        z0 = pilot_eval.split_pool_initial([44.0, 100.0, 745.0, 330.0, 470.0, 2630.0])
+        spec_text = pilot_eval.write_stoich_spec(
+            kernel,
+            pilot_eval.POSTURE_DRIVES["stand"],
+            [(z0, [0.0] * 4, [0.0]) for _ in range(4)],
+            until_ns=5_000_000_000,
+        )
+        meta = pilot_eval.run_rust_rk4_batch(REAL_DRIVER, spec_text)
+        self.assertTrue(meta["batch_bit_parity"])
+        self.assertLessEqual(meta["max_ledger_ratio"], 1.0)
+
+
 def run(real: pathlib.Path | None) -> int:
     global REAL_DRIVER
     REAL_DRIVER = real
