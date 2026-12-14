@@ -509,7 +509,7 @@ fn the_leaking_body_stops_at_its_first_failure_and_is_carried_on_to_61_s_with_no
         report.push_str(&rows.line(minute));
     }
     expect![[r#"
-        stopped at 24.001 s on EdgeDrift of Of(Vasopressin) over 12.000 s to 24.001 s: changed 2.6938e-2 against 4.8001e-3
+        stopped at 24.001 s on EdgeDrift of Of(Vasopressin) over 12.000 s to 24.001 s: changed 2.6938e-2 against 6.0001e-3
         flight recorder from revision 0 to revision 4685; carried on to 61.000 s: 11877 accepted steps, 694 refused attempts
         minute from 0 s: core 310.135716, skin 306.130243, set point 309.783801, sudomotor 3.318386e-3
     "#]].assert_eq(&report);

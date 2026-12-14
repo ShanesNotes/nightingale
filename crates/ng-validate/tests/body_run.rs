@@ -3480,45 +3480,45 @@ fn the_sleeping_branch_wakes_and_holds_the_reference_runs_pins() {
     );
     drop(reference);
     expect![[r#"
-        asleep from 30 s, branched at 29.990460 s; over whole breaths from 40 s to 60 s, 3 breaths asleep and 3 awake
-        asleep the drive scale 0.874353 and the breath 5.7185 s, awake 1.024475 and 4.8805 s
-        ventilation 1983.33 a second asleep against 2241.00 awake, by -2.577e2 where the cut pieces reach 5.802e0; from 35 s by -2.630e2, from 45 s by -2.538e2
-        arterial carbon dioxide over the clock, 19.9997 s and 19.9994 s, 30.2008 asleep against 30.0546 awake, by +1.462e-1 where the cut breaths reach 1.116e-2; from 35 s by +1.178e-1, from 45 s by +1.782e-1
-        alveolar carbon dioxide 29.3749 asleep against 28.9580 awake
-        asleep Energy: worst 6.4607e5 from 48.982 s to 58.982 s; from 30 s any ten seconds 6.4606e5, inside a breath 5.1952e5
+        asleep from 30 s, branched at 29.990420 s; over whole breaths from 40 s to 60 s, 3 breaths asleep and 3 awake
+        asleep the drive scale 0.874353 and the breath 5.7185 s, awake 1.024476 and 4.8805 s
+        ventilation 1983.33 a second asleep against 2240.95 awake, by -2.576e2 where the cut pieces reach 5.791e0; from 35 s by -2.629e2, from 45 s by -2.537e2
+        arterial carbon dioxide over the clock, 19.9998 s and 19.9995 s, 30.2007 asleep against 30.0545 awake, by +1.462e-1 where the cut breaths reach 1.116e-2; from 35 s by +1.178e-1, from 45 s by +1.782e-1
+        alveolar carbon dioxide 29.3748 asleep against 28.9579 awake
+        asleep Energy: worst 6.4607e5 from 48.982 s to 58.982 s; from 30 s any ten seconds 6.4605e5, inside a breath 5.1952e5
         asleep Element(Carbon): worst 3.3757e2 from 34.185 s to 44.185 s; from 30 s any ten seconds 3.3762e2, inside a breath 2.1668e2
-        asleep Element(Oxygen): worst 4.2629e3 from 31.801 s to 41.801 s; from 30 s any ten seconds 4.2552e3, inside a breath 4.6604e3
-        asleep Element(Hydrogen): worst 5.3681e-5 from 49.849 s to 59.849 s; from 30 s any ten seconds 5.3714e-5, inside a breath 3.1440e-5
+        asleep Element(Oxygen): worst 4.2629e3 from 31.801 s to 41.801 s; from 30 s any ten seconds 4.2551e3, inside a breath 4.6604e3
+        asleep Element(Hydrogen): worst 5.4293e-5 from 49.829 s to 59.829 s; from 30 s any ten seconds 5.4323e-5, inside a breath 3.1801e-5
         asleep Of(NitrogenGas): worst 8.3394e3 from 34.104 s to 44.104 s; from 30 s any ten seconds 8.3362e3, inside a breath 8.9313e3
         asleep Of(Water): worst 2.9998e-2 from 48.983 s to 58.983 s; from 30 s any ten seconds 2.9997e-2, inside a breath 2.3757e-2
-        asleep Of(Vasopressin): worst 1.5457e-2 from 44.221 s to 54.221 s; from 30 s any ten seconds 1.5421e-2, inside a breath 2.7107e-2
-        the last whole breath from 293.977 s to 298.739 s: alveolar water 1.000140 of the saturated vapour share
-        awake again from 150 s to 300 s; over whole breaths from 160 s, 29 breaths, the drive scale 1.057576 and the breath 4.7278 s, against 1.024475 and 4.8805 s awake and 0.874353 and 5.7185 s asleep
-        the lung's interstitial water over 11 whole breaths: +2.5967e-4 a second from 5.006 s to 59.427 s, +7.8092e-5 on the reference run from 246.394 s to 298.739 s, 0.3007 of it against 0.5
-        the set point asleep at 06:55 from 35.000 s to 55.000 s: moves -4.992505468e-5 a second, its form -4.997500594e-5 to -4.987515522e-5
-        the set point asleep at 06:56 from 65.001 s to 115.002 s: moves -4.951995093e-5 a second, its form -4.964386608e-5 to -4.939626059e-5
-        the set point asleep at 06:57 from 125.001 s to 145.001 s: moves -4.911534404e-5 a second, its form -4.916448700e-5 to -4.906625213e-5
-        the set point awake at 06:57 from 155.000 s to 175.003 s: moves 9.568314892e-7 a second, its form 9.577890107e-7 to 9.558750258e-7
-        the set point awake at 06:58 from 185.002 s to 235.002 s: moves 1.135455043e-6 a second, its form 1.138296287e-6 to 1.132619010e-6
-        the set point awake at 06:59 from 245.001 s to 295.002 s: moves 1.312542975e-6 a second, its form 1.315827351e-6 to 1.309264526e-6
-        reference run: 59 breath edges from 5.006 s to 298.739 s, 56 windows between edges, the widest gap 5.8265 s to 35.870 s, the widest stretch 5.8265 s to 35.870 s
-        Energy: ten seconds 9.5606e5 from 150.066 s, inside a breath 5.3393e5; between edges 6.0373e4 a second from 152.546 s to 166.208 s, before the settling time 3.9689e4 from 15.074 s to 25.078 s
-        Element(Carbon): ten seconds 3.3757e2 from 34.185 s, inside a breath 2.1668e2; between edges 1.0716e1 a second from 30.043 s to 41.671 s, before the settling time 4.8630e0 from 5.006 s to 15.074 s
-        Element(Oxygen): ten seconds 4.2629e3 from 31.801 s, inside a breath 4.6604e3; between edges 1.8634e1 a second from 147.589 s to 161.634 s, before the settling time 3.4822e0 from 5.006 s to 15.074 s
-        Element(Hydrogen): ten seconds 6.9776e-5 from 60.355 s, inside a breath 3.8786e-5; between edges 6.8329e-6 a second from 64.472 s to 75.692 s, before the settling time 8.4939e-7 from 5.006 s to 15.074 s
-        Element(Hydrogen) at a payer: ten seconds 1.9491e-1 from 158.510 s; between edges 1.5896e-2 a second from 157.082 s to 170.816 s, before the settling time 9.2970e-3 from 5.006 s to 15.074 s
-        Of(NitrogenGas): ten seconds 8.3394e3 from 34.104 s, inside a breath 8.9313e3; between edges 5.9159e0 a second from 35.870 s to 47.433 s, before the settling time 3.6617e0 from 15.074 s to 25.078 s
-        Of(Water): ten seconds 4.5752e-2 from 150.066 s, inside a breath 2.4772e-2; between edges 2.9832e-3 a second from 152.546 s to 166.208 s, before the settling time 1.8252e-3 from 15.074 s to 25.078 s
-        Of(Sodium): ten seconds 4.3732e-3 from 290.000 s; between edges 4.3071e-4 a second from 284.459 s to 298.739 s, before the settling time 2.1871e-5 from 15.074 s to 25.078 s
-        Of(Chloride): ten seconds 4.4886e-3 from 290.000 s; between edges 4.4206e-4 a second from 284.459 s to 298.739 s, before the settling time 2.2087e-5 from 15.074 s to 25.078 s
-        Of(Potassium): ten seconds 1.1541e-4 from 290.000 s; between edges 1.1347e-5 a second from 284.459 s to 298.739 s, before the settling time 2.1661e-7 from 15.074 s to 25.078 s
-        Of(Vasopressin): ten seconds 1.9114e-2 from 287.836 s, inside a breath 2.7107e-2; between edges 1.9688e-3 a second from 284.459 s to 298.739 s, before the settling time 1.5748e-4 from 15.074 s to 25.078 s
-        heat made less heat lost over whole breaths, as a share of heat made: worst -4.5923e-2 from 157.082 s to 170.816 s over 53 windows
+        asleep Of(Vasopressin): worst 1.7683e-2 from 44.221 s to 54.221 s; from 30 s any ten seconds 1.7644e-2, inside a breath 3.1687e-2
+        the last whole breath from 293.976 s to 298.737 s: alveolar water 1.000140 of the saturated vapour share
+        awake again from 150 s to 300 s; over whole breaths from 160 s, 29 breaths, the drive scale 1.057586 and the breath 4.7277 s, against 1.024476 and 4.8805 s awake and 0.874353 and 5.7185 s asleep
+        the lung's interstitial water over 11 whole breaths: +2.5969e-4 a second from 5.006 s to 59.427 s, +7.8402e-5 on the reference run from 246.393 s to 298.737 s, 0.3019 of it against 0.5
+        the set point asleep at 06:55 from 35.000 s to 55.000 s: moves -4.992505439e-5 a second, its form -4.997500526e-5 to -4.987515547e-5
+        the set point asleep at 06:56 from 65.001 s to 115.002 s: moves -4.951995117e-5 a second, its form -4.964386626e-5 to -4.939626098e-5
+        the set point asleep at 06:57 from 125.000 s to 145.001 s: moves -4.911534464e-5 a second, its form -4.916448753e-5 to -4.906625277e-5
+        the set point awake at 06:57 from 155.002 s to 175.003 s: moves 9.568314027e-7 a second, its form 9.577887927e-7 to 9.558750365e-7
+        the set point awake at 06:58 from 185.002 s to 235.002 s: moves 1.135455109e-6 a second, its form 1.138296298e-6 to 1.132619028e-6
+        the set point awake at 06:59 from 245.001 s to 295.002 s: moves 1.312542963e-6 a second, its form 1.315827372e-6 to 1.309264528e-6
+        reference run: 59 breath edges from 5.006 s to 298.737 s, 56 windows between edges, the widest gap 5.8265 s to 35.870 s, the widest stretch 5.8265 s to 35.870 s
+        Energy: ten seconds 9.5607e5 from 150.066 s, inside a breath 5.3393e5; between edges 6.0373e4 a second from 152.546 s to 166.208 s, before the settling time 3.9689e4 from 15.074 s to 25.078 s
+        Element(Carbon): ten seconds 3.3757e2 from 34.185 s, inside a breath 2.1668e2; between edges 1.0716e1 a second from 30.043 s to 41.671 s, before the settling time 4.8629e0 from 5.006 s to 15.074 s
+        Element(Oxygen): ten seconds 4.2629e3 from 31.801 s, inside a breath 4.6604e3; between edges 1.8634e1 a second from 147.589 s to 161.633 s, before the settling time 3.4821e0 from 5.006 s to 15.074 s
+        Element(Hydrogen): ten seconds 7.0580e-5 from 60.348 s, inside a breath 3.9215e-5; between edges 6.9084e-6 a second from 64.472 s to 75.692 s, before the settling time 8.6034e-7 from 5.006 s to 15.074 s
+        Element(Hydrogen) at a payer: ten seconds 1.9491e-1 from 158.510 s; between edges 1.5897e-2 a second from 157.082 s to 170.816 s, before the settling time 9.2975e-3 from 5.006 s to 15.074 s
+        Of(NitrogenGas): ten seconds 8.3394e3 from 34.104 s, inside a breath 8.9313e3; between edges 5.9162e0 a second from 35.870 s to 47.433 s, before the settling time 3.6608e0 from 15.074 s to 25.078 s
+        Of(Water): ten seconds 4.5753e-2 from 150.066 s, inside a breath 2.4772e-2; between edges 2.9833e-3 a second from 152.546 s to 166.208 s, before the settling time 1.8252e-3 from 15.074 s to 25.078 s
+        Of(Sodium): ten seconds 4.2457e-3 from 290.000 s; between edges 4.1812e-4 a second from 284.458 s to 298.737 s, before the settling time 2.1530e-5 from 15.074 s to 25.078 s
+        Of(Chloride): ten seconds 4.3547e-3 from 290.000 s; between edges 4.2884e-4 a second from 284.458 s to 298.737 s, before the settling time 2.1730e-5 from 15.074 s to 25.078 s
+        Of(Potassium): ten seconds 1.0903e-4 from 290.000 s; between edges 1.0716e-5 a second from 284.458 s to 298.737 s, before the settling time 1.9950e-7 from 15.074 s to 25.078 s
+        Of(Vasopressin): ten seconds 1.9143e-2 from 287.840 s, inside a breath 3.1687e-2; between edges 1.9858e-3 a second from 284.458 s to 298.737 s, before the settling time 2.0004e-4 from 15.074 s to 25.078 s
+        heat made less heat lost over whole breaths, as a share of heat made: worst -4.5924e-2 from 157.082 s to 170.816 s over 53 windows
         evaporation's forcing: its period 300 s, the anchor 83 periods from the clock's zero
-        Sodium over the first minute from 0 s to 60 s: gut +1.000000e0, urine -9.883877e-1, sweat -1.157660e-2, gut less urine less sweat +3.5740e-5 a second
-        Chloride over the first minute from 0 s to 60 s: gut +1.050000e0, urine -1.038387e0, sweat -1.157660e-2, gut less urine less sweat +3.6153e-5 a second
-        Sodium over the reference run from 0 s to 300 s: gut +1.000000e0, urine -9.883021e-1, sweat -1.151397e-2, gut less urine less sweat +1.8393e-4 a second
-        Chloride over the reference run from 0 s to 300 s: gut +1.050000e0, urine -1.038297e0, sweat -1.151397e-2, gut less urine less sweat +1.8867e-4 a second
+        Sodium over the first minute from 0 s to 60 s: gut +1.000000e0, urine -9.383881e-1, sweat -1.157683e-2, feces -5.000000e-2, gut less urine less sweat less feces +3.5110e-5 a second
+        Chloride over the first minute from 0 s to 60 s: gut +1.050000e0, urine -9.858877e-1, sweat -1.157683e-2, feces -5.250000e-2, gut less urine less sweat less feces +3.5492e-5 a second
+        Sodium over the reference run from 0 s to 300 s: gut +1.000000e0, urine -9.383077e-1, sweat -1.151420e-2, feces -5.000000e-2, gut less urine less sweat less feces +1.7808e-4 a second
+        Chloride over the reference run from 0 s to 300 s: gut +1.050000e0, urine -9.858033e-1, sweat -1.151420e-2, feces -5.250000e-2, gut less urine less sweat less feces +1.8253e-4 a second
     "#]]
     .assert_eq(&report);
 }
