@@ -50,3 +50,47 @@ new = '''        let _ = (with_sodium, with_potassium);
         let r = k.parameter(&sodium_share);
         let value = k.scale(alone, r);'''
 test = "-p ng-validate --test gut_laws the_fecal_exits_take_their_shares_of_what_empties_and_chloride_leaves_with_its_cations"
+
+[[mutant]]
+name = "body-13b-transit-back"
+path = "crates/ng-gastrointestinal/src/lib.rs"
+old = '''        let value = emptied::<_, Q, _>(&mut k, &route, p);'''
+new = '''        let value = emptied::<_, Q, _>(&mut k, &route, p);
+        let (none, down, pace) = (k.zero(), k.at_edge(&route.to_amount::<Q>()), k.parameter(&p.chyle));
+        let back = k.relax(none, down, pace);
+        let value = k.add(value, back);'''
+test = "-p ng-validate --test body emptying_reads_the_stomach_alone_and_carries_all_twelve_species"
+
+[[mutant]]
+name = "body-13b-meal-to-portal"
+path = "crates/ng-validate/src/body/schema.rs"
+old = '''    let stomach = site::<VesselSegment>("stomach")?;'''
+new = '''    let stomach = portal;'''
+test = "-p ng-validate --test body the_meals_twelve_species_enter_the_stomachs_lumen"
+
+[[mutant]]
+name = "body-13b-guess-back"
+path = "crates/ng-validate/src/body/packet.rs"
+old = '''                (Species::Triglyceride, Space::Interstitium) => 0.0,
+                ('''
+new = '''                ('''
+test = "-p ng-validate --test body the_whole_body_holds_its_rows_columns_and_digests"
+
+[[mutant]]
+name = "body-13b-amino-kept-back"
+path = "crates/ng-fluids/src/starling.rs"
+old = '''    route.keeps_back::<Glycerol>(fl);
+    route.keeps_back::<Lactate>(fl);'''
+new = '''    route.keeps_back::<Glycerol>(fl);
+    route.keeps_back::<AminoAcids>(fl);
+    route.keeps_back::<Lactate>(fl);'''
+test = "-p ng-validate --test body fl_crosses_each_wall_with_only_the_species_body_01_gives_it"
+
+[[mutant]]
+name = "body-13b-deferred-swap"
+path = "crates/ng-validate/src/body/table.rs"
+old = '''    (Species::DietBase, Ticket(18, GI)),
+    (Species::Calcium, Ticket(19, GI)),'''
+new = '''    (Species::DietBase, Ticket(19, GI)),
+    (Species::Calcium, Ticket(18, GI)),'''
+test = "-p ng-validate --test body each_deferred_absorption_is_one_gi_column_from_the_small_intestine_to_the_gut_beds_plasma"
