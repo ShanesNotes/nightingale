@@ -110,10 +110,14 @@ fn is_held(directory: &Path) -> io::Result<bool> {
     }
 }
 
-pub fn write_synced(path: &Path, text: &str) -> io::Result<()> {
+pub fn write_synced_bytes(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut file = File::create_new(path)?;
-    file.write_all(text.as_bytes())?;
+    file.write_all(bytes)?;
     file.sync_all()
+}
+
+pub fn write_synced(path: &Path, text: &str) -> io::Result<()> {
+    write_synced_bytes(path, text.as_bytes())
 }
 
 fn sync_directory(path: &Path) -> io::Result<()> {

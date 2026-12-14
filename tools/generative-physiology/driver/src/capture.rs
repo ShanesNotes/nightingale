@@ -1,5 +1,6 @@
 use crate::lens::{arterial_pressure, heart_rate, observation_words, site};
-use crate::npy::NpyWriter;
+use crate::npy::{NpyWriter, Table};
+use crate::sidecar::{BeatEdgeState, ContinuationSidecar, SnapshotMeta};
 use crate::spec::{PostureEvent, RunSpec, Stamp, hex};
 use core::fmt::{self, Write};
 use ng_contract::{
@@ -7,8 +8,8 @@ use ng_contract::{
     InputId, LawName, ObservationLens, QuantityId, Row, RowId, RowKind, SimTime, Slot, Species, Target,
     ValueName, ValueRecord, VesselSegment,
 };
-use ng_observe::Observation;
-use ng_record::{Curve, Running, Session, StepReceipt};
+use ng_observe::{Observation, Observer};
+use ng_record::{Checkpoint, Curve, Running, Session, StepReceipt};
 use ng_validate::anchor_moment;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
@@ -555,6 +556,178 @@ impl<'c> Capture<'c> {
     }
     pub fn end<S>(&mut self, session: &Session<'_, S>) -> io::Result<()> {
         self.edge(session)
+    }
+    pub fn finish_prefix(self) -> io::Result<()> {
+        self.edges.finish()?;
+        self.beats.finish()?;
+        self.steps.finish()?;
+        self.samples.finish()?;
+        self.applied.finish()?;
+        self.lens.finish()?;
+        Ok(())
+    }
+    pub fn snapshot(
+        &self,
+        session: &Session<'_, Running>,
+        checkpoint: &Checkpoint,
+        meta: SnapshotMeta<'_>,
+        observer: Option<&Observer<'_>>,
+    ) -> io::Result<ContinuationSidecar> {
+        let positions: BTreeMap<InputId, usize> = (meta.prefix_events.iter().enumerate())
+            .map(|(at, event)| (event.id(), at))
+            .collect();
+        let map_ids = |items: &[(InputId, u64)]| -> io::Result<Vec<(usize, u64)>> {
+            items
+                .iter()
+                .map(|&(id, rev)| {
+                    let pos = positions
+                        .get(&id)
+                        .copied()
+                        .ok_or_else(|| io::Error::other("a prefix event is missing from sidecar"))?;
+                    Ok((pos, rev))
+                })
+                .collect()
+        };
+        let record = session.record();
+        Ok(ContinuationSidecar {
+            checkpoint_sha256: Digest::of_canonical(checkpoint.as_bytes()),
+            identity: meta.identity,
+            lens: meta.lens,
+            requested_at: meta.requested_at,
+            source_commit: meta.source_commit.to_string(),
+            first_seal: meta.first_seal,
+            revision: record.revision(),
+            at: record.accepted().time(),
+            seal: record.seal().digest(),
+            refusals: meta.refusals,
+            beats_written: self.beats.rows(),
+            phase: self.phase,
+            beat_edge: self.beat_edge.map(|edge| BeatEdgeState {
+                at: edge.at,
+                pressure: edge.pressure,
+                filtration: edge.filtration,
+                ejected: edge.ejected,
+            }),
+            integrals: self.integrals.clone(),
+            applications: map_ids(&self.applications)?,
+            arrivals: map_ids(&self.arrivals)?,
+            fired: self.fired.clone(),
+            prefix_events: meta.prefix_events.to_vec(),
+            prefix_file_digests: meta.prefix_file_digests.to_vec(),
+            observer: observer.map(|obs| obs.checkpoint().as_bytes().to_vec()),
+        })
+    }
+    pub fn resume_from_bundle(
+        directory: &Path,
+        bundle_dir: &Path,
+        body: &'c CompiledBody,
+        catalogue: &'c Catalogue,
+        sidecar: &ContinuationSidecar,
+    ) -> io::Result<Self> {
+        let verify_table = |name: &str| -> io::Result<()> {
+            let expected = sidecar
+                .prefix_file_digests
+                .iter()
+                .find(|(entry, _)| entry == name)
+                .map(|(_, digest)| *digest)
+                .ok_or_else(|| {
+                    io::Error::new(io::ErrorKind::InvalidData, format!("missing digest for {name}"))
+                })?;
+            let actual = Digest::of_canonical(&std::fs::read(bundle_dir.join(name))?);
+            if actual != expected {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("{name} SHA-256 disagrees with continuation sidecar (L1)"),
+                ));
+            }
+            Ok(())
+        };
+        for name in ["edges.npy", "beats.npy", "steps.npy", "samples.npy", "lens.npy"] {
+            verify_table(name)?;
+        }
+        let copy_u64 = |name: &str, width: usize| -> io::Result<NpyWriter<u64>> {
+            let mut writer = NpyWriter::create(&directory.join(name), width)?;
+            let table = Table::<u64>::read(&bundle_dir.join(name))?;
+            if table.columns() != width {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("{name} has {} columns, expected {width}", table.columns()),
+                ));
+            }
+            for row in table.iter() {
+                writer.push(row)?;
+            }
+            Ok(writer)
+        };
+        let copy_f64 = |name: &str, width: usize| -> io::Result<NpyWriter<f64>> {
+            let mut writer = NpyWriter::create(&directory.join(name), width)?;
+            let table = Table::<f64>::read(&bundle_dir.join(name))?;
+            if table.columns() != width {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("{name} has {} columns, expected {width}", table.columns()),
+                ));
+            }
+            for row in table.iter() {
+                writer.push(row)?;
+            }
+            Ok(writer)
+        };
+        let prefix_edges = Table::<u64>::read(&bundle_dir.join("edges.npy"))?;
+        if prefix_edges.columns() < catalogue.edge_columns(0) {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "edges.npy too narrow"));
+        }
+        let edges_width = prefix_edges.columns();
+        let edges = copy_u64("edges.npy", edges_width)?;
+        let beats = copy_f64("beats.npy", BEAT_COLUMNS)?;
+        if beats.rows() != sidecar.beats_written {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "bundle beats.npy row count disagrees with sidecar",
+            ));
+        }
+        let steps = copy_u64("steps.npy", STEP_COLUMNS)?;
+        let samples = copy_u64("samples.npy", SAMPLE_COLUMNS)?;
+        let applied = NpyWriter::create(&directory.join("applied.npy"), 2)?;
+        let lens = copy_u64("lens.npy", LENS_COLUMNS)?;
+        let map_back = |items: &[(usize, u64)]| -> io::Result<Vec<(InputId, u64)>> {
+            items
+                .iter()
+                .map(|&(idx, rev)| {
+                    let event = sidecar.prefix_events.get(idx).ok_or_else(|| {
+                        io::Error::new(io::ErrorKind::InvalidData, "sidecar event index out of range")
+                    })?;
+                    Ok((event.id(), rev))
+                })
+                .collect()
+        };
+        if sidecar.integrals.len() != catalogue.rows().len() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "sidecar integrals length disagrees with catalogue",
+            ));
+        }
+        Ok(Self {
+            body,
+            catalogue,
+            edges,
+            beats,
+            steps,
+            samples,
+            applied,
+            lens,
+            integrals: sidecar.integrals.clone(),
+            phase: sidecar.phase,
+            beat_edge: sidecar.beat_edge.map(|edge| Edge {
+                at: edge.at,
+                pressure: edge.pressure,
+                filtration: edge.filtration,
+                ejected: edge.ejected,
+            }),
+            applications: map_back(&sidecar.applications)?,
+            arrivals: map_back(&sidecar.arrivals)?,
+            fired: sidecar.fired.clone(),
+        })
     }
     pub fn finish(self, open_loop_events: &[PostureEvent]) -> io::Result<Finished> {
         let Self {

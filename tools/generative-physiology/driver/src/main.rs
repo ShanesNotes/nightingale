@@ -1,15 +1,38 @@
 use gp_driver::{
     IdentityDigests, LensChoice, LineLink, MemoryCap, Options, Outcome, Pace, RunSpec, RunState, SMOKE_SPEC,
-    SpecId, TeachError, Teacher, check_smoke, stream,
+    SpecId, Stamp, StepperError, TeachError, Teacher, check_smoke, parse_spec_file,
+    particle_state_bits_equal, slice_benchmark_fixture, stream, write_rollout_tables,
 };
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+#[allow(
+    clippy::disallowed_types,
+    reason = "wall-clock benchmark measurement for rollout only; no wall clock reaches state, seal, or ledger"
+)]
+mod clock {
+    use std::time::Instant;
+
+    pub(crate) struct Stopwatch(Instant);
+    impl Stopwatch {
+        pub(crate) fn start() -> Self {
+            Self(Instant::now())
+        }
+        pub(crate) fn ms(&self) -> f64 {
+            self.0.elapsed().as_secs_f64() * 1000.0
+        }
+    }
+}
+
 const USAGE: &str = "usage:
   gp-driver smoke --out DIR [--source-commit SHA]
   gp-driver run SPEC --out DIR [--lens arena|bedside] [--memory-cap-gb N] [--source-commit SHA]
+  gp-driver checkpoint SPEC --at-ms MS --out BUNDLE_DIR [--lens arena|bedside] [--memory-cap-gb N] [--source-commit SHA]
+  gp-driver branch --from BUNDLE_DIR --out DIR [--lens arena|bedside] [--memory-cap-gb N] [--source-commit SHA] SPEC...
+  gp-driver rollout --benchmark [--particles N] [--steps N] [--dt-ms N] [--out DIR]
+  gp-driver rollout --spec FILE [--out DIR]
   gp-driver stream SPEC [--lens bedside|arena] [--port N] [--pace RATE|pause|unbounded] [--wait-for-client]
   gp-driver interact SPEC --out DIR [--memory-cap-gb N] [--source-commit SHA]
   gp-driver status --out DIR --identity A0-SUMMARY [--lens arena|bedside] SPEC...
@@ -24,10 +47,16 @@ const DEFAULT_CAP_GB: u32 = 8;
 enum Failure {
     Usage(String),
     Teach(TeachError),
+    Stepper(StepperError),
 }
 impl From<TeachError> for Failure {
     fn from(error: TeachError) -> Self {
         Self::Teach(error)
+    }
+}
+impl From<StepperError> for Failure {
+    fn from(error: StepperError) -> Self {
+        Self::Stepper(error)
     }
 }
 impl From<std::io::Error> for Failure {
@@ -47,6 +76,30 @@ enum Command {
         options: Options,
         closed: bool,
         lens: Option<LensChoice>,
+    },
+    Checkpoint {
+        spec: PathBuf,
+        at_ms: u32,
+        out: PathBuf,
+        options: Options,
+        lens: Option<LensChoice>,
+    },
+    Branch {
+        from: PathBuf,
+        out: PathBuf,
+        specs: Vec<PathBuf>,
+        options: Options,
+        lens: Option<LensChoice>,
+    },
+    RolloutBenchmark {
+        particles: usize,
+        steps: u64,
+        dt_ms: u64,
+        out: Option<PathBuf>,
+    },
+    RolloutSpec {
+        spec: PathBuf,
+        out: Option<PathBuf>,
     },
     Stream {
         spec: PathBuf,
@@ -71,7 +124,7 @@ fn command(arguments: &[String]) -> Result<Command, String> {
     while let Some(word) = words.next() {
         match word.strip_prefix("--") {
             Some(flag) => {
-                let value = if flag == "wait-for-client" {
+                let value = if flag == "wait-for-client" || flag == "benchmark" {
                     String::new()
                 } else {
                     words.next().ok_or(format!("--{flag} takes a value"))?.clone()
@@ -86,6 +139,9 @@ fn command(arguments: &[String]) -> Result<Command, String> {
     let allowed: &[&str] = match verb.as_str() {
         "smoke" => &["out", "source-commit"],
         "run" => &["out", "lens", "memory-cap-gb", "source-commit"],
+        "checkpoint" => &["at-ms", "out", "lens", "memory-cap-gb", "source-commit"],
+        "branch" => &["from", "out", "lens", "memory-cap-gb", "source-commit"],
+        "rollout" => &["benchmark", "particles", "steps", "dt-ms", "spec", "out"],
         "interact" => &["out", "memory-cap-gb", "source-commit"],
         "stream" => &["lens", "port", "pace", "wait-for-client"],
         "status" => &["out", "identity", "lens"],
@@ -93,6 +149,49 @@ fn command(arguments: &[String]) -> Result<Command, String> {
     };
     if let Some(flag) = flags.keys().find(|flag| !allowed.contains(&flag.as_str())) {
         return Err(format!("{verb} takes no --{flag}"));
+    }
+    if verb == "rollout" {
+        if !positional.is_empty() {
+            return Err("rollout takes flags, not positional paths".to_string());
+        }
+        let out = flags.get("out").map(PathBuf::from);
+        if flags.contains_key("benchmark") {
+            if flags.contains_key("spec") {
+                return Err("rollout takes --benchmark or --spec, not both".to_string());
+            }
+            let particles = flags
+                .get("particles")
+                .map(|v| v.parse().map_err(|_| format!("invalid --particles {v}")))
+                .transpose()?
+                .unwrap_or(64);
+            let steps = flags
+                .get("steps")
+                .map(|v| v.parse().map_err(|_| format!("invalid --steps {v}")))
+                .transpose()?
+                .unwrap_or(3000);
+            let dt_ms = flags
+                .get("dt-ms")
+                .map(|v| v.parse().map_err(|_| format!("invalid --dt-ms {v}")))
+                .transpose()?
+                .unwrap_or(100);
+            return Ok(Command::RolloutBenchmark {
+                particles,
+                steps,
+                dt_ms,
+                out,
+            });
+        }
+        for extra in ["particles", "steps", "dt-ms"] {
+            if flags.contains_key(extra) {
+                return Err(format!("rollout --spec takes no --{extra}"));
+            }
+        }
+        let spec = PathBuf::from(
+            flags
+                .get("spec")
+                .ok_or("rollout requires --benchmark or --spec FILE")?,
+        );
+        return Ok(Command::RolloutSpec { spec, out });
     }
     let lens = flags.get("lens").map(|word| word.parse()).transpose()?;
     if verb == "stream" {
@@ -133,6 +232,27 @@ fn command(arguments: &[String]) -> Result<Command, String> {
             out,
             options,
             closed,
+            lens,
+        }),
+        ("checkpoint", 1) => {
+            let at_ms = flags
+                .get("at-ms")
+                .ok_or("checkpoint requires --at-ms MS")?
+                .parse()
+                .map_err(|_| "invalid --at-ms".to_string())?;
+            Ok(Command::Checkpoint {
+                spec: positional.remove(0),
+                at_ms,
+                out,
+                options,
+                lens,
+            })
+        }
+        ("branch", 1..) => Ok(Command::Branch {
+            from: PathBuf::from(flags.get("from").ok_or("branch requires --from BUNDLE_DIR")?),
+            out,
+            specs: positional,
+            options,
             lens,
         }),
         ("status", 1..) => Ok(Command::Status {
@@ -244,6 +364,112 @@ fn status(out: &Path, identity: &Path, specs: &[PathBuf], lens: Option<LensChoic
     Ok(code)
 }
 
+fn checkpoint_cmd(
+    spec_path: &Path,
+    at_ms: u32,
+    out: &Path,
+    options: &Options,
+    lens: Option<LensChoice>,
+) -> Result<u8, Failure> {
+    let spec = spec_at(spec_path, lens)?;
+    let at = Stamp::after_anchor_ms(at_ms)
+        .ok_or_else(|| Failure::Usage(format!("--at-ms {at_ms} is before the 1000 ms fence")))?;
+    let teacher = Teacher::new(spec.core())?;
+    let bundle = teacher.save_checkpoint(&spec, at, options, out)?;
+    println!("checkpoint {} {}", spec.id(), bundle.display());
+    Ok(0)
+}
+
+fn branch_cmd(
+    from: &Path,
+    out: &Path,
+    specs: &[PathBuf],
+    options: &Options,
+    lens: Option<LensChoice>,
+) -> Result<u8, Failure> {
+    let mut loaded = Vec::with_capacity(specs.len());
+    for path in specs {
+        loaded.push(spec_at(path, lens)?);
+    }
+    let teacher = Teacher::new(loaded[0].core())?;
+    let mut exit_code = 0u8;
+    for spec in loaded {
+        let result = teacher.resume_branch(from, &spec, options, out)?;
+        let (line, code) = outcome(spec.id(), &result);
+        println!("{line}");
+        if code != 0 {
+            exit_code = code;
+        }
+    }
+    Ok(exit_code)
+}
+
+fn run_and_report_rollout(
+    system: &gp_driver::StoichSystem,
+    initial_states: &[gp_driver::ParticleState],
+    traits: &[Vec<f64>],
+    drive: &[f64],
+    until_ns: u64,
+    out: Option<&Path>,
+) -> Result<u8, Failure> {
+    if initial_states.is_empty() {
+        return Err(Failure::Stepper(StepperError::InvalidSystem(
+            "rollout requires at least one particle",
+        )));
+    }
+    let mut batch_states = initial_states.to_vec();
+    let watch = clock::Stopwatch::start();
+    let mut worst_ratio = system.rollout_batch(&mut batch_states, traits, drive, until_ns)?;
+    let wall_ms = watch.ms();
+
+    let mut batch_bit_parity = true;
+    for (idx, (init, rolled)) in initial_states.iter().zip(&batch_states).enumerate() {
+        let mut solo = init.clone();
+        let solo_ratio = system.advance_particle(idx, &mut solo, &traits[idx], drive, until_ns)?;
+        if solo_ratio > worst_ratio {
+            worst_ratio = solo_ratio;
+        }
+        batch_bit_parity &= particle_state_bits_equal(&solo, rolled);
+    }
+    if let Some(dir) = out {
+        write_rollout_tables(dir, system, &batch_states)?;
+    }
+    let particles = batch_states.len();
+    let steps = until_ns / system.dt_ns;
+    let dt_ns = system.dt_ns;
+    let dt_ms = (dt_ns as f64) / 1_000_000.0;
+    let total_halvings: u64 = batch_states.iter().map(|s| s.halvings).sum();
+    let total_excursions: u64 = batch_states.iter().map(|s| s.excursions).sum();
+    println!(
+        "{{\"particles\":{particles},\"steps\":{steps},\"dt_ns\":{dt_ns},\"dt_ms\":{dt_ms},\"wall_ms\":{wall_ms:.3},\"batch_bit_parity\":{batch_bit_parity},\"max_ledger_ratio\":{worst_ratio:.6},\"halvings\":{total_halvings},\"excursions\":{total_excursions}}}"
+    );
+    Ok(if batch_bit_parity { 0 } else { 1 })
+}
+
+fn rollout_benchmark(particles: usize, steps: u64, dt_ms: u64, out: Option<&Path>) -> Result<u8, Failure> {
+    if particles == 0 || steps == 0 || dt_ms == 0 {
+        return Err(Failure::Usage(
+            "particles, steps, and dt-ms must be positive".to_string(),
+        ));
+    }
+    let (system, initial_states, traits, drive) = slice_benchmark_fixture(particles, dt_ms);
+    let until_ns = steps * dt_ms * 1_000_000;
+    run_and_report_rollout(&system, &initial_states, &traits, &drive, until_ns, out)
+}
+
+fn rollout_spec(spec_path: &Path, out: Option<&Path>) -> Result<u8, Failure> {
+    let text = fs::read_to_string(spec_path)?;
+    let parsed = parse_spec_file(&text)?;
+    run_and_report_rollout(
+        &parsed.system,
+        &parsed.states,
+        &parsed.traits,
+        &parsed.drive,
+        parsed.until_ns,
+        out,
+    )
+}
+
 fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let result = match command(&arguments) {
@@ -256,6 +482,27 @@ fn main() -> ExitCode {
             closed,
             lens,
         }) => run(&spec, &out, &options, closed, lens),
+        Ok(Command::Checkpoint {
+            spec,
+            at_ms,
+            out,
+            options,
+            lens,
+        }) => checkpoint_cmd(&spec, at_ms, &out, &options, lens),
+        Ok(Command::Branch {
+            from,
+            out,
+            specs,
+            options,
+            lens,
+        }) => branch_cmd(&from, &out, &specs, &options, lens),
+        Ok(Command::RolloutBenchmark {
+            particles,
+            steps,
+            dt_ms,
+            out,
+        }) => rollout_benchmark(particles, steps, dt_ms, out.as_deref()),
+        Ok(Command::RolloutSpec { spec, out }) => rollout_spec(&spec, out.as_deref()),
         Ok(Command::Stream {
             spec,
             port,
@@ -287,6 +534,10 @@ fn main() -> ExitCode {
             };
             eprintln!("gp-driver: {error}");
             ExitCode::from(code)
+        }
+        Err(Failure::Stepper(error)) => {
+            eprintln!("gp-driver: {error}");
+            ExitCode::from(1)
         }
     }
 }

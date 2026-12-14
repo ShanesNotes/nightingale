@@ -94,6 +94,13 @@ pub(crate) fn observer(lens: &ObservationLens) -> Observer<'_> {
     Observer::new(lens, ObservationSeed::new([5; 4]))
 }
 
+pub(crate) fn resume_observer<'l>(
+    lens: &'l ObservationLens,
+    saved: &ng_observe::ObserverCheckpoint,
+) -> Result<Observer<'l>, ng_record::ObservationRefusal> {
+    Observer::resume(lens, ObservationSeed::new([5; 4]), saved)
+}
+
 pub fn observation_words(observation: &Observation) -> [u64; 6] {
     let (tag, [hi, lo]) = match observation.value() {
         ObservedValue::Present(value) => (0, value.bits()),
