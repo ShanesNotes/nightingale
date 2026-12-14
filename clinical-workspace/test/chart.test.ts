@@ -5,6 +5,7 @@ import { type Chart, openChart, pgliteSql, pgSql, type Sql } from '../src/chart.
 import { isPatientId, parseBatch } from '../src/device.ts'
 import { type EntryContent, type EntryKind, isEntryKind } from '../src/entry-kinds.ts'
 import { formatClock, parseClock, wallTime } from '../src/time.ts'
+import { tree } from '../src/tree.ts'
 
 const branded = <T>(value: unknown, is: (v: unknown) => v is T): T => {
   assert.ok(is(value), String(value))
@@ -357,5 +358,82 @@ for (const [name, connect] of databases) {
         const end = await spans('07:05:00')
         assert.deepEqual(end.filter((span) => span.startsWith('HR')).at(-1), 'HR 06:55:06-07:04:59', 'the run end caps what is expected')
       }))
+
+    test('missing counts only the seconds inside the run up to now: none before the run starts and none from the run end on', async () => {
+      const sql = await connect()
+      try {
+        const chart = await openChart(sql, { ...RUN, start: at('00:00:10'), end: at('00:00:20') }, wallTime(1_000_000))
+        await chart.writeDeviceBatch(batch(deviceStatement(1, '00:00:05')), at('00:00:05'))
+        const spans = async (now: string) =>
+          (await chart.readModel(at(now))).missing.map((m) => `${m.vital} ${formatClock(m.from)}-${formatClock(m.through)}`)
+        assert.deepEqual(await spans('00:00:08'), [])
+        assert.deepEqual(await spans('00:00:15'), ['HR 00:00:10-00:00:14', 'ABP mean 00:00:10-00:00:14'])
+        assert.deepEqual(await spans('00:00:30'), ['HR 00:00:10-00:00:19', 'ABP mean 00:00:10-00:00:19'])
+      } finally {
+        await sql.close()
+      }
+    })
+
+    test('the chart read at 10 s and its encounter tree stay byte-identical after an entry and an amendment charted at 20 s and a reading and a statement delivered at 15 s', async () => {
+      const sql = await connect()
+      try {
+        const chart = await openChart(sql, { ...RUN, start: at('00:00:00'), end: at('00:01:00') }, wallTime(1_000_000))
+        await chart.writeDeviceBatch(batch(deviceStatement(1, '00:00:00'), deviceReading(2, '00:00:00'), deviceReading(3, '00:00:01')), at('00:00:01'))
+        const note = taken(await chart.write(newEntry('note', SAMPLES.note[0]), at('00:00:03')))
+        taken(await chart.write(newEntry('vital', SAMPLES.vital[0], { care: at('00:00:04') }), at('00:00:05')))
+        taken(await chart.write(amendment('note', note.entry, SAMPLES.note[1], { care: at('00:00:03') }), at('00:00:08')))
+        const availableLater = { ...deviceReading(5, '00:00:07'), available: at('00:00:12') }
+        await chart.writeDeviceBatch(batch(deviceReading(4, '00:00:05'), availableLater, deviceStatement(6, '00:00:11')), at('00:00:09'))
+        const read = async () => {
+          const model = await chart.readModel(at('00:00:10'))
+          return { model, json: JSON.stringify(model), files: [...tree(model, { projection: 'encounter' })] }
+        }
+
+        const before = await read()
+        assert.deepEqual(
+          before.model.entries.map((e) => [e.kind, e.number, e.versions, e.earlier.map((v) => v.number), e.charted]),
+          [
+            ['note', 2, 2, [1], at('00:00:08')],
+            ['vital', 1, 1, [], at('00:00:05')],
+          ],
+        )
+        assert.deepEqual(before.model.readings.map((r) => r.sequence), [2, 3, 4], 'a reading held before 10 s but available at 12 s is not yet known')
+        assert.deepEqual(before.model.statements.map((s) => s.sequence), [1], 'a statement held before 10 s about 11 s is not yet known')
+        assert.deepEqual(
+          before.model.missing.map((m) => `${m.vital} ${formatClock(m.from)}-${formatClock(m.through)}`),
+          ['HR 00:00:02-00:00:04', 'HR 00:00:06-00:00:09', 'ABP mean 00:00:00-00:00:09'],
+        )
+
+        await chart.writeDeviceBatch(batch(deviceReading(7, '00:00:09'), deviceStatement(8, '00:00:09', { ...SOURCED, HR: 'no source' })), at('00:00:15'))
+        taken(await chart.write(newEntry('vital', SAMPLES.vital[1], { care: at('00:00:09') }), at('00:00:20')))
+        taken(await chart.write(amendment('note', note.entry, SAMPLES.note[2], { replaces: 2, care: at('00:00:03') }), at('00:00:20')))
+
+        const after = await read()
+        assert.equal(after.json, before.json)
+        assert.deepStrictEqual(after.files, before.files)
+
+        const later = await chart.readModel(at('00:00:20'))
+        assert.deepEqual(
+          later.entries.map((e) => [e.kind, e.number, e.care, e.charted]),
+          [
+            ['note', 3, at('00:00:03'), at('00:00:20')],
+            ['vital', 1, at('00:00:04'), at('00:00:05')],
+            ['vital', 1, at('00:00:09'), at('00:00:20')],
+          ],
+          'the later writes are about care times before 10 s and are charted after it',
+        )
+        assert.deepEqual(later.readings.map((r) => [r.sequence, r.collected, r.arrived]).slice(-2), [
+          [5, at('00:00:07'), at('00:00:09')],
+          [7, at('00:00:09'), at('00:00:15')],
+        ])
+        assert.deepEqual(later.statements.map((s) => [s.sequence, s.at, s.arrived]), [
+          [1, at('00:00:00'), at('00:00:01')],
+          [8, at('00:00:09'), at('00:00:15')],
+          [6, at('00:00:11'), at('00:00:09')],
+        ])
+      } finally {
+        await sql.close()
+      }
+    })
   })
 }

@@ -142,8 +142,19 @@ function formatMinuteFile(row: (typeof VITALS)[number], minute: PatientTime, vit
   ].join('\n')}\n`
 }
 
+type Projection = 'full' | 'encounter'
+
+const RUN_HEADER: { readonly [P in Projection]: (model: ReadModel) => readonly string[] } = {
+  full: (model) => [
+    `Run spec: ${encodeField(model.run.specId)}`,
+    `Run: ${fmtTime(model.run.start)} through ${fmtTime(model.run.end)} | Anchor: ${model.run.anchor} ms | Now: ${fmtTime(model.now)}`,
+  ],
+  encounter: (model) => [`Run start: ${fmtTime(model.run.start)} | Now: ${fmtTime(model.now)}`],
+}
+
 function formatIndexFile(
   model: ReadModel,
+  projection: Projection,
   entries: readonly EntryView[],
   readings: readonly ReadingView[],
   missing: readonly MissingSpan[],
@@ -182,8 +193,7 @@ function formatIndexFile(
     'Chart index',
     `Patient: ${encodeField(model.run.patient)}`,
     'Synthetic: yes',
-    `Run spec: ${encodeField(model.run.specId)}`,
-    `Run: ${fmtTime(model.run.start)} through ${fmtTime(model.run.end)} | Anchor: ${model.run.anchor} ms | Now: ${fmtTime(model.now)}`,
+    ...RUN_HEADER[projection](model),
     '',
     `Folders & entries (${plural(entries.length, 'entry', 'entries')})`,
     ...KINDS.map((k) => `- entries/${k.kind}/: ${k.label} (${plural(entries.filter((e) => e.kind === k.kind).length, 'entry', 'entries')})`),
@@ -212,7 +222,7 @@ function formatIndexFile(
   ].join('\n')}\n`
 }
 
-export function tree(model: ReadModel): ReadonlyMap<string, string> {
+export function tree(model: ReadModel, options: { readonly projection: Projection } = { projection: 'full' }): ReadonlyMap<string, string> {
   const entries = [...model.entries].sort(cmpEntries)
   const readings = [...model.readings].sort(cmpReadings)
   const statements = [...model.statements].sort(
@@ -232,7 +242,7 @@ export function tree(model: ReadModel): ReadonlyMap<string, string> {
     if (raw.has(path)) throw new Error(`duplicate path: ${path}`)
     raw.set(path, body)
   }
-  put('index.txt', formatIndexFile(model, entries, readings, missing, ranks, [...ranks.keys()], latest))
+  put('index.txt', formatIndexFile(model, options.projection, entries, readings, missing, ranks, [...ranks.keys()], latest))
   for (const e of entries) put(entryPath(e), formatEntryFile(e))
   put('monitor/statements.txt', formatStatementsFile(statements))
   for (const row of VITALS) {
