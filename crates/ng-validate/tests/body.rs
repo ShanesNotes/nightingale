@@ -1027,6 +1027,32 @@ fn the_clock_stated_one_and_two_days_past_midnight_after_noon_off_the_whole_seco
 }
 
 #[test]
+fn the_body_anchors_sleep_the_room_the_clock_and_the_standing_intake_from_that_time()
+-> Result<(), AdmissionError> {
+    let at = anchor_moment();
+    let anchored = WholeBody::anchored(at);
+    let held = BoundaryPort::new(anchored.clone())?.digest();
+    let stated = |exponent| {
+        vec![
+            body_awake(at),
+            body_room(at),
+            body_clock(at),
+            body_standing_intake(at, exponent),
+        ]
+    };
+    // The intake's length is the body's own private constant, so any length the builder can state may match.
+    let lengths: Vec<u32> = (0..32)
+        .filter(|&exponent| BoundaryPort::new(stated(exponent)).is_ok_and(|port| port.digest() == held))
+        .collect();
+    assert_eq!(
+        (anchored.len(), lengths.len()),
+        (4, 1),
+        "four events at the anchor, one the standing intake from it"
+    );
+    Ok(())
+}
+
+#[test]
 fn emptying_reads_the_stomach_alone_and_carries_all_twelve_species() -> Result<(), AdmissionError> {
     let body = whole_body()?;
     let lumen = |row: RowId| match body.rows()[row.index()].kind() {
