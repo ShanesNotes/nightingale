@@ -351,6 +351,24 @@ The signed flow of a capillary bed's one feeder, signed in the vascular network'
 **Passage**:
 A route along a network, one species at a time: the airway's gas, the gut's transit, absorption into a bed, fat into the lymph, shedding from the gut's cells and secretion from the tubule's cells.
 
+**Absorbing edge**:
+A gut edge from a lumen into the bed whose wall absorbs it: the small intestine's lumen into the gut bed. Absorption into the bed's plasma, and fat into its interstitium, run along it one species at a time.
+
+**Emptying**:
+The stomach passing what it holds to the small intestine, each species as the same share of its amount a second: `q(K) / (V_h + V)`, with `V` the stomach's water volume, `V_h` a declared volume, `K = E / (V_h + V)` the contents' energy over that volume read against a declared density, and `q(K) = 1 / (2 (a - b exp(-K)))`. The share depends on what the stomach holds, not on when a meal began, so a denser meal empties more slowly and the stomach needs no memory of the meal.
+
+**Wetted share**:
+`W / (W + W_r)`, the small intestine's water over itself plus the reference water. The osmotic water row and each carrier row take it as a factor, so a drying lumen absorbs less and no divisor reaches zero.
+
+**Reference water**:
+`W_r`, a declared amount of water that sets the small intestine's resting volume. Each absorption row reads a concentration in that lumen as an amount over `W + W_r`, so no divisor reaches zero in a dry lumen. It stands for the water that secretion into the lumen and its reabsorption keep there, one balanced flow with no law of its own.
+
+**Unabsorbed share**:
+The declared share of what the stomach empties of water, sodium or potassium that leaves the small intestine through its fecal exit, `1 - f_i` with `f_i` the share the gut absorbs. Chloride leaves with sodium and potassium one for one, so the exit moves no charge.
+
+**Deferred absorption**:
+A first-order absorption along the absorbing edge for a meal species whose own law a later ticket writes: the diet base, calcium, phosphate, magnesium and iron, each moving the same declared share of its amount in the small intestine a second. It is an ordinary transfer, so the hold table does not list it, and the body names the ticket whose law replaces each.
+
 **Heat route**:
 A route that moves energy between heat stores: each bed's heat to the core store, the heat blood carries from the core store into the nearest tissue heat store above a bed, at the bed's signed inflow, conduction between stores, and the pumps' work into a bed's heat.
 
