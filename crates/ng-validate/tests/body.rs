@@ -357,7 +357,7 @@ fn the_whole_body_holds_its_sites_and_pools() -> Result<(), AdmissionError> {
         pooled.len(),
         pools.len()
     );
-    expect!["sites 43, sites with a pool 38, pools 1254, by space {Plasma: 352, Interstitium: 300, Cells: 160, Lumen: 386, Fluid: 2, Vesicle: 10, Cleft: 10, Bound: 11, Elastic: 1, Thermal: 14, Gas: 8}"]
+    expect!["sites 43, sites with a pool 38, pools 1264, by space {Plasma: 352, Interstitium: 310, Cells: 160, Lumen: 386, Fluid: 2, Vesicle: 10, Cleft: 10, Bound: 11, Elastic: 1, Thermal: 14, Gas: 8}"]
     .assert_eq(&pin);
     Ok(())
 }
@@ -429,31 +429,13 @@ fn each_hold_names_the_ticket_that_releases_it_and_its_body_01_line() {
         .map(|hold| format!("{} {:?} {:?} {}\n", hold.card, hold.held, hold.release, hold.line))
         .collect();
     expect![[r#"
-        GI Route("gut water") Ticket(13, "GI") 01:WA-04, 01:RL-13
-        GI Route("gut sodium") Ticket(13, "GI") 01:NA-02, 01:RL-13
-        GI Route("gut potassium") Ticket(13, "GI") 01:KA-02, 01:RL-13
-        GI Route("gut chloride") Ticket(13, "GI") 01:CL-02, 01:RL-13
-        GI Route("gut glucose") Ticket(13, "GI") 01:FU-02, 01:RL-13
-        GI Route("gut triglyceride") Ticket(13, "GI") 01:FU-13, 01:RL-13
-        GI Route("gut amino acids") Ticket(13, "GI") 01:FU-21, 01:RL-13
-        GI Route("gut diet base") Ticket(18, "GI") 01:FA-04, 01:GI-05
-        GI Route("gut calcium") Ticket(19, "GI") 01:MI-04, 01:GI-06
-        GI Route("gut phosphate") Ticket(19, "GI") 01:MI-04, 01:GI-06
-        GI Route("gut magnesium") Ticket(19, "GI") 01:MI-04, 01:GI-06
-        GI Route("gut iron") Ticket(21, "GI") 01:BP-05, 01:GI-07
-        GI Route("feces water") Ticket(13, "GI") 01:WA-14
-        GI Route("feces sodium") Ticket(13, "GI") 01:NA-08
-        GI Route("feces potassium") Ticket(13, "GI") 01:KA-08
-        GI Route("feces chloride") Ticket(13, "GI") 01:CL-07
-        GI Route("feces glucose") Ticket(13, "GI") 01:FU-26
-        GI Route("feces triglyceride") Ticket(13, "GI") 01:FU-26
-        GI Route("feces amino acids") Ticket(13, "GI") 01:FU-26, 01:NI-10
+        GI Route("feces glucose") Ticket(16, "GI") 01:FU-26
+        GI Route("feces triglyceride") Ticket(16, "GI") 01:FU-26
+        GI Route("feces amino acids") Ticket(16, "GI") 01:FU-26, 01:NI-10
         GI Route("feces calcium") Ticket(19, "GI") 01:MI-12, 01:NT-04
         GI Route("feces phosphate") Ticket(19, "GI") 01:MI-13, 01:NT-04
         GI Route("feces magnesium") Ticket(19, "GI") 01:MI-14, 01:NT-04
         GI Route("feces iron") Ticket(21, "GI") 01:BP-11
-        GI Pool(Triglyceride, Interstitium, Tissue(Gut)) Ticket(13, "GI") 01:FU-13, 01:SP-07
-        GI Pool(AminoAcids, Interstitium, Class(CapillaryBed)) Ticket(13, "FL") 01:FL-02, 01:SP-10
         EN Route("insulin secretion") Ticket(15, "EN") 01:EN-01, 01:HO-01
         EN Route("insulin clearance") Ticket(15, "EN") 01:HO-01
         EN Route("glucagon secretion") Ticket(15, "EN") 01:EN-01, 01:HO-01
@@ -620,9 +602,9 @@ fn the_hold_table_is_the_compiled_bodys_coverage_manifest_row_for_row() -> Resul
         HOLD_TABLE.len() - routes
     );
     expect![[r#"
-        holds 139: routes 80, pools 59
-        by card {"BC": 18, "EN": 25, "GI": 25, "HC": 6, "HP": 13, "MS": 14, "MT": 38}
-        by ticket {"09": 3, "13": 16, "14": 6, "15": 9, "16": 33, "17": 34, "18": 7, "19": 17, "20": 3, "21": 10, "kept": 1}
+        holds 121: routes 64, pools 57
+        by card {"BC": 18, "EN": 25, "GI": 7, "HC": 6, "HP": 13, "MS": 14, "MT": 38}
+        by ticket {"09": 3, "14": 6, "15": 9, "16": 36, "17": 34, "18": 6, "19": 14, "20": 3, "21": 9, "kept": 1}
     "#]].assert_eq(&pin);
     Ok(())
 }
@@ -852,11 +834,14 @@ fn fl_crosses_each_wall_with_only_the_species_body_01_gives_it() -> Result<(), A
         capillary wall: Potassium by {"exchange potassium", "starling"} at 11 beds
         capillary wall: Chloride by {"exchange chloride", "starling"} at 11 beds
         capillary wall: Albumin by {"exchange albumin", "starling"} at 11 beds
+        capillary wall: AminoAcids by {"starling"} at 11 beds
         lymph: Water by {"lymph"} at 11 beds
         lymph: Sodium by {"lymph"} at 11 beds
         lymph: Potassium by {"lymph"} at 11 beds
         lymph: Chloride by {"lymph"} at 11 beds
         lymph: Albumin by {"lymph"} at 11 beds
+        lymph: Triglyceride by {"lymph"} at 11 beds
+        lymph: AminoAcids by {"lymph"} at 11 beds
     "#]]
     .assert_eq(&(pin.join("\n") + "\n"));
     Ok(())
@@ -989,10 +974,10 @@ fn the_whole_body_holds_its_rows_columns_and_digests() -> Result<(), AdmissionEr
         hex(stated),
     );
     expect![[r#"
-        rows 1479 {"algebraic": 206, "amount": 1254, "memory": 19}, columns 1467, jacobian nonzeros 10249, blocks 415, largest block 684, parameter slots 821, conserved combinations 397, held pools 318, held route columns 80
-        model hash ff555f10aca83176d859f9214ba506348bf99775aec7dbe7e4956b9223767dcb
-        conserved basis 02e124038ff982ed095bbd65e46b53b21d6c198aa27e828b1efeb328bedb666f
-        stated packet a09c0309242c1ad097e491da65b281ddcd7d311a1bedd38eacf1e7999c98c9d8
+        rows 1489 {"algebraic": 206, "amount": 1264, "memory": 19}, columns 1512, jacobian nonzeros 10718, blocks 403, largest block 764, parameter slots 838, conserved combinations 373, held pools 306, held route columns 64
+        model hash 240813668acb358d8485ad00997b7228133901eaab2b194d2ddc013d4368d553
+        conserved basis bb674ae85fc113eeefbd90c2cc156401a0696bcb43e3d6206b2888648a7f16d3
+        stated packet 4159f761904043c7d55a54035b781a2c82d325e585763deb45bc166dced5803c
     "#]].assert_eq(&pin);
     Ok(())
 }
