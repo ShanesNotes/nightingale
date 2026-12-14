@@ -14,7 +14,7 @@ import {
   type WriteResult,
 } from './chart-api.ts'
 import { type DeviceMessage, isPatientId, type MessageAnswer, type Parsed } from './device.ts'
-import { add, floorTo, isPatientTime, isWallTime, later, type PatientTime, SECOND, type WallTime } from './time.ts'
+import { add, ceilTo, floorTo, isPatientTime, isWallTime, later, type PatientTime, SECOND, type WallTime } from './time.ts'
 import { VITALS } from './vitals.ts'
 import { ENTRY_KINDS, type EntryKind, fixedFields, isEntryKind, kindFields, sqlName, sqlText } from './entry-kinds.ts'
 
@@ -280,7 +280,7 @@ function missingSpans(model: Omit<ReadModel, 'missing'>): MissingSpan[] {
     if (first === undefined) continue
     for (const { vital } of VITALS) {
       let open: { from: PatientTime; through: PatientTime } | undefined
-      for (let second = floorTo(later(first.at, model.run.start), SECOND); second <= model.run.end && add(second, SECOND) <= model.now; second = add(second, SECOND)) {
+      for (let second = later(floorTo(first.at, SECOND), ceilTo(model.run.start, SECOND)); second <= model.run.end && add(second, SECOND) <= model.now; second = add(second, SECOND)) {
         const latest = statements.filter((s) => s.at <= second).at(-1)
         if (latest?.channels[vital] === 'sourced' && !charted.has(key(device, vital, second))) {
           open = { from: open?.from ?? second, through: second }

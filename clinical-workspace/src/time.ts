@@ -41,6 +41,7 @@ export const MINUTE = seconds(60)
 export const add = (time: PatientTime, by: Duration): PatientTime => patientTime(time + by)
 export const since = (later: PatientTime, earlier: PatientTime): Duration => duration(later - earlier)
 export const floorTo = (time: PatientTime, unit: Duration): PatientTime => patientTime(Math.floor(time / unit) * unit)
+export const ceilTo = (time: PatientTime, unit: Duration): PatientTime => patientTime(Math.ceil(time / unit) * unit)
 export const earlier = (a: PatientTime, b: PatientTime): PatientTime => (a <= b ? a : b)
 export const later = (a: PatientTime, b: PatientTime): PatientTime => (a >= b ? a : b)
 
