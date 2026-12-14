@@ -472,6 +472,8 @@ for (const [name, connect] of databases) {
         const files = tree(model)
         const marked = model.entries.map((e) => files.get(entryPath(e))!.split('\n').filter((line) => line.startsWith('Version ')).map((line) => line.split(' | ')[0]))
         assert.deepEqual(marked, [['Version 2 (current)'], ['Version 3 (current)', 'Version 2']])
+        const late = files.get('index.txt')!.split('\n').filter((line) => /^- entries\/.* \| v\d+\/\d+ \(/.test(line)).map((line) => line.split(' | ')[1]!.replace(/\/\d+/, ''))
+        assert.deepEqual(late, ['v2 (current)', 'v2 (earlier)', 'v3 (current)'])
       } finally {
         await sql.close()
       }
