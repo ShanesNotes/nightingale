@@ -925,8 +925,7 @@ mod tests {
         Ok(())
     }
 
-    /// Near its root the cube's slope falls away, so a linearization built at a guess goes stale.
-    fn flat(gain: f64) -> (CompiledBody, ParameterPacket<SyntheticFixture>) {
+    fn flat_near_its_root(gain: f64) -> (CompiledBody, ParameterPacket<SyntheticFixture>) {
         let zero = || Measure::new(0.0).expect("finite");
         let mut map = AnatomyBuilder::new();
         map.site::<TissueSite>("synthetic body", Position::new(zero(), zero(), zero()));
@@ -1025,13 +1024,11 @@ mod tests {
         attempted(chain(), Digest::of_canonical(b"krylov reuse"), reuse);
     }
 
-    /// The guess's own linearization stalls short of the root, its defect over the limit at the larger gain
-    /// and under it at the smaller. Rebuilt there, the correction outgrows the last one.
     #[test]
     fn a_stage_stalled_on_a_reused_linearization_rebuilds_it_before_any_return() {
         for gain in [5e11, 2e11] {
             attempted(
-                flat(gain),
+                flat_near_its_root(gain),
                 Digest::of_canonical(b"stalled on a reused linearization"),
                 |problem, ticket| {
                     let outcome = stage(problem, ticket, 1.0 + 1e-4);
@@ -1042,12 +1039,10 @@ mod tests {
         }
     }
 
-    /// Rebuilt where the guess's own linearization stalls, the correction is within tolerance and outgrew the
-    /// last one, with the defect over its limit.
     #[test]
     fn a_stage_over_its_defect_limit_is_never_accepted() {
         attempted(
-            flat(3e12),
+            flat_near_its_root(3e12),
             Digest::of_canonical(b"stalled on a fresh linearization"),
             |problem, ticket| {
                 let outcome = stage(problem, ticket, 1.0 + 5e-5);
