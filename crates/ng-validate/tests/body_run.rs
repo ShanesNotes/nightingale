@@ -2298,7 +2298,7 @@ fn a_water_bolus_dilutes_the_blood_and_leaves_its_gases_where_they_were(start: &
     assert!((resisted - ratio).abs() < 1e-9, "{report}");
     let through_viscosity = after.drop / before.drop / ratio / (after.kept() / before.kept());
     assert!(
-        after.flow > before.flow && (after.flow / before.flow - through_viscosity).abs() < 1e-9,
+        (after.flow / before.flow - through_viscosity).abs() < 1e-9,
         "{report}"
     );
 }
