@@ -249,6 +249,20 @@ test('tree is deterministic across shuffled inputs and orders UTF-8 code points'
   assert.deepStrictEqual(parseTree(tree(shuffled)), rich)
 })
 
+test('the encounter tree leaves the run spec, the run end and the anchor out of index.txt and changes nothing else', () => {
+  const rich = makeRichModel()
+  const full = tree(rich)
+  const encounter = tree(rich, { projection: 'encounter' })
+  assert.deepStrictEqual([...tree(rich, { projection: 'full' })], [...full])
+  assertCanonicalTree(encounter)
+  assert.deepStrictEqual([...encounter.keys()], [...full.keys()])
+  for (const [path, body] of full) if (path !== 'index.txt') assert.equal(encounter.get(path), body, path)
+  const header = 'Run spec: spec-rich-01\nRun: 24:55:00.123456789 through 100:05:00.987654321 | Anchor: -5000 ms | Now: 26:02:00.000000005\n'
+  assert.ok(full.get('index.txt')!.includes(header))
+  assert.equal(encounter.get('index.txt'), full.get('index.txt')!.replace(header, 'Run start: 24:55:00.123456789 | Now: 26:02:00.000000005\n'))
+  for (const [path, body] of encounter) assert.ok(!body.includes('spec-rich-01') && !body.includes('100:05:00') && !body.includes('Anchor'), path)
+})
+
 test('entryPath stays stable across amendments and insertions and percent-encodes safely', () => {
   const v1 = { entry: 'stable-entry-id', patient: 'p', kind: 'vital' as const, number: 1, versions: 1, content: { vital: 'HR' as const, value: 64 }, care: at('06:56:00'), charted: at('06:56:00'), author: NURSE, earlier: [] }
   const note = { entry: 'sibling..note/id%1', patient: 'p', kind: 'note' as const, number: 1, versions: 1, content: { text: 'Initial.' }, care: at('06:57:00'), charted: at('06:57:00'), author: PHYSICIAN, earlier: [] }

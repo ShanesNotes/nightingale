@@ -14,7 +14,7 @@ import {
   type WriteResult,
 } from './chart-api.ts'
 import { type DeviceMessage, isPatientId, type MessageAnswer, type Parsed } from './device.ts'
-import { add, earlier, floorTo, isPatientTime, isWallTime, type PatientTime, SECOND, seconds, type WallTime } from './time.ts'
+import { add, ceilTo, floorTo, isPatientTime, isWallTime, later, type PatientTime, SECOND, type WallTime } from './time.ts'
 import { VITALS } from './vitals.ts'
 import { ENTRY_KINDS, type EntryKind, fixedFields, isEntryKind, kindFields, sqlName, sqlText } from './entry-kinds.ts'
 
@@ -223,18 +223,23 @@ CREATE OR REPLACE VIEW current_entry AS
 
 const versionFields = (prefix = '') =>
   `'entry', ${prefix}id, 'patient', ${prefix}patient, 'kind', ${prefix}kind, 'content', ${prefix}content, 'number', ${prefix}number, 'care', ${prefix}care_ns, 'charted', ${prefix}charted_ns, 'author', json_build_object('id', ${prefix}author, 'name', ${prefix}author_name, 'discipline', ${prefix}author_discipline)`
-const EARLIER_JSON = `(SELECT coalesce(json_agg(json_build_object(${versionFields('ev.')}) ORDER BY ev.number), '[]'::json) FROM chart_entry_version ev WHERE ev.id = current_entry.id AND ev.number < current_entry.number)`
-const ENTRY_JSON = `json_build_object(${versionFields()}, 'versions', versions, 'earlier', ${EARLIER_JSON})`
+const entryJson = (current: string, versions: string) =>
+  `json_build_object(${versionFields(`${current}.`)}, 'versions', ${current}.versions, 'earlier', (SELECT coalesce(json_agg(json_build_object(${versionFields('ev.')}) ORDER BY ev.number), '[]'::json) FROM ${versions} ev WHERE ev.id = ${current}.id AND ev.number < ${current}.number))`
+const ENTRY_JSON = entryJson('current_entry', 'chart_entry_version')
 const NUMBERED = `'device', device, 'boot', boot, 'sequence', sequence`
-const CHART_JSON = `SELECT
-  (SELECT coalesce(json_agg(${ENTRY_JSON} ORDER BY care_ns, charted_ns, id), '[]'::json) FROM current_entry) AS entries,
+const CHART_JSON = `WITH known AS (
+  SELECT *, count(*) OVER entry AS versions, max(number) OVER entry AS current
+  FROM chart_entry_version WHERE charted_ns <= $1 WINDOW entry AS (PARTITION BY id)
+)
+SELECT
+  (SELECT coalesce(json_agg(${entryJson('cur', 'known')} ORDER BY care_ns, charted_ns, id), '[]'::json) FROM known cur WHERE cur.number = cur.current) AS entries,
   (SELECT coalesce(json_agg(json_build_object(${NUMBERED}, 'vital', message->'vital', 'collected', message->'collected',
       'available', message->'available', 'arrived', arrived_ns, 'value', message->'value')
     ORDER BY (message->>'collected')::bigint, arrived_ns, device COLLATE "C", boot COLLATE "C", sequence), '[]'::json)
-    FROM device_message WHERE message->>'kind' = 'reading') AS readings,
+    FROM device_message WHERE message->>'kind' = 'reading' AND GREATEST((message->>'available')::bigint, arrived_ns) <= $1) AS readings,
   (SELECT coalesce(json_agg(json_build_object(${NUMBERED}, 'at', message->'at', 'arrived', arrived_ns, 'channels', message->'channels')
     ORDER BY (message->>'at')::bigint, arrived_ns, device COLLATE "C", boot COLLATE "C", sequence), '[]'::json)
-    FROM device_message WHERE message->>'kind' = 'statement') AS statements`
+    FROM device_message WHERE message->>'kind' = 'statement' AND GREATEST((message->>'at')::bigint, arrived_ns) <= $1) AS statements`
 
 export type Chart = {
   readonly run: RunView
@@ -266,8 +271,6 @@ function runOf(row: Row | undefined): RunView {
 }
 
 function missingSpans(model: Omit<ReadModel, 'missing'>): MissingSpan[] {
-  if (model.now <= model.run.start) return []
-  const horizon = earlier(model.run.end, add(model.now, seconds(-1)))
   const key = (device: string, vital: string, second: PatientTime) => `${device} ${vital} ${second}`
   const charted = new Set(model.readings.map((r) => key(r.device, r.vital, floorTo(r.collected, SECOND))))
   const spans: MissingSpan[] = []
@@ -277,7 +280,7 @@ function missingSpans(model: Omit<ReadModel, 'missing'>): MissingSpan[] {
     if (first === undefined) continue
     for (const { vital } of VITALS) {
       let open: { from: PatientTime; through: PatientTime } | undefined
-      for (let second = floorTo(first.at, SECOND); second <= horizon; second = add(second, SECOND)) {
+      for (let second = later(floorTo(first.at, SECOND), ceilTo(model.run.start, SECOND)); second <= model.run.end && add(second, SECOND) <= model.now; second = add(second, SECOND)) {
         const latest = statements.filter((s) => s.at <= second).at(-1)
         if (latest?.channels[vital] === 'sourced' && !charted.has(key(device, vital, second))) {
           open = { from: open?.from ?? second, through: second }
@@ -429,7 +432,7 @@ export async function openChart(sql: Sql, run: Omit<RunView, 'anchor'>, anchor: 
       })
     },
     async readModel(now) {
-      const [row] = await sql.query(CHART_JSON)
+      const [row] = await sql.query(CHART_JSON, [now])
       const model = trusted(
         parseReadModel({ run: held, now, entries: row?.['entries'], readings: row?.['readings'], statements: row?.['statements'], missing: [] }),
       )
