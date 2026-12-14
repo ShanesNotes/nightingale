@@ -117,10 +117,10 @@ test('a content the workspace could not have sent is refused as malformed at the
   const badEntries: Record<string, unknown> = {
     'charted before care': { ...v1, versions: 1, earlier: [], charted: at(59) },
     'charted before care in earlier': { ...validEntry, earlier: [{ ...v1, charted: at(59) }] },
-    'current number differs from versions': { ...validEntry, versions: 3 },
+    'more versions than the current number': { ...validEntry, versions: 3 },
     'missing earlier': { ...version, versions: 2 },
     'wrong earlier length': { ...validEntry, earlier: [] },
-    'skipped version number': { ...v3, versions: 3, earlier: [v1, v3] },
+    'earlier version at the current number': { ...v3, versions: 3, earlier: [v1, v3] },
     'reversed earlier versions': { ...v3, versions: 3, earlier: [version, v1] },
     'different entry id in earlier': { ...validEntry, earlier: [{ ...v1, entry: 'test-entry-2' }] },
     'different patient in earlier': { ...validEntry, earlier: [{ ...v1, patient: 'other-patient' }] },
@@ -130,4 +130,5 @@ test('a content the workspace could not have sent is refused as malformed at the
   for (const [name, bad] of Object.entries(badEntries)) {
     assert.equal(parseReadModel({ ...readModel, entries: [bad] }).ok, false, name)
   }
+  assert.ok(parseReadModel({ ...readModel, entries: [{ ...v3, versions: 2, earlier: [v1] }] }).ok, 'a read at an instant leaves out a version charted after it')
 })

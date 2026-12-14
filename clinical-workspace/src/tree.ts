@@ -80,7 +80,7 @@ function formatEntryFile(entry: EntryView): string {
   for (const v of [entry, ...[...entry.earlier].sort((a, b) => b.number - a.number)] as readonly EntryVersion[]) {
     lines.push(
       '',
-      `Version ${v.number}${v.number === entry.versions ? ' (current)' : ''} | ${encodeField(v.author.name)} | ${encodeField(v.author.id)} | ${v.author.discipline}`,
+      `Version ${v.number}${v.number === entry.number ? ' (current)' : ''} | ${encodeField(v.author.name)} | ${encodeField(v.author.id)} | ${v.author.discipline}`,
       `Care: ${fmtTime(v.care)} | Charted: ${fmtTime(v.charted)} (${fmtLate(v.charted, v.care)})`,
     )
     for (const f of ENTRY_KINDS[v.kind].fields) {
@@ -170,7 +170,7 @@ function formatIndexFile(
     for (const v of [...[...e.earlier].sort((a, b) => a.number - b.number), e]) {
       if (v.charted > v.care) {
         lateEntries.push(
-          `- ${p} | v${v.number}/${e.versions} (${v.number === e.versions ? 'current' : 'earlier'}) | ${encodeField(v.author.name)} | care ${fmtTime(v.care)} | charted ${fmtTime(v.charted)} | ${fmtLate(v.charted, v.care)}`,
+          `- ${p} | v${v.number}/${e.versions} (${v.number === e.number ? 'current' : 'earlier'}) | ${encodeField(v.author.name)} | care ${fmtTime(v.care)} | charted ${fmtTime(v.charted)} | ${fmtLate(v.charted, v.care)}`,
         )
       }
     }
