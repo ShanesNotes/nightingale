@@ -136,6 +136,74 @@ fn checkpoint_sidecar_paired_branches_match_fresh_runs_byte_for_byte_and_l1_refu
         err,
         TeachError::Sidecar(SidecarError::CheckpointDigestMismatch)
     ));
+
+    // L1: bundle.txt manifest tampering and prefix table tampering must also be refused before resume.
+    let bad_manifest = dir.join("bad-manifest");
+    copy_dir(&bundle_dir, &bad_manifest);
+    let mut btxt = fs::read_to_string(bad_manifest.join("bundle.txt")).expect("bundle.txt");
+    btxt = btxt.replace("capture_version 2", "capture_version 99");
+    fs::write(bad_manifest.join("bundle.txt"), btxt).expect("write bad manifest");
+    assert!(matches!(
+        resumer.resume_branch(
+            &bad_manifest,
+            &control_spec,
+            &options,
+            &dir.join("out-bad-manifest")
+        ),
+        Err(TeachError::Sidecar(SidecarError::ManifestMismatch))
+    ));
+
+    let bad_prefix = dir.join("bad-prefix");
+    copy_dir(&bundle_dir, &bad_prefix);
+    let mut steps = fs::read(bad_prefix.join("steps.npy")).expect("steps.npy");
+    if let Some(last) = steps.last_mut() {
+        *last ^= 0x01;
+    }
+    fs::write(bad_prefix.join("steps.npy"), steps).expect("write bad steps");
+    assert!(matches!(
+        resumer.resume_branch(&bad_prefix, &control_spec, &options, &dir.join("out-bad-prefix")),
+        Err(TeachError::Sidecar(SidecarError::PrefixTableDigestMismatch))
+    ));
+
+    let wrong_commit = Options {
+        cap: MemoryCap::gb(8),
+        source_commit: "d".repeat(40),
+    };
+    assert!(matches!(
+        resumer.resume_branch(
+            &bundle_dir,
+            &control_spec,
+            &wrong_commit,
+            &dir.join("out-wrong-commit")
+        ),
+        Err(TeachError::Sidecar(SidecarError::SourceCommitMismatch))
+    ));
+
+    // Check enqueued suffix arrival provenance in challenge summary and overshoot checkpoint at spec.end().
+    let chal_sum = fs::read_to_string(branch_chal.join("summary.txt")).expect("chal summary");
+    assert_ne!(
+        gp_driver::summary_value(&chal_sum, "enqueued").expect("enqueued"),
+        "none",
+        "suffix branch event must record enqueue revision"
+    );
+    let end_bundle = dir.join("end-bundle");
+    producer
+        .save_checkpoint(
+            &prefix_spec,
+            Stamp::after_anchor_ms(3500).expect("stamp"),
+            &options,
+            &end_bundle,
+        )
+        .expect("overshoot checkpoint at spec.end()");
+    let end_branch = completed_dir(
+        resumer
+            .resume_branch(&end_bundle, &control_spec, &options, &dir.join("end-out"))
+            .expect("resume from overshoot checkpoint"),
+    );
+    assert_eq!(
+        fs::read(fresh_ctrl.join("steps.npy")).expect("fresh steps"),
+        fs::read(end_branch.join("steps.npy")).expect("end branch steps"),
+    );
 }
 
 fn copy_dir(src: &Path, dst: &Path) {
@@ -149,23 +217,28 @@ fn copy_dir(src: &Path, dst: &Path) {
 
 #[test]
 fn stoich_rk4_batch_1_matches_batch_64_bit_for_bit_and_conserves_ledger() {
-    let (system, mut batch, traits, drive) = slice_benchmark_fixture(64, 100);
-    let until_ns = 300 * 1_000_000_000u64;
-    let initial = batch.clone();
-    let ratio = system
-        .rollout_batch(&mut batch, &traits, &drive, until_ns)
-        .expect("batch rollout");
-    assert!(ratio <= 1.0, "ledger ratio {ratio} must stay within 64*eps*scale");
-
-    for i in 0..64usize {
-        let mut solo = initial[i].clone();
-        system
-            .advance_particle(i, &mut solo, &traits[i], &drive, until_ns)
-            .expect("solo rollout");
+    for (dt_ms, steps) in [(100u64, 3_000u64), (10u64, 30_000u64)] {
+        let (system, mut batch, traits, drive) = slice_benchmark_fixture(64, dt_ms);
+        let until_ns = steps * dt_ms * 1_000_000;
+        let initial = batch.clone();
+        let ratio = system
+            .rollout_batch(&mut batch, &traits, &drive, until_ns)
+            .expect("batch rollout");
         assert!(
-            particle_state_bits_equal(&solo, &batch[i]),
-            "particle {i} differed between batch=1 and batch=64"
+            ratio <= 1.0,
+            "dt_ms={dt_ms} ledger ratio {ratio} must stay within 64*eps*scale"
         );
+
+        for i in 0..64usize {
+            let mut solo = initial[i].clone();
+            system
+                .advance_particle(i, &mut solo, &traits[i], &drive, until_ns)
+                .expect("solo rollout");
+            assert!(
+                particle_state_bits_equal(&solo, &batch[i]),
+                "dt_ms={dt_ms} particle {i} differed between batch=1 and batch=64"
+            );
+        }
     }
 }
 
@@ -269,13 +342,66 @@ fn stoich_rk4_step_halving_recovers_near_zero_and_refuses_without_clamping() {
     assert!(state.halvings > 0, "expected adaptive step halving");
     assert!(state.z[0] >= 0.0);
 
-    let mut sys_no_halve = sys_ok;
+    let mut sys_no_halve = sys_ok.clone();
     sys_no_halve.max_halvings = 0;
     let mut stuck = ParticleState::new(vec![1.0, 10.0], vec![], 1);
     let err = sys_no_halve
         .advance_particle(0, &mut stuck, &[], &[], 200_000_000)
         .expect_err("L11 must fail instead of clamping negative state");
-    assert!(matches!(err, StepperError::NegativePool { pool: 0, .. }));
+    assert!(matches!(
+        err,
+        StepperError::NegativePool {
+            particle: 0,
+            pool: 0,
+            ..
+        }
+    ));
+
+    // Atomic rollback: if a second half-step fails after the first half succeeds, state stays untouched.
+    let mut sys_one_halve = StoichSystem {
+        n_pools: 2,
+        n_memories: 0,
+        n_traits: 0,
+        n_drives: 0,
+        dt_ns: 200_000_000,
+        max_halvings: 1,
+        reactions: vec![Reaction {
+            stoich: vec![(0, -1), (1, 1)],
+            donor_km: vec![(0, 0.1)],
+            base_rate: 3.0,
+            w_pool: vec![],
+            w_mem: vec![],
+            w_trait: vec![],
+            w_drive: vec![],
+            bias: 2.0,
+            mlp: None,
+        }],
+        memory_laws: vec![],
+        support: None,
+    };
+    let initial_half = ParticleState::new(vec![1.0, 10.0], vec![], 1);
+    let mut atomic_state = initial_half.clone();
+    let half_err = sys_one_halve
+        .advance_particle(0, &mut atomic_state, &[], &[], 200_000_000)
+        .expect_err("second half-step must fail cleanly");
+    assert!(matches!(half_err, StepperError::NegativePool { pool: 0, .. }));
+    assert!(particle_state_bits_equal(&atomic_state, &initial_half));
+
+    // Batch check reports the actual failed particle index.
+    sys_one_halve.reactions[0].base_rate = 0.01;
+    let p0 = ParticleState::new(vec![5.0, 10.0], vec![], 1);
+    let p1 = ParticleState::new(vec![-0.25, 10.0], vec![], 1);
+    let idx_err = sys_one_halve
+        .rollout_batch(&mut [p0, p1], &[vec![], vec![]], &[], 200_000_000)
+        .expect_err("negative initial pool on particle 1");
+    assert!(matches!(
+        idx_err,
+        StepperError::NegativePool {
+            particle: 1,
+            pool: 0,
+            ..
+        }
+    ));
 }
 
 #[test]

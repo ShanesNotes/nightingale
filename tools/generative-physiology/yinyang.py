@@ -13,7 +13,9 @@ from typing import Any
 SCHEMA_PATH = pathlib.Path(__file__).resolve().parent / "spec" / "ng.yin-yang-1.schema.json"
 HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 
-FORBIDDEN_ADVANCE_TOKENS = ("observation", "lens", "reading", "observer")
+ALLOWED_ADVANCE_PARAMS = frozenset(
+    {"self", "cls", "state", "z", "m", "traits", "theta", "drive", "controls", "until_ns", "dt_ns", "t_ns", "particle"}
+)
 ALLOWED_PROVENANCE = frozenset({"proposal_only", "validated", "approximate", "untested"})
 ALLOWED_CLAIM_MODES = frozenset({"direction_only", "calibrated_synthetic", "clinical_magnitude"})
 REQUIRES_OUTSIDE_CHECKS = frozenset({"gp_model", "observer", "chart_inference"})
@@ -157,15 +159,11 @@ def verify_checkpoint_binding(checkpoint_bytes: bytes, recorded_sha256: str) -> 
 
 
 def check_advance_signature(advance_fn: Any) -> None:
-    """L3: forward dynamics signature never accepts observations, lenses, or observation seeds."""
+    """L3: forward dynamics signature only accepts allowed state, trait, drive, and time arguments."""
     sig = inspect.signature(advance_fn)
-    bad = sorted(
-        name
-        for name in sig.parameters
-        if any(token in name.lower() for token in FORBIDDEN_ADVANCE_TOKENS)
-    )
+    bad = sorted(name for name in sig.parameters if name.lower() not in ALLOWED_ADVANCE_PARAMS)
     if bad:
-        raise YinYangError(f"L3: advance signature leaks reading arguments: {bad}")
+        raise YinYangError(f"L3: advance signature includes disallowed parameter(s): {bad}")
 
 
 def check_cadence_invariance(state_a: bytes, state_b: bytes) -> None:
@@ -196,24 +194,63 @@ def derive_inference_key(
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
+def _resolve_call_name(func: ast.AST, aliases: dict[str, str]) -> str:
+    parts: list[str] = []
+    cur: ast.AST = func
+    while isinstance(cur, ast.Attribute):
+        parts.append(cur.attr)
+        cur = cur.value
+    if not isinstance(cur, ast.Name):
+        return ""
+    parts.append(cur.id)
+    parts.reverse()
+    head = aliases.get(parts[0], parts[0])
+    if len(parts) == 1:
+        return head
+    return head + "." + ".".join(parts[1:])
+
+
+def _is_none_expr(node: ast.AST) -> bool:
+    return isinstance(node, ast.Constant) and node.value is None
+
+
 def scan_unkeyed_randomness(source_text: str) -> list[str]:
-    """L4: flags unkeyed RNG calls or wall clocks inside generative model code."""
+    """L4: flags unkeyed RNG calls (through imports or aliases) or wall clocks inside generative model code."""
     tree = ast.parse(source_text)
-    findings: list[str] = []
+    aliases: dict[str, str] = {"np": "numpy"}
     for node in ast.walk(tree):
-        if isinstance(node, ast.Call):
-            target = ""
-            if isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name):
-                target = f"{node.func.value.id}.{node.func.attr}"
-            elif isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Attribute):
-                if isinstance(node.func.value.value, ast.Name):
-                    target = f"{node.func.value.value.id}.{node.func.value.attr}.{node.func.attr}"
-            if target.startswith(("random.", "np.random.")) or target in {"time.time", "time.monotonic"}:
-                findings.append(f"line {node.lineno}: unkeyed call {target}")
-            elif target in {"torch.rand", "torch.randn", "torch.randint"}:
-                has_gen = any(kw.arg == "generator" for kw in node.keywords)
-                if not has_gen:
-                    findings.append(f"line {node.lineno}: {target} missing explicit generator=")
+        if isinstance(node, ast.Import):
+            for item in node.names:
+                aliases[item.asname or item.name.split(".")[0]] = (
+                    item.name if item.asname else item.name.split(".")[0]
+                )
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            for item in node.names:
+                aliases[item.asname or item.name] = f"{node.module}.{item.name}"
+
+    findings: list[str] = []
+    torch_rng = {"torch.rand", "torch.randn", "torch.randint", "torch.randperm", "torch.normal"}
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        target = _resolve_call_name(node.func, aliases)
+        if not target:
+            continue
+        if target.startswith("random.") or target in {"time.time", "time.monotonic", "time.perf_counter"}:
+            findings.append(f"line {node.lineno}: unkeyed call {target}")
+        elif target == "numpy.random.default_rng":
+            seed_arg = node.args[0] if node.args else next(
+                (kw.value for kw in node.keywords if kw.arg == "seed"),
+                None,
+            )
+            if seed_arg is None or _is_none_expr(seed_arg):
+                findings.append(f"line {node.lineno}: numpy.random.default_rng missing explicit non-None seed")
+        elif target.startswith("numpy.random."):
+            findings.append(f"line {node.lineno}: unkeyed call {target}")
+        elif target in torch_rng:
+            gen_kw = next((kw for kw in node.keywords if kw.arg == "generator"), None)
+            if gen_kw is None or _is_none_expr(gen_kw.value):
+                findings.append(f"line {node.lineno}: {target} missing explicit non-None generator=")
     return findings
 
 
@@ -231,6 +268,7 @@ def validate_artifact_manifest(
     expected_reduction_digest: str | None = None,
     weights_bytes: bytes | None = None,
     engine_law_sources: set[str] | None = None,
+    teacher_packet_kind: str = "synthetic_fixture",
 ) -> None:
     """L7 & L10: checks artifact_manifest.json digest chain, conserving invariants, and outside checks."""
     required = {
@@ -284,25 +322,46 @@ def validate_artifact_manifest(
             raise YinYangError("L10: CorruptArtifact weights_sha256 mismatch")
     if expected_model_hash is not None and manifest["model_hash"] != expected_model_hash:
         raise YinYangError("L10: ArtifactMismatch model_hash mismatch")
+
+    f_dig = manifest["frozen_digest"]
+    if f_dig is not None and (not isinstance(f_dig, str) or not HEX64_RE.match(f_dig)):
+        raise YinYangError("L10: frozen_digest must be null or 64-hex sha256")
+    if active_frozen_digest is not None and f_dig != active_frozen_digest:
+        raise YinYangError("L10: ArtifactMismatch frozen_digest disagrees with active FROZEN")
+
+    red = manifest["reduction_digest"]
     if manifest["conserving"]:
-        red = manifest["reduction_digest"]
         if not isinstance(red, str) or not HEX64_RE.match(red):
-            raise YinYangError("L10: conserving artifact requires reduction_digest")
+            raise YinYangError("L10: conserving artifact requires 64-hex reduction_digest")
         if expected_reduction_digest is not None and red != expected_reduction_digest:
             raise YinYangError("L10: ArtifactMismatch reduction_digest mismatch")
-    if active_frozen_digest is not None:
-        f_dig = manifest["frozen_digest"]
-        if f_dig != active_frozen_digest:
-            raise YinYangError("L10: ArtifactMismatch frozen_digest disagrees with active FROZEN")
-    if manifest["artifact_kind"] in REQUIRES_OUTSIDE_CHECKS:
-        checks = manifest["outside_checks"]
-        if not isinstance(checks, list) or not checks:
-            raise YinYangError("L7/L10: physiological artifact requires non-empty outside_checks")
-        for check in checks:
-            if check.get("claim_mode") not in ALLOWED_CLAIM_MODES:
-                raise YinYangError("L7: invalid outside check claim_mode")
-            if engine_law_sources and check.get("citation") in engine_law_sources:
-                raise YinYangError(f"L7: outside check citation {check.get('citation')!r} collides with engine_law_sources")
+    else:
+        if red is not None:
+            raise YinYangError("L10: non-conserving artifact must have reduction_digest null")
+        if expected_reduction_digest is not None:
+            raise YinYangError("L10: ArtifactMismatch non-conserving manifest cannot match reduction_digest")
+
+    checks = manifest["outside_checks"]
+    if not isinstance(checks, list):
+        raise YinYangError("L7: outside_checks must be a list")
+    if manifest["artifact_kind"] in REQUIRES_OUTSIDE_CHECKS and not checks:
+        raise YinYangError("L7/L10: physiological artifact requires non-empty outside_checks")
+    for check in checks:
+        if not isinstance(check, dict):
+            raise YinYangError("L7: outside check entry must be an object")
+        citation = check.get("citation")
+        source_set_tag = check.get("source_set_tag")
+        claim_mode = check.get("claim_mode")
+        if not isinstance(citation, str) or not citation.strip():
+            raise YinYangError("L7: outside check requires non-empty citation")
+        if not isinstance(source_set_tag, str) or not source_set_tag.strip():
+            raise YinYangError("L7: outside check requires non-empty source_set_tag")
+        if claim_mode not in ALLOWED_CLAIM_MODES:
+            raise YinYangError("L7: invalid outside check claim_mode")
+        if claim_mode == "clinical_magnitude" and teacher_packet_kind != "reviewed_literature_packet":
+            raise YinYangError("L7: clinical_magnitude requires reviewed_literature_packet teacher")
+        if engine_law_sources and citation in engine_law_sources:
+            raise YinYangError(f"L7: outside check citation {citation!r} collides with engine_law_sources")
 
 
 def check_support_invariance_and_strata(

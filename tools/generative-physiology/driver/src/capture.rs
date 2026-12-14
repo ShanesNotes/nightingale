@@ -593,6 +593,8 @@ impl<'c> Capture<'c> {
             checkpoint_sha256: Digest::of_canonical(checkpoint.as_bytes()),
             identity: meta.identity,
             lens: meta.lens,
+            requested_at: meta.requested_at,
+            source_commit: meta.source_commit.to_string(),
             first_seal: meta.first_seal,
             revision: record.revision(),
             at: record.accepted().time(),
@@ -611,6 +613,7 @@ impl<'c> Capture<'c> {
             arrivals: map_ids(&self.arrivals)?,
             fired: self.fired.clone(),
             prefix_events: meta.prefix_events.to_vec(),
+            prefix_file_digests: meta.prefix_file_digests.to_vec(),
             observer: observer.map(|obs| obs.checkpoint().as_bytes().to_vec()),
         })
     }
@@ -621,6 +624,27 @@ impl<'c> Capture<'c> {
         catalogue: &'c Catalogue,
         sidecar: &ContinuationSidecar,
     ) -> io::Result<Self> {
+        let verify_table = |name: &str| -> io::Result<()> {
+            let expected = sidecar
+                .prefix_file_digests
+                .iter()
+                .find(|(entry, _)| entry == name)
+                .map(|(_, digest)| *digest)
+                .ok_or_else(|| {
+                    io::Error::new(io::ErrorKind::InvalidData, format!("missing digest for {name}"))
+                })?;
+            let actual = Digest::of_canonical(&std::fs::read(bundle_dir.join(name))?);
+            if actual != expected {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("{name} SHA-256 disagrees with continuation sidecar (L1)"),
+                ));
+            }
+            Ok(())
+        };
+        for name in ["edges.npy", "beats.npy", "steps.npy", "samples.npy", "lens.npy"] {
+            verify_table(name)?;
+        }
         let copy_u64 = |name: &str, width: usize| -> io::Result<NpyWriter<u64>> {
             let mut writer = NpyWriter::create(&directory.join(name), width)?;
             let table = Table::<u64>::read(&bundle_dir.join(name))?;

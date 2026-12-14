@@ -181,6 +181,11 @@ fn command(arguments: &[String]) -> Result<Command, String> {
                 out,
             });
         }
+        for extra in ["particles", "steps", "dt-ms"] {
+            if flags.contains_key(extra) {
+                return Err(format!("rollout --spec takes no --{extra}"));
+            }
+        }
         let spec = PathBuf::from(
             flags
                 .get("spec")
@@ -399,71 +404,70 @@ fn branch_cmd(
     Ok(exit_code)
 }
 
+fn run_and_report_rollout(
+    system: &gp_driver::StoichSystem,
+    initial_states: &[gp_driver::ParticleState],
+    traits: &[Vec<f64>],
+    drive: &[f64],
+    until_ns: u64,
+    out: Option<&Path>,
+) -> Result<u8, Failure> {
+    if initial_states.is_empty() {
+        return Err(Failure::Stepper(StepperError::InvalidSystem(
+            "rollout requires at least one particle",
+        )));
+    }
+    let mut batch_states = initial_states.to_vec();
+    let watch = clock::Stopwatch::start();
+    let mut worst_ratio = system.rollout_batch(&mut batch_states, traits, drive, until_ns)?;
+    let wall_ms = watch.ms();
+
+    let mut batch_bit_parity = true;
+    for (idx, (init, rolled)) in initial_states.iter().zip(&batch_states).enumerate() {
+        let mut solo = init.clone();
+        let solo_ratio = system.advance_particle(idx, &mut solo, &traits[idx], drive, until_ns)?;
+        if solo_ratio > worst_ratio {
+            worst_ratio = solo_ratio;
+        }
+        batch_bit_parity &= particle_state_bits_equal(&solo, rolled);
+    }
+    if let Some(dir) = out {
+        write_rollout_tables(dir, system, &batch_states)?;
+    }
+    let particles = batch_states.len();
+    let steps = until_ns / system.dt_ns;
+    let dt_ns = system.dt_ns;
+    let dt_ms = (dt_ns as f64) / 1_000_000.0;
+    let total_halvings: u64 = batch_states.iter().map(|s| s.halvings).sum();
+    let total_excursions: u64 = batch_states.iter().map(|s| s.excursions).sum();
+    println!(
+        "{{\"particles\":{particles},\"steps\":{steps},\"dt_ns\":{dt_ns},\"dt_ms\":{dt_ms},\"wall_ms\":{wall_ms:.3},\"batch_bit_parity\":{batch_bit_parity},\"max_ledger_ratio\":{worst_ratio:.6},\"halvings\":{total_halvings},\"excursions\":{total_excursions}}}"
+    );
+    Ok(if batch_bit_parity { 0 } else { 1 })
+}
+
 fn rollout_benchmark(particles: usize, steps: u64, dt_ms: u64, out: Option<&Path>) -> Result<u8, Failure> {
     if particles == 0 || steps == 0 || dt_ms == 0 {
         return Err(Failure::Usage(
             "particles, steps, and dt-ms must be positive".to_string(),
         ));
     }
-    let (system, mut batch_states, traits, drive) = slice_benchmark_fixture(particles, dt_ms);
+    let (system, initial_states, traits, drive) = slice_benchmark_fixture(particles, dt_ms);
     let until_ns = steps * dt_ms * 1_000_000;
-    let single_initial = batch_states[0].clone();
-
-    let watch = clock::Stopwatch::start();
-    let max_ledger_ratio = system.rollout_batch(&mut batch_states, &traits, &drive, until_ns)?;
-    let wall_ms = watch.ms();
-
-    let mut solo_state = single_initial;
-    let solo_ratio = system.advance_particle(0, &mut solo_state, &traits[0], &drive, until_ns)?;
-    let worst_ratio = if solo_ratio > max_ledger_ratio {
-        solo_ratio
-    } else {
-        max_ledger_ratio
-    };
-    let batch_bit_parity = particle_state_bits_equal(&solo_state, &batch_states[0]);
-    if let Some(dir) = out {
-        write_rollout_tables(dir, &system, &batch_states)?;
-    }
-    let total_halvings: u64 = batch_states.iter().map(|s| s.halvings).sum();
-    let total_excursions: u64 = batch_states.iter().map(|s| s.excursions).sum();
-    println!(
-        "{{\"particles\":{particles},\"steps\":{steps},\"dt_ms\":{dt_ms},\"wall_ms\":{wall_ms:.3},\"batch_bit_parity\":{batch_bit_parity},\"max_ledger_ratio\":{worst_ratio:.6},\"halvings\":{total_halvings},\"excursions\":{total_excursions}}}"
-    );
-    Ok(if batch_bit_parity { 0 } else { 1 })
+    run_and_report_rollout(&system, &initial_states, &traits, &drive, until_ns, out)
 }
 
 fn rollout_spec(spec_path: &Path, out: Option<&Path>) -> Result<u8, Failure> {
     let text = fs::read_to_string(spec_path)?;
     let parsed = parse_spec_file(&text)?;
-    let (system, mut states, traits, drive, until_ns) = (
-        parsed.system,
-        parsed.states,
-        parsed.traits,
-        parsed.drive,
+    run_and_report_rollout(
+        &parsed.system,
+        &parsed.states,
+        &parsed.traits,
+        &parsed.drive,
         parsed.until_ns,
-    );
-    let first_initial = states.first().cloned();
-    let watch = clock::Stopwatch::start();
-    let max_ledger_ratio = system.rollout_batch(&mut states, &traits, &drive, until_ns)?;
-    let wall_ms = watch.ms();
-    let batch_bit_parity = if let Some(mut solo) = first_initial {
-        system.advance_particle(0, &mut solo, &traits[0], &drive, until_ns)?;
-        particle_state_bits_equal(&solo, &states[0])
-    } else {
-        true
-    };
-    if let Some(dir) = out {
-        write_rollout_tables(dir, &system, &states)?;
-    }
-    let particles = states.len();
-    let steps = until_ns / system.dt_ns;
-    let total_halvings: u64 = states.iter().map(|s| s.halvings).sum();
-    let total_excursions: u64 = states.iter().map(|s| s.excursions).sum();
-    println!(
-        "{{\"particles\":{particles},\"steps\":{steps},\"dt_ms\":{},\"wall_ms\":{wall_ms:.3},\"batch_bit_parity\":{batch_bit_parity},\"max_ledger_ratio\":{max_ledger_ratio:.6},\"halvings\":{total_halvings},\"excursions\":{total_excursions}}}",
-        system.dt_ns / 1_000_000
-    );
-    Ok(if batch_bit_parity { 0 } else { 1 })
+        out,
+    )
 }
 
 fn main() -> ExitCode {

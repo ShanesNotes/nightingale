@@ -14,6 +14,18 @@ fn softplus_alg(x: f64) -> f64 {
     0.5 * (x + (x * x + 1.0).sqrt())
 }
 
+#[inline]
+fn compensate_add(hi: &mut f64, lo: &mut f64, delta: f64) {
+    let s = *hi + delta;
+    let v = s - *hi;
+    let err = (*hi - (s - v)) + (delta - v);
+    let t = *lo + err;
+    let next_hi = s + t;
+    let next_lo = t - (next_hi - s);
+    *hi = next_hi;
+    *lo = next_lo;
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct RateMlp {
     pub input_dim: usize,
@@ -157,8 +169,10 @@ impl SupportBounds {
 pub struct ParticleState {
     pub z0: Vec<f64>,
     pub z: Vec<f64>,
+    pub z_comp: Vec<f64>,
     pub m: Vec<f64>,
     pub extents: Vec<f64>,
+    pub extents_comp: Vec<f64>,
     pub t_ns: u64,
     pub excursions: u64,
     pub halvings: u64,
@@ -166,11 +180,14 @@ pub struct ParticleState {
 
 impl ParticleState {
     pub fn new(z0: Vec<f64>, m0: Vec<f64>, n_reactions: usize) -> Self {
+        let n_pools = z0.len();
         Self {
             z: z0.clone(),
             z0,
+            z_comp: vec![0.0; n_pools],
             m: m0,
             extents: vec![0.0; n_reactions],
+            extents_comp: vec![0.0; n_reactions],
             t_ns: 0,
             excursions: 0,
             halvings: 0,
@@ -251,9 +268,17 @@ struct Scratch {
     z_tmp: Vec<f64>,
     m_tmp: Vec<f64>,
     z_next: Vec<f64>,
+    z_next_comp: Vec<f64>,
     m_next: Vec<f64>,
+    trial_z: Vec<f64>,
+    trial_z_comp: Vec<f64>,
+    trial_m: Vec<f64>,
+    trial_extents: Vec<f64>,
+    trial_ext_comp: Vec<f64>,
+    trial_halvings: u64,
     inv_abs: Vec<f64>,
     inv_net: Vec<f64>,
+    inv_lo: Vec<f64>,
 }
 
 impl Scratch {
@@ -271,9 +296,17 @@ impl Scratch {
             z_tmp: vec![0.0; n_pools],
             m_tmp: vec![0.0; n_memories],
             z_next: vec![0.0; n_pools],
+            z_next_comp: vec![0.0; n_pools],
             m_next: vec![0.0; n_memories],
+            trial_z: vec![0.0; n_pools],
+            trial_z_comp: vec![0.0; n_pools],
+            trial_m: vec![0.0; n_memories],
+            trial_extents: vec![0.0; n_reactions],
+            trial_ext_comp: vec![0.0; n_reactions],
+            trial_halvings: 0,
             inv_abs: vec![0.0; n_pools],
             inv_net: vec![0.0; n_pools],
+            inv_lo: vec![0.0; n_pools],
         }
     }
 }
@@ -400,26 +433,29 @@ impl StoichSystem {
 
     fn check_particle(
         &self,
+        particle: usize,
         state: &ParticleState,
         traits: &[f64],
         drive: &[f64],
     ) -> Result<(), StepperError> {
         if state.z0.len() != self.n_pools
             || state.z.len() != self.n_pools
+            || state.z_comp.len() != self.n_pools
             || state.m.len() != self.n_memories
             || state.extents.len() != self.reactions.len()
+            || state.extents_comp.len() != self.reactions.len()
             || traits.len() != self.n_traits
             || drive.len() != self.n_drives
         {
             return Err(StepperError::InvalidSystem("particle state dimension mismatch"));
         }
         for (pool, &v) in state.z.iter().enumerate() {
-            if !v.is_finite() {
+            if !v.is_finite() || !state.z_comp[pool].is_finite() {
                 return Err(StepperError::InvalidSystem("non-finite initial pool"));
             }
             if v < 0.0 {
                 return Err(StepperError::NegativePool {
-                    particle: 0,
+                    particle,
                     pool,
                     time_ns: state.t_ns,
                     value: v,
@@ -481,7 +517,7 @@ impl StoichSystem {
     fn rk4_try_step(
         &self,
         particle: usize,
-        state: &mut ParticleState,
+        start_t_ns: u64,
         inputs: Inputs<'_>,
         span_ns: u64,
         depth: u32,
@@ -493,15 +529,15 @@ impl StoichSystem {
 
         let attempt = (|| -> Result<(), (Option<usize>, f64)> {
             self.eval_rhs(
-                &state.z,
-                &state.m,
+                &scratch.trial_z,
+                &scratch.trial_m,
                 traits,
                 drive,
                 &mut scratch.k1_r,
                 &mut scratch.k1_m,
             );
             if let Err(bad) = self.build_stage(
-                (&state.z, &state.m),
+                (&scratch.trial_z, &scratch.trial_m),
                 (&scratch.k1_r, &scratch.k1_m),
                 half,
                 &mut scratch.z_tmp,
@@ -523,7 +559,7 @@ impl StoichSystem {
                 &mut scratch.k2_m,
             );
             if let Err(bad) = self.build_stage(
-                (&state.z, &state.m),
+                (&scratch.trial_z, &scratch.trial_m),
                 (&scratch.k2_r, &scratch.k2_m),
                 half,
                 &mut scratch.z_tmp,
@@ -545,7 +581,7 @@ impl StoichSystem {
                 &mut scratch.k3_m,
             );
             if let Err(bad) = self.build_stage(
-                (&state.z, &state.m),
+                (&scratch.trial_z, &scratch.trial_m),
                 (&scratch.k3_r, &scratch.k3_m),
                 h,
                 &mut scratch.z_tmp,
@@ -568,22 +604,27 @@ impl StoichSystem {
             );
 
             let sixth = h / 6.0;
-            scratch.z_next.copy_from_slice(&state.z);
+            scratch.z_next.copy_from_slice(&scratch.trial_z);
+            scratch.z_next_comp.copy_from_slice(&scratch.trial_z_comp);
             for r in 0..self.reactions.len() {
                 let de = sixth
                     * (scratch.k1_r[r] + 2.0 * scratch.k2_r[r] + 2.0 * scratch.k3_r[r] + scratch.k4_r[r]);
                 scratch.delta_e[r] = de;
                 for &(pool, delta) in &self.reactions[r].stoich {
-                    scratch.z_next[pool] += f64::from(delta) * de;
+                    compensate_add(
+                        &mut scratch.z_next[pool],
+                        &mut scratch.z_next_comp[pool],
+                        f64::from(delta) * de,
+                    );
                 }
             }
             for j in 0..self.n_memories {
-                scratch.m_next[j] = state.m[j]
+                scratch.m_next[j] = scratch.trial_m[j]
                     + sixth
                         * (scratch.k1_m[j] + 2.0 * scratch.k2_m[j] + 2.0 * scratch.k3_m[j] + scratch.k4_m[j]);
             }
             for (pool, &val) in scratch.z_next.iter().enumerate() {
-                if !val.is_finite() || val < 0.0 {
+                if !val.is_finite() || !scratch.z_next_comp[pool].is_finite() || val < 0.0 {
                     return Err((Some(pool), val));
                 }
             }
@@ -596,59 +637,61 @@ impl StoichSystem {
 
         match attempt {
             Ok(()) => {
-                state.z.copy_from_slice(&scratch.z_next);
-                state.m.copy_from_slice(&scratch.m_next);
-                for (ext, &de) in state.extents.iter_mut().zip(&scratch.delta_e) {
-                    *ext += de;
+                scratch.trial_z.copy_from_slice(&scratch.z_next);
+                scratch.trial_z_comp.copy_from_slice(&scratch.z_next_comp);
+                scratch.trial_m.copy_from_slice(&scratch.m_next);
+                for (r, &de) in scratch.delta_e.iter().enumerate() {
+                    compensate_add(&mut scratch.trial_extents[r], &mut scratch.trial_ext_comp[r], de);
                 }
                 Ok(())
             }
             Err((bad_pool, bad_val)) => {
                 if depth < self.max_halvings && span_ns >= 2 {
-                    state.halvings += 1;
+                    scratch.trial_halvings += 1;
                     let first = span_ns / 2;
                     let second = span_ns - first;
-                    self.rk4_try_step(particle, state, inputs, first, depth + 1, scratch)?;
-                    self.rk4_try_step(particle, state, inputs, second, depth + 1, scratch)
+                    self.rk4_try_step(particle, start_t_ns, inputs, first, depth + 1, scratch)?;
+                    self.rk4_try_step(particle, start_t_ns + first, inputs, second, depth + 1, scratch)
                 } else if let Some(pool) = bad_pool
                     && bad_val.is_finite()
                 {
                     Err(StepperError::NegativePool {
                         particle,
                         pool,
-                        time_ns: state.t_ns,
+                        time_ns: start_t_ns,
                         value: bad_val,
                     })
                 } else {
                     Err(StepperError::NonFinite {
                         particle,
-                        time_ns: state.t_ns,
+                        time_ns: start_t_ns,
                     })
                 }
             }
         }
     }
 
-    fn verify_ledger(
-        &self,
-        particle: usize,
-        state: &ParticleState,
-        scratch: &mut Scratch,
-    ) -> Result<f64, StepperError> {
-        scratch.inv_net.copy_from_slice(&state.z0);
+    fn verify_ledger(&self, particle: usize, z0: &[f64], scratch: &mut Scratch) -> Result<f64, StepperError> {
+        scratch.inv_net.copy_from_slice(z0);
+        scratch.inv_lo.fill(0.0);
         for (pool, slot) in scratch.inv_abs.iter_mut().enumerate() {
-            *slot = state.z0[pool].abs() + state.z[pool].abs() + 1.0;
+            *slot = z0[pool].abs() + scratch.trial_z[pool].abs() + 1.0;
         }
-        for (rxn, &ext) in self.reactions.iter().zip(&state.extents) {
+        for (r, rxn) in self.reactions.iter().enumerate() {
+            let ext = scratch.trial_extents[r];
+            let ext_lo = scratch.trial_ext_comp[r];
             for &(pool, delta) in &rxn.stoich {
                 let b = f64::from(delta);
-                scratch.inv_net[pool] += b * ext;
-                scratch.inv_abs[pool] += b.abs() * ext.abs();
+                compensate_add(&mut scratch.inv_net[pool], &mut scratch.inv_lo[pool], b * ext);
+                compensate_add(&mut scratch.inv_net[pool], &mut scratch.inv_lo[pool], b * ext_lo);
+                scratch.inv_abs[pool] += b.abs() * (ext.abs() + ext_lo.abs());
             }
         }
         let mut max_ratio = 0.0;
         for pool in 0..self.n_pools {
-            let residual = (state.z[pool] - scratch.inv_net[pool]).abs();
+            let residual = ((scratch.trial_z[pool] - scratch.inv_net[pool])
+                + (scratch.trial_z_comp[pool] - scratch.inv_lo[pool]))
+                .abs();
             let bound = 64.0 * f64::EPSILON * scratch.inv_abs[pool];
             if !residual.is_finite() || residual > bound {
                 return Err(StepperError::LedgerViolation {
@@ -676,7 +719,7 @@ impl StoichSystem {
         until_ns: u64,
     ) -> Result<f64, StepperError> {
         self.validate()?;
-        self.check_particle(state, traits, drive)?;
+        self.check_particle(particle, state, traits, drive)?;
         let mut scratch = Scratch::new(self.n_pools, self.n_memories, self.reactions.len());
         self.advance_particle_with_scratch(particle, state, traits, drive, until_ns, &mut scratch)
     }
@@ -695,12 +738,32 @@ impl StoichSystem {
             if next_ns > until_ns {
                 break;
             }
-            self.rk4_try_step(particle, state, Inputs { traits, drive }, self.dt_ns, 0, scratch)?;
-            state.t_ns = next_ns;
-            let ratio = self.verify_ledger(particle, state, scratch)?;
+            scratch.trial_z.copy_from_slice(&state.z);
+            scratch.trial_z_comp.copy_from_slice(&state.z_comp);
+            scratch.trial_m.copy_from_slice(&state.m);
+            scratch.trial_extents.copy_from_slice(&state.extents);
+            scratch.trial_ext_comp.copy_from_slice(&state.extents_comp);
+            scratch.trial_halvings = state.halvings;
+            self.rk4_try_step(
+                particle,
+                state.t_ns,
+                Inputs { traits, drive },
+                self.dt_ns,
+                0,
+                scratch,
+            )?;
+            let ratio = self.verify_ledger(particle, &state.z0, scratch)?;
             if ratio > worst_ratio {
                 worst_ratio = ratio;
             }
+            // Atomic commit only after all halving substeps and ledger verification succeed (I4/L2).
+            state.z.copy_from_slice(&scratch.trial_z);
+            state.z_comp.copy_from_slice(&scratch.trial_z_comp);
+            state.m.copy_from_slice(&scratch.trial_m);
+            state.extents.copy_from_slice(&scratch.trial_extents);
+            state.extents_comp.copy_from_slice(&scratch.trial_ext_comp);
+            state.halvings = scratch.trial_halvings;
+            state.t_ns = next_ns;
             if let Some(bounds) = &self.support
                 && bounds.is_outside(&state.z)
             {
@@ -725,7 +788,7 @@ impl StoichSystem {
         let mut scratch = Scratch::new(self.n_pools, self.n_memories, self.reactions.len());
         let mut worst_ratio = 0.0;
         for (particle, (state, p_traits)) in states.iter_mut().zip(traits).enumerate() {
-            self.check_particle(state, p_traits, drive)?;
+            self.check_particle(particle, state, p_traits, drive)?;
             let ratio =
                 self.advance_particle_with_scratch(particle, state, p_traits, drive, until_ns, &mut scratch)?;
             if ratio > worst_ratio {
@@ -1055,11 +1118,21 @@ pub fn particle_state_bits_equal(a: &ParticleState, b: &ParticleState) -> bool {
         && a.halvings == b.halvings
         && a.z.len() == b.z.len()
         && a.z.iter().zip(&b.z).all(|(x, y)| x.to_bits() == y.to_bits())
+        && a.z_comp.len() == b.z_comp.len()
+        && a.z_comp
+            .iter()
+            .zip(&b.z_comp)
+            .all(|(x, y)| x.to_bits() == y.to_bits())
         && a.m.len() == b.m.len()
         && a.m.iter().zip(&b.m).all(|(x, y)| x.to_bits() == y.to_bits())
         && a.extents.len() == b.extents.len()
         && a.extents
             .iter()
             .zip(&b.extents)
+            .all(|(x, y)| x.to_bits() == y.to_bits())
+        && a.extents_comp.len() == b.extents_comp.len()
+        && a.extents_comp
+            .iter()
+            .zip(&b.extents_comp)
             .all(|(x, y)| x.to_bits() == y.to_bits())
 }

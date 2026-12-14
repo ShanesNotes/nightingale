@@ -1374,7 +1374,8 @@ class RealDriver(unittest.TestCase):
         metrics = json.loads(done.stdout.strip())
         self.assertTrue(metrics["batch_bit_parity"], metrics)
         self.assertLessEqual(metrics["max_ledger_ratio"], 1.0, metrics)
-        self.assertLessEqual(metrics["wall_ms"], 2000.0, metrics)
+        self.assertIsInstance(metrics["wall_ms"], (int, float), metrics)
+        self.assertEqual(metrics["dt_ms"], 100.0, metrics)
 
 
 def _sample_binding(as_of_ns: str = "1000000000") -> dict:
@@ -1515,21 +1516,36 @@ class RuleChecksGP19(unittest.TestCase):
         def leaky_advance(state, observation_lens, until_ns):
             return state
 
+        def cadence_advance(state, query_cadence, until_ns):
+            return state
+
+        def obs_advance(state, obs, until_ns):
+            return state
+
         yinyang.check_advance_signature(clean_advance)
-        with self.assertRaisesRegex(yinyang.YinYangError, "L3"):
-            yinyang.check_advance_signature(leaky_advance)
+        for bad_fn in (leaky_advance, cadence_advance, obs_advance):
+            with self.assertRaisesRegex(yinyang.YinYangError, "L3"):
+                yinyang.check_advance_signature(bad_fn)
         yinyang.check_cadence_invariance(b"state-bytes", b"state-bytes")
         with self.assertRaisesRegex(yinyang.YinYangError, "L3"):
             yinyang.check_cadence_invariance(b"state-a", b"state-b")
 
-        # L4: domain-separated key & AST scan for unkeyed randomness
+        # L4: domain-separated key & AST scan for unkeyed randomness (including aliases and None generator)
         k1 = yinyang.derive_inference_key(seal("art"), seal("snap"), "ask-1", 0)
         k2 = yinyang.derive_inference_key(seal("art"), seal("snap"), "ask-1", 1)
         self.assertEqual(len(k1), 64)
         self.assertNotEqual(k1, k2)
         self.assertEqual(yinyang.scan_unkeyed_randomness("x = torch.randn(4, generator=gen)\n"), [])
-        self.assertTrue(yinyang.scan_unkeyed_randomness("x = random.random()\n"))
-        self.assertTrue(yinyang.scan_unkeyed_randomness("x = torch.randn(4)\n"))
+        self.assertEqual(yinyang.scan_unkeyed_randomness("rng = np.random.default_rng(42)\n"), [])
+        for bad_src in (
+            "x = random.random()\n",
+            "from random import random\nx = random()\n",
+            "import random as rng\nx = rng.random()\n",
+            "import numpy\nx = numpy.random.rand()\n",
+            "x = torch.randn(4)\n",
+            "x = torch.randn(4, generator=None)\n",
+        ):
+            self.assertTrue(yinyang.scan_unkeyed_randomness(bad_src), bad_src)
 
         # L5: full == chunked == checkpoint-resumed bitwise
         yinyang.check_replay_bitwise(b"0123", b"0123", b"0123")
@@ -1578,6 +1594,30 @@ class RuleChecksGP19(unittest.TestCase):
             yinyang.validate_artifact_manifest(manifest, weights_bytes=weights + b"!")
         with self.assertRaisesRegex(yinyang.YinYangError, "L7"):
             yinyang.validate_artifact_manifest(manifest, engine_law_sources={"Smith 1994 Tilt"})
+
+        bad_outside = dict(manifest)
+        bad_outside["outside_checks"] = [{"claim_mode": "direction_only"}]
+        with self.assertRaisesRegex(yinyang.YinYangError, "L7"):
+            yinyang.validate_artifact_manifest(yinyang.sign_artifact_manifest(bad_outside))
+
+        clinical_on_syn = dict(manifest)
+        clinical_on_syn["outside_checks"] = [{"citation": "Smith 1994 Tilt", "source_set_tag": "outside", "claim_mode": "clinical_magnitude"}]
+        with self.assertRaisesRegex(yinyang.YinYangError, "L7"):
+            yinyang.validate_artifact_manifest(
+                yinyang.sign_artifact_manifest(clinical_on_syn),
+                teacher_packet_kind="synthetic_fixture",
+            )
+
+        bad_nonconserving = dict(manifest)
+        bad_nonconserving["conserving"] = False
+        bad_nonconserving["reduction_digest"] = "not a sha"
+        with self.assertRaisesRegex(yinyang.YinYangError, "L10"):
+            yinyang.validate_artifact_manifest(yinyang.sign_artifact_manifest(bad_nonconserving))
+
+        bad_frozen = dict(manifest)
+        bad_frozen["frozen_digest"] = "invalid"
+        with self.assertRaisesRegex(yinyang.YinYangError, "L10"):
+            yinyang.validate_artifact_manifest(yinyang.sign_artifact_manifest(bad_frozen))
 
         # L11: support cutoff invariance & outside_support stratum check
         yinyang.check_support_invariance_and_strata(

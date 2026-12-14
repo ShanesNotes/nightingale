@@ -1,6 +1,6 @@
 use crate::archive::{
     BranchSummary, Course, FaultKind, FaultSummary, IdentityDigests, PartialRun, RunState, RunSummary,
-    SUMMARY, Settled, write_synced, write_synced_bytes,
+    SUMMARY, Settled, summary_value, write_synced, write_synced_bytes,
 };
 use crate::capture::{
     Arrival, BeatReading, Capture, Catalogue, CatalogueError, EventIndex, STEP_COLUMNS, lens_metadata_fields,
@@ -912,23 +912,37 @@ impl Teacher {
                 }
             }
             let saved = session.checkpoint()?;
-            let sidecar = capture.snapshot(
+            let mut sidecar = capture.snapshot(
                 &session,
                 &saved,
                 SnapshotMeta {
                     identity: identity_digests,
                     lens: spec.lens(),
+                    requested_at: at,
+                    source_commit: &options.source_commit,
                     first_seal,
                     refusals,
                     prefix_events,
+                    prefix_file_digests: &[],
                 },
                 Some(&obs),
             )?;
+            capture.finish_prefix()?;
+            drop(links);
+            let mut prefix_file_digests = Vec::with_capacity(5);
+            for name in ["edges.npy", "beats.npy", "steps.npy", "samples.npy", "lens.npy"] {
+                prefix_file_digests.push((
+                    name.to_string(),
+                    Digest::of_canonical(&fs::read(staging.join(name))?),
+                ));
+            }
+            sidecar.prefix_file_digests = prefix_file_digests;
             let sidecar_bytes = sidecar.encode();
             write_synced_bytes(&staging.join("checkpoint.bin"), saved.as_bytes())?;
             write_synced_bytes(&staging.join("sidecar.bin"), &sidecar_bytes)?;
             let manifest = format!(
-                "capture_version {CAPTURE_VERSION}\nspec_id {}\nrevision {}\ntime_ns {}\nseal {}\nlens {}\ncheckpoint_sha256 {}\nsidecar_sha256 {}\nprefix_events {}\n",
+                "capture_version {CAPTURE_VERSION}\nsource_commit {}\nspec_id {}\nrevision {}\ntime_ns {}\nseal {}\nlens {}\ncheckpoint_sha256 {}\nsidecar_sha256 {}\nprefix_events {}\n",
+                options.source_commit,
                 spec.id(),
                 sidecar.revision,
                 sidecar.at.nanoseconds(),
@@ -939,8 +953,6 @@ impl Teacher {
                 prefix_len
             );
             write_synced(&staging.join("bundle.txt"), &manifest)?;
-            capture.finish_prefix()?;
-            drop(links);
             fs::rename(&staging, bundle_dir)?;
             Ok(bundle_dir.to_path_buf())
         })();
@@ -949,7 +961,7 @@ impl Teacher {
         }
         result
     }
-    /// Branches a saved checkpoint bundle into `out`, verifying checkpoint SHA-256 (`L1`) before calling `Session::resume`.
+    /// Branches a saved checkpoint bundle into `out`, verifying bundle manifest, sidecar, prefix tables, and checkpoint SHA-256 (`L1`) before calling `Session::resume`.
     pub fn resume_branch(
         &self,
         bundle_dir: &Path,
@@ -966,17 +978,46 @@ impl Teacher {
         if !matches!(spec.variant(), Variant::None | Variant::Replica(_)) {
             return Err(TeachError::StreamSpec);
         }
+        let bundle_manifest = fs::read_to_string(bundle_dir.join("bundle.txt"))?;
         let sidecar_bytes = fs::read(bundle_dir.join("sidecar.bin"))?;
         let sidecar = ContinuationSidecar::decode(&sidecar_bytes, &self.body)?;
         let ckpt_bytes = fs::read(bundle_dir.join("checkpoint.bin"))?;
         sidecar.verify_checkpoint(&ckpt_bytes)?;
+        let manifest_val = |key: &str| {
+            summary_value(&bundle_manifest, key).ok_or(TeachError::Sidecar(SidecarError::ManifestMismatch))
+        };
+        let manifest_ver: u32 = manifest_val("capture_version")?
+            .parse()
+            .map_err(|_| TeachError::Sidecar(SidecarError::ManifestMismatch))?;
+        if manifest_ver != CAPTURE_VERSION
+            || manifest_val("checkpoint_sha256")? != hex(&sidecar.checkpoint_sha256)
+            || manifest_val("sidecar_sha256")? != hex(&Digest::of_canonical(&sidecar_bytes))
+            || manifest_val("seal")? != hex(&sidecar.seal)
+            || manifest_val("source_commit")? != sidecar.source_commit
+        {
+            return Err(TeachError::Sidecar(SidecarError::ManifestMismatch));
+        }
+        if options.source_commit != sidecar.source_commit {
+            return Err(TeachError::Sidecar(SidecarError::SourceCommitMismatch));
+        }
+        for name in ["edges.npy", "beats.npy", "steps.npy", "samples.npy", "lens.npy"] {
+            let expected = sidecar
+                .prefix_file_digests
+                .iter()
+                .find(|(entry, _)| entry == name)
+                .map(|(_, digest)| *digest)
+                .ok_or(TeachError::Sidecar(SidecarError::PrefixTableDigestMismatch))?;
+            if Digest::of_canonical(&fs::read(bundle_dir.join(name))?) != expected {
+                return Err(TeachError::Sidecar(SidecarError::PrefixTableDigestMismatch));
+            }
+        }
         if spec.lens() != sidecar.lens {
             return Err(TeachError::Sidecar(SidecarError::Malformed));
         }
         if !spec.events().starts_with(&sidecar.prefix_events) {
             return Err(TeachError::Sidecar(SidecarError::Malformed));
         }
-        if spec.end().sim_time() < sidecar.at {
+        if spec.end() < sidecar.requested_at {
             return Err(TeachError::Spec(SpecError::InstantAfterEnd { line: 1 }));
         }
         let id = spec.id();
@@ -1030,7 +1071,8 @@ impl Teacher {
         )?;
         let prefix_len = sidecar.prefix_events.len();
         for (offset, event) in spec.events()[prefix_len..].iter().enumerate() {
-            enqueue(&mut session, event, prefix_len + offset)?;
+            let revision = enqueue(&mut session, event, prefix_len + offset)?;
+            capture.enqueued(event.id(), revision);
         }
         let mut refusals = sidecar.refusals;
         let mut accepted = 0u64;

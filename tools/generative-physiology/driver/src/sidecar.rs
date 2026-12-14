@@ -14,6 +14,9 @@ pub enum SidecarError {
     Corrupt,
     Malformed,
     CheckpointDigestMismatch,
+    ManifestMismatch,
+    PrefixTableDigestMismatch,
+    SourceCommitMismatch,
 }
 
 impl fmt::Display for SidecarError {
@@ -27,6 +30,24 @@ impl fmt::Display for SidecarError {
                 write!(
                     f,
                     "checkpoint SHA-256 does not match recorded continuation sidecar (L1)"
+                )
+            }
+            Self::ManifestMismatch => {
+                write!(
+                    f,
+                    "bundle.txt manifest disagrees with checkpoint or sidecar digests (L1)"
+                )
+            }
+            Self::PrefixTableDigestMismatch => {
+                write!(
+                    f,
+                    "prefix .npy table SHA-256 disagrees with continuation sidecar (L1)"
+                )
+            }
+            Self::SourceCommitMismatch => {
+                write!(
+                    f,
+                    "branch source_commit disagrees with checkpoint producer source_commit"
                 )
             }
         }
@@ -51,9 +72,12 @@ pub struct BeatEdgeState {
 pub struct SnapshotMeta<'a> {
     pub identity: IdentityDigests,
     pub lens: LensChoice,
+    pub requested_at: Stamp,
+    pub source_commit: &'a str,
     pub first_seal: Digest,
     pub refusals: u64,
     pub prefix_events: &'a [PostureEvent],
+    pub prefix_file_digests: &'a [(String, Digest)],
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -61,6 +85,8 @@ pub struct ContinuationSidecar {
     pub checkpoint_sha256: Digest,
     pub identity: IdentityDigests,
     pub lens: LensChoice,
+    pub requested_at: Stamp,
+    pub source_commit: String,
     pub first_seal: Digest,
     pub revision: u64,
     pub at: SimTime,
@@ -74,6 +100,7 @@ pub struct ContinuationSidecar {
     pub arrivals: Vec<(usize, u64)>,
     pub fired: Vec<Firing>,
     pub prefix_events: Vec<PostureEvent>,
+    pub prefix_file_digests: Vec<(String, Digest)>,
     pub observer: Option<Vec<u8>>,
 }
 
@@ -143,6 +170,8 @@ impl ContinuationSidecar {
         body.extend_from_slice(self.identity.resolution.as_bytes());
         body.extend_from_slice(self.identity.run_identity.as_bytes());
         body.extend_from_slice(&encode_lens(self.lens).to_be_bytes());
+        body.extend_from_slice(&u64::from(self.requested_at.ms()).to_be_bytes());
+        push_str(&mut body, &self.source_commit);
         body.extend_from_slice(self.first_seal.as_bytes());
         body.extend_from_slice(&self.revision.to_be_bytes());
         body.extend_from_slice(&self.at.nanoseconds().to_be_bytes());
@@ -169,6 +198,11 @@ impl ContinuationSidecar {
             body.extend_from_slice(&u64::from(event.at.ms()).to_be_bytes());
             body.extend_from_slice(&i64::from(event.setting.trunk.get()).to_be_bytes());
             body.extend_from_slice(&encode_legs(event.setting.legs).to_be_bytes());
+        }
+        body.extend_from_slice(&(self.prefix_file_digests.len() as u64).to_be_bytes());
+        for (name, file_digest) in &self.prefix_file_digests {
+            push_str(&mut body, name);
+            body.extend_from_slice(file_digest.as_bytes());
         }
         body.extend_from_slice(&(self.applications.len() as u64).to_be_bytes());
         for &(idx, rev) in &self.applications {
@@ -232,6 +266,9 @@ impl ContinuationSidecar {
             return Err(SidecarError::Malformed);
         }
         let lens = decode_lens(read.number()?)?;
+        let req_ms = u32::try_from(read.number()?).map_err(|_| SidecarError::Malformed)?;
+        let requested_at = Stamp::after_anchor_ms(req_ms).ok_or(SidecarError::Malformed)?;
+        let source_commit = read_str(&mut read)?.to_string();
         let first_seal = read.digest()?;
         let revision = read.number()?;
         let at = read.time()?;
@@ -270,6 +307,13 @@ impl ContinuationSidecar {
                 at,
                 setting: Setting { trunk, legs },
             });
+        }
+        let digest_len = read.count(40)?;
+        let mut prefix_file_digests = Vec::with_capacity(digest_len);
+        for _ in 0..digest_len {
+            let name = read_str(&mut read)?.to_string();
+            let file_digest = read.digest()?;
+            prefix_file_digests.push((name, file_digest));
         }
         let app_len = read.count(16)?;
         let mut applications = Vec::with_capacity(app_len);
@@ -319,6 +363,8 @@ impl ContinuationSidecar {
             checkpoint_sha256,
             identity,
             lens,
+            requested_at,
+            source_commit,
             first_seal,
             revision,
             at,
@@ -332,6 +378,7 @@ impl ContinuationSidecar {
             arrivals,
             fired,
             prefix_events,
+            prefix_file_digests,
             observer,
         })
     }
