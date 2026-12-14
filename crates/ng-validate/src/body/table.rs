@@ -35,7 +35,6 @@ const FL: &str = Fluids::CARD;
 const RN: &str = Renal::CARD;
 
 const CONSTANT: &str = "a constant rate from its packet parameter";
-const MEAL: &str = "the slice's absorption: a basal rate and the meal, straight into the portal vein";
 const KEPT_BACK: &str = "an interstitial amount the capillary wall keeps back";
 const UNCROSSED: &str = "a cell amount no membrane law moves";
 const FEED: &str = "a restoring feed into the bed's cells toward a stated set amount";
@@ -80,22 +79,6 @@ use Space::{Cells, Interstitium};
 
 /// Every hold of the whole body, by card. Its rows equal the compiled body's coverage manifest.
 pub const HOLD_TABLE: &[Hold] = &[
-    route(GI, "gut water", MEAL, Ticket(13, GI), "01:WA-04, 01:RL-13"),
-    route(GI, "gut sodium", MEAL, Ticket(13, GI), "01:NA-02, 01:RL-13"),
-    route(GI, "gut potassium", MEAL, Ticket(13, GI), "01:KA-02, 01:RL-13"),
-    route(GI, "gut chloride", MEAL, Ticket(13, GI), "01:CL-02, 01:RL-13"),
-    route(GI, "gut glucose", MEAL, Ticket(13, GI), "01:FU-02, 01:RL-13"),
-    route(GI, "gut triglyceride", MEAL, Ticket(13, GI), "01:FU-13, 01:RL-13"),
-    route(GI, "gut amino acids", MEAL, Ticket(13, GI), "01:FU-21, 01:RL-13"),
-    route(GI, "gut diet base", MEAL, Ticket(18, GI), "01:FA-04, 01:GI-05"),
-    route(GI, "gut calcium", MEAL, Ticket(19, GI), "01:MI-04, 01:GI-06"),
-    route(GI, "gut phosphate", MEAL, Ticket(19, GI), "01:MI-04, 01:GI-06"),
-    route(GI, "gut magnesium", MEAL, Ticket(19, GI), "01:MI-04, 01:GI-06"),
-    route(GI, "gut iron", MEAL, Ticket(21, GI), "01:BP-05, 01:GI-07"),
-    route(GI, "feces water", CONSTANT, Ticket(13, GI), "01:WA-14"),
-    route(GI, "feces sodium", CONSTANT, Ticket(13, GI), "01:NA-08"),
-    route(GI, "feces potassium", CONSTANT, Ticket(13, GI), "01:KA-08"),
-    route(GI, "feces chloride", CONSTANT, Ticket(13, GI), "01:CL-07"),
     route(GI, "feces glucose", CONSTANT, Ticket(13, GI), "01:FU-26"),
     route(GI, "feces triglyceride", CONSTANT, Ticket(13, GI), "01:FU-26"),
     route(
@@ -127,8 +110,6 @@ pub const HOLD_TABLE: &[Hold] = &[
         "01:MI-14, 01:NT-04",
     ),
     route(GI, "feces iron", CONSTANT, Ticket(21, GI), "01:BP-11"),
-    pool::<Triglyceride, Beds<Gut>>(GI, Interstitium, KEPT_BACK, Ticket(13, GI), "01:FU-13, 01:SP-07"),
-    pool::<AminoAcids, CapillaryBed>(GI, Interstitium, KEPT_BACK, Ticket(13, FL), "01:FL-02, 01:SP-10"),
     route(
         EN,
         "insulin secretion",

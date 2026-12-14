@@ -521,25 +521,13 @@ const ZERO_STAND_INS: &[(&str, Zero)] = &[
     ("en.parathyroid-hormone-secretion", zero::<ParathyroidHormone>),
     ("en.renin-clearance", zero::<Renin>),
     ("en.renin-secretion", zero::<Renin>),
-    ("gi.basal-amino-acids", zero::<AminoAcids>),
-    ("gi.basal-calcium", zero::<Calcium>),
-    ("gi.basal-diet-base", zero::<DietBase>),
-    ("gi.basal-glucose", zero::<Glucose>),
-    ("gi.basal-iron", zero::<Iron>),
-    ("gi.basal-magnesium", zero::<Magnesium>),
-    ("gi.basal-phosphate", zero::<Phosphate>),
-    ("gi.basal-triglyceride", zero::<Triglyceride>),
     ("gi.feces-amino-acids", zero::<AminoAcids>),
     ("gi.feces-calcium", zero::<Calcium>),
-    ("gi.feces-chloride", zero::<Chloride>),
     ("gi.feces-glucose", zero::<Glucose>),
     ("gi.feces-iron", zero::<Iron>),
     ("gi.feces-magnesium", zero::<Magnesium>),
     ("gi.feces-phosphate", zero::<Phosphate>),
-    ("gi.feces-potassium", zero::<Potassium>),
-    ("gi.feces-sodium", zero::<Sodium>),
     ("gi.feces-triglyceride", zero::<Triglyceride>),
-    ("gi.feces-water", zero::<Water>),
     ("hc.hemoglobin-destruction", zero::<Hemoglobin>),
     ("hc.hemoglobin-production", zero::<Hemoglobin>),
     ("hp.albumin-loss", zero::<Albumin>),
@@ -779,7 +767,6 @@ fn table(
         ("en.avp-clearance", 2e-3),
         ("bd.bladder-speed", 1e-3),
         ("ms.stir-rate", 2.0),
-        ("gi.transit-exchange", 1e-3),
     ] {
         set::<Rate<Dimensionless>>(packet, key, body, value)?;
     }
@@ -801,12 +788,6 @@ fn table(
     set::<Concentration<Sodium>>(packet, "en.avp-sodium", body, 100.0)?;
     set::<Concentration<Sodium>>(packet, "en.avp-width", body, 2.0)?;
     set::<Rate<Vasopressin>>(packet, "en.avp-most", body, 2.0)?;
-    // The standing intake carries these rates, so the four read zero. The keys stay: compile orders the guards by a
-    // digest that holds each parameter's slot, and a removed key moves the slots after it.
-    set::<Rate<Water>>(packet, "gi.basal-water", body, 0.0)?;
-    set::<Rate<Sodium>>(packet, "gi.basal-sodium", body, 0.0)?;
-    set::<Rate<Potassium>>(packet, "gi.basal-potassium", body, 0.0)?;
-    set::<Rate<Chloride>>(packet, "gi.basal-chloride", body, 0.0)?;
     set::<Water>(packet, "bd.bladder-rest", body, 0.0)?;
     set::<Rate<Water>>(packet, "bd.bladder-width", body, 1e-3)?;
 
