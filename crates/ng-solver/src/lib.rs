@@ -810,8 +810,7 @@ impl<'a, 'p> Stages<'a, 'p> {
             let updated = updates > 0 || !weighted;
             if updated
                 && size <= tolerance
-                && (stalled
-                    || self.defect(residuals, workspace.unknowns_mut(), &scratch.sizes) <= DEFECT_LIMIT)
+                && self.defect(residuals, workspace.unknowns_mut(), &scratch.sizes) <= DEFECT_LIMIT
             {
                 return Ok(evaluation);
             }
