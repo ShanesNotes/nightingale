@@ -2193,6 +2193,7 @@ impl Edge {
 /// Dividing out the drop and the share the bed's debt keeps leaves viscosity's part of the edge's flow. The body's gases
 /// are read at the start of a beat before the bolus and after it, and between the two they change only by what the
 /// room, the burns and the urine move, so the bolus carries none.
+/// The blood is read at 600 s, since the water reaches the blood through the stomach and the small intestine.
 fn a_water_bolus_dilutes_the_blood_and_leaves_its_gases_where_they_were(start: &Start) {
     let mut session = start.session();
     let before = Edge::at(start, &session);
@@ -2266,7 +2267,10 @@ fn a_water_bolus_dilutes_the_blood_and_leaves_its_gases_where_they_were(start: &
             "the body's {gas:?} went from {held} to {delivered} over the bolus, where the room, the burns and the urine moved {moved}"
         );
     }
-    let session = until(session, 30 * SECOND);
+    let saved = session.checkpoint().expect("a checkpoint");
+    let kept = ReplayStore::new(&start.links, &KeepsNothing);
+    let session = Session::resume(&saved, &start.identity, &start.body, &start.core, &kept).expect("resumed");
+    let session = until(session, 600 * SECOND);
     let after_arterial = arterial(&session);
     assert!(
         after_arterial[0] < before_arterial[0] && after_arterial[1] < before_arterial[1],
