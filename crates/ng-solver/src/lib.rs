@@ -986,7 +986,7 @@ mod tests {
 
     fn attempted(
         (body, packet): (CompiledBody, ParameterPacket<SyntheticFixture>),
-        base: &[u8],
+        base: Digest,
         probe: impl Fn(&CoupledProblem<'_>, &StepTicket) -> Result<(), TrialFailure>,
     ) {
         let core = Core::new(SPAN);
@@ -1011,7 +1011,6 @@ mod tests {
             ..
         } = &parts;
         let accepted = AcceptedStateView::new(*time, state, continuation, dense);
-        let base = Digest::of_canonical(base);
         let problem = CoupledProblem::new(&body, parts.parameters(), &identity, accepted, base);
         pending
             .attempt(&problem, Attempt::First { span_ns: SPAN }, |ticket| {
@@ -1023,7 +1022,7 @@ mod tests {
 
     #[test]
     fn a_reused_krylov_scratch_gives_the_bits_a_fresh_one_gives() {
-        attempted(chain(), b"krylov reuse", reuse);
+        attempted(chain(), Digest::of_canonical(b"krylov reuse"), reuse);
     }
 
     /// The guess's own linearization stalls short of the root, its defect over the limit at the larger gain
@@ -1033,7 +1032,7 @@ mod tests {
         for gain in [5e11, 2e11] {
             attempted(
                 flat(gain),
-                b"stalled on a reused linearization",
+                Digest::of_canonical(b"stalled on a reused linearization"),
                 |problem, ticket| {
                     let outcome = stage(problem, ticket, 1.0 + 1e-4);
                     assert!(refused(&outcome), "gain {gain}: reached and defect {outcome:?}");
@@ -1049,7 +1048,7 @@ mod tests {
     fn a_stage_over_its_defect_limit_is_never_accepted() {
         attempted(
             flat(3e12),
-            b"stalled on a fresh linearization",
+            Digest::of_canonical(b"stalled on a fresh linearization"),
             |problem, ticket| {
                 let outcome = stage(problem, ticket, 1.0 + 5e-5);
                 assert!(refused(&outcome), "reached and defect {outcome:?}");
