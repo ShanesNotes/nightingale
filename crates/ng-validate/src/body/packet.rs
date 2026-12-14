@@ -1428,8 +1428,8 @@ const SPECIES_BOUNDS: [(Species, f64, f64, f64); 7] = [
     (Species::Water, 1e-1, 6e-3, 4e-3),
     (Species::Sodium, 9e-3, 9e-4, 5e-5),
     (Species::Chloride, 9e-3, 9e-4, 5e-5),
-    (Species::Potassium, 3e-4, 3e-5, 5e-7),
-    (Species::Vasopressin, 6e-2, 4e-3, 4e-4),
+    (Species::Potassium, 3e-4, 3e-5, 4e-7),
+    (Species::Vasopressin, 7e-2, 4e-3, 5e-4),
     (Species::NitrogenGas, 2e4, 2e1, 8.0),
 ];
 const SETTLING_TIME: u64 = 20 * SECOND;

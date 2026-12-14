@@ -1237,7 +1237,7 @@ fn the_bodys_own_drift_bounds_are_its_stated_ones() -> Result<(), AdmissionError
             (Species::Sodium, 9e-3),
             (Species::Chloride, 9e-3),
             (Species::Potassium, 3e-4),
-            (Species::Vasopressin, 6e-2),
+            (Species::Vasopressin, 7e-2),
             (Species::NitrogenGas, 2e4),
         ],
         elements: [

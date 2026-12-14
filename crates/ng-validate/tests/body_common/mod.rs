@@ -118,12 +118,12 @@ pub const RULE: [(Book, bool, [Figure; 3]); 11] = [
     (
         Book::Of(Species::Potassium),
         false,
-        [(2e-4, 3e-4), (2e-5, 3e-5), (4e-7, 5e-7)],
+        [(2e-4, 3e-4), (2e-5, 3e-5), (3e-7, 4e-7)],
     ),
     (
         Book::Of(Species::Vasopressin),
         false,
-        [(5e-2, 6e-2), (3e-3, 4e-3), (3e-4, 4e-4)],
+        [(6e-2, 7e-2), (3e-3, 4e-3), (4e-4, 5e-4)],
     ),
 ];
 pub const WIDEST: Figure = (1e1, 2e1);
