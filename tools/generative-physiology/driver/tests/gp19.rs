@@ -165,6 +165,28 @@ fn checkpoint_sidecar_paired_branches_match_fresh_runs_byte_for_byte_and_l1_refu
         Err(TeachError::Sidecar(SidecarError::PrefixTableDigestMismatch))
     ));
 
+    // L1: tampered catalogue.txt in bundle must also be refused before copying.
+    let bad_cat = dir.join("bad-catalogue");
+    copy_dir(&bundle_dir, &bad_cat);
+    let cat_text = fs::read_to_string(bad_cat.join("catalogue.txt")).expect("catalogue.txt");
+    let mut lines: Vec<&str> = cat_text.lines().collect();
+    let first_row = lines
+        .iter()
+        .position(|line| line.starts_with("row "))
+        .expect("row 0");
+    let second_row = lines
+        .iter()
+        .enumerate()
+        .skip(first_row + 1)
+        .find_map(|(idx, line)| line.starts_with("row ").then_some(idx))
+        .expect("row 1");
+    lines.swap(first_row, second_row);
+    fs::write(bad_cat.join("catalogue.txt"), lines.join("\n") + "\n").expect("write swapped catalogue");
+    assert!(matches!(
+        resumer.resume_branch(&bad_cat, &control_spec, &options, &dir.join("out-bad-cat")),
+        Err(TeachError::Sidecar(SidecarError::PrefixTableDigestMismatch))
+    ));
+
     let wrong_commit = Options {
         cap: MemoryCap::gb(8),
         source_commit: "d".repeat(40),

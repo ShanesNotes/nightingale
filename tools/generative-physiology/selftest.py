@@ -1619,6 +1619,14 @@ class RuleChecksGP19(unittest.TestCase):
         with self.assertRaisesRegex(yinyang.YinYangError, "L10"):
             yinyang.validate_artifact_manifest(yinyang.sign_artifact_manifest(bad_frozen))
 
+        bad_kind = dict(manifest)
+        bad_kind["artifact_kind"] = "gp_modle"
+        bad_kind["outside_checks"] = []
+        bad_kind["claim_label"] = "validated"
+        bad_kind["claim_level"] = 5
+        with self.assertRaisesRegex(yinyang.YinYangError, "L10"):
+            yinyang.validate_artifact_manifest(yinyang.sign_artifact_manifest(bad_kind))
+
         # L11: support cutoff invariance & outside_support stratum check
         yinyang.check_support_invariance_and_strata(
             {"clamped": False, "excursion_count": 3},

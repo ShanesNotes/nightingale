@@ -17,6 +17,9 @@ ALLOWED_ADVANCE_PARAMS = frozenset(
     {"self", "cls", "state", "z", "m", "traits", "theta", "drive", "controls", "until_ns", "dt_ns", "t_ns", "particle"}
 )
 ALLOWED_PROVENANCE = frozenset({"proposal_only", "validated", "approximate", "untested"})
+ALLOWED_ARTIFACT_KINDS = frozenset(
+    {"start_proposer", "emulator_stage_a", "emulator_stage_b", "gp_model", "observer", "chart_inference"}
+)
 ALLOWED_CLAIM_MODES = frozenset({"direction_only", "calibrated_synthetic", "clinical_magnitude"})
 REQUIRES_OUTSIDE_CHECKS = frozenset({"gp_model", "observer", "chart_inference"})
 
@@ -299,6 +302,8 @@ def validate_artifact_manifest(
         raise YinYangError(f"L10: missing artifact_manifest fields: {missing}")
     if manifest["schema_version"] != 1:
         raise YinYangError("L10: unsupported schema_version")
+    if manifest["artifact_kind"] not in ALLOWED_ARTIFACT_KINDS:
+        raise YinYangError(f"L10: unknown artifact_kind {manifest['artifact_kind']!r}")
     if manifest["claim_label"] not in ALLOWED_PROVENANCE:
         raise YinYangError(f"L10: invalid claim_label {manifest['claim_label']!r}")
     for key in (

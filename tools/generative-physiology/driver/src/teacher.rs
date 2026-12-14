@@ -929,8 +929,15 @@ impl Teacher {
             )?;
             capture.finish_prefix()?;
             drop(links);
-            let mut prefix_file_digests = Vec::with_capacity(5);
-            for name in ["edges.npy", "beats.npy", "steps.npy", "samples.npy", "lens.npy"] {
+            let mut prefix_file_digests = Vec::with_capacity(6);
+            for name in [
+                "catalogue.txt",
+                "edges.npy",
+                "beats.npy",
+                "steps.npy",
+                "samples.npy",
+                "lens.npy",
+            ] {
                 prefix_file_digests.push((
                     name.to_string(),
                     Digest::of_canonical(&fs::read(staging.join(name))?),
@@ -1000,7 +1007,14 @@ impl Teacher {
         if options.source_commit != sidecar.source_commit {
             return Err(TeachError::Sidecar(SidecarError::SourceCommitMismatch));
         }
-        for name in ["edges.npy", "beats.npy", "steps.npy", "samples.npy", "lens.npy"] {
+        for name in [
+            "catalogue.txt",
+            "edges.npy",
+            "beats.npy",
+            "steps.npy",
+            "samples.npy",
+            "lens.npy",
+        ] {
             let expected = sidecar
                 .prefix_file_digests
                 .iter()
