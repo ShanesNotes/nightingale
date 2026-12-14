@@ -1,0 +1,52 @@
+[[mutant]]
+name = "gut-emptying-density-dropped"
+path = "crates/ng-gastrointestinal/src/lib.rs"
+old = '''    let fall = k.exp(falling);'''
+new = '''    let fall = k.exp(falling);
+    let fall = k.subtract(fall, fall);'''
+test = "-p ng-validate --test gut_laws emptying_moves_each_species_at_its_share_of_the_stomach"
+
+[[mutant]]
+name = "gut-water-unwetted"
+path = "crates/ng-gastrointestinal/src/lib.rs"
+old = '''    let wetted = shape.wetted(k);
+    let pull = k.scale(plasma, wetted);'''
+new = '''    let pull = plasma;'''
+test = "-p ng-validate --test gut_laws water_is_absorbed_at_its_osmotic_row_at_three_points"
+
+[[mutant]]
+name = "gut-sodium-coupling-dropped"
+path = "crates/ng-gastrointestinal/src/lib.rs"
+old = '''    let coupled = k.as_dimension::<_, Rate<Sodium>>(coupled);'''
+new = '''    let coupled = k.as_dimension::<_, Rate<Sodium>>(coupled);
+    let coupled = k.subtract(coupled, coupled);'''
+test = "-p ng-validate --test gut_laws sodium_is_absorbed_by_drag_coupling_and_its_carrier"
+
+[[mutant]]
+name = "gut-chloride-unpaired-dropped"
+path = "crates/ng-gastrointestinal/src/lib.rs"
+old = '''    let linear = k.subtract(linear, sodium);
+    let linear = k.subtract(linear, potassium);'''
+new = '''    let _ = (sodium, potassium);'''
+test = "-p ng-validate --test gut_laws chloride_follows_its_cations_and_clears_the_unpaired_rest"
+
+[[mutant]]
+name = "gut-carriers-share-constants"
+path = "crates/ng-gastrointestinal/src/lib.rs"
+old = '''        amino_most: laws.parameter(key("gi.amino-acid-carrier-most"), Admissible::nonnegative()),
+        amino_half: laws.parameter(key("gi.amino-acid-carrier-half"), Admissible::positive()),'''
+new = '''        amino_most: laws.parameter(key("gi.glucose-carrier-most"), Admissible::nonnegative()),
+        amino_half: laws.parameter(key("gi.glucose-carrier-half"), Admissible::positive()),'''
+test = "-p ng-validate --test gut_laws glucose_and_amino_acids_are_absorbed_each_by_its_own_carrier"
+
+[[mutant]]
+name = "gut-exit-chloride-alone"
+path = "crates/ng-gastrointestinal/src/lib.rs"
+old = '''        let with_sodium: Expr<'_, '_, Gi, Rate<Chloride>> = k.as_dimension(with_sodium);
+        let with_potassium: Expr<'_, '_, Gi, Rate<Chloride>> = k.as_dimension(with_potassium);
+        let value = k.add(with_sodium, with_potassium);'''
+new = '''        let _ = (with_sodium, with_potassium);
+        let alone = emptied::<_, Chloride, _>(&mut k, stomach, p);
+        let r = k.parameter(&sodium_share);
+        let value = k.scale(alone, r);'''
+test = "-p ng-validate --test gut_laws the_fecal_exits_take_their_shares_of_what_empties_and_chloride_leaves_with_its_cations"
