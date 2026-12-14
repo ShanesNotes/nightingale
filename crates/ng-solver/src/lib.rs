@@ -802,6 +802,11 @@ impl<'a, 'p> Stages<'a, 'p> {
             }
             let size = self.norm(&scratch.correction, workspace.unknowns_mut(), &scratch.sizes);
             let stalled = size >= 0.5 * last;
+            if rebuild && stalled {
+                *linear = Some(self.linearized(workspace, time, span_ns)?);
+                (rebuilds, built_here) = (rebuilds + 1, true);
+                continue;
+            }
             let updated = updates > 0 || !weighted;
             if updated
                 && size <= tolerance
@@ -809,11 +814,6 @@ impl<'a, 'p> Stages<'a, 'p> {
                     || self.defect(residuals, workspace.unknowns_mut(), &scratch.sizes) <= DEFECT_LIMIT)
             {
                 return Ok(evaluation);
-            }
-            if rebuild && stalled {
-                *linear = Some(self.linearized(workspace, time, span_ns)?);
-                (rebuilds, built_here) = (rebuilds + 1, true);
-                continue;
             }
             if updates == NEWTON_LIMIT || size >= last {
                 return Err(refused());
