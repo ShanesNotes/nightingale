@@ -731,6 +731,19 @@ fn chloride_never_leaves_a_lumen_that_holds_none() -> Result<(), InitializationF
     })
 }
 
+/// A lumen whose chloride falls short of its potassium, so the row secretes, over a plasma holding no chloride.
+#[test]
+fn chloride_never_leaves_a_plasma_that_holds_none() -> Result<(), InitializationFailure> {
+    let mut point = lumen_holding(&[WATER, POTASSIUM]);
+    point.intestine[CHLORIDE] = 0.5;
+    point.plasma[1 + osmotic(Species::Chloride)] = 0.0;
+    read(&[], |layout, rates| {
+        let read = rates(&layout.unknowns(&point));
+        let plasma = layout.rate(&read, Pool::Plasma, Species::Chloride);
+        assert!(plasma >= 0.0, "chloride leaves a plasma holding none at {plasma}");
+    })
+}
+
 #[test]
 fn glucose_waits_for_the_lumens_sodium() -> Result<(), InitializationFailure> {
     let point = lumen_holding(&[WATER, GLUCOSE]);
