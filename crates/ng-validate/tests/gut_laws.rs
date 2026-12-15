@@ -244,6 +244,12 @@ impl Layout {
             .map(|(_, rate)| rate)
             .sum::<f64>()
     }
+    fn gross(&self, rates: &[f64], species: Species) -> f64 {
+        (self.0.iter().zip(rates))
+            .filter(|(at, _)| at.is_some_and(|(_, known)| known == species))
+            .map(|(_, rate)| rate.abs())
+            .sum()
+    }
 }
 
 fn set<U: Dimension>(
@@ -797,6 +803,43 @@ fn the_feces_take_no_chloride_the_stomach_does_not_empty_into_a_lumen_holding_no
             exit <= emptied,
             "the feces take chloride at {exit} while the lumen gains {emptied}"
         );
+    })
+}
+
+/// The feces' exits are read as what the body's rows lose, absorption's rows among them, so the bound is 1e-12 of
+/// those rows' gross. The states: the base point, a drink of water, sodium and potassium over a small intestine holding
+/// them and no chloride, and the base point low in chloride.
+#[test]
+fn the_feces_carry_no_charge_and_no_salt_out_of_a_lumen_holding_no_chloride()
+-> Result<(), InitializationFailure> {
+    let mut bare = lumen_holding(&[WATER, SODIUM, POTASSIUM]);
+    for at in [WATER, SODIUM, POTASSIUM] {
+        bare.stomach[at] = STOMACH_AMOUNTS[at];
+    }
+    let mut low = Point::base();
+    low.intestine[CHLORIDE] = 0.05;
+    let salts = [Species::Sodium, Species::Potassium, Species::Chloride];
+    read(&[], |layout, rates| {
+        for (what, point) in [
+            ("base", Point::base()),
+            ("no chloride", bare),
+            ("low in chloride", low),
+        ] {
+            let read = rates(&layout.unknowns(&point));
+            let left = salts.map(|species| layout.leaving(&read, species));
+            let gross = salts.map(|species| layout.gross(&read, species));
+            let bound = 1e-12 * gross.iter().sum::<f64>();
+            let charge = left[0] + left[1] - left[2];
+            assert!(
+                charge.abs() <= bound,
+                "{what}: the feces carry {charge} of charge, over {bound}"
+            );
+            if point.intestine[CHLORIDE] == 0.0 {
+                for (species, left) in salts.iter().zip(left) {
+                    assert!(left.abs() <= bound, "{what}: {species:?} leaves at {left}");
+                }
+            }
+        }
     })
 }
 
