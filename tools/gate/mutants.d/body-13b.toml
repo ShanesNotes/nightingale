@@ -149,6 +149,20 @@ new = '''        .unwrap_or(u64::MAX);'''
 test = "-p ng-validate --test gut_laws the_standing_intake_refuses_a_length_that_ends_past_the_clock"
 
 [[mutant]]
+name = "body-13b-standing-intake-shift-unchecked"
+path = "crates/ng-validate/src/body/mod.rs"
+old = '''    let ends = (1_u64.checked_shl(exponent))'''
+new = '''    let ends = Some(1_u64.wrapping_shl(exponent))'''
+test = "-p ng-validate --test gut_laws the_standing_intake_refuses_a_length_no_u64_holds"
+
+[[mutant]]
+name = "body-13b-standing-intake-add-unchecked"
+path = "crates/ng-validate/src/body/mod.rs"
+old = '''        .and_then(|length| from.nanoseconds().checked_add(length))'''
+new = '''        .map(|length| from.nanoseconds().wrapping_add(length))'''
+test = "-p ng-validate --test gut_laws the_standing_intake_refuses_a_start_whose_length_ends_past_the_last_instant"
+
+[[mutant]]
 name = "body-13b-transit-back"
 path = "crates/ng-gastrointestinal/src/lib.rs"
 old = '''        let value = emptied::<_, Q, _>(&mut k, &route, p);'''

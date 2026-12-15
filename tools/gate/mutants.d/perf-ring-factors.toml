@@ -10,7 +10,7 @@ name = "ring-applies-a-kept-move-between-the-noise-and-twice-it"
 path = "crates/ng-validate/src/initialize.rs"
 old = '''        if reused && !(last.is_finite() && moved <= CONTRACTION * last && moved > 2.0 * NOISE) {'''
 new = '''        if reused && !(last.is_finite() && moved <= CONTRACTION * last && moved > NOISE) {'''
-test = "-p ng-validate --test body_run the_whole_body_admits_runs_its_first_minute_and_holds_its_pins"
+test = "-p ng-validate --test admission_crossings a_kept_ring_move_between_the_noise_and_twice_it_is_made_again_fresh"
 
 [[mutant]]
 name = "ring-breaks-on-the-clamp-of-a-kept-move"
