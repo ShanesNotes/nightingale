@@ -17,8 +17,8 @@ use ng_record::{AuthorizedInput, Checkpoint, Curve, Running, Session, Step};
 use ng_validate::*;
 
 const LONGEST_STEP: u64 = 10 * MILLISECOND;
-const PACKET: &str = "d2d19d18672ec4ea1052c790363bd001e4ab85d1df50f2fc82bffdb3b6e15b54";
-const ADMITTED_SEAL: &str = "2c02f8b3a7a77afdad3207c6aaeb0e368afa25171de58a9e2e0ae8e4aac50d0a";
+const PACKET: &str = "0e8f0540ac63fadb51b5ba70aa2e677b4e8d761a931bd498b94cae4adcbc54f1";
+const ADMITTED_SEAL: &str = "ef4dcfb69745cbb66dfd1ffd0528546a5df183a4b8d1a17a6ba8d4ab074c74c1";
 
 /// The body's admission costs minutes, so one solve serves every check, each from a checkpoint of the admitted start.
 struct Start {
@@ -2112,20 +2112,20 @@ fn the_first_second_of_the_body_on_ng_solver_stays_where_it_was(start: &Start) {
         record.revision()
     );
     expect![[r#"
-        packet d2d19d18672ec4ea1052c790363bd001e4ab85d1df50f2fc82bffdb3b6e15b54
-        seal 7e56518b025bfa1f5199b3d741214430c49c37d42426ef1277ef7cfe4037fc70
+        packet 0e8f0540ac63fadb51b5ba70aa2e677b4e8d761a931bd498b94cae4adcbc54f1
+        seal 78f12dc7b8540c91eed61c3eb6277427b1e01dbf092832828efafa7dd2772ef3
         steps 198
         viscosity over its reference at the start 1.001552926
     "#]]
     .assert_eq(&pin);
     expect![[r#"
-         100.346193 ms  arterial pressure 134.687201  right atrial pressure 2.912740  portal vein pressure 6.252541  leg vein pressure 3.574371  heart rate 1.063991  sympathetic traffic 0.786593  filtration 1.664127  urine 0.013615  wall power 24668.695842  aortic flow 0.000000
-         201.202873 ms  arterial pressure 127.046539  right atrial pressure 3.348197  portal vein pressure 6.387066  leg vein pressure 3.735666  heart rate 1.081254  sympathetic traffic 0.085907  filtration 2.116863  urine 0.013615  wall power 15613.270225  aortic flow 39.559580
-         302.683962 ms  arterial pressure 118.716387  right atrial pressure 3.761705  portal vein pressure 6.169994  leg vein pressure 3.922376  heart rate 1.047356  sympathetic traffic 0.016366  filtration 2.356922  urine 0.013615  wall power 38275.894855  aortic flow 0.000000
-         402.934492 ms  arterial pressure 109.419342  right atrial pressure 3.269441  portal vein pressure 5.923152  leg vein pressure 4.270982  heart rate 1.004731  sympathetic traffic 0.012319  filtration 2.419439  urine 0.013615  wall power 14036.779926  aortic flow 0.000000
-         503.991154 ms  arterial pressure 100.953125  right atrial pressure 1.531800  portal vein pressure 5.671005  leg vein pressure 3.970374  heart rate 0.970403  sympathetic traffic 0.023161  filtration 2.353205  urine 0.013615  wall power 12035.153972  aortic flow 0.000000
+         100.346193 ms  arterial pressure 134.687201  right atrial pressure 2.912740  portal vein pressure 6.252541  leg vein pressure 3.574371  heart rate 1.063991  sympathetic traffic 0.786593  filtration 1.664127  urine 0.013615  wall power 24668.695845  aortic flow 0.000000
+         201.202873 ms  arterial pressure 127.046539  right atrial pressure 3.348197  portal vein pressure 6.387066  leg vein pressure 3.735666  heart rate 1.081254  sympathetic traffic 0.085907  filtration 2.116863  urine 0.013615  wall power 15613.270228  aortic flow 39.559580
+         302.683962 ms  arterial pressure 118.716387  right atrial pressure 3.761705  portal vein pressure 6.169994  leg vein pressure 3.922376  heart rate 1.047356  sympathetic traffic 0.016366  filtration 2.356922  urine 0.013615  wall power 38275.894854  aortic flow 0.000000
+         402.934492 ms  arterial pressure 109.419342  right atrial pressure 3.269441  portal vein pressure 5.923152  leg vein pressure 4.270982  heart rate 1.004731  sympathetic traffic 0.012319  filtration 2.419439  urine 0.013615  wall power 14036.779925  aortic flow 0.000000
+         503.991154 ms  arterial pressure 100.953125  right atrial pressure 1.531800  portal vein pressure 5.671005  leg vein pressure 3.970374  heart rate 0.970403  sympathetic traffic 0.023161  filtration 2.353205  urine 0.013615  wall power 12035.153971  aortic flow 0.000000
          608.059522 ms  arterial pressure 93.023598  right atrial pressure 0.932827  portal vein pressure 5.378207  leg vein pressure 3.272763  heart rate 0.947621  sympathetic traffic 0.075260  filtration 2.191793  urine 0.013615  wall power 8642.461651  aortic flow 0.000000
-         708.059522 ms  arterial pressure 86.035497  right atrial pressure 0.854483  portal vein pressure 5.154845  leg vein pressure 2.697784  heart rate 0.940727  sympathetic traffic 0.263619  filtration 1.989895  urine 0.013615  wall power 6306.147843  aortic flow 0.000000
+         708.059522 ms  arterial pressure 86.035497  right atrial pressure 0.854483  portal vein pressure 5.154845  leg vein pressure 2.697784  heart rate 0.940727  sympathetic traffic 0.263619  filtration 1.989895  urine 0.013615  wall power 6306.147842  aortic flow 0.000000
          808.059522 ms  arterial pressure 79.597556  right atrial pressure 1.022774  portal vein pressure 5.144143  leg vein pressure 2.452245  heart rate 0.952649  sympathetic traffic 0.644185  filtration 1.771841  urine 0.013615  wall power 4918.675461  aortic flow 0.000000
          908.059522 ms  arterial pressure 73.679983  right atrial pressure 1.273572  portal vein pressure 5.418980  leg vein pressure 2.546409  heart rate 0.982976  sympathetic traffic 0.905389  filtration 1.553460  urine 0.013615  wall power 3950.825915  aortic flow 0.000000
         1000.437958 ms  arterial pressure 68.650967  right atrial pressure 1.507079  portal vein pressure 5.783443  leg vein pressure 2.737748  heart rate 1.021848  sympathetic traffic 0.977734  filtration 1.360601  urine 0.013615  wall power 3078.874822  aortic flow 0.000000
@@ -4391,9 +4391,9 @@ fn over_admissions_cycle_each_tissue_heat_stores_transfers_net_within_its_tolera
         MethodHistory::new(core.resolution().policy(), at, Vec::new()),
     )?;
     expect![[r#"
-        body: nets +1.187e-10 over the cycle against 1.31441e-1
-        skin heat site: nets -1.377e-10 over the cycle against 2e-3
-        conducting airway: nets +5.104e-12 over the cycle against 2e-3
+        body: nets -1.368e-11 over the cycle against 1.31441e-1
+        skin heat site: nets +5.555e-12 over the cycle against 2e-3
+        conducting airway: nets -5.396e-12 over the cycle against 2e-3
     "#]]
     .assert_eq(&report);
     Ok(())
@@ -5530,8 +5530,8 @@ fn in_a_warm_room_the_skin_warms_its_feeder_opens_and_its_bed_takes_more_blood_a
         breath 3: base 15.074 s to 20.091 s, warm 15.074 s to 20.091 s; skin +6.319278e-2 K, flow x1.010806, sweat rate x1.018898
         breath 4: base 20.091 s to 25.078 s, warm 20.091 s to 25.078 s; skin +8.185316e-2 K, flow x1.014034, sweat rate x1.024739
         the skin's temperature: the base pass's spread 1.285045e-3, the least margin over it 19.528 at breath 1
-        the feeder's resistance: the base pass's spread 5.527367e-2, the least margin over it 4.427 at breath 1
-        the skin bed's flow: the base pass's spread 5.583010e-3, the least margin over it 1.253 at breath 1
+        the feeder's resistance: the base pass's spread 5.527368e-2, the least margin over it 4.427 at breath 1
+        the skin bed's flow: the base pass's spread 5.583012e-3, the least margin over it 1.253 at breath 1
         the sweat rate: the base pass's spread 4.334579e-7, the least margin over it 18.226 at breath 1
         the warm pass's feeder at 5.006 s: resistance 5.244026e1, its form 5.244026e1
         the warm pass's feeder at 25.078 s: resistance 5.250345e1, its form 5.250345e1

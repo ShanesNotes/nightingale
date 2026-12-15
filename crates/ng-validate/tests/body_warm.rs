@@ -578,9 +578,9 @@ fn in_a_warm_room_the_skins_vessels_open_then_the_sudomotor_command_passes_its_t
         the base pass's flow: mean 1.665914e0, band 1.618455e0 to 1.701567e0 widened by its spread 2.770e-2
         the base pass's highest sweat rate: 1.110512e-3 a second
         breath 1: 5.006 s to 10.037 s; resistance x0.987112, flow x1.007775 of the base pass's mean; sudomotor command 3.345761e-3, its weighted sum 0.256130, sweat rate 1.128168e-3 a second
-        breath 537: 2530.011 s to 2534.650 s; resistance x0.252424, flow x3.161662 of the base pass's mean; sudomotor command 5.009785e-2, its weighted sum 1.000195, sweat rate 2.521377e-2 a second
+        breath 537: 2530.011 s to 2534.650 s; resistance x0.252424, flow x3.161638 of the base pass's mean; sudomotor command 5.009784e-2, its weighted sum 1.000195, sweat rate 2.521377e-2 a second
         the sudomotor command passes 0.050, where its weighted sum meets its threshold 1.000, at breath 537; to that breath the resistance stands below its band from breath 1 and the flow above its band from breath 3
         the base pass's resistance against its closed form at 18 breath edges: worst 5.377e-9 of the form, at 44.786 s
-        the warm pass's resistance against its closed form at 538 breath edges: worst 1.218e-8 of the form, at 2325.735 s
+        the warm pass's resistance against its closed form at 538 breath edges: worst 1.051e-8 of the form, at 2325.734 s
     "#]].assert_eq(&report);
 }
