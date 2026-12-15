@@ -599,12 +599,12 @@ fn sodium_is_absorbed_by_drag_coupling_and_its_carrier() -> Result<(), Initializ
     read(&[], |layout, rates| {
         for (what, point) in [("fed", fed), ("with no glucose", fasting)] {
             let got = layout.rate(&rates(&layout.unknowns(&point)), Pool::Plasma, Species::Sodium);
-            close(what, got, sodium(&point, DRAG_SODIUM));
+            close(what, got, sodium(&point, DRAG_SODIUM) * chloride_gates(&point));
         }
     })?;
     read(&[("gi.drag-sodium", 0.0)], |layout, rates| {
         let got = layout.rate(&rates(&layout.unknowns(&fed)), Pool::Plasma, Species::Sodium);
-        close("with no drag", got, sodium(&fed, 0.0));
+        close("with no drag", got, sodium(&fed, 0.0) * chloride_gates(&fed));
     })
 }
 
@@ -617,7 +617,7 @@ fn potassium_is_absorbed_by_drag_alone() -> Result<(), InitializationFailure> {
     read(&[], |layout, rates| {
         for (what, point) in [("concentrated", Point::base()), ("dilute", dilute)] {
             let got = layout.rate(&rates(&layout.unknowns(&point)), Pool::Plasma, Species::Potassium);
-            close(what, got, potassium(&point));
+            close(what, got, potassium(&point) * chloride_gates(&point));
         }
     })
 }
@@ -643,7 +643,7 @@ fn chloride_follows_its_cations_and_clears_the_unpaired_rest() -> Result<(), Ini
             let chloride = layout.rate(&read, Pool::Plasma, Species::Chloride);
             let gates = chloride_gates(&point);
             assert!(
-                (chloride - (cations + unpaired(&point)) * gates).abs() <= 1e-12 * chloride.abs(),
+                (chloride - cations - unpaired(&point) * gates).abs() <= 1e-12 * chloride.abs(),
                 "{what}: chloride {chloride} against its cations' {cations} and {} at gates {gates}",
                 unpaired(&point)
             );

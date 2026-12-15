@@ -353,11 +353,21 @@ fn chloride_rate<'b, 'k, S, L: Bed<'b, At = S>>(
     let linear = k.subtract(linear, sodium);
     let linear = k.subtract(linear, potassium);
     let value = k.add(paired, linear);
+    let gate = salt_gate(k, at, p);
+    k.scale(value, gate)
+}
+
+/// The lumen's chloride gate times the gut bed plasma's. Sodium, potassium and chloride each take this one gate, so
+/// absorption moves no charge but the gated linear term.
+fn salt_gate<'b, 'k, S, L: Bed<'b, At = S>>(
+    k: &mut Kernel<'b, 'k, Gi, S>,
+    at: &L,
+    p: &Params<'b>,
+) -> Expr<'b, 'k, Gi, Dimensionless> {
     let lumen = gate::<_, Chloride, _>(k, at, p, &p.chloride_half);
-    let value = k.scale(value, lumen);
     let (held, water) = (at.plasma::<Chloride>(k), at.plasma::<Water>(k));
     let plasma = share_of(k, held, water, &p.chloride_half);
-    k.scale(value, plasma)
+    k.scale(lumen, plasma)
 }
 
 fn amino_rate<'b, 'k, S, L: Lumen<'b, At = S>>(
@@ -457,6 +467,8 @@ fn absorption<'b>(
         let flow = osmotic(&mut k, &route, p, plasma);
         let glucose = glucose_rate(&mut k, &route, p);
         let value = sodium_rate(&mut k, &route, p, flow, glucose);
+        let gate = salt_gate(&mut k, &route, p);
+        let value = k.scale(value, gate);
         k.finish(value, laws.every_mode(), class)
     });
     laws.transfer_along(&route, rate);
@@ -466,6 +478,8 @@ fn absorption<'b>(
         let plasma = plasma_osmolality(&mut k, &route, p);
         let flow = osmotic(&mut k, &route, p, plasma);
         let value = drag::<_, Potassium, _>(&mut k, &route, p, flow, &p.drag_potassium);
+        let gate = salt_gate(&mut k, &route, p);
+        let value = k.scale(value, gate);
         k.finish(value, laws.every_mode(), class)
     });
     laws.transfer_along(&route, rate);

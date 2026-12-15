@@ -54,20 +54,38 @@ test = "-p ng-validate --test gut_laws the_fecal_exits_take_their_shares_of_what
 [[mutant]]
 name = "gut-chloride-lumen-ungated"
 path = "crates/ng-gastrointestinal/src/lib.rs"
-old = '''    let value = k.scale(value, lumen);
-    let (held, water) = (at.plasma::<Chloride>(k), at.plasma::<Water>(k));'''
+old = '''    let plasma = share_of(k, held, water, &p.chloride_half);
+    k.scale(lumen, plasma)'''
 new = '''    let _ = lumen;
-    let (held, water) = (at.plasma::<Chloride>(k), at.plasma::<Water>(k));'''
+    share_of(k, held, water, &p.chloride_half)'''
 test = "-p ng-validate --test gut_laws chloride_never_leaves_a_lumen_that_holds_none"
 
 [[mutant]]
 name = "gut-chloride-plasma-ungated"
 path = "crates/ng-gastrointestinal/src/lib.rs"
 old = '''    let plasma = share_of(k, held, water, &p.chloride_half);
-    k.scale(value, plasma)'''
+    k.scale(lumen, plasma)'''
 new = '''    let _ = share_of(k, held, water, &p.chloride_half);
-    value'''
+    lumen'''
 test = "-p ng-validate --test gut_laws chloride_never_leaves_a_plasma_that_holds_none"
+
+[[mutant]]
+name = "gut-sodium-absorption-ungated"
+path = "crates/ng-gastrointestinal/src/lib.rs"
+old = '''        let value = sodium_rate(&mut k, &route, p, flow, glucose);
+        let gate = salt_gate(&mut k, &route, p);
+        let value = k.scale(value, gate);'''
+new = '''        let value = sodium_rate(&mut k, &route, p, flow, glucose);'''
+test = "-p ng-validate --test gut_laws absorption_carries_no_charge_but_the_gated_linear_term_and_no_salt_out_of_a_lumen_holding_no_chloride"
+
+[[mutant]]
+name = "gut-potassium-absorption-ungated"
+path = "crates/ng-gastrointestinal/src/lib.rs"
+old = '''        let value = drag::<_, Potassium, _>(&mut k, &route, p, flow, &p.drag_potassium);
+        let gate = salt_gate(&mut k, &route, p);
+        let value = k.scale(value, gate);'''
+new = '''        let value = drag::<_, Potassium, _>(&mut k, &route, p, flow, &p.drag_potassium);'''
+test = "-p ng-validate --test gut_laws absorption_carries_no_charge_but_the_gated_linear_term_and_no_salt_out_of_a_lumen_holding_no_chloride"
 
 [[mutant]]
 name = "gut-glucose-sodium-ungated"
