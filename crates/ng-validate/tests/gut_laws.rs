@@ -942,3 +942,15 @@ fn drag_carries_no_salt_out_of_a_plasma_that_holds_none() -> Result<(), Initiali
 fn the_standing_intake_refuses_a_length_that_ends_past_the_clock() {
     let _ = body_standing_intake(anchor_moment(), 35);
 }
+
+#[test]
+#[should_panic(expected = "past the last instant")]
+fn the_standing_intake_refuses_a_length_no_u64_holds() {
+    let _ = body_standing_intake(anchor_moment(), 64);
+}
+
+#[test]
+#[should_panic(expected = "past the last instant")]
+fn the_standing_intake_refuses_a_start_whose_length_ends_past_the_last_instant() {
+    let _ = body_standing_intake(SimTime::from_ns(u64::MAX - 500_000_000), 0);
+}
