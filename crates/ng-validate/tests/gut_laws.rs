@@ -260,19 +260,29 @@ fn set<U: Dimension>(
 
 fn packet(
     body: &CompiledBody,
-    drag_sodium: f64,
+    overrides: &[(&str, f64)],
 ) -> Result<ParameterPacket<SyntheticFixture>, AdmissionError> {
     let mut packet = ParameterPacket::new();
     let mut stated = Vec::new();
     let (p, s) = (&mut packet, &mut stated);
+    let value = |key: &str, stated: f64| {
+        (overrides.iter())
+            .find(|&&(named, _)| named == key)
+            .map_or(stated, |&(_, value)| value)
+    };
     for (key, _, sigma) in REFLECTION {
         set::<Dimensionless>(p, s, key, sigma)?;
     }
     set::<Water>(p, s, "gi.reference-water", REFERENCE_WATER)?;
     set::<Quotient<Rate<Water>, Concentration<Osmoles>>>(p, s, "gi.filtration", FILTRATION)?;
-    set::<Dimensionless>(p, s, "gi.drag-sodium", drag_sodium)?;
-    set::<Dimensionless>(p, s, "gi.drag-potassium", DRAG_POTASSIUM)?;
-    set::<Rate<Sodium>>(p, s, "gi.sodium-carrier-most", SODIUM_CARRIER[0])?;
+    for (key, share) in [
+        ("gi.drag-sodium", DRAG_SODIUM),
+        ("gi.drag-potassium", DRAG_POTASSIUM),
+    ] {
+        set::<Dimensionless>(p, s, key, value(key, share))?;
+    }
+    let most = value("gi.sodium-carrier-most", SODIUM_CARRIER[0]);
+    set::<Rate<Sodium>>(p, s, "gi.sodium-carrier-most", most)?;
     set::<Quotient<Sodium, Water>>(p, s, "gi.sodium-carrier-half", SODIUM_CARRIER[1])?;
     set::<Quotient<Sodium, Glucose>>(p, s, "gi.sodium-per-glucose", PER_GLUCOSE)?;
     set::<Rate<Water>>(p, s, "gi.chloride-clearance", CHLORIDE_CLEARANCE)?;
@@ -289,9 +299,14 @@ fn packet(
     set::<Quotient<Energy, Glucose>>(p, s, "gi.energy-glucose", ENERGY[0])?;
     set::<Quotient<Energy, Triglyceride>>(p, s, "gi.energy-triglyceride", ENERGY[1])?;
     set::<Quotient<Energy, AminoAcids>>(p, s, "gi.energy-amino-acids", ENERGY[2])?;
-    set::<Dimensionless>(p, s, "gi.unabsorbed-water", UNABSORBED[0])?;
-    set::<Dimensionless>(p, s, "gi.unabsorbed-sodium", UNABSORBED[1])?;
-    set::<Dimensionless>(p, s, "gi.unabsorbed-potassium", UNABSORBED[2])?;
+    let unabsorbed = [
+        ("gi.unabsorbed-water", UNABSORBED[0]),
+        ("gi.unabsorbed-sodium", UNABSORBED[1]),
+        ("gi.unabsorbed-potassium", UNABSORBED[2]),
+    ];
+    for (key, share) in unabsorbed {
+        set::<Dimensionless>(p, s, key, value(key, share))?;
+    }
     for (at, value) in stated.iter().enumerate() {
         assert!(
             !stated[at + 1..].contains(value),
@@ -342,7 +357,10 @@ impl<F: FnOnce(Rates<'_>) -> T, T> CoupledSolver for Probe<F, T> {
     }
 }
 
-fn read<T>(drag_sodium: f64, read: impl FnOnce(&Layout, Rates<'_>) -> T) -> Result<T, InitializationFailure> {
+fn read<T>(
+    overrides: &[(&str, f64)],
+    read: impl FnOnce(&Layout, Rates<'_>) -> T,
+) -> Result<T, InitializationFailure> {
     let body = compiled()?;
     let layout = Layout::of(&body);
     let probe = Probe {
@@ -353,7 +371,7 @@ fn read<T>(drag_sodium: f64, read: impl FnOnce(&Layout, Rates<'_>) -> T) -> Resu
     let store = MemoryStore::default();
     let lens = body.lens(Vec::new(), NonZeroU64::MIN.saturating_add(SECOND - 1))?;
     let port = BoundaryPort::new(Vec::new())?;
-    let session = admit_solved(&body, packet(&body, drag_sodium)?, port, &probe, &lens, &store)?.session;
+    let session = admit_solved(&body, packet(&body, overrides)?, port, &probe, &lens, &store)?.session;
     drop(session.step());
     Ok((probe.out.into_inner()).expect("the probe reads the body at its first ticket"))
 }
@@ -464,7 +482,7 @@ fn emptying_moves_each_species_at_its_share_of_the_stomach() -> Result<(), Initi
         lean.stomach[at] = 0.0;
     }
     let fed = Point::base();
-    read(DRAG_SODIUM, |layout, rates| {
+    read(&[], |layout, rates| {
         let read = rates(&layout.unknowns(&lean));
         for (at, &species) in MEAL.iter().enumerate() {
             let identity = HALF * lean.stomach[at] / ((A - B) * (EMPTYING_VOLUME + lean.stomach[WATER]));
@@ -484,7 +502,7 @@ fn emptying_moves_each_species_at_its_share_of_the_stomach() -> Result<(), Initi
 #[test]
 fn emptying_with_no_energy_halves_the_stomach_later_than_eqn_2_by_its_closed_form()
 -> Result<(), InitializationFailure> {
-    read(DRAG_SODIUM, |layout, rates| {
+    read(&[], |layout, rates| {
         for volume in [200.0, 400.0] {
             let ratio = half_time(layout, rates, [volume, 0.0, 0.0, 0.0]) / (volume * (A - B));
             let closed = 1.0 + 2.0 * EMPTYING_VOLUME * LN_2 / volume;
@@ -498,7 +516,7 @@ fn emptying_with_no_energy_halves_the_stomach_later_than_eqn_2_by_its_closed_for
 
 #[test]
 fn emptying_halves_a_meal_at_its_forms_integrated_ratio_to_eqn_2() -> Result<(), InitializationFailure> {
-    read(DRAG_SODIUM, |layout, rates| {
+    read(&[], |layout, rates| {
         for (volume, density, ratio) in [(200.0, 0.3, 1.0669), (600.0, 1.2, 1.0311), (864.0, 0.6, 1.0163)] {
             let each = density * DENSITY * volume / ENERGY.iter().sum::<f64>();
             let half = half_time(layout, rates, [volume, each, each, each]);
@@ -522,7 +540,7 @@ fn water_is_absorbed_at_its_osmotic_row_at_three_points() -> Result<(), Initiali
     for amount in &mut dilute.intestine[SODIUM..] {
         *amount *= 0.4;
     }
-    read(DRAG_SODIUM, |layout, rates| {
+    read(&[], |layout, rates| {
         for (what, point) in [("at the reference water", wet), ("dilute", dilute)] {
             let got = layout.rate(&rates(&layout.unknowns(&point)), Pool::Plasma, Species::Water);
             close(what, got, water(&point));
@@ -541,13 +559,13 @@ fn sodium_is_absorbed_by_drag_coupling_and_its_carrier() -> Result<(), Initializ
     let fed = Point::base();
     let mut fasting = Point::base();
     fasting.intestine[GLUCOSE] = 0.0;
-    read(DRAG_SODIUM, |layout, rates| {
+    read(&[], |layout, rates| {
         for (what, point) in [("fed", fed), ("with no glucose", fasting)] {
             let got = layout.rate(&rates(&layout.unknowns(&point)), Pool::Plasma, Species::Sodium);
             close(what, got, sodium(&point, DRAG_SODIUM));
         }
     })?;
-    read(0.0, |layout, rates| {
+    read(&[("gi.drag-sodium", 0.0)], |layout, rates| {
         let got = layout.rate(&rates(&layout.unknowns(&fed)), Pool::Plasma, Species::Sodium);
         close("with no drag", got, sodium(&fed, 0.0));
     })
@@ -559,7 +577,7 @@ fn potassium_is_absorbed_by_drag_alone() -> Result<(), InitializationFailure> {
     for amount in &mut dilute.intestine[SODIUM..] {
         *amount *= 0.4;
     }
-    read(DRAG_SODIUM, |layout, rates| {
+    read(&[], |layout, rates| {
         for (what, point) in [("concentrated", Point::base()), ("dilute", dilute)] {
             let got = layout.rate(&rates(&layout.unknowns(&point)), Pool::Plasma, Species::Potassium);
             close(what, got, potassium(&point));
@@ -579,7 +597,7 @@ fn chloride_follows_its_cations_and_clears_the_unpaired_rest() -> Result<(), Ini
     let short = Point::base();
     let mut over = Point::base();
     over.intestine[CHLORIDE] = 50.0;
-    read(DRAG_SODIUM, |layout, rates| {
+    read(&[], |layout, rates| {
         let read = rates(&layout.unknowns(&paired));
         let cations = layout.rate(&read, Pool::Plasma, Species::Sodium)
             + layout.rate(&read, Pool::Plasma, Species::Potassium);
@@ -613,7 +631,7 @@ fn glucose_and_amino_acids_are_absorbed_each_by_its_own_carrier() -> Result<(), 
     let mut even = Point::base();
     even.intestine[GLUCOSE] = 5.0;
     even.intestine[AMINO] = 5.0;
-    read(DRAG_SODIUM, |layout, rates| {
+    read(&[], |layout, rates| {
         for (what, point) in [("fed", Point::base()), ("even", even)] {
             let read = rates(&layout.unknowns(&point));
             let glucose = layout.rate(&read, Pool::Plasma, Species::Glucose);
@@ -654,7 +672,7 @@ fn fat_moves_into_the_gut_beds_interstitium_and_never_its_plasma() -> Result<(),
         "the chyle alone ends in the gut bed's interstitium"
     );
     let point = Point::base();
-    read(DRAG_SODIUM, |layout, rates| {
+    read(&[], |layout, rates| {
         let read = rates(&layout.unknowns(&point));
         let got = layout.rate(&read, Pool::Interstitium, Species::Triglyceride);
         close("into the interstitium", got, CHYLE * point.intestine[FAT]);
@@ -669,7 +687,7 @@ fn the_fecal_exits_take_their_shares_of_what_empties_and_chloride_leaves_with_it
     for at in [SODIUM, POTASSIUM, CHLORIDE, GLUCOSE] {
         point.intestine[at] = 0.0;
     }
-    read(DRAG_SODIUM, |layout, rates| {
+    read(&[], |layout, rates| {
         let read = rates(&layout.unknowns(&point));
         let [water, sodium, potassium] = [WATER, SODIUM, POTASSIUM].map(|at| layout.leaving(&read, MEAL[at]));
         close("water", water, UNABSORBED[0] * emptied(&point.stomach, WATER));
@@ -685,4 +703,116 @@ fn the_fecal_exits_take_their_shares_of_what_empties_and_chloride_leaves_with_it
         close("chloride", chloride, paired);
         close("chloride with its cations", chloride, sodium + potassium);
     })
+}
+
+fn lumen_holding(held: &[usize]) -> Point {
+    let mut point = Point::base();
+    point.stomach = [0.0; 12];
+    point.intestine = [0.0; 12];
+    for &at in held {
+        point.intestine[at] = INTESTINE_AMOUNTS[at];
+    }
+    point
+}
+
+#[test]
+fn chloride_never_leaves_a_lumen_that_holds_none() -> Result<(), InitializationFailure> {
+    let points = [
+        lumen_holding(&[WATER, SODIUM]),
+        lumen_holding(&[WATER, POTASSIUM]),
+        lumen_holding(&[WATER, SODIUM, POTASSIUM, GLUCOSE]),
+    ];
+    read(&[], |layout, rates| {
+        for point in &points {
+            let read = rates(&layout.unknowns(point));
+            let lumen = layout.rate(&read, Pool::Intestine, Species::Chloride);
+            assert!(lumen >= 0.0, "chloride leaves a lumen holding none at {lumen}");
+        }
+    })
+}
+
+#[test]
+fn glucose_waits_for_the_lumens_sodium() -> Result<(), InitializationFailure> {
+    let point = lumen_holding(&[WATER, GLUCOSE]);
+    read(&[], |layout, rates| {
+        let read = rates(&layout.unknowns(&point));
+        let glucose = layout.rate(&read, Pool::Plasma, Species::Glucose);
+        assert_eq!(glucose, 0.0, "glucose is absorbed without sodium");
+        let sodium = layout.rate(&read, Pool::Intestine, Species::Sodium);
+        assert!(sodium >= 0.0, "sodium leaves a lumen holding none at {sodium}");
+    })
+}
+
+/// A drink of water, sodium and potassium with no chloride, over a small intestine holding water alone.
+#[test]
+fn the_feces_take_no_chloride_the_stomach_does_not_empty_into_a_lumen_holding_none()
+-> Result<(), InitializationFailure> {
+    let mut point = lumen_holding(&[WATER]);
+    for at in [WATER, SODIUM, POTASSIUM] {
+        point.stomach[at] = STOMACH_AMOUNTS[at];
+    }
+    read(&[], |layout, rates| {
+        let read = rates(&layout.unknowns(&point));
+        let exit = layout.leaving(&read, Species::Chloride);
+        let emptied = -layout.rate(&read, Pool::Stomach, Species::Chloride);
+        assert!(
+            exit <= emptied,
+            "the feces take chloride at {exit} while the lumen gains {emptied}"
+        );
+    })
+}
+
+#[test]
+fn a_fecal_or_drag_share_above_one_is_refused() -> Result<(), InitializationFailure> {
+    let body = compiled()?;
+    let lens = body.lens(Vec::new(), NonZeroU64::MIN.saturating_add(SECOND - 1))?;
+    let core = ReferenceIntegrator::new(SECOND);
+    for key in [
+        "gi.unabsorbed-water",
+        "gi.unabsorbed-sodium",
+        "gi.unabsorbed-potassium",
+        "gi.drag-sodium",
+        "gi.drag-potassium",
+    ] {
+        let store = MemoryStore::default();
+        let (port, packet) = (BoundaryPort::new(Vec::new())?, packet(&body, &[(key, 1.0625)])?);
+        let admitted = admit_solved(&body, packet, port, &core, &lens, &store);
+        assert!(
+            matches!(
+                admitted,
+                Err(InitializationFailure::Admission(AdmissionError::ParameterOutsideSet { key: refused, .. }))
+                    if refused == ParameterKey::new(key)
+            ),
+            "{key} at 1.0625 is not refused"
+        );
+    }
+    Ok(())
+}
+
+/// A lumen that draws water out of the gut bed's plasma, over a plasma holding no sodium or potassium.
+#[test]
+fn drag_carries_no_salt_out_of_a_plasma_that_holds_none() -> Result<(), InitializationFailure> {
+    let mut point = Point::base();
+    point.intestine[GLUCOSE] = 0.0;
+    for at in [SODIUM, POTASSIUM] {
+        point.plasma[1 + osmotic(MEAL[at])] = 0.0;
+    }
+    read(&[("gi.sodium-carrier-most", 0.0)], |layout, rates| {
+        let read = rates(&layout.unknowns(&point));
+        let water = layout.rate(&read, Pool::Plasma, Species::Water);
+        assert!(water < 0.0, "the lumen draws no water: {water}");
+        for species in [Species::Sodium, Species::Potassium] {
+            let plasma = layout.rate(&read, Pool::Plasma, species);
+            assert!(
+                plasma >= 0.0,
+                "{species:?} leaves a plasma holding none at {plasma}"
+            );
+        }
+    })
+}
+
+#[test]
+#[should_panic(expected = "past the last instant")]
+fn the_standing_intake_refuses_a_length_that_ends_past_the_clock() {
+    drop(body_standing_intake(anchor_moment(), 35));
 }
