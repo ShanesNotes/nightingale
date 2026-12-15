@@ -26,7 +26,7 @@ One chart holds every kind of entry a care team writes about one patient, in one
 
 ## Not yet specified
 
-- **Causal `as_of(now)` chart snapshots and debrief belief view.** [Ticket 05](issues/05-the-chart-as-known-at-a-simulated-instant.md) bounds `readModel(now)` by version `charted_ns` and device `available_ns` / `arrived_ns` and strips future `index.txt` metadata for encounter reads; [ticket 06](issues/06-as-of-scrubber-and-labeled-belief-display.md) adds a replay time-scrubber and a read-only `ng.yin-yang/1` belief display.
+- **Causal `as_of(now)` chart snapshots and debrief belief view.** [Ticket 05](issues/05-the-chart-as-known-at-a-simulated-instant.md) bounds `readModel(now)` by version `charted_ns` and device `available_ns` / `arrived_ns` and strips future `index.txt` metadata for encounter reads; [ticket 06](issues/06-as-of-scrubber-and-labeled-belief-display.md) adds a replay time-scrubber and a read-only `ng.belief/1` belief display.
 - **Which vitals have a source.** Heart rate and arterial pressure (systolic, diastolic and mean) do. SpO2 and respiratory rate wait for the body's gas loop, and temperature for its heat loop ([body map](../body/map.md)) through a whole-body bedside lens.
 - **The ECG.** [SRS section 6](../../docs/srs.md#6-fidelity-aims) requires the waveform on the monitor, and no ticket plans one ([body map](../body/map.md), "Not yet specified").
 - **Saved waveform strips.** [Ticket 04](issues/04-live-feed-and-waveform.md) shows the live rolling arterial pressure trace on the monitor; keeping strips in the chart needs a storage shape of its own.

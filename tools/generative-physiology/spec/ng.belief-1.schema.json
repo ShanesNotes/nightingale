@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "ng.yin-yang/1",
-  "title": "Nightingale Yin-Yang Belief Seam Contract v1",
+  "$id": "ng.belief/1",
+  "title": "Nightingale Belief Seam Contract v1",
   "oneOf": [
     { "$ref": "#/definitions/ask" },
     { "$ref": "#/definitions/belief" },
@@ -159,7 +159,7 @@
         "payload_sha256"
       ],
       "properties": {
-        "schema_version": { "const": "ng.yin-yang/1" },
+        "schema_version": { "const": "ng.belief/1" },
         "kind": { "const": "ask" },
         "ask_id": { "$ref": "#/definitions/id" },
         "horizon_ns": { "$ref": "#/definitions/ns" },
@@ -192,7 +192,7 @@
         "payload_sha256"
       ],
       "properties": {
-        "schema_version": { "const": "ng.yin-yang/1" },
+        "schema_version": { "const": "ng.belief/1" },
         "kind": { "const": "belief" },
         "ask_id": { "$ref": "#/definitions/id" },
         "provenance": { "$ref": "#/definitions/provenance" },
@@ -226,7 +226,7 @@
         "payload_sha256"
       ],
       "properties": {
-        "schema_version": { "const": "ng.yin-yang/1" },
+        "schema_version": { "const": "ng.belief/1" },
         "kind": { "const": "readout" },
         "ask_id": { "$ref": "#/definitions/id" },
         "provenance": { "$ref": "#/definitions/provenance" },
@@ -253,7 +253,7 @@
         "payload_sha256"
       ],
       "properties": {
-        "schema_version": { "const": "ng.yin-yang/1" },
+        "schema_version": { "const": "ng.belief/1" },
         "kind": { "const": "refusal" },
         "ask_id": { "$ref": "#/definitions/id" },
         "reason_code": {
