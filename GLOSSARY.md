@@ -364,7 +364,7 @@ The stomach passing what it holds to the small intestine, each species as the sa
 `W_r`, a declared amount of water that sets the small intestine's resting volume. Each absorption row reads a concentration in that lumen as an amount over `W + W_r`, so no divisor reaches zero in a dry lumen. It stands for the water that secretion into the lumen and its reabsorption keep there, one balanced flow with no law of its own.
 
 **Unabsorbed share**:
-The declared share of what the stomach empties of water, sodium or potassium that leaves the small intestine through its fecal exit, `1 - f_i` with `f_i` the share the gut absorbs. Chloride leaves with sodium and potassium one for one, so the exit moves no charge.
+The declared share of what the stomach empties of water, sodium or potassium that leaves the small intestine through its fecal exit, `1 - f_i` with `f_i` the share the gut absorbs. Chloride leaves with sodium and potassium one for one times a gate on the small intestine's chloride, so the exit moves only the charge that gate holds back.
 
 **Deferred absorption**:
 A first-order absorption along the absorbing edge for a meal species whose own law a later ticket writes: the diet base, calcium, phosphate, magnesium and iron, each moving the same declared share of its amount in the small intestine a second. It is an ordinary transfer, so the hold table does not list it, and the body names the ticket whose law replaces each.
