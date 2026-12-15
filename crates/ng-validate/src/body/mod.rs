@@ -54,9 +54,13 @@ const _: () = assert!(
 
 /// The standing intake from `from` for `1 << exponent` seconds.
 pub fn body_standing_intake(from: SimTime, exponent: u32) -> BoundaryEvent {
+    let ends = (1_u64.checked_shl(exponent))
+        .and_then(|seconds| seconds.checked_mul(1_000_000_000))
+        .and_then(|length| from.nanoseconds().checked_add(length))
+        .expect("the standing intake ends past the last instant a SimTime holds");
     let seconds = 1_u64 << exponent;
     let span = seconds as f64;
-    let ends = SimTime::from_ns(from.nanoseconds() + seconds * 1_000_000_000);
+    let ends = SimTime::from_ns(ends);
     let meal = Meal::new(ends)
         .with(measure::<Water>(0.03 * span))
         .with(measure::<Sodium>(span))

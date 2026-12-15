@@ -29,8 +29,11 @@ struct Params<'b> {
     sodium_half: Parameter<'b, Gi, Quotient<Sodium, Water>>,
     sodium_per_glucose: Parameter<'b, Gi, Quotient<Sodium, Glucose>>,
     chloride_clearance: Parameter<'b, Gi, Rate<Water>>,
+    chloride_half: Parameter<'b, Gi, Quotient<Chloride, Water>>,
+    drag_width: Parameter<'b, Gi, Rate<Water>>,
     glucose_most: Parameter<'b, Gi, Rate<Glucose>>,
     glucose_half: Parameter<'b, Gi, Quotient<Glucose, Water>>,
+    glucose_sodium_half: Parameter<'b, Gi, Quotient<Sodium, Water>>,
     amino_most: Parameter<'b, Gi, Rate<AminoAcids>>,
     amino_half: Parameter<'b, Gi, Quotient<AminoAcids, Water>>,
     chyle: Parameter<'b, Gi, Rate<Dimensionless>>,
@@ -63,14 +66,17 @@ fn declared<'b>(laws: &mut FragmentBuilder<'b, Gi>) -> Params<'b> {
         reflection,
         reference_water: laws.parameter(key("gi.reference-water"), Admissible::positive()),
         filtration: laws.parameter(key("gi.filtration"), Admissible::positive()),
-        drag_sodium: share(laws, "gi.drag-sodium"),
-        drag_potassium: share(laws, "gi.drag-potassium"),
+        drag_sodium: laws.parameter(key("gi.drag-sodium"), Admissible::unit_interval()),
+        drag_potassium: laws.parameter(key("gi.drag-potassium"), Admissible::unit_interval()),
         sodium_most: laws.parameter(key("gi.sodium-carrier-most"), Admissible::nonnegative()),
         sodium_half: laws.parameter(key("gi.sodium-carrier-half"), Admissible::positive()),
         sodium_per_glucose: laws.parameter(key("gi.sodium-per-glucose"), Admissible::nonnegative()),
         chloride_clearance: laws.parameter(key("gi.chloride-clearance"), Admissible::nonnegative()),
+        chloride_half: laws.parameter(key("gi.chloride-half"), Admissible::positive()),
+        drag_width: laws.parameter(key("gi.drag-width"), Admissible::positive()),
         glucose_most: laws.parameter(key("gi.glucose-carrier-most"), Admissible::nonnegative()),
         glucose_half: laws.parameter(key("gi.glucose-carrier-half"), Admissible::positive()),
+        glucose_sodium_half: laws.parameter(key("gi.glucose-carrier-sodium-half"), Admissible::positive()),
         amino_most: laws.parameter(key("gi.amino-acid-carrier-most"), Admissible::nonnegative()),
         amino_half: laws.parameter(key("gi.amino-acid-carrier-half"), Admissible::positive()),
         chyle: laws.parameter(key("gi.chyle-rate"), Admissible::nonnegative()),
@@ -105,6 +111,15 @@ impl<'b, Q> Lumen<'b> for Pair<'b, Gi, Q> {
     type At = Body;
     fn of<'k, R: Substance>(&self, k: &mut Kernel<'b, 'k, Gi, Body>) -> Expr<'b, 'k, Gi, R> {
         k.read(&self.amount::<R>())
+    }
+}
+
+trait Bed<'b>: Lumen<'b> {
+    fn plasma<'k, R: Substance>(&self, k: &mut Kernel<'b, 'k, Gi, Self::At>) -> Expr<'b, 'k, Gi, R>;
+}
+impl<'b, Q> Bed<'b> for EdgeRoute<'b, Gi, Q, AbsorbingEdge> {
+    fn plasma<'k, R: Substance>(&self, k: &mut Kernel<'b, 'k, Gi, AbsorbingEdge>) -> Expr<'b, 'k, Gi, R> {
+        k.at_edge(&self.to_amount::<R>())
     }
 }
 
@@ -196,6 +211,39 @@ fn osmotic<'b, 'k, S, L: Lumen<'b, At = S>>(
     k.as_dimension::<_, Rate<Water>>(flow)
 }
 
+fn share_of<'b, 'k, S, Q: Substance>(
+    k: &mut Kernel<'b, 'k, Gi, S>,
+    amount: Expr<'b, 'k, Gi, Q>,
+    water: Expr<'b, 'k, Gi, Water>,
+    half: &Parameter<'b, Gi, Quotient<Q, Water>>,
+) -> Expr<'b, 'k, Gi, Dimensionless>
+where
+    Product<Quotient<Q, Water>, Water>: SameDimension<Q>,
+    Quotient<Q, Q>: SameDimension<Dimensionless>,
+{
+    let half = k.parameter(half);
+    let half = k.multiply(half, water);
+    let half = k.as_dimension::<_, Q>(half);
+    let below = k.add(half, amount);
+    let share = k.divide(amount, below);
+    k.as_dimension::<_, Dimensionless>(share)
+}
+
+fn gate<'b, 'k, S, Q: Substance, L: Lumen<'b, At = S>>(
+    k: &mut Kernel<'b, 'k, Gi, S>,
+    at: &L,
+    p: &Params<'b>,
+    half: &Parameter<'b, Gi, Quotient<Q, Water>>,
+) -> Expr<'b, 'k, Gi, Dimensionless>
+where
+    Product<Quotient<Q, Water>, Water>: SameDimension<Q>,
+    Quotient<Q, Q>: SameDimension<Dimensionless>,
+{
+    let shape = Shape::of(k, at, p);
+    let amount = at.of::<Q>(k);
+    share_of(k, amount, shape.divisor, half)
+}
+
 fn carrier<'b, 'k, S, Q: Substance, L: Lumen<'b, At = S>>(
     k: &mut Kernel<'b, 'k, Gi, S>,
     at: &L,
@@ -209,19 +257,14 @@ where
 {
     let shape = Shape::of(k, at, p);
     let amount = at.of::<Q>(k);
-    let half = k.parameter(half);
-    let half = k.multiply(half, shape.divisor);
-    let half = k.as_dimension::<_, Q>(half);
-    let below = k.add(half, amount);
-    let share = k.divide(amount, below);
-    let share = k.as_dimension::<_, Dimensionless>(share);
+    let share = share_of(k, amount, shape.divisor, half);
     let most = k.parameter(most);
     let value = k.scale(most, share);
     let wetted = shape.wetted(k);
     k.scale(value, wetted)
 }
 
-fn drag<'b, 'k, S, Q: Substance, L: Lumen<'b, At = S>>(
+fn drag<'b, 'k, S, Q: Substance, L: Bed<'b, At = S>>(
     k: &mut Kernel<'b, 'k, Gi, S>,
     at: &L,
     p: &Params<'b>,
@@ -234,8 +277,16 @@ where
     let shape = Shape::of(k, at, p);
     let amount = at.of::<Q>(k);
     let concentration = k.divide(amount, shape.divisor);
-    let carried = k.multiply(flow, concentration);
-    let carried = k.as_dimension::<_, Rate<Q>>(carried);
+    let (none, width) = (k.zero(), k.parameter(&p.drag_width));
+    let absorbed = k.smooth_max(flow, none, width);
+    let drawn = k.subtract(flow, absorbed);
+    let ahead = k.multiply(absorbed, concentration);
+    let ahead = k.as_dimension::<_, Rate<Q>>(ahead);
+    let (held, water) = (at.plasma::<Q>(k), at.plasma::<Water>(k));
+    let upstream = k.divide(held, water);
+    let behind = k.multiply(drawn, upstream);
+    let behind = k.as_dimension::<_, Rate<Q>>(behind);
+    let carried = k.add(ahead, behind);
     let share = k.parameter(share);
     k.scale(carried, share)
 }
@@ -245,10 +296,12 @@ fn glucose_rate<'b, 'k, S, L: Lumen<'b, At = S>>(
     at: &L,
     p: &Params<'b>,
 ) -> Expr<'b, 'k, Gi, Rate<Glucose>> {
-    carrier(k, at, p, &p.glucose_most, &p.glucose_half)
+    let carried = carrier(k, at, p, &p.glucose_most, &p.glucose_half);
+    let sodium = gate::<_, Sodium, _>(k, at, p, &p.glucose_sodium_half);
+    k.scale(carried, sodium)
 }
 
-fn sodium_rate<'b, 'k, S, L: Lumen<'b, At = S>>(
+fn sodium_rate<'b, 'k, S, L: Bed<'b, At = S>>(
     k: &mut Kernel<'b, 'k, Gi, S>,
     at: &L,
     p: &Params<'b>,
@@ -280,7 +333,7 @@ where
     k.as_dimension::<_, Rate<Q>>(linear)
 }
 
-fn chloride_rate<'b, 'k, S, L: Lumen<'b, At = S>>(
+fn chloride_rate<'b, 'k, S, L: Bed<'b, At = S>>(
     k: &mut Kernel<'b, 'k, Gi, S>,
     at: &L,
     p: &Params<'b>,
@@ -299,7 +352,12 @@ fn chloride_rate<'b, 'k, S, L: Lumen<'b, At = S>>(
     let potassium: Expr<'_, '_, Gi, Rate<Chloride>> = k.as_dimension(potassium);
     let linear = k.subtract(linear, sodium);
     let linear = k.subtract(linear, potassium);
-    k.add(paired, linear)
+    let value = k.add(paired, linear);
+    let lumen = gate::<_, Chloride, _>(k, at, p, &p.chloride_half);
+    let value = k.scale(value, lumen);
+    let (held, water) = (at.plasma::<Chloride>(k), at.plasma::<Water>(k));
+    let plasma = share_of(k, held, water, &p.chloride_half);
+    k.scale(value, plasma)
 }
 
 fn amino_rate<'b, 'k, S, L: Lumen<'b, At = S>>(
@@ -471,7 +529,7 @@ fn fecal_exits<'b>(
 ) -> Result<(), AdmissionError> {
     let class = class()?;
     let share = |laws: &mut FragmentBuilder<'b, Gi>, name| {
-        laws.parameter::<Dimensionless>(ParameterKey::new(name), Admissible::nonnegative())
+        laws.parameter::<Dimensionless>(ParameterKey::new(name), Admissible::unit_interval())
     };
     let water_share = share(laws, "gi.unabsorbed-water");
     let sodium_share = share(laws, "gi.unabsorbed-sodium");
@@ -493,6 +551,8 @@ fn fecal_exits<'b>(
         let with_sodium: Expr<'_, '_, Gi, Rate<Chloride>> = k.as_dimension(with_sodium);
         let with_potassium: Expr<'_, '_, Gi, Rate<Chloride>> = k.as_dimension(with_potassium);
         let value = k.add(with_sodium, with_potassium);
+        let lumen = gate::<_, Chloride, _>(&mut k, &pair, p, &p.chloride_half);
+        let value = k.scale(value, lumen);
         k.finish(value, laws.every_mode(), class)
     });
     laws.transfer(Transfer::new(&pair, rate));

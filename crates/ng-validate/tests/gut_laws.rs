@@ -54,6 +54,9 @@ const GLUCOSE_CARRIER: [f64; 2] = [0.9, 0.011];
 const AMINO_CARRIER: [f64; 2] = [0.4, 0.023];
 const PER_GLUCOSE: f64 = 2.0;
 const CHLORIDE_CLEARANCE: f64 = 0.75;
+const CHLORIDE_HALF: f64 = 0.0005;
+const SODIUM_GATE_HALF: f64 = 0.0008;
+const DRAG_WIDTH: f64 = 0.004;
 const CHYLE: f64 = 0.0013;
 const A: f64 = 10.0;
 const B: f64 = 9.0;
@@ -286,8 +289,11 @@ fn packet(
     set::<Quotient<Sodium, Water>>(p, s, "gi.sodium-carrier-half", SODIUM_CARRIER[1])?;
     set::<Quotient<Sodium, Glucose>>(p, s, "gi.sodium-per-glucose", PER_GLUCOSE)?;
     set::<Rate<Water>>(p, s, "gi.chloride-clearance", CHLORIDE_CLEARANCE)?;
+    set::<Quotient<Chloride, Water>>(p, s, "gi.chloride-half", CHLORIDE_HALF)?;
+    set::<Rate<Water>>(p, s, "gi.drag-width", DRAG_WIDTH)?;
     set::<Rate<Glucose>>(p, s, "gi.glucose-carrier-most", GLUCOSE_CARRIER[0])?;
     set::<Quotient<Glucose, Water>>(p, s, "gi.glucose-carrier-half", GLUCOSE_CARRIER[1])?;
+    set::<Quotient<Sodium, Water>>(p, s, "gi.glucose-carrier-sodium-half", SODIUM_GATE_HALF)?;
     set::<Rate<AminoAcids>>(p, s, "gi.amino-acid-carrier-most", AMINO_CARRIER[0])?;
     set::<Quotient<AminoAcids, Water>>(p, s, "gi.amino-acid-carrier-half", AMINO_CARRIER[1])?;
     set::<Rate<Dimensionless>>(p, s, "gi.chyle-rate", CHYLE)?;
@@ -412,8 +418,19 @@ fn water(point: &Point) -> f64 {
     FILTRATION * (wetted(point) * plasma - osmoles(&point.intestine) / divisor(point))
 }
 
+fn gated(amount: f64, water: f64, half: f64) -> f64 {
+    amount / (half * water + amount)
+}
+
+fn plasma(point: &Point, species: Species) -> f64 {
+    point.plasma[1 + osmotic(species)]
+}
+
 fn drag(point: &Point, share: f64, at: usize) -> f64 {
-    share * water(point) * point.intestine[at] / divisor(point)
+    let flow = water(point);
+    let absorbed = 0.5 * (flow + (flow * flow + DRAG_WIDTH * DRAG_WIDTH).sqrt());
+    let upstream = plasma(point, MEAL[at]) / point.plasma[0];
+    share * (absorbed * point.intestine[at] / divisor(point) + (flow - absorbed) * upstream)
 }
 
 fn carrier(point: &Point, [most, half]: [f64; 2], at: usize) -> f64 {
@@ -421,8 +438,13 @@ fn carrier(point: &Point, [most, half]: [f64; 2], at: usize) -> f64 {
     wetted(point) * most * amount / (half * divisor(point) + amount)
 }
 
+fn glucose(point: &Point) -> f64 {
+    let sodium = gated(point.intestine[SODIUM], divisor(point), SODIUM_GATE_HALF);
+    carrier(point, GLUCOSE_CARRIER, GLUCOSE) * sodium
+}
+
 fn sodium(point: &Point, share: f64) -> f64 {
-    let coupled = PER_GLUCOSE * carrier(point, GLUCOSE_CARRIER, GLUCOSE);
+    let coupled = PER_GLUCOSE * glucose(point);
     drag(point, share, SODIUM) + coupled + carrier(point, SODIUM_CARRIER, SODIUM)
 }
 
@@ -433,6 +455,15 @@ fn potassium(point: &Point) -> f64 {
 fn unpaired(point: &Point) -> f64 {
     let lumen = &point.intestine;
     CHLORIDE_CLEARANCE * (lumen[CHLORIDE] - lumen[SODIUM] - lumen[POTASSIUM]) / divisor(point)
+}
+
+fn lumen_chloride(point: &Point) -> f64 {
+    gated(point.intestine[CHLORIDE], divisor(point), CHLORIDE_HALF)
+}
+
+fn chloride_gates(point: &Point) -> f64 {
+    let held = gated(plasma(point, Species::Chloride), point.plasma[0], CHLORIDE_HALF);
+    lumen_chloride(point) * held
 }
 
 fn runge_kutta(slope: &mut impl FnMut([f64; 4]) -> [f64; 4], y: [f64; 4], h: f64) -> [f64; 4] {
@@ -598,29 +629,22 @@ fn chloride_follows_its_cations_and_clears_the_unpaired_rest() -> Result<(), Ini
     let mut over = Point::base();
     over.intestine[CHLORIDE] = 50.0;
     read(&[], |layout, rates| {
-        let read = rates(&layout.unknowns(&paired));
-        let cations = layout.rate(&read, Pool::Plasma, Species::Sodium)
-            + layout.rate(&read, Pool::Plasma, Species::Potassium);
-        let chloride = layout.rate(&read, Pool::Plasma, Species::Chloride);
-        assert_eq!(
-            chloride.to_bits(),
-            cations.to_bits(),
-            "paired: chloride {chloride} against its cations' {cations}"
-        );
-        for (what, point) in [("short of chloride", short), ("over", over)] {
+        assert_eq!(unpaired(&paired), 0.0);
+        for (what, point) in [("paired", paired), ("short of chloride", short), ("over", over)] {
             let read = rates(&layout.unknowns(&point));
             let cations = layout.rate(&read, Pool::Plasma, Species::Sodium)
                 + layout.rate(&read, Pool::Plasma, Species::Potassium);
             let chloride = layout.rate(&read, Pool::Plasma, Species::Chloride);
+            let gates = chloride_gates(&point);
             assert!(
-                (chloride - cations - unpaired(&point)).abs() <= 1e-12 * chloride.abs(),
-                "{what}: chloride {chloride} less its cations' {cations} against {}",
+                (chloride - (cations + unpaired(&point)) * gates).abs() <= 1e-12 * chloride.abs(),
+                "{what}: chloride {chloride} against its cations' {cations} and {} at gates {gates}",
                 unpaired(&point)
             );
             close(
                 what,
                 chloride,
-                sodium(&point, DRAG_SODIUM) + potassium(&point) + unpaired(&point),
+                (sodium(&point, DRAG_SODIUM) + potassium(&point) + unpaired(&point)) * gates,
             );
         }
     })
@@ -634,8 +658,8 @@ fn glucose_and_amino_acids_are_absorbed_each_by_its_own_carrier() -> Result<(), 
     read(&[], |layout, rates| {
         for (what, point) in [("fed", Point::base()), ("even", even)] {
             let read = rates(&layout.unknowns(&point));
-            let glucose = layout.rate(&read, Pool::Plasma, Species::Glucose);
-            close(what, glucose, carrier(&point, GLUCOSE_CARRIER, GLUCOSE));
+            let absorbed = layout.rate(&read, Pool::Plasma, Species::Glucose);
+            close(what, absorbed, glucose(&point));
             let amino = layout.rate(&read, Pool::Plasma, Species::AminoAcids);
             close(what, amino, carrier(&point, AMINO_CARRIER, AMINO));
         }
@@ -684,7 +708,7 @@ fn fat_moves_into_the_gut_beds_interstitium_and_never_its_plasma() -> Result<(),
 fn the_fecal_exits_take_their_shares_of_what_empties_and_chloride_leaves_with_its_cations()
 -> Result<(), InitializationFailure> {
     let mut point = Point::base();
-    for at in [SODIUM, POTASSIUM, CHLORIDE, GLUCOSE] {
+    for at in [SODIUM, POTASSIUM, GLUCOSE] {
         point.intestine[at] = 0.0;
     }
     read(&[], |layout, rates| {
@@ -698,10 +722,11 @@ fn the_fecal_exits_take_their_shares_of_what_empties_and_chloride_leaves_with_it
             UNABSORBED[2] * emptied(&point.stomach, POTASSIUM),
         );
         let chloride = layout.leaving(&read, Species::Chloride);
+        let gate = lumen_chloride(&point);
         let paired = UNABSORBED[1] * emptied(&point.stomach, SODIUM)
             + UNABSORBED[2] * emptied(&point.stomach, POTASSIUM);
-        close("chloride", chloride, paired);
-        close("chloride with its cations", chloride, sodium + potassium);
+        close("chloride", chloride, paired * gate);
+        close("chloride with its cations", chloride, (sodium + potassium) * gate);
     })
 }
 

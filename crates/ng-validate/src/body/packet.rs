@@ -1294,8 +1294,11 @@ fn gut(packet: &mut ParameterPacket<SyntheticFixture>) -> Result<(), AdmissionEr
     set::<Quotient<Sodium, Water>>(packet, "gi.sodium-carrier-half", body, 50.0)?;
     set::<Quotient<Sodium, Glucose>>(packet, "gi.sodium-per-glucose", body, 2.0)?;
     set::<Rate<Water>>(packet, "gi.chloride-clearance", body, 0.02)?;
+    set::<Quotient<Chloride, Water>>(packet, "gi.chloride-half", body, 0.01)?;
+    set::<Rate<Water>>(packet, "gi.drag-width", body, 1e-4)?;
     set::<Rate<Glucose>>(packet, "gi.glucose-carrier-most", body, 1.0)?;
     set::<Quotient<Glucose, Water>>(packet, "gi.glucose-carrier-half", body, 1.0)?;
+    set::<Quotient<Sodium, Water>>(packet, "gi.glucose-carrier-sodium-half", body, 0.01)?;
     set::<Rate<AminoAcids>>(packet, "gi.amino-acid-carrier-most", body, 1.0)?;
     set::<Quotient<AminoAcids, Water>>(packet, "gi.amino-acid-carrier-half", body, 1.0)?;
     set::<Rate<Dimensionless>>(packet, "gi.chyle-rate", body, 1e-3)?;
