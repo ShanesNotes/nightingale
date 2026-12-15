@@ -17,8 +17,8 @@ use ng_record::{AuthorizedInput, Checkpoint, Curve, Running, Session, Step};
 use ng_validate::*;
 
 const LONGEST_STEP: u64 = 10 * MILLISECOND;
-const PACKET: &str = "ef328d67a39dfb4d3bda0383c0b8f8a06c1e68b544d34c67c7ae1f3aed123a0c";
-const ADMITTED_SEAL: &str = "59ea0168723472d9ce1d8bbf21f0163110e1d5c7eda3243e80ed04ada5546bab";
+const PACKET: &str = "33491ea9b056024bdf4ba7fc9989589e6a89dfcb1f805f5ccd8cde3f36fbfb79";
+const ADMITTED_SEAL: &str = "64d819f25d44630632d8a8d763fe4e30243b4aecc86646387be65ccef6a64a91";
 
 /// The body's admission costs minutes, so one solve serves every check, each from a checkpoint of the admitted start.
 struct Start {
@@ -2112,8 +2112,8 @@ fn the_first_second_of_the_body_on_ng_solver_stays_where_it_was(start: &Start) {
         record.revision()
     );
     expect![[r#"
-        packet ef328d67a39dfb4d3bda0383c0b8f8a06c1e68b544d34c67c7ae1f3aed123a0c
-        seal 9f28785efcc6c2c99e99fab824a5e06bca0449215ee95465c22fa918f772e622
+        packet 33491ea9b056024bdf4ba7fc9989589e6a89dfcb1f805f5ccd8cde3f36fbfb79
+        seal d6aa58d49c2a9590d482560474efa3bba403cdd0bd11043e9c79002187dca894
         steps 198
         viscosity over its reference at the start 1.001552925
     "#]]
@@ -3430,7 +3430,7 @@ fn the_held_body_matches_admission_and_the_awake_loop_drives_ventilation() {
     expect![[r#"
         controlled admission: aortic valve shuts 0.285426717 s into the beat, leg veins 0.284676981 s
         held admission: aortic valve shuts 0.285426717 s into the beat, leg veins 0.284676981 s
-        largest difference over every row but the drive scale 8.548e-10, 8.595e-3 of admission's tolerance, at Some(Amount { site: SiteId { key: "bladder", class: VesselSegment }, space: Lumen, species: Chloride }); over the 3 calibrated parameters 6.878e-12, 2.489e-14 of its value and 2.402e-4 of admission's tolerance, at Some(Parameter { key: ParameterKey { key: "rn.sodium-capacity" }, binding: Edge { from: SiteId { key: "renal tubule", class: VesselSegment }, to: SiteId { key: "peritubular bed", class: CapillaryBed } } })
+        largest difference over every row but the drive scale 9.122e-9, 6.693e-3 of admission's tolerance, at Some(Amount { site: SiteId { key: "muscle bed", class: CapillaryBed }, space: Interstitium, species: Potassium }); over the 3 calibrated parameters 1.017e-11, 3.682e-14 of its value and 3.553e-4 of admission's tolerance, at Some(Parameter { key: ParameterKey { key: "rn.sodium-capacity" }, binding: Edge { from: SiteId { key: "renal tubule", class: VesselSegment }, to: SiteId { key: "peritubular bed", class: CapillaryBed } } })
         held run: the drive scale is its rest's bits at all 11652 accepted steps
         held Energy: worst 5.4382e5, from admission 5.4380e5, steady 4.5953e5, inside a breath 4.9984e5
         held Element(Carbon): worst 4.6132e1, from admission 3.8301e1, steady 4.3081e1, inside a breath 2.0174e2
@@ -3495,12 +3495,12 @@ fn the_sleeping_branch_wakes_and_holds_the_reference_runs_pins() {
         the last whole breath from 293.976 s to 298.737 s: alveolar water 1.000140 of the saturated vapour share
         awake again from 150 s to 300 s; over whole breaths from 160 s, 29 breaths, the drive scale 1.057586 and the breath 4.7277 s, against 1.024476 and 4.8805 s awake and 0.874353 and 5.7185 s asleep
         the lung's interstitial water over 11 whole breaths: +2.5969e-4 a second from 5.006 s to 59.427 s, +7.8402e-5 on the reference run from 246.393 s to 298.737 s, 0.3019 of it against 0.5
-        the set point asleep at 06:55 from 35.000 s to 55.000 s: moves -4.992505439e-5 a second, its form -4.997500526e-5 to -4.987515547e-5
+        the set point asleep at 06:55 from 35.000 s to 55.000 s: moves -4.992505435e-5 a second, its form -4.997500526e-5 to -4.987515547e-5
         the set point asleep at 06:56 from 65.001 s to 115.002 s: moves -4.951995117e-5 a second, its form -4.964386626e-5 to -4.939626098e-5
         the set point asleep at 06:57 from 125.000 s to 145.001 s: moves -4.911534464e-5 a second, its form -4.916448753e-5 to -4.906625277e-5
-        the set point awake at 06:57 from 155.002 s to 175.003 s: moves 9.568314027e-7 a second, its form 9.577887927e-7 to 9.558750365e-7
-        the set point awake at 06:58 from 185.002 s to 235.002 s: moves 1.135455109e-6 a second, its form 1.138296298e-6 to 1.132619028e-6
-        the set point awake at 06:59 from 245.001 s to 295.002 s: moves 1.312542963e-6 a second, its form 1.315827372e-6 to 1.309264528e-6
+        the set point awake at 06:57 from 155.002 s to 175.003 s: moves 9.568313971e-7 a second, its form 9.577887926e-7 to 9.558750364e-7
+        the set point awake at 06:58 from 185.002 s to 235.002 s: moves 1.135455104e-6 a second, its form 1.138296297e-6 to 1.132619028e-6
+        the set point awake at 06:59 from 245.001 s to 295.002 s: moves 1.312542965e-6 a second, its form 1.315827372e-6 to 1.309264528e-6
         reference run: 59 breath edges from 5.006 s to 298.737 s, 56 windows between edges, the widest gap 5.8265 s to 35.870 s, the widest stretch 5.8265 s to 35.870 s
         Energy: ten seconds 9.5607e5 from 150.066 s, inside a breath 5.3393e5; between edges 6.0373e4 a second from 152.546 s to 166.208 s, before the settling time 3.9689e4 from 15.074 s to 25.078 s
         Element(Carbon): ten seconds 3.3757e2 from 34.185 s, inside a breath 2.1668e2; between edges 1.0716e1 a second from 30.043 s to 41.671 s, before the settling time 4.8629e0 from 5.006 s to 15.074 s
@@ -3515,10 +3515,10 @@ fn the_sleeping_branch_wakes_and_holds_the_reference_runs_pins() {
         Of(Vasopressin): ten seconds 1.9143e-2 from 287.840 s, inside a breath 3.1687e-2; between edges 1.9858e-3 a second from 284.458 s to 298.737 s, before the settling time 2.0004e-4 from 15.074 s to 25.078 s
         heat made less heat lost over whole breaths, as a share of heat made: worst -4.5924e-2 from 157.082 s to 170.816 s over 53 windows
         evaporation's forcing: its period 300 s, the anchor 83 periods from the clock's zero
-        Sodium over the first minute from 0 s to 60 s: gut +1.000000e0, urine -9.383881e-1, sweat -1.157683e-2, feces -5.000000e-2, gut less urine less sweat less feces +3.5110e-5 a second
-        Chloride over the first minute from 0 s to 60 s: gut +1.050000e0, urine -9.858877e-1, sweat -1.157683e-2, feces -5.250000e-2, gut less urine less sweat less feces +3.5492e-5 a second
-        Sodium over the reference run from 0 s to 300 s: gut +1.000000e0, urine -9.383077e-1, sweat -1.151420e-2, feces -5.000000e-2, gut less urine less sweat less feces +1.7808e-4 a second
-        Chloride over the reference run from 0 s to 300 s: gut +1.050000e0, urine -9.858033e-1, sweat -1.151420e-2, feces -5.250000e-2, gut less urine less sweat less feces +1.8253e-4 a second
+        Sodium over the first minute from 0 s to 60 s: gut +1.000000e0, urine -9.383997e-1, sweat -1.157683e-2, feces -4.998838e-2, gut less urine less sweat less feces +3.5110e-5 a second
+        Chloride over the first minute from 0 s to 60 s: gut +1.050000e0, urine -9.858999e-1, sweat -1.157683e-2, feces -5.248780e-2, gut less urine less sweat less feces +3.5492e-5 a second
+        Sodium over the reference run from 0 s to 300 s: gut +1.000000e0, urine -9.383193e-1, sweat -1.151420e-2, feces -4.998838e-2, gut less urine less sweat less feces +1.7808e-4 a second
+        Chloride over the reference run from 0 s to 300 s: gut +1.050000e0, urine -9.858155e-1, sweat -1.151420e-2, feces -5.248780e-2, gut less urine less sweat less feces +1.8253e-4 a second
     "#]]
     .assert_eq(&report);
 }
@@ -4391,9 +4391,9 @@ fn over_admissions_cycle_each_tissue_heat_stores_transfers_net_within_its_tolera
         MethodHistory::new(core.resolution().policy(), at, Vec::new()),
     )?;
     expect![[r#"
-        body: nets -4.741e-10 over the cycle against 1.31441e-1
-        skin heat site: nets +3.278e-10 over the cycle against 2e-3
-        conducting airway: nets +1.800e-10 over the cycle against 2e-3
+        body: nets +1.255e-10 over the cycle against 1.31441e-1
+        skin heat site: nets -1.240e-10 over the cycle against 2e-3
+        conducting airway: nets -2.166e-11 over the cycle against 2e-3
     "#]]
     .assert_eq(&report);
     Ok(())

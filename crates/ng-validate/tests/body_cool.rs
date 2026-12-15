@@ -776,11 +776,11 @@ fn in_a_cool_room_the_skins_vessels_narrow_then_shivering_starts_and_the_muscle_
         breath 17: 83.807 s to 88.668 s; resistance x2.667195, flow x0.397490, heat made x1.105537 of the base pass's mean; constrictor 5.181025e-1, shiver 5.767470e-2, drive 5.737957e-2
         the base pass's resistance against its closed form at 18 breath edges: worst 5.377e-9 of the form, at 44.786 s
         the cool pass's resistance against its closed form at 18 breath edges: worst 5.050e-9 of the form, at 25.081 s
-        the base pass's shiver drive against its closed form of the shiver command at 18 breath edges: worst 1.518e-13 of the form, at 49.674 s
-        the cool pass's shiver drive against its closed form of the shiver command at 18 breath edges: worst 4.356e-14 of the form, at 5.006 s
+        the base pass's shiver drive against its closed form of the shiver command at 18 breath edges: worst 1.669e-13 of the form, at 34.970 s
+        the cool pass's shiver drive against its closed form of the shiver command at 18 breath edges: worst 4.348e-14 of the form, at 15.075 s
         the vessels narrow from breath 1; the constrictor command leaves its tail at breath 9 and the shiver command at breath 17, past 0.050
         from the shiver command's breath, the burns' oxygen against its form over 1185 steps: worst -0.013 of the slack
-        over the same steps, the burns' heat against their oxygen times the glucose share's heat per oxygen, 1.369048e4: worst 3.387e-16 of the form
+        over the same steps, the burns' heat against their oxygen times the glucose share's heat per oxygen, 1.369048e4: worst 2.562e-16 of the form
         recorded: of the base pass's mean, the resistance first passes x1.10 at breath 2, the flow x0.90 at breath 2, the heat made x1.01 at breath 12
         recorded: the vessels narrow at breath 1, before the constrictor command leaves its tail at breath 9; there the form's terms (base resistance, constrictor, viscosity, debt's share, dilator, warmth) over the base pass's mean 1.000000, 0.999297, 0.999988, 1.000000, 0.995838, 0.936733
     "#]].assert_eq(&report);

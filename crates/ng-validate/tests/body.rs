@@ -975,7 +975,7 @@ fn the_whole_body_holds_its_rows_columns_and_digests() -> Result<(), AdmissionEr
     );
     expect![[r#"
         rows 1489 {"algebraic": 206, "amount": 1264, "memory": 19}, columns 1512, jacobian nonzeros 10720, blocks 403, largest block 764, parameter slots 841, conserved combinations 373, held pools 306, held route columns 64
-        model hash 4eb57d6f3861211e91ddc77cf91b30684eeccab7e041b3f2a942f9a1664d926b
+        model hash bd3cb9963b91160fc676619bd3bf10f018b43d972ac604ca57a07c670d932cb3
         conserved basis bb674ae85fc113eeefbd90c2cc156401a0696bcb43e3d6206b2888648a7f16d3
         stated packet a2d63abcb0b8b32f1fb145c0c51b718c487d20f1514d9f842c702d76bee454b8
     "#]].assert_eq(&pin);
