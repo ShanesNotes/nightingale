@@ -852,5 +852,5 @@ fn drag_carries_no_salt_out_of_a_plasma_that_holds_none() -> Result<(), Initiali
 #[test]
 #[should_panic(expected = "past the last instant")]
 fn the_standing_intake_refuses_a_length_that_ends_past_the_clock() {
-    drop(body_standing_intake(anchor_moment(), 35));
+    let _ = body_standing_intake(anchor_moment(), 35);
 }
