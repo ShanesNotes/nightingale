@@ -1219,3 +1219,92 @@ fn a_kept_ring_move_that_clamps_the_gate_still_admits() {
         admitted.err()
     );
 }
+
+/// From 2, `x`'s bend makes a move under the first factors a fresh one over `1 + 2 curve` near its root, and one falls
+/// between the noise and twice it. `y`'s root falls from 2 to 1 once `x` is within `near` of its root, and `y`'s
+/// natural size lets a state one off that root stand and be admitted. Made again fresh, that kept move carries `x`
+/// inside `near`, and the loop runs on until `y` follows. Applied, it leaves a fresh move within the noise and over
+/// half its own, and the noise clause would stop the loop with `y` still at 2.
+#[test]
+fn a_kept_ring_move_between_the_noise_and_twice_it_is_made_again_fresh() {
+    let mut map = AnatomyBuilder::new();
+    map.site::<TissueSite>("body", origin());
+    let schema = Schema::new(map.finish().expect("an anatomy")).expect("a schema");
+    let body = assemble(schema, |mut body| {
+        let (mut laws, _) = body.boundary()?.parts();
+        let x = laws.algebraic::<Dimensionless>("x", Admissible::finite());
+        let y = laws.algebraic::<Dimensionless>("y", Admissible::finite());
+        let curve = laws.parameter::<Dimensionless>(key("synthetic.curve"), Admissible::positive());
+        let root = laws.parameter::<Dimensionless>(key("synthetic.root"), Admissible::finite());
+        let near = laws.parameter::<Dimensionless>(key("synthetic.near"), Admissible::positive());
+        let steepness = laws.parameter::<Dimensionless>(key("synthetic.steepness"), Admissible::positive());
+        let base = laws.parameter::<Dimensionless>(key("synthetic.base"), Admissible::finite());
+        let class = RateClass::new(RateBand::Reflex, SECOND)?;
+        let closing_x = laws.kernel(|mut k| {
+            let (at, aim, bent) = (k.algebraic(&x), k.parameter(&root), k.parameter(&curve));
+            let off = k.subtract(at, aim);
+            let square = k.scale(off, off);
+            let bend = k.scale(bent, square);
+            let residual = k.add(off, bend);
+            k.finish(residual, laws.every_mode(), class)
+        });
+        laws.residual(&x, closing_x);
+        let closing_y = laws.kernel(|mut k| {
+            let (at, aim, within) = (k.algebraic(&x), k.parameter(&root), k.parameter(&near));
+            let off = k.subtract(at, aim);
+            let gap = k.subtract(within, off);
+            let sharp = k.parameter(&steepness);
+            let argument = k.scale(sharp, gap);
+            let switch = k.logistic(argument);
+            let (current, level) = (k.algebraic(&y), k.parameter(&base));
+            let lifted = k.subtract(current, level);
+            let residual = k.add(lifted, switch);
+            k.finish(residual, laws.every_mode(), class)
+        });
+        laws.residual(&y, closing_y);
+        body.add(laws.finish());
+        body.compile()
+    })
+    .expect("compiled");
+
+    let (x, y) = (
+        RowKind::Algebraic(name("x").into()),
+        RowKind::Algebraic(name("y").into()),
+    );
+    let mut packet = ParameterPacket::<SyntheticFixture>::new();
+    packet.within(admission_tolerance());
+    for (local, value) in [
+        ("synthetic.curve", 0.35),
+        ("synthetic.root", 1.0),
+        ("synthetic.near", 5e-12),
+        ("synthetic.steepness", 1e15),
+        ("synthetic.base", 2.0),
+    ] {
+        packet
+            .synthetic(key(local), Binding::Body, measure::<Dimensionless>(value), NOTE)
+            .expect("once");
+    }
+    packet
+        .start(x, measure::<Dimensionless>(2.0), NOTE)
+        .expect("once");
+    packet
+        .start(y, measure::<Dimensionless>(2.0), NOTE)
+        .expect("once");
+    packet.row_scale(y, measure::<Dimensionless>(3e12)).expect("once");
+    let lens = body.lens(Vec::new(), count(SECOND)).expect("a lens");
+    let core = ReferenceIntegrator::new(SECOND);
+    let store = MemoryStore::default();
+    let none = BoundaryPort::new(Vec::new()).expect("no event");
+    let admitted = admit_solved(&body, packet, none, &core, &lens, &store).expect("admitted");
+    let start = admitted.session.record().accepted();
+    let read = |kind| {
+        let row = (body.rows().iter())
+            .find(|row| row.kind() == kind)
+            .expect("declared");
+        hi(start.value(row.id()))
+    };
+    assert!(
+        (read(x) - 1.0).abs() <= 1e-9 && (read(y) - 1.0).abs() <= 1e-9,
+        "a kept move within twice the noise is made again fresh, so only fresh moves meet a convergence clause"
+    );
+}
