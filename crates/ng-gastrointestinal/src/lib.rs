@@ -521,6 +521,37 @@ fn share_exit<'b, Q: Substance>(
     Ok(())
 }
 
+/// Each salt's exit takes the one gate on the small intestine's chloride, so the feces carry no charge.
+fn unabsorbed<'b, 'k, Q: Substance, R>(
+    k: &mut Kernel<'b, 'k, Gi, Body>,
+    pair: &Pair<'b, Gi, R>,
+    stomach: &Pair<'b, Gi, Water>,
+    share: &Parameter<'b, Gi, Dimensionless>,
+    p: &Params<'b>,
+) -> Expr<'b, 'k, Gi, Rate<Q>> {
+    let emptied = emptied::<_, Q, _>(k, stomach, p);
+    let share = k.parameter(share);
+    let value = k.scale(emptied, share);
+    let lumen = gate::<_, Chloride, _>(k, pair, p, &p.chloride_half);
+    k.scale(value, lumen)
+}
+
+fn salt_exit<'b, Q: Substance>(
+    laws: &mut FragmentBuilder<'b, Gi>,
+    pair: &Pair<'b, Gi, Q>,
+    stomach: &Pair<'b, Gi, Water>,
+    share: &Parameter<'b, Gi, Dimensionless>,
+    p: &Params<'b>,
+) -> Result<(), AdmissionError> {
+    let class = class()?;
+    let rate = laws.kernel(|mut k| {
+        let value = unabsorbed::<Q, _>(&mut k, pair, stomach, share, p);
+        k.finish(value, laws.every_mode(), class)
+    });
+    laws.transfer(Transfer::new(pair, rate));
+    Ok(())
+}
+
 fn fecal_exits<'b>(
     laws: &mut FragmentBuilder<'b, Gi>,
     ports: &GastrointestinalPorts<'b>,
@@ -537,22 +568,16 @@ fn fecal_exits<'b>(
     let water = ports.boundary::<Feces<Water>>()?.route;
     share_exit(laws, &water, stomach, &water_share, p)?;
     let sodium = ports.boundary::<Feces<Sodium>>()?.route;
-    share_exit(laws, &sodium, stomach, &sodium_share, p)?;
+    salt_exit(laws, &sodium, stomach, &sodium_share, p)?;
     let potassium = ports.boundary::<Feces<Potassium>>()?.route;
-    share_exit(laws, &potassium, stomach, &potassium_share, p)?;
+    salt_exit(laws, &potassium, stomach, &potassium_share, p)?;
     let pair = ports.boundary::<Feces<Chloride>>()?.route;
     let rate = laws.kernel(|mut k| {
-        let with_sodium = emptied::<_, Sodium, _>(&mut k, stomach, p);
-        let r = k.parameter(&sodium_share);
-        let with_sodium = k.scale(with_sodium, r);
-        let with_potassium = emptied::<_, Potassium, _>(&mut k, stomach, p);
-        let r = k.parameter(&potassium_share);
-        let with_potassium = k.scale(with_potassium, r);
+        let with_sodium = unabsorbed::<Sodium, _>(&mut k, &pair, stomach, &sodium_share, p);
+        let with_potassium = unabsorbed::<Potassium, _>(&mut k, &pair, stomach, &potassium_share, p);
         let with_sodium: Expr<'_, '_, Gi, Rate<Chloride>> = k.as_dimension(with_sodium);
         let with_potassium: Expr<'_, '_, Gi, Rate<Chloride>> = k.as_dimension(with_potassium);
         let value = k.add(with_sodium, with_potassium);
-        let lumen = gate::<_, Chloride, _>(&mut k, &pair, p, &p.chloride_half);
-        let value = k.scale(value, lumen);
         k.finish(value, laws.every_mode(), class)
     });
     laws.transfer(Transfer::new(&pair, rate));

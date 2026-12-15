@@ -721,18 +721,19 @@ fn the_fecal_exits_take_their_shares_of_what_empties_and_chloride_leaves_with_it
         let read = rates(&layout.unknowns(&point));
         let [water, sodium, potassium] = [WATER, SODIUM, POTASSIUM].map(|at| layout.leaving(&read, MEAL[at]));
         close("water", water, UNABSORBED[0] * emptied(&point.stomach, WATER));
-        close("sodium", sodium, UNABSORBED[1] * emptied(&point.stomach, SODIUM));
+        let gate = lumen_chloride(&point);
+        close(
+            "sodium",
+            sodium,
+            UNABSORBED[1] * emptied(&point.stomach, SODIUM) * gate,
+        );
         close(
             "potassium",
             potassium,
-            UNABSORBED[2] * emptied(&point.stomach, POTASSIUM),
+            UNABSORBED[2] * emptied(&point.stomach, POTASSIUM) * gate,
         );
         let chloride = layout.leaving(&read, Species::Chloride);
-        let gate = lumen_chloride(&point);
-        let paired = UNABSORBED[1] * emptied(&point.stomach, SODIUM)
-            + UNABSORBED[2] * emptied(&point.stomach, POTASSIUM);
-        close("chloride", chloride, paired * gate);
-        close("chloride with its cations", chloride, (sodium + potassium) * gate);
+        close("chloride with its cations", chloride, sodium + potassium);
     })
 }
 

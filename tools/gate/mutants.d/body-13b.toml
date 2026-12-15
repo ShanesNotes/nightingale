@@ -81,11 +81,18 @@ test = "-p ng-validate --test gut_laws glucose_waits_for_the_lumens_sodium"
 [[mutant]]
 name = "gut-exit-chloride-ungated"
 path = "crates/ng-gastrointestinal/src/lib.rs"
-old = '''        let value = k.scale(value, lumen);
-        k.finish(value, laws.every_mode(), class)'''
-new = '''        let _ = lumen;
-        k.finish(value, laws.every_mode(), class)'''
+old = '''    let lumen = gate::<_, Chloride, _>(k, pair, p, &p.chloride_half);
+    k.scale(value, lumen)'''
+new = '''    let _ = gate::<_, Chloride, _>(k, pair, p, &p.chloride_half);
+    value'''
 test = "-p ng-validate --test gut_laws the_feces_take_no_chloride_the_stomach_does_not_empty_into_a_lumen_holding_none"
+
+[[mutant]]
+name = "gut-exit-sodium-ungated"
+path = "crates/ng-gastrointestinal/src/lib.rs"
+old = '''    salt_exit(laws, &sodium, stomach, &sodium_share, p)?;'''
+new = '''    share_exit(laws, &sodium, stomach, &sodium_share, p)?;'''
+test = "-p ng-validate --test gut_laws the_feces_carry_no_charge_and_no_salt_out_of_a_lumen_holding_no_chloride"
 
 [[mutant]]
 name = "gut-drag-sodium-share-unbounded"
