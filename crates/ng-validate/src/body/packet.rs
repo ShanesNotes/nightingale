@@ -1248,8 +1248,8 @@ fn skin_bed(packet: &mut ParameterPacket<SyntheticFixture>) -> Result<(), Admiss
 /// and its width `b_sw` against the skin's temperature (MT-036), the width `w` of `smooth_min(E_rsw, E_max, w)`
 /// (MT-029), and the concentration each salt rides at on the secreted sweat, its floor `c_0` and slope `k_c`, sodium's
 /// (MT-037, MT-038) and chloride's (MT-039, MT-040). Model defaults: the sweat gland's `ln 2`, with no row, and
-/// chloride's floor and slope at sodium's values, so the sweat carries no net charge, as the gut's salts carry none and
-/// the body's charge holds to its closure.
+/// chloride's floor and slope at sodium's values, so the sweat carries no net charge, as the gut's salts carry none
+/// across the body's edge and the body's charge holds to its closure.
 fn sweat(packet: &mut ParameterPacket<SyntheticFixture>) -> Result<(), AdmissionError> {
     let body = Binding::Body;
     set::<Rate<Water>>(packet, "mt.sweat-gland-maximal-rate", body, 0.1)?;
