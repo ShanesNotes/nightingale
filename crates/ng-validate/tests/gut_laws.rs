@@ -844,6 +844,50 @@ fn the_feces_carry_no_charge_and_no_salt_out_of_a_lumen_holding_no_chloride()
     })
 }
 
+/// Absorption is read on the gut bed's plasma, which no other row of the fixture moves, so the bound is 1e-12 of the
+/// three salt rows' gross there. The paired point's linear term is zero, so its absorption carries no charge.
+#[test]
+fn absorption_carries_no_charge_but_the_gated_linear_term_and_no_salt_out_of_a_lumen_holding_no_chloride()
+-> Result<(), InitializationFailure> {
+    let mut low = Point::base();
+    low.intestine[CHLORIDE] = 0.05;
+    let bare = lumen_holding(&[WATER, SODIUM, POTASSIUM, GLUCOSE]);
+    let mut plasma_low = Point::base();
+    plasma_low.plasma[1 + osmotic(Species::Chloride)] = 0.05;
+    let mut paired = Point::base();
+    paired.intestine[WATER] = 192.0;
+    paired.intestine[SODIUM] = 96.0;
+    paired.intestine[POTASSIUM] = 32.0;
+    paired.intestine[CHLORIDE] = 128.0;
+    let salts = [Species::Sodium, Species::Potassium, Species::Chloride];
+    read(&[], |layout, rates| {
+        assert_eq!(unpaired(&paired), 0.0);
+        for (what, point) in [
+            ("base", Point::base()),
+            ("low in chloride", low),
+            ("no chloride", bare),
+            ("plasma low in chloride", plasma_low),
+            ("paired", paired),
+        ] {
+            let read = rates(&layout.unknowns(&point));
+            let [sodium, potassium, chloride] =
+                salts.map(|species| layout.rate(&read, Pool::Plasma, species));
+            let bound = 1e-12 * (sodium.abs() + potassium.abs() + chloride.abs());
+            let charge = sodium + potassium - chloride;
+            let linear = -chloride_gates(&point) * unpaired(&point);
+            assert!(
+                (charge - linear).abs() <= bound,
+                "{what}: absorption carries {charge} of charge against {linear}, over {bound}"
+            );
+            if point.intestine[CHLORIDE] == 0.0 {
+                for (species, rate) in [(Species::Sodium, sodium), (Species::Potassium, potassium)] {
+                    assert!(rate.abs() <= bound, "{what}: {species:?} is absorbed at {rate}");
+                }
+            }
+        }
+    })
+}
+
 #[test]
 fn a_fecal_or_drag_share_above_one_is_refused() -> Result<(), InitializationFailure> {
     let body = compiled()?;
