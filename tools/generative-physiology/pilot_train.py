@@ -1,4 +1,4 @@
-"""CUDA bf16 multimodal Yin CFM trainer and L3-decoupled fp64 stoichiometric RK4 fitter."""
+"""CUDA bf16 multimodal Belief CFM trainer and L3-decoupled fp64 stoichiometric RK4 fitter."""
 from __future__ import annotations
 
 import argparse
@@ -26,7 +26,7 @@ from pilot_eval import (
     select_maneuver_eig,
     split_pool_initial,
 )
-from yinyang import derive_inference_key
+from belief import derive_inference_key
 
 ALL_S_POOLS = (
     "right_atrium_water",
@@ -437,7 +437,7 @@ def _build_cond_inputs(dataset: dict[str, Any], np, stats: dict[str, Any] | None
     return seqs_norm, ctxs_norm, stats
 
 
-def _extract_yin_targets(dataset: dict[str, Any], np):
+def _extract_belief_targets(dataset: dict[str, Any], np):
     rows = []
     for c in dataset["cases"]:
         vec = [float(c["c_targets"][f]) for f in C_FIELDS]
@@ -452,13 +452,13 @@ def _extract_yin_targets(dataset: dict[str, Any], np):
     return np.array(rows, dtype=np.float32)
 
 
-def train_and_infer_yin(
+def train_and_infer_belief(
     dataset: dict[str, Any],
     artifact_digest: str,
     n_particles: int = 64,
     device: str = "cuda",
 ) -> dict[str, Any]:
-    """Trains Yin multimodal encoder + 16-step CFM in CUDA bf16/fp32-master and draws keyed particles."""
+    """Trains Belief multimodal encoder + 16-step CFM in CUDA bf16/fp32-master and draws keyed particles."""
     np, torch, nn, F = _ml()
     torch.manual_seed(20261214)
     np.random.seed(20261214)
@@ -467,7 +467,7 @@ def train_and_infer_yin(
         torch.cuda.reset_peak_memory_stats(dev)
 
     seqs_norm, ctxs_norm, in_stats = _build_cond_inputs(dataset, np)
-    y_all = _extract_yin_targets(dataset, np)
+    y_all = _extract_belief_targets(dataset, np)
     train_idx = [i for i, c in enumerate(dataset["cases"]) if c["split"] == "train"]
     y_train = y_all[train_idx]
     y_mean = y_train.mean(axis=0)
@@ -475,7 +475,7 @@ def train_and_infer_yin(
     y_norm = (y_all - y_mean) / y_std
     target_dim = y_all.shape[1]
 
-    class MultimodalYinCFM(nn.Module):
+    class MultimodalBeliefCFM(nn.Module):
         def __init__(self, ctx_dim: int, out_dim: int, width: int = 256) -> None:
             super().__init__()
             self.seq_conv = nn.Sequential(
@@ -532,7 +532,7 @@ def train_and_infer_yin(
                 h = h + blk(h)
             return self.head(h)
 
-    model = MultimodalYinCFM(ctxs_norm.shape[1], target_dim, width=256).to(dev)
+    model = MultimodalBeliefCFM(ctxs_norm.shape[1], target_dim, width=256).to(dev)
     param_count = sum(p.numel() for p in model.parameters())
     opt = torch.optim.AdamW(model.parameters(), lr=1e-3, weight_decay=2e-2)
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=350)
@@ -688,7 +688,7 @@ def train_and_infer_yin(
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Train GP 19 slice RK4 kernel and Yin CFM on CUDA")
+    parser = argparse.ArgumentParser(description="Train GP 19 slice RK4 kernel and Belief CFM on CUDA")
     parser.add_argument("--dataset", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--device", default="cuda")
@@ -699,7 +699,9 @@ def main(argv: list[str] | None = None) -> int:
     l3_digest = verify_l3_observation_seed_invariance(dataset, device=args.device)
     kernel_params = fit_decoupled_rk4_kernel(_extract_rk4_training_view(dataset), device=args.device)
     kernel_digest = _rk4_canonical_digest(kernel_params)
-    yin_out = train_and_infer_yin(dataset, artifact_digest=kernel_digest, n_particles=args.particles, device=args.device)
+    belief_out = train_and_infer_belief(
+        dataset, artifact_digest=kernel_digest, n_particles=args.particles, device=args.device
+    )
 
     artifact = {
         "schema": SCHEMA_VERSION,
@@ -707,8 +709,8 @@ def main(argv: list[str] | None = None) -> int:
         "l3_seed_invariance_digest": l3_digest,
         "kernel_digest": kernel_digest,
         "kernel_params": kernel_params,
-        "yin_summary": {k: v for k, v in yin_out.items() if k != "predictions"},
-        "yin_predictions": yin_out["predictions"],
+        "belief_summary": {k: v for k, v in belief_out.items() if k != "predictions"},
+        "belief_predictions": belief_out["predictions"],
     }
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_bytes(json.dumps(artifact, sort_keys=True).encode("utf-8"))
@@ -718,10 +720,10 @@ def main(argv: list[str] | None = None) -> int:
                 "l3_seed_invariance_digest": l3_digest,
                 "kernel_digest": kernel_digest,
                 "train_rk4_loss": kernel_params["train_rk4_loss"],
-                "yin_param_count": yin_out["param_count"],
-                "peak_vram_mib": yin_out["peak_vram_mib"],
-                "p50_belief_eig_ms": yin_out["p50_belief_eig_ms"],
-                "p95_belief_eig_ms": yin_out["p95_belief_eig_ms"],
+                "belief_param_count": belief_out["param_count"],
+                "peak_vram_mib": belief_out["peak_vram_mib"],
+                "p50_belief_eig_ms": belief_out["p50_belief_eig_ms"],
+                "p95_belief_eig_ms": belief_out["p95_belief_eig_ms"],
             }
         )
     )

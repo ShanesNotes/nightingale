@@ -1391,16 +1391,16 @@ def _sample_binding(as_of_ns: str = "1000000000") -> dict:
     }
 
 
-class YinYangSchema(unittest.TestCase):
+class BeliefSchema(unittest.TestCase):
     def test_accepts_signed_ask_belief_readout_and_refusal(self) -> None:
-        import yinyang
+        import belief
 
-        schema = yinyang.load_schema()
+        schema = belief.load_schema()
         support = {"status": "inside_support", "distance": 0.12, "excursion_count": 0, "clamped": False}
         binding = _sample_binding()
         messages = [
             {
-                "schema_version": "ng.yin-yang/1",
+                "schema_version": "ng.belief/1",
                 "kind": "ask",
                 "ask_id": "ask-01",
                 "horizon_ns": "300000000000",
@@ -1412,7 +1412,7 @@ class YinYangSchema(unittest.TestCase):
                 "binding": binding,
             },
             {
-                "schema_version": "ng.yin-yang/1",
+                "schema_version": "ng.belief/1",
                 "kind": "belief",
                 "ask_id": "ask-01",
                 "provenance": "approximate",
@@ -1428,7 +1428,7 @@ class YinYangSchema(unittest.TestCase):
                 "binding": binding,
             },
             {
-                "schema_version": "ng.yin-yang/1",
+                "schema_version": "ng.belief/1",
                 "kind": "readout",
                 "ask_id": "ask-01",
                 "provenance": "validated",
@@ -1438,7 +1438,7 @@ class YinYangSchema(unittest.TestCase):
                 "binding": binding,
             },
             {
-                "schema_version": "ng.yin-yang/1",
+                "schema_version": "ng.belief/1",
                 "kind": "refusal",
                 "ask_id": "ask-01",
                 "reason_code": "untrusted_checkpoint",
@@ -1447,16 +1447,16 @@ class YinYangSchema(unittest.TestCase):
             },
         ]
         for msg in messages:
-            signed = yinyang.sign_message(msg)
-            yinyang.validate_message(signed, schema)
+            signed = belief.sign_message(msg)
+            belief.validate_message(signed, schema)
 
     def test_refuses_tampered_digest_numeric_ns_missing_action_kind_clamping_or_command_keys(self) -> None:
-        import json, yinyang
+        import json, belief
 
-        schema = yinyang.load_schema()
-        base = yinyang.sign_message(
+        schema = belief.load_schema()
+        base = belief.sign_message(
             {
-                "schema_version": "ng.yin-yang/1",
+                "schema_version": "ng.belief/1",
                 "kind": "belief",
                 "ask_id": "ask-02",
                 "provenance": "untested",
@@ -1474,40 +1474,40 @@ class YinYangSchema(unittest.TestCase):
 
         tampered = dict(base)
         tampered["ask_id"] = "ask-tampered"
-        with self.assertRaises(yinyang.YinYangError):
-            yinyang.validate_message(tampered, schema)
+        with self.assertRaises(belief.BeliefSeamError):
+            belief.validate_message(tampered, schema)
 
         bad_ns = json.loads(json.dumps(base))
         bad_ns["gain_ranking"][0]["delay_ns"] = 2000000000
-        with self.assertRaises(yinyang.YinYangError):
-            yinyang.validate_message(yinyang.sign_message(bad_ns), schema)
+        with self.assertRaises(belief.BeliefSeamError):
+            belief.validate_message(belief.sign_message(bad_ns), schema)
 
         missing_action_kind = json.loads(json.dumps(base))
         del missing_action_kind["gain_ranking"][0]["action_kind"]
-        with self.assertRaises(yinyang.YinYangError):
-            yinyang.validate_message(yinyang.sign_message(missing_action_kind), schema)
+        with self.assertRaises(belief.BeliefSeamError):
+            belief.validate_message(belief.sign_message(missing_action_kind), schema)
 
         command_leak = json.loads(json.dumps(base))
         command_leak["set_state"] = {"pool_0": 100.0}
-        with self.assertRaises(yinyang.YinYangError):
-            yinyang.validate_message(yinyang.sign_message(command_leak), schema)
+        with self.assertRaises(belief.BeliefSeamError):
+            belief.validate_message(belief.sign_message(command_leak), schema)
 
         clamped_msg = json.loads(json.dumps(base))
         clamped_msg["support"]["clamped"] = True
-        with self.assertRaises(yinyang.YinYangError):
-            yinyang.validate_message(yinyang.sign_message(clamped_msg), schema)
+        with self.assertRaises(belief.BeliefSeamError):
+            belief.validate_message(belief.sign_message(clamped_msg), schema)
 
 
 class RuleChecksGP19(unittest.TestCase):
     def test_l1_l3_l4_l5_l10_and_l11_positive_and_refusals(self) -> None:
-        import yinyang
+        import belief
 
         # L1: host checkpoint SHA-256 binding
         ckpt = b"synthetic-checkpoint-payload"
         digest = hashlib.sha256(ckpt).hexdigest()
-        yinyang.verify_checkpoint_binding(ckpt, digest)
-        with self.assertRaisesRegex(yinyang.YinYangError, "L1"):
-            yinyang.verify_checkpoint_binding(ckpt + b"\x00", digest)
+        belief.verify_checkpoint_binding(ckpt, digest)
+        with self.assertRaisesRegex(belief.BeliefSeamError, "L1"):
+            belief.verify_checkpoint_binding(ckpt + b"\x00", digest)
 
         # L3: advance signature + cadence invariance
         def clean_advance(state, traits, until_ns):
@@ -1522,21 +1522,21 @@ class RuleChecksGP19(unittest.TestCase):
         def obs_advance(state, obs, until_ns):
             return state
 
-        yinyang.check_advance_signature(clean_advance)
+        belief.check_advance_signature(clean_advance)
         for bad_fn in (leaky_advance, cadence_advance, obs_advance):
-            with self.assertRaisesRegex(yinyang.YinYangError, "L3"):
-                yinyang.check_advance_signature(bad_fn)
-        yinyang.check_cadence_invariance(b"state-bytes", b"state-bytes")
-        with self.assertRaisesRegex(yinyang.YinYangError, "L3"):
-            yinyang.check_cadence_invariance(b"state-a", b"state-b")
+            with self.assertRaisesRegex(belief.BeliefSeamError, "L3"):
+                belief.check_advance_signature(bad_fn)
+        belief.check_cadence_invariance(b"state-bytes", b"state-bytes")
+        with self.assertRaisesRegex(belief.BeliefSeamError, "L3"):
+            belief.check_cadence_invariance(b"state-a", b"state-b")
 
         # L4: domain-separated key & AST scan for unkeyed randomness (including aliases and None generator)
-        k1 = yinyang.derive_inference_key(seal("art"), seal("snap"), "ask-1", 0)
-        k2 = yinyang.derive_inference_key(seal("art"), seal("snap"), "ask-1", 1)
+        k1 = belief.derive_inference_key(seal("art"), seal("snap"), "ask-1", 0)
+        k2 = belief.derive_inference_key(seal("art"), seal("snap"), "ask-1", 1)
         self.assertEqual(len(k1), 64)
         self.assertNotEqual(k1, k2)
-        self.assertEqual(yinyang.scan_unkeyed_randomness("x = torch.randn(4, generator=gen)\n"), [])
-        self.assertEqual(yinyang.scan_unkeyed_randomness("rng = np.random.default_rng(42)\n"), [])
+        self.assertEqual(belief.scan_unkeyed_randomness("x = torch.randn(4, generator=gen)\n"), [])
+        self.assertEqual(belief.scan_unkeyed_randomness("rng = np.random.default_rng(42)\n"), [])
         for bad_src in (
             "x = random.random()\n",
             "from random import random\nx = random()\n",
@@ -1545,16 +1545,16 @@ class RuleChecksGP19(unittest.TestCase):
             "x = torch.randn(4)\n",
             "x = torch.randn(4, generator=None)\n",
         ):
-            self.assertTrue(yinyang.scan_unkeyed_randomness(bad_src), bad_src)
+            self.assertTrue(belief.scan_unkeyed_randomness(bad_src), bad_src)
 
         # L5: full == chunked == checkpoint-resumed bitwise
-        yinyang.check_replay_bitwise(b"0123", b"0123", b"0123")
-        with self.assertRaisesRegex(yinyang.YinYangError, "L5"):
-            yinyang.check_replay_bitwise(b"0123", b"0124", b"0123")
+        belief.check_replay_bitwise(b"0123", b"0123", b"0123")
+        with self.assertRaisesRegex(belief.BeliefSeamError, "L5"):
+            belief.check_replay_bitwise(b"0123", b"0124", b"0123")
 
         # L10: artifact manifest binding & refusals
         weights = b"synthetic-weights"
-        manifest = yinyang.sign_artifact_manifest(
+        manifest = belief.sign_artifact_manifest(
             {
                 "schema_version": 1,
                 "artifact_kind": "gp_model",
@@ -1578,7 +1578,7 @@ class RuleChecksGP19(unittest.TestCase):
                 "feature_accounting": None,
             }
         )
-        yinyang.validate_artifact_manifest(
+        belief.validate_artifact_manifest(
             manifest,
             active_frozen_digest=seal("frozen"),
             expected_model_hash=seal("model"),
@@ -1586,63 +1586,63 @@ class RuleChecksGP19(unittest.TestCase):
             weights_bytes=weights,
             engine_law_sources={"Toro 2021"},
         )
-        with self.assertRaisesRegex(yinyang.YinYangError, "L10"):
-            yinyang.validate_artifact_manifest(manifest, expected_model_hash=seal("other-model"))
-        with self.assertRaisesRegex(yinyang.YinYangError, "L10"):
-            yinyang.validate_artifact_manifest(manifest, active_frozen_digest=seal("other-frozen"))
-        with self.assertRaisesRegex(yinyang.YinYangError, "CorruptArtifact"):
-            yinyang.validate_artifact_manifest(manifest, weights_bytes=weights + b"!")
-        with self.assertRaisesRegex(yinyang.YinYangError, "L7"):
-            yinyang.validate_artifact_manifest(manifest, engine_law_sources={"Smith 1994 Tilt"})
+        with self.assertRaisesRegex(belief.BeliefSeamError, "L10"):
+            belief.validate_artifact_manifest(manifest, expected_model_hash=seal("other-model"))
+        with self.assertRaisesRegex(belief.BeliefSeamError, "L10"):
+            belief.validate_artifact_manifest(manifest, active_frozen_digest=seal("other-frozen"))
+        with self.assertRaisesRegex(belief.BeliefSeamError, "CorruptArtifact"):
+            belief.validate_artifact_manifest(manifest, weights_bytes=weights + b"!")
+        with self.assertRaisesRegex(belief.BeliefSeamError, "L7"):
+            belief.validate_artifact_manifest(manifest, engine_law_sources={"Smith 1994 Tilt"})
 
         bad_outside = dict(manifest)
         bad_outside["outside_checks"] = [{"claim_mode": "direction_only"}]
-        with self.assertRaisesRegex(yinyang.YinYangError, "L7"):
-            yinyang.validate_artifact_manifest(yinyang.sign_artifact_manifest(bad_outside))
+        with self.assertRaisesRegex(belief.BeliefSeamError, "L7"):
+            belief.validate_artifact_manifest(belief.sign_artifact_manifest(bad_outside))
 
         clinical_on_syn = dict(manifest)
         clinical_on_syn["outside_checks"] = [{"citation": "Smith 1994 Tilt", "source_set_tag": "outside", "claim_mode": "clinical_magnitude"}]
-        with self.assertRaisesRegex(yinyang.YinYangError, "L7"):
-            yinyang.validate_artifact_manifest(
-                yinyang.sign_artifact_manifest(clinical_on_syn),
+        with self.assertRaisesRegex(belief.BeliefSeamError, "L7"):
+            belief.validate_artifact_manifest(
+                belief.sign_artifact_manifest(clinical_on_syn),
                 teacher_packet_kind="synthetic_fixture",
             )
 
         bad_nonconserving = dict(manifest)
         bad_nonconserving["conserving"] = False
         bad_nonconserving["reduction_digest"] = "not a sha"
-        with self.assertRaisesRegex(yinyang.YinYangError, "L10"):
-            yinyang.validate_artifact_manifest(yinyang.sign_artifact_manifest(bad_nonconserving))
+        with self.assertRaisesRegex(belief.BeliefSeamError, "L10"):
+            belief.validate_artifact_manifest(belief.sign_artifact_manifest(bad_nonconserving))
 
         bad_frozen = dict(manifest)
         bad_frozen["frozen_digest"] = "invalid"
-        with self.assertRaisesRegex(yinyang.YinYangError, "L10"):
-            yinyang.validate_artifact_manifest(yinyang.sign_artifact_manifest(bad_frozen))
+        with self.assertRaisesRegex(belief.BeliefSeamError, "L10"):
+            belief.validate_artifact_manifest(belief.sign_artifact_manifest(bad_frozen))
 
         bad_kind = dict(manifest)
         bad_kind["artifact_kind"] = "gp_modle"
         bad_kind["outside_checks"] = []
         bad_kind["claim_label"] = "validated"
         bad_kind["claim_level"] = 5
-        with self.assertRaisesRegex(yinyang.YinYangError, "L10"):
-            yinyang.validate_artifact_manifest(yinyang.sign_artifact_manifest(bad_kind))
+        with self.assertRaisesRegex(belief.BeliefSeamError, "L10"):
+            belief.validate_artifact_manifest(belief.sign_artifact_manifest(bad_kind))
 
         # L11: support cutoff invariance & outside_support stratum check
-        yinyang.check_support_invariance_and_strata(
+        belief.check_support_invariance_and_strata(
             {"clamped": False, "excursion_count": 3},
             {"strata": {"inside_support": {}, "outside_support": {}, "all": {}}},
             b"same",
             b"same",
         )
-        with self.assertRaisesRegex(yinyang.YinYangError, "L11"):
-            yinyang.check_support_invariance_and_strata(
+        with self.assertRaisesRegex(belief.BeliefSeamError, "L11"):
+            belief.check_support_invariance_and_strata(
                 {"clamped": False, "excursion_count": 3},
                 {"strata": {"inside_support": {}, "all": {}}},
                 b"same",
                 b"same",
             )
-        with self.assertRaisesRegex(yinyang.YinYangError, "L11"):
-            yinyang.check_support_invariance_and_strata(
+        with self.assertRaisesRegex(belief.BeliefSeamError, "L11"):
+            belief.check_support_invariance_and_strata(
                 {"clamped": True, "excursion_count": 0},
                 {"strata": {"inside_support": {}, "all": {}}},
                 b"same",
@@ -1872,8 +1872,8 @@ class GP19PilotUnitTests(unittest.TestCase):
         )
         self.assertEqual(res_passive["best_action"], "passive_observation")
 
-    def test_sbc_tarp_and_pilot_yinyang_messages(self) -> None:
-        import pilot_eval, yinyang
+    def test_sbc_tarp_and_pilot_belief_messages(self) -> None:
+        import pilot_eval, belief
 
         truths = [
             {"rate_rise": 0.20, "pressure_fall": 8.0, "late_rate": 0.10, "late_pressure": -1.0},
@@ -1915,7 +1915,7 @@ class GP19PilotUnitTests(unittest.TestCase):
             }
         ] * 16
         eig = {"best_action": "passive_observation", "info_gains": {"passive_observation": 0.0}, "utilities": {"passive_observation": 0.0}}
-        msgs = pilot_eval.build_pilot_yinyang_messages(
+        msgs = pilot_eval.build_pilot_belief_messages(
             case,
             "0123456789abcdef" * 2 + "01234567",
             "b" * 64,
@@ -1927,7 +1927,7 @@ class GP19PilotUnitTests(unittest.TestCase):
             eig,
         )
         for msg in msgs.values():
-            yinyang.validate_message(msg)
+            belief.validate_message(msg)
 
         k_bounds = {"support_min": [10.0] * 7, "support_max": [5000.0] * 7}
         sup_ok = pilot_eval.compute_support_diagnostics([[100.0] * 7], k_bounds)

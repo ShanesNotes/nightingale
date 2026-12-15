@@ -1,4 +1,4 @@
-"""Pure-stdlib 2x2 attribution metrics, Rust RK4 spec/runner, EIG selector, and ng.yin-yang/1 messages."""
+"""Pure-stdlib 2x2 attribution metrics, Rust RK4 spec/runner, EIG selector, and ng.belief/1 messages."""
 from __future__ import annotations
 
 import argparse
@@ -18,7 +18,7 @@ if str(HERE) not in sys.path:
 
 from capture import read_table
 from pilot_library import branch_train_checkpoints_for_challenges
-from yinyang import (
+from belief import (
     derive_inference_key,
     sign_artifact_manifest,
     sign_message,
@@ -26,7 +26,7 @@ from yinyang import (
     validate_message,
 )
 
-SCHEMA_VERSION = "ng.yin-yang/1"
+SCHEMA_VERSION = "ng.belief/1"
 
 C_FIELDS = ("rate_rise", "pressure_fall", "late_rate", "late_pressure")
 S_FIELDS = (
@@ -544,7 +544,7 @@ def compute_support_diagnostics(
     }
 
 
-def build_pilot_yinyang_messages(
+def build_pilot_belief_messages(
     case: dict[str, Any],
     engine_commit: str,
     artifact_digest: str,
@@ -559,7 +559,7 @@ def build_pilot_yinyang_messages(
     provenance: str = "approximate",
     claim_mode: str = "direction_only",
 ) -> dict[str, dict[str, Any]]:
-    """Constructs and validates ng.yin-yang/1 ask, belief, and readout messages for a pilot case."""
+    """Constructs and validates ng.belief/1 ask, belief, and readout messages for a pilot case."""
     ask_id = f"gp19-{case['case_id']}-ask"
     snap_digest = case["snapshot"]["snapshot_digest"]
     binding = {
@@ -789,13 +789,13 @@ def evaluate_pilot(
     driver: Path,
     work_dir: Path,
 ) -> dict[str, Any]:
-    """Computes full 2x2 matrix, SBC/TARP, floor margins, closed-loop EIG, and ng.yin-yang/1 checks."""
+    """Computes full 2x2 matrix, SBC/TARP, floor margins, closed-loop EIG, and ng.belief/1 checks."""
     train_cases = [c for c in dataset["cases"] if c["split"] == "train"]
     heldout = [c for c in dataset["cases"] if c["split"] != "train"]
     novel_cases = [c for c in heldout if c["split"] == "heldout_novel_history"]
     offgrid_cases = [c for c in heldout if c["split"] == "heldout_offgrid_timing"]
     kernel_params = artifact["kernel_params"]
-    yin_preds = artifact["yin_predictions"]
+    belief_preds = artifact["belief_predictions"]
 
     offgrid_branch_pairs: list[tuple[str, str]] = []
     offgrid_weights_map: dict[str, list[tuple[str, float]]] = {}
@@ -838,13 +838,13 @@ def evaluate_pilot(
     row4_ens: dict[str, list[dict[str, float]]] = {}
     s_preds: dict[str, dict[str, float]] = {}
 
-    def adapt_yin_posture(yp_rec: dict[str, Any], posture: str) -> list[dict[str, float]]:
+    def adapt_belief_posture(bp_rec: dict[str, Any], posture: str) -> list[dict[str, float]]:
         if posture == "stand":
-            return yp_rec["c_particles"]
+            return bp_rec["c_particles"]
         out_p = []
-        d_post = yp_rec["diag_particles"][posture]
-        d_stand = yp_rec["diag_particles"]["stand"]
-        for cp, dp, ds in zip(yp_rec["c_particles"], d_post, d_stand):
+        d_post = bp_rec["diag_particles"][posture]
+        d_stand = bp_rec["diag_particles"]["stand"]
+        for cp, dp, ds in zip(bp_rec["c_particles"], d_post, d_stand):
             r_ratio = min(1.25, max(0.15, dp["rate_rise"] / max(abs(ds["rate_rise"]), 0.05)))
             p_ratio = min(1.25, max(0.15, dp["pressure_fall"] / max(abs(ds["pressure_fall"]), 0.5)))
             out_p.append(
@@ -880,11 +880,11 @@ def evaluate_pilot(
             row1_preds[cid] = row1_offgrid_preds[cid]
             row1_ens[cid] = [dict(row1_offgrid_preds[cid]) for _ in range(64)]
 
-        yp = yin_preds[cid]
-        c_row2 = adapt_yin_posture(yp, c["challenge_posture"])
+        bp = belief_preds[cid]
+        c_row2 = adapt_belief_posture(bp, c["challenge_posture"])
         row2_ens[cid] = c_row2
         row2_preds[cid] = _weighted_c_mean(c_row2)
-        s_preds[cid] = _weighted_s_mean(yp["s_particles"])
+        s_preds[cid] = _weighted_s_mean(bp["s_particles"])
 
         z300_ret = _resample_train_states(train_cases, ws, n_particles=64)
         m0 = [[0.0] * N_MEMORIES for _ in range(64)]
@@ -906,9 +906,9 @@ def evaluate_pilot(
         rk4_4 = rollout_c_via_rust(
             driver,
             kernel_params,
-            yp["z300_particles"],
-            [[0.0] * N_MEMORIES for _ in range(len(yp["z300_particles"]))],
-            [[0.0] * N_TRAITS for _ in range(len(yp["z300_particles"]))],
+            bp["z300_particles"],
+            [[0.0] * N_MEMORIES for _ in range(len(bp["z300_particles"]))],
+            [[0.0] * N_TRAITS for _ in range(len(bp["z300_particles"]))],
             c["posture_at_as_of"],
             c["challenge_posture"],
             c["challenge_ms"],
@@ -955,7 +955,7 @@ def evaluate_pilot(
         {
             "schema_version": 1,
             "artifact_kind": "gp_model",
-            "family": "gp19_yin_rk4_slice",
+            "family": "gp19_belief_rk4_slice",
             "claim_label": "approximate",
             "claim_level": "direction_only",
             "conserving": True,
@@ -970,7 +970,7 @@ def evaluate_pilot(
             "train_script_sha256": train_script_sha,
             "training_seed": 20261214,
             "runtime_env_digest": hashlib.sha256(sys.version.encode("utf-8")).hexdigest(),
-            "weights_sha256": artifact["yin_summary"]["weights_sha256"],
+            "weights_sha256": artifact["belief_summary"]["weights_sha256"],
             "outside_checks": [
                 {
                     "citation": "unmet-independent-outside-physiology-synthetic-teacher-only",
@@ -1003,7 +1003,7 @@ def evaluate_pilot(
     eig_selected_preds = []
     eig_random_preds = []
     eig_choices = []
-    yinyang_messages_validated = 0
+    belief_messages_validated = 0
     support_diagnostics = {}
 
     def measured_diag_obs(case_rec: dict[str, Any], action: str) -> dict[str, float]:
@@ -1016,14 +1016,14 @@ def evaluate_pilot(
 
     for c in heldout:
         cid = c["case_id"]
-        yp = yin_preds[cid]
-        support_diag = compute_support_diagnostics(yp["z300_particles"], kernel_params)
+        bp = belief_preds[cid]
+        support_diag = compute_support_diagnostics(bp["z300_particles"], kernel_params)
         support_diagnostics[cid] = support_diag
-        c_eval_parts = adapt_yin_posture(yp, c["challenge_posture"])
+        c_eval_parts = adapt_belief_posture(bp, c["challenge_posture"])
         eig_res = select_maneuver_eig(
-            c_eval_parts, yp["diag_particles"], noise_diag, posture_at_as_of=c["posture_at_as_of"]
+            c_eval_parts, bp["diag_particles"], noise_diag, posture_at_as_of=c["posture_at_as_of"]
         )
-        msgs = build_pilot_yinyang_messages(
+        msgs = build_pilot_belief_messages(
             c,
             engine_commit=dataset["source_commit"],
             artifact_digest=manifest["artifact_digest"],
@@ -1031,14 +1031,14 @@ def evaluate_pilot(
             model_hash=model_hash,
             packet_hashes_digest=zero_sha,
             c_particles=c_eval_parts,
-            s_particles=yp["s_particles"],
+            s_particles=bp["s_particles"],
             eig_result=eig_res,
             support=support_diag,
             floor_bounds=calib_floor_bounds,
         )
         for m in msgs.values():
             validate_message(m)
-            yinyang_messages_validated += 1
+            belief_messages_validated += 1
 
         prior_mean = _weighted_c_mean(c_eval_parts)
         eig_passive_preds.append(prior_mean)
@@ -1050,7 +1050,7 @@ def evaluate_pilot(
         else:
             obs_meas = measured_diag_obs(c, act)
             eig_selected_preds.append(
-                update_belief_with_maneuver_obs(c_eval_parts, yp["diag_particles"][act], obs_meas, noise_diag)
+                update_belief_with_maneuver_obs(c_eval_parts, bp["diag_particles"][act], obs_meas, noise_diag)
             )
 
         avail_acts = [a for a in ("sit", "tilt", "stand") if a != c["posture_at_as_of"]]
@@ -1058,25 +1058,25 @@ def evaluate_pilot(
         rand_act = avail_acts[rand_idx]
         rand_meas = measured_diag_obs(c, rand_act)
         eig_random_preds.append(
-            update_belief_with_maneuver_obs(c_eval_parts, yp["diag_particles"][rand_act], rand_meas, noise_diag)
+            update_belief_with_maneuver_obs(c_eval_parts, bp["diag_particles"][rand_act], rand_meas, noise_diag)
         )
 
     truths_all = [c["c_targets"] for c in heldout]
-    beelink_bench = _benchmark_beelink_rk4(driver, kernel_params, yin_preds[heldout[0]["case_id"]]["z300_particles"])
+    beelink_bench = _benchmark_beelink_rk4(driver, kernel_params, belief_preds[heldout[0]["case_id"]]["z300_particles"])
     report = {
         "schema": SCHEMA_VERSION,
         "dataset_source_commit": dataset["source_commit"],
         "kernel_digest": artifact["kernel_digest"],
         "l3_seed_invariance_digest": artifact["l3_seed_invariance_digest"],
         "artifact_manifest": manifest,
-        "yinyang_messages_validated": yinyang_messages_validated,
-        "yin_ryzen_summary": artifact["yin_summary"],
+        "belief_messages_validated": belief_messages_validated,
+        "belief_ryzen_summary": artifact["belief_summary"],
         "beelink_rk4_benchmark": beelink_bench,
         "matrix_2x2": {
             "row1_retrieval_engine_branch": eval_row(row1_preds, row1_ens),
-            "row2_yin_direct": eval_row(row2_preds, row2_ens),
+            "row2_belief_direct": eval_row(row2_preds, row2_ens),
             "row3_retrieval_fp64_rk4": eval_row(row3_preds, row3_ens),
-            "row4_yin_fp64_rk4": eval_row(row4_preds, row4_ens),
+            "row4_belief_fp64_rk4": eval_row(row4_preds, row4_ens),
         },
         "s_targets_unscored_heldout": summarize_s_errors([c["s_targets"] for c in heldout], [s_preds[c["case_id"]] for c in heldout]),
         "closed_loop_eig": {
@@ -1110,11 +1110,11 @@ def main(argv: list[str] | None = None) -> int:
             json.dumps(
                 {
                     "row1_rmse": report["matrix_2x2"]["row1_retrieval_engine_branch"]["all_heldout"]["overall_rmse"],
-                    "row2_rmse": report["matrix_2x2"]["row2_yin_direct"]["all_heldout"]["overall_rmse"],
+                    "row2_rmse": report["matrix_2x2"]["row2_belief_direct"]["all_heldout"]["overall_rmse"],
                     "row3_rmse": report["matrix_2x2"]["row3_retrieval_fp64_rk4"]["all_heldout"]["overall_rmse"],
-                    "row4_rmse": report["matrix_2x2"]["row4_yin_fp64_rk4"]["all_heldout"]["overall_rmse"],
+                    "row4_rmse": report["matrix_2x2"]["row4_belief_fp64_rk4"]["all_heldout"]["overall_rmse"],
                     "beelink_p95_ms": report["beelink_rk4_benchmark"]["p95_wall_ms"],
-                    "yinyang_messages_validated": report["yinyang_messages_validated"],
+                    "belief_messages_validated": report["belief_messages_validated"],
                 }
             )
         )

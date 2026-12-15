@@ -52,6 +52,7 @@ Settled by the driver's build ([ticket 03](issues/03-teacher-driver.md)) and `ni
 Adopted as the working base for upcoming `pstack` passes ([ticket 16](issues/16-architecture-foundations.md)):
 
 - **Four seams and draft rules `L1` to `L14`.** Learned models meet the engine at one of four seams in order of trust (proposal, reading, inference, standing in), governed by two provenance rules (a checked proposal needs no provenance; an unchecked output carries a label and names what taught it) and draft rules `L1` to `L14`, with the build order set by the teacher's measured cost. Individual forks (section 8) and human gates (section 10) remain open. The seams and the rules are working principles, and no pass has decided them.
+- **The slice inference and headroom pilot passes (`nightingale#298`, `nightingale#299`).** [Ticket 19](issues/19-slice-inference-and-headroom-pilot.md) verified byte-identical checkpoint-sidecar paired branches, `ng.belief/1` Draft-07 schema and `L1`/`L3`/`L4`/`L5`/`L10`/`L11` checks, pace-1 latency (`ryzen` p95 `65.0 ms` belief + EIG; `beelink` Rust `fp64` RK4 `64 x 300 s` p95 `63.7 ms` with batch bit-parity and zero ledger drift), and `91.7%` empirical coverage at `90%` TARP across `{flat, sit, tilt, stand}`, while isolating slow controller memory (`m_300`) as a required whole-body state component for [ticket 20](issues/20-whole-body-belief-headroom-and-metamer-study.md).
 
 ## Not yet specified
 
