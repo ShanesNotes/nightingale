@@ -634,7 +634,7 @@ TEST_ONLY = (["test"], ["not", "(", "test", ")"])
 
 
 def spelled(code: tuple[Token, ...], path: tuple[str, ...]) -> list[range]:
-    """Where the code writes the path whole and no `::` goes on from it, so the path names one item."""
+    """No `::` may follow the path, so an entry passes the item it lists and nothing under it."""
     width = 2 * len(path) - 1
     return [
         range(k, k + width)
