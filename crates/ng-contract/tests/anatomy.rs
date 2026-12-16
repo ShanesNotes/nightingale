@@ -947,3 +947,21 @@ fn a_collapsible_bed_this_anatomy_does_not_declare_is_refused() -> Result<(), Ad
     );
     Ok(())
 }
+
+#[test]
+fn a_collapsible_bed_off_the_vascular_network_is_refused_as_any_bed_is() -> Result<(), AdmissionError> {
+    for marked in [false, true] {
+        let Manufactured { mut map, organ, .. } = manufactured()?;
+        let stray = map.site::<CapillaryBed>("stray", at(1.0)?);
+        map.contain(organ.id(), stray.id());
+        if marked {
+            map.collapsible_bed(&stray);
+        }
+        assert_eq!(
+            map.finish().err(),
+            refused(AnatomyDefect::UnreachableBed { bed: "stray" }),
+            "{marked}"
+        );
+    }
+    Ok(())
+}

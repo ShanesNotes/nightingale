@@ -50,6 +50,13 @@ new = ''''''
 test = "-p ng-contract --test anatomy a_collapsible_bed_this_anatomy_does_not_declare_is_refused"
 
 [[mutant]]
+name = "unreachable-bed-not-refused"
+path = "crates/ng-contract/src/anatomy.rs"
+old = '''            return Err(AnatomyDefect::UnreachableBed { bed: self.key(bed) });'''
+new = '''            let _ = bed;'''
+test = "-p ng-contract --test anatomy a_collapsible_bed_off_the_vascular_network_is_refused_as_any_bed_is"
+
+[[mutant]]
 name = "collapsible-beds-seal-as-speciated"
 path = "crates/ng-contract/src/anatomy.rs"
 old = '''            Sites::CollapsibleBeds => (9, 0),'''
