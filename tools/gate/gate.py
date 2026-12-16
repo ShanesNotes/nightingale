@@ -171,6 +171,13 @@ class FullSkip:
 
 
 @dataclasses.dataclass(frozen=True)
+class HostAllow:
+    file: str
+    path: tuple[str, ...]
+    reason: str
+
+
+@dataclasses.dataclass(frozen=True)
 class CrateRow:
     name: str
     smoke: tuple[str, ...] = ()
@@ -178,6 +185,7 @@ class CrateRow:
     f64_allow: tuple[F64Allow, ...] = ()
     seal_skip: tuple[SealSkip, ...] = ()
     full_skip: tuple[FullSkip, ...] = ()
+    host_allow: tuple[HostAllow, ...] = ()
 
 
 @dataclasses.dataclass(frozen=True)
@@ -239,7 +247,7 @@ def parse_registry(text: str) -> Registry:
     crates = []
     for i, c in enumerate(raw.get("crate", [])):
         where = f"{PATHS}: crate {i + 1}"
-        _table(c, where, {"name"}, {"smoke", "dev_external", "f64_allow", "seal_skip", "full_skip"})
+        _table(c, where, {"name"}, {"smoke", "dev_external", "f64_allow", "seal_skip", "full_skip", "host_allow"})
         dev = c.get("dev_external", {})
         if not isinstance(dev, dict) or not all(
             isinstance(v, str) and re.fullmatch(r"=\d+\.\d+\.\d+", v) for v in dev.values()
@@ -265,6 +273,16 @@ def parse_registry(text: str) -> Registry:
             if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", a["test"]):
                 raise GateError(f"{where}: full_skip {j + 1}: test is a test function's name")
             full.append(FullSkip(a["test"], a["reason"]))
+        hosts = []
+        for j, a in enumerate(c.get("host_allow", [])):
+            a = _table(a, f"{where}: host_allow {j + 1}", {"file", "path", "reason"})
+            if not all(isinstance(a[k], str) and a[k].strip() for k in ("file", "path", "reason")):
+                raise GateError(f"{where}: host_allow {j + 1}: file, path and reason must be non-empty")
+            if not re.fullmatch(r"tests/[\w/]+\.rs", a["file"]):
+                raise GateError(f"{where}: host_allow {j + 1}: file is a test's source under the member's tests/")
+            if not re.fullmatch(r"[A-Za-z_]\w*(::[A-Za-z_]\w*){2,}", a["path"]):
+                raise GateError(f"{where}: host_allow {j + 1}: path names one item, as std::module::item")
+            hosts.append(HostAllow(a["file"], tuple(a["path"].split("::")), a["reason"]))
         crates.append(
             CrateRow(
                 c["name"],
@@ -273,6 +291,7 @@ def parse_registry(text: str) -> Registry:
                 tuple(allows),
                 tuple(skips),
                 tuple(full),
+                tuple(hosts),
             )
         )
     return Registry(
@@ -614,11 +633,26 @@ FILE_READERS: Mapping[str, frozenset[str]] = {"expect-test": frozenset({"expect_
 TEST_ONLY = (["test"], ["not", "(", "test", ")"])
 
 
-def host_hits(src: Source) -> list[Token]:
+def spelled(code: tuple[Token, ...], path: tuple[str, ...]) -> list[range]:
+    """Where the code writes the path whole and no `::` goes on from it, so the path names one item."""
+    width = 2 * len(path) - 1
+    return [
+        range(k, k + width)
+        for k in range(len(code) - width + 1)
+        if all(code[k + 2 * i].kind == "ident" and code[k + 2 * i].value == name for i, name in enumerate(path))
+        and all(_punct(code, k + 2 * i + 1, "::") for i in range(len(path) - 1))
+        and not _punct(code, k + width, "::")
+    ]
+
+
+def host_hits(src: Source, allowed: Iterable[tuple[str, ...]] = ()) -> list[Token]:
+    passed = {k for path in allowed for span in spelled(src.code, path) for k in span}
     return [
         t
-        for t in (*src.code, *src.doctests)
-        if t.kind == "ident" and (t.value in HOST_NAMES or re.fullmatch(r"is_\w+_feature_detected", t.value))
+        for k, t in enumerate((*src.code, *src.doctests))
+        if k not in passed
+        and t.kind == "ident"
+        and (t.value in HOST_NAMES or re.fullmatch(r"is_\w+_feature_detected", t.value))
     ]
 
 
@@ -1070,19 +1104,36 @@ def closure_is_closed(ws: Workspace) -> list[Violation]:
     ]
 
 
-@rule("seam.host", "seam", append("crates/ng-record/src/lib.rs", "use std::fs;\n"))
+@rule(
+    "seam.host",
+    "seam",
+    append("crates/ng-record/src/lib.rs", "use std::fs;\n"),
+    append("crates/ng-validate/tests/body_day.rs", "use std::fs;\n"),
+    append("crates/ng-validate/tests/day.rs", "use std::thread::scope;\n"),
+)
 def no_host_service(ws: Workspace) -> list[Violation]:
-    return [
-        Violation(
-            "seam.host",
-            f"{s.path}:{t.line}",
-            f"`{t.value}` names a host service (files, threads, the clock, the environment); "
-            "no workspace crate may name it, even as an alias or a macro argument; rename or remove it",
-        )
-        for m in sorted(ws.members.values(), key=lambda m: m.name)
-        for s in m.sources
-        for t in host_hits(s)
-    ]
+    code, out = "seam.host", []
+    for m in sorted(ws.members.values(), key=lambda m: m.name):
+        row = ws.registry.row(m.name)
+        allows, used = (row.host_allow if row else ()), set()
+        for s in m.sources:
+            mine = [a for a in allows if s.path == f"{m.dir}/{a.file}"]
+            used |= {a for a in mine if spelled(s.code, a.path)}
+            out += [
+                Violation(
+                    code,
+                    f"{s.path}:{t.line}",
+                    f"`{t.value}` names a host service (files, threads, the clock, the environment); "
+                    "no workspace crate may name it, even as an alias or a macro argument; rename or remove it",
+                )
+                for t in host_hits(s, [a.path for a in mine])
+            ]
+        out += [
+            Violation(code, f"{'::'.join(a.path)} in {m.dir}/{a.file}", "the host_allow entry matches no use; drop it")
+            for a in allows
+            if a not in used
+        ]
+    return out
 
 
 @rule(

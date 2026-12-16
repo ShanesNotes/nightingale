@@ -647,7 +647,6 @@ struct Pass {
     means: Vec<[f64; 5]>,
 }
 
-/// A store of its own, dropped on return, so two passes never hold links at once.
 fn pass(start: &Admitted, rows: &PairRows, events: Vec<BoundaryEvent>, end: SimTime) -> Pass {
     let store = RollingStore::new();
     let spec = start.spec(events, end, &rows.kinds());
@@ -692,8 +691,11 @@ fn the_set_points_daily_swing_shows_in_core_temperature() {
     let slept = vec![asleep(ASLEEP), awake(WAKES)];
     let restatements = (1..minutes as u64).map(restated);
     let held_events = slept.iter().cloned().chain(restatements).collect();
-    let running = pass(&start, &rows, slept, at(DAY));
-    let held = pass(&start, &rows, held_events, at(DAY));
+    let (running, held) = std::thread::scope(|threads| {
+        let running = threads.spawn(|| pass(&start, &rows, slept, at(DAY)));
+        let held = pass(&start, &rows, held_events, at(DAY));
+        (running.join().expect("the running pass returns"), held)
+    });
     let law = &start.law;
     let asleep_at = |minute: usize| f64::from(u8::from((ASLEEP..WAKES).contains(&(60 * minute as u64))));
     let running_targets: Vec<f64> = (0..minutes).map(|m| law.target(clock[m], asleep_at(m))).collect();
