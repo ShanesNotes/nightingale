@@ -28,3 +28,31 @@ path = "crates/ng-contract/src/admission.rs"
 old = '''        self.gross = self.gross.plus(flow.abs());'''
 new = '''        self.gross = self.gross.plus(flow);'''
 test = "-p ng-validate --test admission a_cycle_whose_ions_each_hold_and_carry_charge_past_its_closure_is_refused_with_charge"
+
+[[mutant]]
+name = "nc108-closure-plain-order"
+path = "crates/ng-contract/src/admission.rs"
+old = '''        net.at_most(allowed).then(|| {'''
+new = '''        (net.rounded() <= allowed.rounded()).then(|| {'''
+test = "-p ng-contract --lib admission::tests::charges_closure_refuses_a_net_or_a_gross_that_is_not_finite"
+
+[[mutant]]
+name = "nc108-share-doubled"
+path = "crates/ng-contract/src/admission.rs"
+old = '''self.gross.times(&CLOSURE_RELATIVE));'''
+new = '''self.gross.times(&CLOSURE_RELATIVE).times(&Measure::new(2.0).ok()?));'''
+test = "-p ng-contract --lib admission::tests::charges_closure_holds_a_net_of_its_share_of_the_gross_and_refuses_one_last_place_more"
+
+[[mutant]]
+name = "nc108-share-halved"
+path = "crates/ng-contract/src/admission.rs"
+old = '''self.gross.times(&CLOSURE_RELATIVE));'''
+new = '''self.gross.times(&CLOSURE_RELATIVE).times(&Measure::new(0.5).ok()?));'''
+test = "-p ng-contract --lib admission::tests::charges_closure_holds_a_net_of_its_share_of_the_gross_and_refuses_one_last_place_more"
+
+[[mutant]]
+name = "nc108-ratio-zero"
+path = "crates/ng-contract/src/admission.rs"
+old = '''                net.rounded() / allowed'''
+new = '''                0.0'''
+test = "-p ng-contract --lib admission::tests::charges_closure_reports_its_net_over_its_allowance"

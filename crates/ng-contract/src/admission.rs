@@ -2684,4 +2684,49 @@ mod tests {
             }
         }
     }
+
+    fn charges_closure(net: Compensated, gross: Compensated) -> Option<f64> {
+        super::Exchange { net, gross }.held_to_closure()
+    }
+
+    #[test]
+    fn charges_closure_refuses_a_net_or_a_gross_that_is_not_finite() {
+        let exact = Compensated::exact;
+        for (net, gross) in [
+            (exact(f64::NAN), exact(1.0)),
+            (exact(f64::INFINITY), exact(1.0)),
+            (exact(f64::NEG_INFINITY), exact(1.0)),
+            (exact(0.0), exact(f64::NAN)),
+            (exact(0.0), exact(f64::INFINITY)),
+            (exact(0.0), exact(f64::MAX).plus(exact(f64::MAX))),
+            (exact(f64::INFINITY), exact(f64::INFINITY)),
+        ] {
+            assert_eq!(charges_closure(net, gross), None, "{net:?} against {gross:?}");
+        }
+    }
+
+    #[test]
+    fn charges_closure_holds_a_net_of_its_share_of_the_gross_and_refuses_one_last_place_more() {
+        let exact = Compensated::exact;
+        let gross = 1024.0;
+        let limit: f64 = 1e-12 * gross;
+        let above = f64::from_bits(limit.to_bits() + 1);
+        for sign in [1.0, -1.0] {
+            assert!(
+                charges_closure(exact(sign * limit), exact(gross)).is_some(),
+                "{sign}"
+            );
+            assert_eq!(charges_closure(exact(sign * above), exact(gross)), None, "{sign}");
+        }
+    }
+
+    #[test]
+    fn charges_closure_reports_its_net_over_its_allowance() {
+        let exact = Compensated::exact;
+        let gross = 1024.0;
+        let allowance = 1e-12 * gross;
+        assert_eq!(charges_closure(exact(allowance / 4.0), exact(gross)), Some(0.25));
+        assert_eq!(charges_closure(exact(-allowance), exact(gross)), Some(1.0));
+        assert_eq!(charges_closure(exact(0.0), exact(0.0)), Some(0.0));
+    }
 }
