@@ -638,16 +638,41 @@ HOST_ESCAPE = (
 )
 
 
+def _held_by_macro(code: tuple[Token, ...]) -> list[bool]:
+    """A macro may rebuild any path from the names it is given, so a token inside a macro call's, a macro_rules!
+    body's or an attribute's delimiters counts as given to one."""
+
+    def at(j: int, kind: str, value: str | None = None) -> bool:
+        return j >= 0 and code[j].kind == kind and (value is None or code[j].value == value)
+
+    held, stack = [], []
+    for k, t in enumerate(code):
+        if t.kind == "punct" and t.value in ("(", "[", "{"):
+            bang = at(k - 1, "punct", "!")
+            stack.append(
+                (bang and at(k - 2, "ident"))
+                or (at(k - 1, "ident") and at(k - 2, "punct", "!") and at(k - 3, "ident", "macro_rules"))
+                or (t.value == "[" and (at(k - 1, "punct", "#") or (bang and at(k - 2, "punct", "#"))))
+            )
+        held.append(any(stack))
+        if t.kind == "punct" and t.value in (")", "]", "}") and stack:
+            stack.pop()
+    return held
+
+
 def spelled(code: tuple[Token, ...], path: tuple[str, ...]) -> list[range]:
-    """No `::` may follow the path, so an entry passes the item it lists and nothing under it."""
-    width = 2 * len(path) - 1
-    return [
+    """`(` must follow the path, so a use, a value or an item under it never passes, and a second call voids
+    both, so an entry allows one call."""
+    width, held = 2 * len(path) - 1, _held_by_macro(code)
+    calls = [
         range(k, k + width)
         for k in range(len(code) - width + 1)
-        if all(code[k + 2 * i].kind == "ident" and code[k + 2 * i].value == name for i, name in enumerate(path))
+        if not held[k]
+        and all(code[k + 2 * i].kind == "ident" and code[k + 2 * i].value == name for i, name in enumerate(path))
         and all(_punct(code, k + 2 * i + 1, "::") for i in range(len(path) - 1))
-        and not _punct(code, k + width, "::")
+        and _punct(code, k + width, "(")
     ]
+    return calls if len(calls) == 1 else []
 
 
 def host_hits(src: Source, allowed: Iterable[tuple[str, ...]] = ()) -> list[Token]:
@@ -1135,7 +1160,11 @@ def no_host_service(ws: Workspace) -> list[Violation]:
                 for t in host_hits(s, [a.path for a in mine])
             ]
         out += [
-            Violation(code, f"{'::'.join(a.path)} in {m.dir}/{a.file}", "the host_allow entry matches no use; drop it")
+            Violation(
+                code,
+                f"{'::'.join(a.path)} in {m.dir}/{a.file}",
+                "the host_allow entry matches no single call outside every macro; drop it or keep one call",
+            )
             for a in allows
             if a not in used
         ]
