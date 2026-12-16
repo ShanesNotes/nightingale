@@ -1134,7 +1134,8 @@ const fn same_sites(a: Sites, b: Sites) -> bool {
         | (Sites::Alimentary, Sites::Alimentary)
         | (Sites::Airway, Sites::Airway)
         | (Sites::Veins, Sites::Veins)
-        | (Sites::Speciated, Sites::Speciated) => true,
+        | (Sites::Speciated, Sites::Speciated)
+        | (Sites::CollapsibleBeds, Sites::CollapsibleBeds) => true,
         _ => false,
     }
 }
@@ -1286,7 +1287,7 @@ const _: () = {
 const fn at_beds(sites: Sites) -> bool {
     matches!(
         sites,
-        Sites::Class(Class::CapillaryBed) | Sites::Tissue(_) | Sites::Besides(_)
+        Sites::Class(Class::CapillaryBed) | Sites::Tissue(_) | Sites::Besides(_) | Sites::CollapsibleBeds
     )
 }
 
