@@ -9,11 +9,11 @@ use crate::packet::{BoundAnchor, Fit, Owed};
 use crate::problem::Jacobian;
 use crate::ring::eliminate_flat;
 use crate::{
-    AdmissionError, AnchorId, AnchorStatistic, Book, BoundParameters, BoundaryPort, Candidate, Compensated,
-    CompiledBody, ConservedRowId, DenseSegment, Digest, Dimensionless, ErrorScales, ImageParts,
-    InitializationProvenance, Lasting, LawName, Measure, MethodHistory, ModelHash, ObservationLens,
-    PacketHash, QuantityId, Row, RowId, RowKind, SimTime, Slot, Time, UnknownId, ValueName, ValueProvenance,
-    ValueRecord,
+    AdmissionError, AnchorId, AnchorStatistic, Book, BoundParameters, BoundaryPort, CLOSURE_RELATIVE,
+    Candidate, Compensated, CompiledBody, ConservedRowId, DenseSegment, Digest, Dimensionless, ErrorScales,
+    ImageParts, InitializationProvenance, Lasting, LawName, Measure, MethodHistory, ModelHash,
+    ObservationLens, PacketHash, QuantityId, Row, RowId, RowKind, SimTime, Slot, Time, UnknownId, ValueName,
+    ValueProvenance, ValueRecord,
 };
 use core::ops::Range;
 
@@ -1870,20 +1870,18 @@ impl InitializationSystem<'_> {
             }
         })
     }
-    /// A combination's net boundary flow over the cycle, one column at a time as the ledger sums it, whichever rows
-    /// the workspace spread it over, at each stage of each leg by its weight: the quadrature the end rows' sum closes.
-    /// A row's own sum can lose a small flow beside large ones, and the ledger keeps it.
+    /// Each combination's boundary flow over the cycle, net and gross, one column at a time as the ledger sums it,
+    /// whichever rows the workspace spread it over, at each stage of each leg by its weight: the quadrature the end
+    /// rows' sum closes. A row's own sum can lose a small flow beside large ones, and the ledger keeps it.
     fn net_flows(
         &self,
         workspace: &AdmissionWorkspace,
         values: &[f64],
-        quantities: &[QuantityId],
-    ) -> Result<Vec<f64>, InitializationFailure> {
+    ) -> Result<Vec<Exchange>, InitializationFailure> {
         let combinations = self.body.conserved_basis().combinations();
         let crossing = |combination_idx: usize, terms: &[(RowId, i64)]| -> i64 {
-            let combination = &combinations[quantities[combination_idx].index()];
             match *terms {
-                [(row, sign)] => (combination.terms().iter())
+                [(row, sign)] => (combinations[combination_idx].terms().iter())
                     .filter(|(known, _)| *known == row)
                     .map(|(_, coefficient)| sign * coefficient)
                     .sum(),
@@ -1895,7 +1893,7 @@ impl InitializationSystem<'_> {
         let mut active_terms: Vec<(usize, i64)> = Vec::new();
         for (col_idx, column) in columns.iter().enumerate() {
             let start = active_terms.len();
-            for b in 0..quantities.len() {
+            for b in 0..combinations.len() {
                 let coeff = crossing(b, &column.terms);
                 if coeff != 0 {
                     active_terms.push((b, coeff));
@@ -1905,7 +1903,7 @@ impl InitializationSystem<'_> {
                 active_cols.push((col_idx, start..active_terms.len()));
             }
         }
-        let mut nets = vec![Compensated::ZERO; quantities.len()];
+        let mut flows = vec![Exchange::ZERO; combinations.len()];
         for (leg, held) in workspace.legs.iter().enumerate() {
             for &stage in self.stage_list() {
                 let seconds = held.length * RADAU[END][stage];
@@ -1913,7 +1911,7 @@ impl InitializationSystem<'_> {
                 let laws = self.body.instance_values(&inputs).map_err(undefined)?;
                 let (rates, _) = self.body.targets(&laws);
                 add_stage_flows(
-                    &mut nets,
+                    &mut flows,
                     seconds,
                     &rates,
                     &active_cols,
@@ -1922,7 +1920,7 @@ impl InitializationSystem<'_> {
                 );
             }
         }
-        Ok(nets.into_iter().map(Compensated::rounded).collect())
+        Ok(flows)
     }
     /// Every row of the system again, on this workspace alone: no core, no solver and nothing the initializer
     /// said. The first failure in this order names its row, so a test can name it too. Returns the row nearest
@@ -2011,20 +2009,20 @@ impl InitializationSystem<'_> {
                 held.ok_or_else(|| self.inconsistent_or_rank(workspace, &values, row))?,
             );
         }
-        // Every conserved total but charge, regulated or not: each stage's defect can pass while their sum over the
-        // cycle does not. A net flow lands on the row its total replaced, so the flow is read first, to name it.
+        // Every conserved total, regulated or not: each stage's defect can pass while their sum over the cycle does
+        // not. A net flow lands on the row its total replaced, so the flow is read first, to name it.
         let start = self.start_state(workspace);
         let combinations = self.body.conserved_basis().combinations();
-        let books: Vec<_> = (combinations.iter())
-            .filter(|combination| combination.book() != Book::Charge)
-            .collect();
-        if self.interval.is_some() && !books.is_empty() {
-            let quantities: Vec<QuantityId> = books.iter().map(|combination| combination.id()).collect();
-            let flows = self.net_flows(workspace, &values, &quantities)?;
-            for (combination, flow) in books.iter().zip(flows) {
+        if self.interval.is_some() && !combinations.is_empty() {
+            let flows = self.net_flows(workspace, &values)?;
+            for (combination, flow) in combinations.iter().zip(flows) {
                 let (quantity, terms) = (combination.id(), combination.terms());
-                let (moved, packet) = self.total(&start, terms);
-                let held = self.held(flow.abs(), packet + moved, self.total_size(terms));
+                let held = if combination.book() == Book::Charge {
+                    flow.held_to_closure()
+                } else {
+                    let (moved, packet) = self.total(&start, terms);
+                    self.held(flow.net.rounded().abs(), packet + moved, self.total_size(terms))
+                };
                 note(
                     AdmissionRow::Total(quantity),
                     held.ok_or(InitializationFailure::NetBoundaryFlow { quantity })?,
@@ -2506,8 +2504,35 @@ impl From<AdmissionError> for InitializationFailure {
     }
 }
 
+#[derive(Clone, Copy)]
+struct Exchange {
+    net: Compensated,
+    gross: Compensated,
+}
+impl Exchange {
+    const ZERO: Self = Self {
+        net: Compensated::ZERO,
+        gross: Compensated::ZERO,
+    };
+    fn add(&mut self, flow: Compensated) {
+        self.net = self.net.plus(flow);
+        self.gross = self.gross.plus(flow.abs());
+    }
+    fn held_to_closure(self) -> Option<f64> {
+        let (net, allowed) = (self.net.abs(), self.gross.times(&CLOSURE_RELATIVE));
+        net.at_most(allowed).then(|| {
+            let allowed = allowed.rounded();
+            if allowed > 0.0 {
+                net.rounded() / allowed
+            } else {
+                0.0
+            }
+        })
+    }
+}
+
 fn add_stage_flows(
-    nets: &mut [Compensated],
+    flows: &mut [Exchange],
     seconds: f64,
     rates: &[f64],
     active_cols: &[(usize, Range<usize>)],
@@ -2521,14 +2546,14 @@ fn add_stage_flows(
         for (col_idx, span) in active_cols {
             let flow = Compensated::exact(seconds * rates[*col_idx]);
             for &(book, coeff) in &active_terms[span.clone()] {
-                nets[book] = nets[book].plus(flow.scaled(coeff));
+                flows[book].add(flow.scaled(coeff));
             }
         }
     } else {
         for (col_idx, &rate) in rates.iter().enumerate() {
             let flow = Compensated::exact(seconds * rate);
-            for (book, net) in nets.iter_mut().enumerate() {
-                *net = net.plus(flow.scaled(crossing(book, col_idx)));
+            for (book, exchange) in flows.iter_mut().enumerate() {
+                exchange.add(flow.scaled(crossing(book, col_idx)));
             }
         }
     }
@@ -2637,22 +2662,26 @@ mod tests {
     }
 
     #[test]
-    fn a_stage_sums_each_net_as_the_column_by_column_loop_did_up_to_the_top_of_binary64() {
+    fn a_stage_sums_each_net_and_gross_as_the_column_by_column_loop_did_up_to_the_top_of_binary64() {
         let crossing = |book: usize, column: usize| i64::from((book, column) == (0, 0));
         let (active_cols, active_terms) = ([(0, 0..1)], [(0, 1)]);
         for (far, spoiled) in [(1e300, false), (f64::MAX, true), (f64::INFINITY, true)] {
-            let rates = [2.0, far];
-            let mut fused = [Compensated::ZERO];
+            let rates = [-2.0, far];
+            let mut fused = [super::Exchange::ZERO];
             super::add_stage_flows(&mut fused, 1.0, &rates, &active_cols, &active_terms, crossing);
-            let by_column = (rates.iter().enumerate()).fold(Compensated::ZERO, |net, (column, &rate)| {
-                net.plus(Compensated::exact(rate).scaled(crossing(0, column)))
-            });
-            let [fused, by_column] = [fused[0], by_column].map(Compensated::rounded);
-            assert_eq!(by_column.is_nan(), spoiled, "{far:e}");
-            assert!(
-                fused.to_bits() == by_column.to_bits() || (fused.is_nan() && by_column.is_nan()),
-                "{far:e}: {fused} against {by_column}"
-            );
+            let by_column =
+                (rates.iter().enumerate()).fold([Compensated::ZERO; 2], |[net, gross], (column, &rate)| {
+                    let flow = Compensated::exact(rate).scaled(crossing(0, column));
+                    [net.plus(flow), gross.plus(flow.abs())]
+                });
+            let fused = [fused[0].net, fused[0].gross].map(Compensated::rounded);
+            for (fused, by_column) in fused.into_iter().zip(by_column.map(Compensated::rounded)) {
+                assert_eq!(by_column.is_nan(), spoiled, "{far:e}");
+                assert!(
+                    fused.to_bits() == by_column.to_bits() || (fused.is_nan() && by_column.is_nan()),
+                    "{far:e}: {fused} against {by_column}"
+                );
+            }
         }
     }
 }

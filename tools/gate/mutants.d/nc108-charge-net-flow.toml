@@ -1,0 +1,30 @@
+[[mutant]]
+name = "nc108-charge-unchecked"
+path = "crates/ng-contract/src/admission.rs"
+old = '''            for (combination, flow) in combinations.iter().zip(flows) {'''
+new = '''            for (combination, flow) in (combinations.iter().zip(flows)).filter(|(combination, _)| combination.book() != Book::Charge) {'''
+test = "-p ng-validate --test admission a_cycle_whose_ions_each_hold_and_carry_charge_past_its_closure_is_refused_with_charge"
+
+[[mutant]]
+name = "nc108-charge-held-to-its-total"
+path = "crates/ng-contract/src/admission.rs"
+old = '''
+                let held = if combination.book() == Book::Charge {
+                    flow.held_to_closure()
+                } else {
+                    let (moved, packet) = self.total(&start, terms);
+                    self.held(flow.net.rounded().abs(), packet + moved, self.total_size(terms))
+                };
+'''
+new = '''
+                let (moved, packet) = self.total(&start, terms);
+                let held = self.held(flow.net.rounded().abs(), packet + moved, self.total_size(terms));
+'''
+test = "-p ng-validate --test admission a_cycle_whose_ions_each_hold_and_carry_charge_past_its_closure_is_refused_with_charge"
+
+[[mutant]]
+name = "nc108-gross-signed"
+path = "crates/ng-contract/src/admission.rs"
+old = '''        self.gross = self.gross.plus(flow.abs());'''
+new = '''        self.gross = self.gross.plus(flow);'''
+test = "-p ng-validate --test admission a_cycle_whose_ions_each_hold_and_carry_charge_past_its_closure_is_refused_with_charge"

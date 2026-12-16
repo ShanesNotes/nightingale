@@ -520,7 +520,6 @@ pub fn arena_seed() -> Seed {
     Seed::new([1, 2, 3, 4])
 }
 
-const CLOSURE_RELATIVE: f64 = 1e-12;
 /// The last places of a combination's total one row update in `next_state` may round. `Compensated::plus` is the
 /// accurate double-word sum of Joldes, Muller and Popescu (ACM Transactions on Mathematical Software 44(2), 2017),
 /// within 3u^2 + 13u^3 of its result, under 4 last places; a coefficient other than one rounds its product under
@@ -609,8 +608,12 @@ pub fn certificate_with(
     drifts: &impl DriftTable,
 ) -> Result<CertificatePolicy, AdmissionError> {
     fn limits<U: Substance>(quantity: QuantityId, drift: f64) -> Result<QuantityPolicy, AdmissionError> {
-        let relative = Measure::new(CLOSURE_RELATIVE)?;
-        QuantityPolicy::new(quantity, Measure::<U>::new(0.0)?, relative, Measure::new(drift)?)
+        QuantityPolicy::new(
+            quantity,
+            Measure::<U>::new(0.0)?,
+            CLOSURE_RELATIVE,
+            Measure::new(drift)?,
+        )
     }
     struct Limits(QuantityId, f64);
     impl Visit for Limits {
@@ -623,8 +626,12 @@ pub fn certificate_with(
     impl<T: DriftTable> Visit for Bounded<'_, T> {
         type Output = Result<QuantityPolicy, AdmissionError>;
         fn visit<Q: Substance>(self) -> Self::Output {
-            let relative = Measure::new(CLOSURE_RELATIVE)?;
-            QuantityPolicy::new(self.0, Measure::<Q>::new(0.0)?, relative, self.1.drift::<Q>()?)
+            QuantityPolicy::new(
+                self.0,
+                Measure::<Q>::new(0.0)?,
+                CLOSURE_RELATIVE,
+                self.1.drift::<Q>()?,
+            )
         }
     }
     let basis = body.conserved_basis();
@@ -658,12 +665,12 @@ pub fn certificate_with(
         Book::Element(element) => QuantityPolicy::element(
             quantity,
             Measure::new(0.0)?,
-            Measure::new(CLOSURE_RELATIVE)?,
+            CLOSURE_RELATIVE,
             drifts
                 .element(element, &sites(combination))?
                 .map_or_else(|| Measure::new(SYNTHETIC_DRIFT), Ok)?,
         ),
-        Book::Charge => QuantityPolicy::charge(quantity, Measure::new(0.0)?, Measure::new(CLOSURE_RELATIVE)?),
+        Book::Charge => QuantityPolicy::charge(quantity, Measure::new(0.0)?, CLOSURE_RELATIVE),
     });
     let quantities = quantities.collect::<Result<Vec<_>, _>>()?;
     let policy = CertificatePolicy::new(basis, quantities, ExpectedDrift::Zero, windows)?

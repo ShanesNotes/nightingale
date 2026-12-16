@@ -7,7 +7,6 @@ const BURN: &str = "burn";
 const SYNTHETIC: &str = "bench: synthetic";
 const GLUCOSE_ENERGY: f64 = 1_000.0;
 const CLOSURE_FLOOR: f64 = 1e-9;
-const CLOSURE_RELATIVE: f64 = 1e-12;
 const SYNTHETIC_DRIFT: f64 = 1e4;
 
 struct Bed {
@@ -214,14 +213,14 @@ impl BurningBeds {
         fn limits<U: Substance>(quantity: QuantityId) -> Result<QuantityPolicy, AdmissionError> {
             let floor = Measure::<U>::new(CLOSURE_FLOOR)?;
             let drift = Measure::<U>::new(SYNTHETIC_DRIFT)?;
-            QuantityPolicy::new(quantity, floor, Measure::new(CLOSURE_RELATIVE)?, drift)
+            QuantityPolicy::new(quantity, floor, CLOSURE_RELATIVE, drift)
         }
         let basis = self.body.conserved_basis();
         let quantities = basis.ids().map(|quantity| match quantity.book() {
             Book::Element(_) => QuantityPolicy::element(
                 quantity,
                 Measure::new(CLOSURE_FLOOR)?,
-                Measure::new(CLOSURE_RELATIVE)?,
+                CLOSURE_RELATIVE,
                 Measure::new(SYNTHETIC_DRIFT)?,
             ),
             Book::Energy | Book::Of(Species::Energy) => limits::<Energy>(quantity),
