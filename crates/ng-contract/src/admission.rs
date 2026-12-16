@@ -2706,7 +2706,7 @@ mod tests {
     }
 
     #[test]
-    fn charges_closure_holds_a_net_of_its_share_of_the_gross_and_refuses_one_last_place_more() {
+    fn charges_closure_holds_a_net_of_its_share_of_the_gross_and_refuses_any_more() {
         let exact = Compensated::exact;
         let gross = 1024.0;
         let limit: f64 = 1e-12 * gross;
@@ -2717,6 +2717,8 @@ mod tests {
                 "{sign}"
             );
             assert_eq!(charges_closure(exact(sign * above), exact(gross)), None, "{sign}");
+            let low = exact(sign * limit).plus(exact(sign * 1e-300));
+            assert_eq!(charges_closure(low, exact(gross)), None, "{sign}");
         }
     }
 
