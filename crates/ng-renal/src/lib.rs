@@ -9,6 +9,7 @@ mod lumen_pressure;
 mod reclaim_chloride;
 mod reclaim_potassium;
 mod reclaim_sodium;
+mod reclaim_urea;
 mod reclaim_water;
 mod shared;
 mod tubular_flow;
@@ -20,12 +21,24 @@ use shared::Saturable;
 const TUBULE_NS: u64 = 1_000_000_000;
 
 pub fn declare<'b>(scope: RenalScope<'b>) -> Result<Fragment<'b, Renal>, AdmissionError> {
+    declare_with(scope, false)
+}
+
+/// The same laws, and the reclaim of urea, which the whole body's tract holds and the slice's does not.
+pub fn declare_in_the_whole_body<'b>(scope: RenalScope<'b>) -> Result<Fragment<'b, Renal>, AdmissionError> {
+    declare_with(scope, true)
+}
+
+fn declare_with<'b>(scope: RenalScope<'b>, whole_body: bool) -> Result<Fragment<'b, Renal>, AdmissionError> {
     let (mut rn, ports) = scope.parts();
     let class = RateClass::new(RateBand::Reflex, TUBULE_NS)?;
     let lumen = lumen_pressure(&mut rn, &ports, class);
     filtration::declare(&mut rn, &ports, &lumen, class);
     tubular_flow::declare(&mut rn, &ports, &lumen, class);
-    reclaim_water::declare(&mut rn, &ports, class);
+    let water_share = reclaim_water::declare(&mut rn, &ports, class);
+    if whole_body {
+        reclaim_urea::declare(&mut rn, &ports, &water_share, class);
+    }
 
     let sodium = ports.reclaim::<Sodium>(&mut rn);
     let potassium = ports.reclaim::<Potassium>(&mut rn);
