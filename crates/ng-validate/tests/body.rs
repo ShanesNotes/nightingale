@@ -120,10 +120,7 @@ fn body_01() -> Vec<Row> {
         row(
             "01:SP-07 triglyceride",
             &[Triglyceride],
-            &[
-                BLOOD,
-                &[GUT, (&["gut bed"], Space::Interstitium), cells(&["fat bed"])],
-            ],
+            &[BLOOD, &[GUT, INTERSTITIUM, cells(&["fat bed"])]],
         ),
         row(
             "01:SP-08 fatty acids, in every bed's cells: the brain burns at the body's share until ticket 16",
@@ -360,7 +357,7 @@ fn the_whole_body_holds_its_sites_and_pools() -> Result<(), AdmissionError> {
         pooled.len(),
         pools.len()
     );
-    expect!["sites 43, sites with a pool 38, pools 1254, by space {Plasma: 352, Interstitium: 300, Cells: 160, Lumen: 386, Fluid: 2, Vesicle: 10, Cleft: 10, Bound: 11, Elastic: 1, Thermal: 14, Gas: 8}"]
+    expect!["sites 43, sites with a pool 38, pools 1264, by space {Plasma: 352, Interstitium: 310, Cells: 160, Lumen: 386, Fluid: 2, Vesicle: 10, Cleft: 10, Bound: 11, Elastic: 1, Thermal: 14, Gas: 8}"]
     .assert_eq(&pin);
     Ok(())
 }
@@ -432,31 +429,13 @@ fn each_hold_names_the_ticket_that_releases_it_and_its_body_01_line() {
         .map(|hold| format!("{} {:?} {:?} {}\n", hold.card, hold.held, hold.release, hold.line))
         .collect();
     expect![[r#"
-        GI Route("gut water") Ticket(13, "GI") 01:WA-04, 01:RL-13
-        GI Route("gut sodium") Ticket(13, "GI") 01:NA-02, 01:RL-13
-        GI Route("gut potassium") Ticket(13, "GI") 01:KA-02, 01:RL-13
-        GI Route("gut chloride") Ticket(13, "GI") 01:CL-02, 01:RL-13
-        GI Route("gut glucose") Ticket(13, "GI") 01:FU-02, 01:RL-13
-        GI Route("gut triglyceride") Ticket(13, "GI") 01:FU-13, 01:RL-13
-        GI Route("gut amino acids") Ticket(13, "GI") 01:FU-21, 01:RL-13
-        GI Route("gut diet base") Ticket(18, "GI") 01:FA-04, 01:GI-05
-        GI Route("gut calcium") Ticket(19, "GI") 01:MI-04, 01:GI-06
-        GI Route("gut phosphate") Ticket(19, "GI") 01:MI-04, 01:GI-06
-        GI Route("gut magnesium") Ticket(19, "GI") 01:MI-04, 01:GI-06
-        GI Route("gut iron") Ticket(21, "GI") 01:BP-05, 01:GI-07
-        GI Route("feces water") Ticket(13, "GI") 01:WA-14
-        GI Route("feces sodium") Ticket(13, "GI") 01:NA-08
-        GI Route("feces potassium") Ticket(13, "GI") 01:KA-08
-        GI Route("feces chloride") Ticket(13, "GI") 01:CL-07
-        GI Route("feces glucose") Ticket(13, "GI") 01:FU-26
-        GI Route("feces triglyceride") Ticket(13, "GI") 01:FU-26
-        GI Route("feces amino acids") Ticket(13, "GI") 01:FU-26, 01:NI-10
+        GI Route("feces glucose") Ticket(16, "GI") 01:FU-26
+        GI Route("feces triglyceride") Ticket(16, "GI") 01:FU-26
+        GI Route("feces amino acids") Ticket(16, "GI") 01:FU-26, 01:NI-10
         GI Route("feces calcium") Ticket(19, "GI") 01:MI-12, 01:NT-04
         GI Route("feces phosphate") Ticket(19, "GI") 01:MI-13, 01:NT-04
         GI Route("feces magnesium") Ticket(19, "GI") 01:MI-14, 01:NT-04
         GI Route("feces iron") Ticket(21, "GI") 01:BP-11
-        GI Pool(Triglyceride, Interstitium, Tissue(Gut)) Ticket(13, "GI") 01:FU-13, 01:SP-07
-        GI Pool(AminoAcids, Interstitium, Class(CapillaryBed)) Ticket(13, "FL") 01:FL-02, 01:SP-10
         EN Route("insulin secretion") Ticket(15, "EN") 01:EN-01, 01:HO-01
         EN Route("insulin clearance") Ticket(15, "EN") 01:HO-01
         EN Route("glucagon secretion") Ticket(15, "EN") 01:EN-01, 01:HO-01
@@ -623,9 +602,9 @@ fn the_hold_table_is_the_compiled_bodys_coverage_manifest_row_for_row() -> Resul
         HOLD_TABLE.len() - routes
     );
     expect![[r#"
-        holds 139: routes 80, pools 59
-        by card {"BC": 18, "EN": 25, "GI": 25, "HC": 6, "HP": 13, "MS": 14, "MT": 38}
-        by ticket {"09": 3, "13": 16, "14": 6, "15": 9, "16": 33, "17": 34, "18": 7, "19": 17, "20": 3, "21": 10, "kept": 1}
+        holds 121: routes 64, pools 57
+        by card {"BC": 18, "EN": 25, "GI": 7, "HC": 6, "HP": 13, "MS": 14, "MT": 38}
+        by ticket {"09": 3, "14": 6, "15": 9, "16": 36, "17": 34, "18": 6, "19": 14, "20": 3, "21": 9, "kept": 1}
     "#]].assert_eq(&pin);
     Ok(())
 }
@@ -855,11 +834,14 @@ fn fl_crosses_each_wall_with_only_the_species_body_01_gives_it() -> Result<(), A
         capillary wall: Potassium by {"exchange potassium", "starling"} at 11 beds
         capillary wall: Chloride by {"exchange chloride", "starling"} at 11 beds
         capillary wall: Albumin by {"exchange albumin", "starling"} at 11 beds
+        capillary wall: AminoAcids by {"starling"} at 11 beds
         lymph: Water by {"lymph"} at 11 beds
         lymph: Sodium by {"lymph"} at 11 beds
         lymph: Potassium by {"lymph"} at 11 beds
         lymph: Chloride by {"lymph"} at 11 beds
         lymph: Albumin by {"lymph"} at 11 beds
+        lymph: Triglyceride by {"lymph"} at 11 beds
+        lymph: AminoAcids by {"lymph"} at 11 beds
     "#]]
     .assert_eq(&(pin.join("\n") + "\n"));
     Ok(())
@@ -992,10 +974,10 @@ fn the_whole_body_holds_its_rows_columns_and_digests() -> Result<(), AdmissionEr
         hex(stated),
     );
     expect![[r#"
-        rows 1479 {"algebraic": 206, "amount": 1254, "memory": 19}, columns 1467, jacobian nonzeros 10249, blocks 415, largest block 684, parameter slots 821, conserved combinations 397, held pools 318, held route columns 80
-        model hash ff555f10aca83176d859f9214ba506348bf99775aec7dbe7e4956b9223767dcb
-        conserved basis 02e124038ff982ed095bbd65e46b53b21d6c198aa27e828b1efeb328bedb666f
-        stated packet a09c0309242c1ad097e491da65b281ddcd7d311a1bedd38eacf1e7999c98c9d8
+        rows 1489 {"algebraic": 206, "amount": 1264, "memory": 19}, columns 1512, jacobian nonzeros 10720, blocks 403, largest block 764, parameter slots 841, conserved combinations 373, held pools 306, held route columns 64
+        model hash bd3cb9963b91160fc676619bd3bf10f018b43d972ac604ca57a07c670d932cb3
+        conserved basis bb674ae85fc113eeefbd90c2cc156401a0696bcb43e3d6206b2888648a7f16d3
+        stated packet a2d63abcb0b8b32f1fb145c0c51b718c487d20f1514d9f842c702d76bee454b8
     "#]].assert_eq(&pin);
     Ok(())
 }
@@ -1045,10 +1027,33 @@ fn the_clock_stated_one_and_two_days_past_midnight_after_noon_off_the_whole_seco
 }
 
 #[test]
-fn the_gut_transit_reads_both_lumens_so_admission_can_place_each_species_between_them()
+fn the_body_anchors_sleep_the_room_the_clock_and_the_standing_intake_from_that_time()
 -> Result<(), AdmissionError> {
+    let at = anchor_moment();
+    let anchored = WholeBody::anchored(at);
+    let held = BoundaryPort::new(anchored.clone())?.digest();
+    let stated = |exponent| {
+        vec![
+            body_awake(at),
+            body_room(at),
+            body_clock(at),
+            body_standing_intake(at, exponent),
+        ]
+    };
+    let lengths: Vec<u32> = (0..32)
+        .filter(|&exponent| BoundaryPort::new(stated(exponent)).is_ok_and(|port| port.digest() == held))
+        .collect();
+    assert_eq!(
+        (anchored.len(), lengths.len()),
+        (4, 1),
+        "four events at the anchor, one the standing intake from it"
+    );
+    Ok(())
+}
+
+#[test]
+fn emptying_reads_the_stomach_alone_and_carries_all_twelve_species() -> Result<(), AdmissionError> {
     let body = whole_body()?;
-    let (stomach, intestine) = ("stomach", "small intestine");
     let lumen = |row: RowId| match body.rows()[row.index()].kind() {
         RowKind::Amount {
             site,
@@ -1057,44 +1062,162 @@ fn the_gut_transit_reads_both_lumens_so_admission_can_place_each_species_between
         } => Some((site.key(), species)),
         _ => None,
     };
-    let transit: BTreeSet<Species> = body
-        .columns()
-        .iter()
-        .filter_map(|column| {
-            let ends: Vec<_> = column.terms().iter().filter_map(|(row, _)| lumen(*row)).collect();
-            match ends[..] {
-                [(a, species), (b, other)]
-                    if species == other && [a, b].contains(&stomach) && [a, b].contains(&intestine) =>
-                {
+    let emptied: Vec<Species> = (body.columns().iter())
+        .filter_map(|column| match column.terms() {
+            &[(from, -1), (to, 1)] | &[(to, 1), (from, -1)] => match (lumen(from), lumen(to)) {
+                (Some(("stomach", species)), Some(("small intestine", into))) if species == into => {
                     Some(species)
                 }
                 _ => None,
-            }
+            },
+            _ => None,
         })
         .collect();
-    assert_eq!(transit.len(), 12, "the gut carries {transit:?}");
-    let unknown = |key: &str, species: Species| {
-        let found = body
-            .rows()
-            .iter()
-            .find(|row| lumen(row.id()) == Some((key, species)));
-        found
-            .unwrap_or_else(|| panic!("no {species:?} in the {key}"))
-            .unknown()
-    };
-    let sparsity = body.sparsity();
-    for species in transit {
-        for key in [stomach, intestine] {
-            let row = unknown(key, species).index();
-            let reads = &sparsity.unknowns()[sparsity.row_offsets()[row]..sparsity.row_offsets()[row + 1]];
-            for end in [stomach, intestine] {
-                assert!(
-                    reads.contains(&unknown(end, species)),
-                    "the {key}'s {species:?} does not read the {end}'s, so the split between them is free"
-                );
-            }
+    let species: BTreeSet<Species> = emptied.iter().copied().collect();
+    assert_eq!(
+        (emptied.len(), species.len()),
+        (12, 12),
+        "the stomach empties {emptied:?}"
+    );
+    let intestine: Vec<UnknownId> = (body.rows().iter())
+        .filter(|row| matches!(row.kind(), RowKind::Amount { site, .. } if site.key() == "small intestine"))
+        .map(|row| row.unknown())
+        .collect();
+    let (offsets, unknowns) = (body.sparsity().row_offsets(), body.sparsity().unknowns());
+    let mut read = 0;
+    for row in body.rows() {
+        let Some(("stomach", of)) = lumen(row.id()) else {
+            continue;
+        };
+        if species.contains(&of) {
+            let at = row.id().index();
+            let reads = &unknowns[offsets[at]..offsets[at + 1]];
+            assert!(
+                !reads.iter().any(|unknown| intestine.contains(unknown)),
+                "the stomach's {of:?} reads the small intestine"
+            );
+            read += 1;
         }
     }
+    assert_eq!(read, 12, "a stomach row for each species it empties");
+    Ok(())
+}
+
+type Ends = BTreeSet<(&'static str, Space, i64)>;
+
+#[test]
+fn each_deferred_absorption_is_one_gi_column_from_the_small_intestine_to_the_gut_beds_plasma() {
+    let body = whole_body().expect("compiled");
+    let mut absorbed: BTreeMap<Species, Vec<Ends>> = BTreeMap::new();
+    for column in body.columns() {
+        let origin = column.origin();
+        if origin.owner != Gastrointestinal::CARD || !origin.local.starts_with("absorb ") {
+            continue;
+        }
+        let mut species = BTreeSet::new();
+        let mut ends = BTreeSet::new();
+        for &(row, sign) in column.terms() {
+            if let RowKind::Amount {
+                site,
+                space,
+                species: moved,
+            } = body.rows()[row.index()].kind()
+            {
+                species.insert(moved);
+                ends.insert((site.key(), space, sign));
+            }
+        }
+        assert_eq!(species.len(), 1, "{origin:?} moves one species, not {species:?}");
+        let moved = *species.first().expect("one species");
+        absorbed.entry(moved).or_default().push(ends);
+    }
+    let own: BTreeSet<Species> = [
+        Species::Water,
+        Species::Sodium,
+        Species::Potassium,
+        Species::Chloride,
+        Species::Glucose,
+        Species::AminoAcids,
+    ]
+    .into();
+    let deferred: BTreeSet<Species> = DEFERRED_ABSORPTION.iter().map(|&(species, _)| species).collect();
+    assert_eq!(
+        deferred.len(),
+        DEFERRED_ABSORPTION.len(),
+        "a species is mapped twice"
+    );
+    let found: BTreeSet<Species> = absorbed.keys().copied().collect();
+    assert_eq!(
+        found,
+        own.union(&deferred).copied().collect(),
+        "every absorption column is ticket 13's own or a mapped stand-in"
+    );
+    let expected: BTreeSet<(&str, Space, i64)> = [
+        ("small intestine", Space::Lumen, -1),
+        ("gut bed", Space::Plasma, 1),
+    ]
+    .into();
+    for (species, release) in DEFERRED_ABSORPTION {
+        let columns = &absorbed[&species];
+        assert_eq!(columns.len(), 1, "{species:?} has one absorption column");
+        assert_eq!(
+            columns[0], expected,
+            "{species:?} leaves the lumen for the gut bed's plasma"
+        );
+        assert!(
+            matches!(release, Release::Ticket(18 | 19 | 21, card) if card == Gastrointestinal::CARD),
+            "{species:?} is released by ticket 18, 19 or 21 on the GI card, not {release:?}"
+        );
+    }
+    let pin: Vec<String> = DEFERRED_ABSORPTION
+        .iter()
+        .map(|(s, r)| format!("{s:?} {r:?}"))
+        .collect();
+    assert_eq!(
+        pin.join(", "),
+        "DietBase Ticket(18, \"GI\"), Calcium Ticket(19, \"GI\"), Phosphate Ticket(19, \"GI\"), \
+         Magnesium Ticket(19, \"GI\"), Iron Ticket(21, \"GI\")"
+    );
+}
+
+#[test]
+fn the_meals_twelve_species_enter_the_stomachs_lumen() -> Result<(), AdmissionError> {
+    use Species::*;
+    let meal = [
+        (Water, "gut water"),
+        (Sodium, "gut sodium"),
+        (Potassium, "gut potassium"),
+        (Chloride, "gut chloride"),
+        (Glucose, "gut glucose"),
+        (Triglyceride, "gut triglyceride"),
+        (AminoAcids, "gut amino acids"),
+        (DietBase, "gut diet base"),
+        (Calcium, "gut calcium"),
+        (Phosphate, "gut phosphate"),
+        (Magnesium, "gut magnesium"),
+        (Iron, "gut iron"),
+    ];
+    let body = whole_body()?;
+    let mut delivered = Vec::new();
+    for column in body.columns() {
+        let receipt = column.receipt().map(|receipt| receipt.boundary());
+        let Some(name) = receipt.filter(|name| meal.iter().any(|&(_, eaten)| eaten == *name)) else {
+            continue;
+        };
+        let terms: Vec<_> = (column.terms().iter())
+            .map(|&(row, count)| {
+                let (site, space, species) = pool_of(&body, row);
+                (site.key(), space, species, count)
+            })
+            .collect();
+        delivered.push((name, column.origin().owner, terms));
+    }
+    delivered.sort_unstable();
+    let mut expected: Vec<_> = (meal.into_iter())
+        .map(|(species, name)| (name, Boundary::CARD, vec![("stomach", Space::Lumen, species, 1)]))
+        .collect();
+    expected.sort_unstable();
+    assert_eq!(delivered, expected, "(receipt, owner, terms) of each delivery");
     Ok(())
 }
 
@@ -1139,7 +1262,7 @@ fn the_bodys_own_drift_bounds_are_its_stated_ones() -> Result<(), AdmissionError
             (Species::Sodium, 9e-3),
             (Species::Chloride, 9e-3),
             (Species::Potassium, 3e-4),
-            (Species::Vasopressin, 6e-2),
+            (Species::Vasopressin, 7e-2),
             (Species::NitrogenGas, 2e4),
         ],
         elements: [

@@ -15,10 +15,8 @@ pub(crate) fn declare<'b>(
     lymph.keeps_back::<Oxygen>(fl);
     lymph.keeps_back::<CarbonDioxide>(fl);
     lymph.keeps_back::<Glucose>(fl);
-    lymph.keeps_back::<Triglyceride>(fl);
     lymph.keeps_back::<FattyAcids>(fl);
     lymph.keeps_back::<Glycerol>(fl);
-    lymph.keeps_back::<AminoAcids>(fl);
     lymph.keeps_back::<Lactate>(fl);
     lymph.keeps_back::<Ketones>(fl);
     lymph.keeps_back::<Urea>(fl);

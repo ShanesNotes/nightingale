@@ -1,0 +1,207 @@
+[[mutant]]
+name = "gut-emptying-density-dropped"
+path = "crates/ng-gastrointestinal/src/lib.rs"
+old = '''    let fall = k.exp(falling);'''
+new = '''    let fall = k.exp(falling);
+    let fall = k.subtract(fall, fall);'''
+test = "-p ng-validate --test gut_laws emptying_moves_each_species_at_its_share_of_the_stomach"
+
+[[mutant]]
+name = "gut-water-unwetted"
+path = "crates/ng-gastrointestinal/src/lib.rs"
+old = '''    let wetted = shape.wetted(k);
+    let pull = k.scale(plasma, wetted);'''
+new = '''    let pull = plasma;'''
+test = "-p ng-validate --test gut_laws water_is_absorbed_at_its_osmotic_row_at_three_points"
+
+[[mutant]]
+name = "gut-sodium-coupling-dropped"
+path = "crates/ng-gastrointestinal/src/lib.rs"
+old = '''    let coupled = k.as_dimension::<_, Rate<Sodium>>(coupled);'''
+new = '''    let coupled = k.as_dimension::<_, Rate<Sodium>>(coupled);
+    let coupled = k.subtract(coupled, coupled);'''
+test = "-p ng-validate --test gut_laws sodium_is_absorbed_by_drag_coupling_and_its_carrier"
+
+[[mutant]]
+name = "gut-chloride-unpaired-dropped"
+path = "crates/ng-gastrointestinal/src/lib.rs"
+old = '''    let linear = k.subtract(linear, sodium);
+    let linear = k.subtract(linear, potassium);'''
+new = '''    let _ = (sodium, potassium);'''
+test = "-p ng-validate --test gut_laws chloride_follows_its_cations_and_clears_the_unpaired_rest"
+
+[[mutant]]
+name = "gut-carriers-share-constants"
+path = "crates/ng-gastrointestinal/src/lib.rs"
+old = '''        amino_most: laws.parameter(key("gi.amino-acid-carrier-most"), Admissible::nonnegative()),
+        amino_half: laws.parameter(key("gi.amino-acid-carrier-half"), Admissible::positive()),'''
+new = '''        amino_most: laws.parameter(key("gi.glucose-carrier-most"), Admissible::nonnegative()),
+        amino_half: laws.parameter(key("gi.glucose-carrier-half"), Admissible::positive()),'''
+test = "-p ng-validate --test gut_laws glucose_and_amino_acids_are_absorbed_each_by_its_own_carrier"
+
+[[mutant]]
+name = "gut-exit-chloride-alone"
+path = "crates/ng-gastrointestinal/src/lib.rs"
+old = '''        let with_sodium: Expr<'_, '_, Gi, Rate<Chloride>> = k.as_dimension(with_sodium);
+        let with_potassium: Expr<'_, '_, Gi, Rate<Chloride>> = k.as_dimension(with_potassium);
+        let value = k.add(with_sodium, with_potassium);'''
+new = '''        let _ = (with_sodium, with_potassium);
+        let alone = emptied::<_, Chloride, _>(&mut k, stomach, p);
+        let r = k.parameter(&sodium_share);
+        let value = k.scale(alone, r);'''
+test = "-p ng-validate --test gut_laws the_fecal_exits_take_their_shares_of_what_empties_and_chloride_leaves_with_its_cations"
+
+[[mutant]]
+name = "gut-chloride-lumen-ungated"
+path = "crates/ng-gastrointestinal/src/lib.rs"
+old = '''    let plasma = share_of(k, held, water, &p.chloride_half);
+    k.scale(lumen, plasma)'''
+new = '''    let _ = lumen;
+    share_of(k, held, water, &p.chloride_half)'''
+test = "-p ng-validate --test gut_laws chloride_never_leaves_a_lumen_that_holds_none"
+
+[[mutant]]
+name = "gut-chloride-plasma-ungated"
+path = "crates/ng-gastrointestinal/src/lib.rs"
+old = '''    let plasma = share_of(k, held, water, &p.chloride_half);
+    k.scale(lumen, plasma)'''
+new = '''    let _ = share_of(k, held, water, &p.chloride_half);
+    lumen'''
+test = "-p ng-validate --test gut_laws chloride_never_leaves_a_plasma_that_holds_none"
+
+[[mutant]]
+name = "gut-sodium-absorption-ungated"
+path = "crates/ng-gastrointestinal/src/lib.rs"
+old = '''        let value = sodium_rate(&mut k, &route, p, flow, glucose);
+        let gate = salt_gate(&mut k, &route, p);
+        let value = k.scale(value, gate);'''
+new = '''        let value = sodium_rate(&mut k, &route, p, flow, glucose);'''
+test = "-p ng-validate --test gut_laws absorption_carries_no_charge_but_the_gated_linear_term_and_no_salt_out_of_a_lumen_holding_no_chloride"
+
+[[mutant]]
+name = "gut-potassium-absorption-ungated"
+path = "crates/ng-gastrointestinal/src/lib.rs"
+old = '''        let value = drag::<_, Potassium, _>(&mut k, &route, p, flow, &p.drag_potassium);
+        let gate = salt_gate(&mut k, &route, p);
+        let value = k.scale(value, gate);'''
+new = '''        let value = drag::<_, Potassium, _>(&mut k, &route, p, flow, &p.drag_potassium);'''
+test = "-p ng-validate --test gut_laws absorption_carries_no_charge_but_the_gated_linear_term_and_no_salt_out_of_a_lumen_holding_no_chloride"
+
+[[mutant]]
+name = "gut-glucose-sodium-ungated"
+path = "crates/ng-gastrointestinal/src/lib.rs"
+old = '''    let sodium = gate::<_, Sodium, _>(k, at, p, &p.glucose_sodium_half);
+    k.scale(carried, sodium)'''
+new = '''    let _ = gate::<_, Sodium, _>(k, at, p, &p.glucose_sodium_half);
+    carried'''
+test = "-p ng-validate --test gut_laws glucose_waits_for_the_lumens_sodium"
+
+[[mutant]]
+name = "gut-exit-chloride-ungated"
+path = "crates/ng-gastrointestinal/src/lib.rs"
+old = '''    let lumen = gate::<_, Chloride, _>(k, pair, p, &p.chloride_half);
+    k.scale(value, lumen)'''
+new = '''    let _ = gate::<_, Chloride, _>(k, pair, p, &p.chloride_half);
+    value'''
+test = "-p ng-validate --test gut_laws the_feces_take_no_chloride_the_stomach_does_not_empty_into_a_lumen_holding_none"
+
+[[mutant]]
+name = "gut-exit-sodium-ungated"
+path = "crates/ng-gastrointestinal/src/lib.rs"
+old = '''    salt_exit(laws, &sodium, stomach, &sodium_share, p)?;'''
+new = '''    share_exit(laws, &sodium, stomach, &sodium_share, p)?;'''
+test = "-p ng-validate --test gut_laws the_feces_carry_no_charge_and_no_salt_out_of_a_lumen_holding_no_chloride"
+
+[[mutant]]
+name = "gut-drag-sodium-share-unbounded"
+path = "crates/ng-gastrointestinal/src/lib.rs"
+old = '''        drag_sodium: laws.parameter(key("gi.drag-sodium"), Admissible::unit_interval()),'''
+new = '''        drag_sodium: laws.parameter(key("gi.drag-sodium"), Admissible::nonnegative()),'''
+test = "-p ng-validate --test gut_laws a_fecal_or_drag_share_above_one_is_refused"
+
+[[mutant]]
+name = "gut-drag-potassium-share-unbounded"
+path = "crates/ng-gastrointestinal/src/lib.rs"
+old = '''        drag_potassium: laws.parameter(key("gi.drag-potassium"), Admissible::unit_interval()),'''
+new = '''        drag_potassium: laws.parameter(key("gi.drag-potassium"), Admissible::nonnegative()),'''
+test = "-p ng-validate --test gut_laws a_fecal_or_drag_share_above_one_is_refused"
+
+[[mutant]]
+name = "gut-unabsorbed-share-unbounded"
+path = "crates/ng-gastrointestinal/src/lib.rs"
+old = '''        laws.parameter::<Dimensionless>(ParameterKey::new(name), Admissible::unit_interval())'''
+new = '''        laws.parameter::<Dimensionless>(ParameterKey::new(name), Admissible::nonnegative())'''
+test = "-p ng-validate --test gut_laws a_fecal_or_drag_share_above_one_is_refused"
+
+[[mutant]]
+name = "gut-drag-downstream"
+path = "crates/ng-gastrointestinal/src/lib.rs"
+old = '''    let upstream = k.divide(held, water);'''
+new = '''    let _ = (held, water);
+    let upstream = concentration;'''
+test = "-p ng-validate --test gut_laws drag_carries_no_salt_out_of_a_plasma_that_holds_none"
+
+[[mutant]]
+name = "body-13b-standing-intake-unchecked"
+path = "crates/ng-validate/src/body/mod.rs"
+old = '''        .expect("the standing intake ends past the last instant a SimTime holds");'''
+new = '''        .unwrap_or(u64::MAX);'''
+test = "-p ng-validate --test gut_laws the_standing_intake_refuses_a_length_that_ends_past_the_clock"
+
+[[mutant]]
+name = "body-13b-standing-intake-shift-unchecked"
+path = "crates/ng-validate/src/body/mod.rs"
+old = '''    let ends = (1_u64.checked_shl(exponent))'''
+new = '''    let ends = Some(1_u64.wrapping_shl(exponent))'''
+test = "-p ng-validate --test gut_laws the_standing_intake_refuses_a_length_no_u64_holds"
+
+[[mutant]]
+name = "body-13b-standing-intake-add-unchecked"
+path = "crates/ng-validate/src/body/mod.rs"
+old = '''        .and_then(|length| from.nanoseconds().checked_add(length))'''
+new = '''        .map(|length| from.nanoseconds().wrapping_add(length))'''
+test = "-p ng-validate --test gut_laws the_standing_intake_refuses_a_start_whose_length_ends_past_the_last_instant"
+
+[[mutant]]
+name = "body-13b-transit-back"
+path = "crates/ng-gastrointestinal/src/lib.rs"
+old = '''        let value = emptied::<_, Q, _>(&mut k, &route, p);'''
+new = '''        let value = emptied::<_, Q, _>(&mut k, &route, p);
+        let (none, down, pace) = (k.zero(), k.at_edge(&route.to_amount::<Q>()), k.parameter(&p.chyle));
+        let back = k.relax(none, down, pace);
+        let value = k.add(value, back);'''
+test = "-p ng-validate --test body emptying_reads_the_stomach_alone_and_carries_all_twelve_species"
+
+[[mutant]]
+name = "body-13b-meal-to-portal"
+path = "crates/ng-validate/src/body/schema.rs"
+old = '''    let stomach = site::<VesselSegment>("stomach")?;'''
+new = '''    let stomach = portal;'''
+test = "-p ng-validate --test body the_meals_twelve_species_enter_the_stomachs_lumen"
+
+[[mutant]]
+name = "body-13b-guess-back"
+path = "crates/ng-validate/src/body/packet.rs"
+old = '''                (Species::Triglyceride, Space::Interstitium) => 0.0,
+                ('''
+new = '''                ('''
+test = "-p ng-validate --test body the_whole_body_holds_its_rows_columns_and_digests"
+
+[[mutant]]
+name = "body-13b-amino-kept-back"
+path = "crates/ng-fluids/src/starling.rs"
+old = '''    route.keeps_back::<Glycerol>(fl);
+    route.keeps_back::<Lactate>(fl);'''
+new = '''    route.keeps_back::<Glycerol>(fl);
+    route.keeps_back::<AminoAcids>(fl);
+    route.keeps_back::<Lactate>(fl);'''
+test = "-p ng-validate --test body fl_crosses_each_wall_with_only_the_species_body_01_gives_it"
+
+[[mutant]]
+name = "body-13b-deferred-swap"
+path = "crates/ng-validate/src/body/table.rs"
+old = '''    (Species::DietBase, Ticket(18, GI)),
+    (Species::Calcium, Ticket(19, GI)),'''
+new = '''    (Species::DietBase, Ticket(19, GI)),
+    (Species::Calcium, Ticket(18, GI)),'''
+test = "-p ng-validate --test body each_deferred_absorption_is_one_gi_column_from_the_small_intestine_to_the_gut_beds_plasma"

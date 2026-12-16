@@ -10,6 +10,7 @@ ng-blood-chemistry = { path = "../ng-blood-chemistry" }
 ng-cardiovascular = { path = "../ng-cardiovascular" }
 ng-contract = { path = "../ng-contract" }
 ng-fluids = { path = "../ng-fluids" }
+ng-gastrointestinal = { path = "../ng-gastrointestinal" }
 ng-hematology = { path = "../ng-hematology" }
 ng-metabolism = { path = "../ng-metabolism" }
 ng-musculoskeletal = { path = "../ng-musculoskeletal" }

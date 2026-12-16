@@ -287,6 +287,9 @@ name = "ng-musculoskeletal"
 name = "ng-respiratory"
 
 [[crate]]
+name = "ng-gastrointestinal"
+
+[[crate]]
 name = "ng-solver"
 
 [[crate]]
@@ -343,3 +346,7 @@ reason = "the boundary's direction, which the body's schema holds and its model 
 [[crate.full_skip]]
 test = "the_set_points_daily_swing_shows_in_core_temperature"
 reason = "two passes of the whole body through a day take hours, far past a gate step's time; the pair is a job's evidence, and only a job's rerun moves its pin"
+
+[[crate.full_skip]]
+test = "a_meal_empties_and_is_absorbed_over_four_hours"
+reason = "a four-hour pass of the whole body is a job's evidence; it pins no value"

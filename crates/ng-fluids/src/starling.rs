@@ -37,7 +37,6 @@ pub(crate) fn declare<'b>(
     route.keeps_back::<Triglyceride>(fl);
     route.keeps_back::<FattyAcids>(fl);
     route.keeps_back::<Glycerol>(fl);
-    route.keeps_back::<AminoAcids>(fl);
     route.keeps_back::<Lactate>(fl);
     route.keeps_back::<Ketones>(fl);
     route.keeps_back::<Urea>(fl);

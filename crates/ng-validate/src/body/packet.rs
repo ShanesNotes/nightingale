@@ -319,6 +319,18 @@ fn start_guess(row: RowKind) -> f64 {
                 (Species::Energy, Space::Thermal) => 2e7,
                 (Species::Energy, _) => 16_000.0,
                 (_, Space::Vesicle) => 100.0,
+                (Species::Triglyceride, Space::Interstitium) => 0.0,
+                (
+                    Species::Glucose
+                    | Species::Triglyceride
+                    | Species::AminoAcids
+                    | Species::DietBase
+                    | Species::Calcium
+                    | Species::Phosphate
+                    | Species::Magnesium
+                    | Species::Iron,
+                    Space::Lumen,
+                ) if matches!(site.key(), "stomach" | "small intestine") => 0.0,
                 _ => 0.5,
             }
         }
@@ -521,25 +533,13 @@ const ZERO_STAND_INS: &[(&str, Zero)] = &[
     ("en.parathyroid-hormone-secretion", zero::<ParathyroidHormone>),
     ("en.renin-clearance", zero::<Renin>),
     ("en.renin-secretion", zero::<Renin>),
-    ("gi.basal-amino-acids", zero::<AminoAcids>),
-    ("gi.basal-calcium", zero::<Calcium>),
-    ("gi.basal-diet-base", zero::<DietBase>),
-    ("gi.basal-glucose", zero::<Glucose>),
-    ("gi.basal-iron", zero::<Iron>),
-    ("gi.basal-magnesium", zero::<Magnesium>),
-    ("gi.basal-phosphate", zero::<Phosphate>),
-    ("gi.basal-triglyceride", zero::<Triglyceride>),
     ("gi.feces-amino-acids", zero::<AminoAcids>),
     ("gi.feces-calcium", zero::<Calcium>),
-    ("gi.feces-chloride", zero::<Chloride>),
     ("gi.feces-glucose", zero::<Glucose>),
     ("gi.feces-iron", zero::<Iron>),
     ("gi.feces-magnesium", zero::<Magnesium>),
     ("gi.feces-phosphate", zero::<Phosphate>),
-    ("gi.feces-potassium", zero::<Potassium>),
-    ("gi.feces-sodium", zero::<Sodium>),
     ("gi.feces-triglyceride", zero::<Triglyceride>),
-    ("gi.feces-water", zero::<Water>),
     ("hc.hemoglobin-destruction", zero::<Hemoglobin>),
     ("hc.hemoglobin-production", zero::<Hemoglobin>),
     ("hp.albumin-loss", zero::<Albumin>),
@@ -720,6 +720,7 @@ fn packet_of(
     thermostat(&mut packet)?;
     skin_bed(&mut packet)?;
     sweat(&mut packet)?;
+    gut(&mut packet)?;
     zero_stand_ins(&mut packet, body)?;
     packet.start_rest(body, start_guess, NOTE)?;
     for row in body.rows() {
@@ -779,7 +780,6 @@ fn table(
         ("en.avp-clearance", 2e-3),
         ("bd.bladder-speed", 1e-3),
         ("ms.stir-rate", 2.0),
-        ("gi.transit-exchange", 1e-3),
     ] {
         set::<Rate<Dimensionless>>(packet, key, body, value)?;
     }
@@ -801,12 +801,6 @@ fn table(
     set::<Concentration<Sodium>>(packet, "en.avp-sodium", body, 100.0)?;
     set::<Concentration<Sodium>>(packet, "en.avp-width", body, 2.0)?;
     set::<Rate<Vasopressin>>(packet, "en.avp-most", body, 2.0)?;
-    // The standing intake carries these rates, so the four read zero. The keys stay: compile orders the guards by a
-    // digest that holds each parameter's slot, and a removed key moves the slots after it.
-    set::<Rate<Water>>(packet, "gi.basal-water", body, 0.0)?;
-    set::<Rate<Sodium>>(packet, "gi.basal-sodium", body, 0.0)?;
-    set::<Rate<Potassium>>(packet, "gi.basal-potassium", body, 0.0)?;
-    set::<Rate<Chloride>>(packet, "gi.basal-chloride", body, 0.0)?;
     set::<Water>(packet, "bd.bladder-rest", body, 0.0)?;
     set::<Rate<Water>>(packet, "bd.bladder-width", body, 1e-3)?;
 
@@ -1254,8 +1248,8 @@ fn skin_bed(packet: &mut ParameterPacket<SyntheticFixture>) -> Result<(), Admiss
 /// and its width `b_sw` against the skin's temperature (MT-036), the width `w` of `smooth_min(E_rsw, E_max, w)`
 /// (MT-029), and the concentration each salt rides at on the secreted sweat, its floor `c_0` and slope `k_c`, sodium's
 /// (MT-037, MT-038) and chloride's (MT-039, MT-040). Model defaults: the sweat gland's `ln 2`, with no row, and
-/// chloride's floor and slope at sodium's values, so the sweat carries no net charge, as the gut's salts carry none and
-/// the body's charge holds to its closure.
+/// chloride's floor and slope at sodium's values, so the sweat carries no net charge, as the gut's salts carry none
+/// across the body's edge and the body's charge holds to its closure.
 fn sweat(packet: &mut ParameterPacket<SyntheticFixture>) -> Result<(), AdmissionError> {
     let body = Binding::Body;
     set::<Rate<Water>>(packet, "mt.sweat-gland-maximal-rate", body, 0.1)?;
@@ -1266,6 +1260,57 @@ fn sweat(packet: &mut ParameterPacket<SyntheticFixture>) -> Result<(), Admission
     set::<Quotient<Sodium, Water>>(packet, "mt.sweat-sodium-slope", body, SWEAT_SLOPE)?;
     set::<Quotient<Chloride, Water>>(packet, "mt.sweat-chloride-floor", body, SWEAT_FLOOR)?;
     set::<Quotient<Chloride, Water>>(packet, "mt.sweat-chloride-slope", body, SWEAT_SLOPE)
+}
+
+/// The gut's values, each synthetic with no cited source.
+fn gut(packet: &mut ParameterPacket<SyntheticFixture>) -> Result<(), AdmissionError> {
+    type Lag = Quotient<Dimensionless, Rate<Dimensionless>>;
+    let body = Binding::Body;
+    for key in [
+        "gi.reflection-sodium",
+        "gi.reflection-potassium",
+        "gi.reflection-chloride",
+        "gi.reflection-glucose",
+        "gi.reflection-amino-acids",
+        "gi.reflection-diet-base",
+        "gi.reflection-calcium",
+        "gi.reflection-phosphate",
+        "gi.reflection-magnesium",
+        "gi.drag-sodium",
+        "gi.drag-potassium",
+    ] {
+        set::<Dimensionless>(packet, key, body, 0.5)?;
+    }
+    for key in [
+        "gi.unabsorbed-water",
+        "gi.unabsorbed-sodium",
+        "gi.unabsorbed-potassium",
+    ] {
+        set::<Dimensionless>(packet, key, body, 0.05)?;
+    }
+    set::<Quotient<Rate<Water>, Concentration<Osmoles>>>(packet, "gi.filtration", body, 1e-2)?;
+    set::<Water>(packet, "gi.reference-water", body, 100.0)?;
+    set::<Rate<Sodium>>(packet, "gi.sodium-carrier-most", body, 2.0)?;
+    set::<Quotient<Sodium, Water>>(packet, "gi.sodium-carrier-half", body, 50.0)?;
+    set::<Quotient<Sodium, Glucose>>(packet, "gi.sodium-per-glucose", body, 2.0)?;
+    set::<Rate<Water>>(packet, "gi.chloride-clearance", body, 0.02)?;
+    set::<Quotient<Chloride, Water>>(packet, "gi.chloride-half", body, 0.01)?;
+    set::<Rate<Water>>(packet, "gi.drag-width", body, 1e-4)?;
+    set::<Rate<Glucose>>(packet, "gi.glucose-carrier-most", body, 1.0)?;
+    set::<Quotient<Glucose, Water>>(packet, "gi.glucose-carrier-half", body, 1.0)?;
+    set::<Quotient<Sodium, Water>>(packet, "gi.glucose-carrier-sodium-half", body, 0.01)?;
+    set::<Rate<AminoAcids>>(packet, "gi.amino-acid-carrier-most", body, 1.0)?;
+    set::<Quotient<AminoAcids, Water>>(packet, "gi.amino-acid-carrier-half", body, 1.0)?;
+    set::<Rate<Dimensionless>>(packet, "gi.chyle-rate", body, 1e-3)?;
+    set::<Rate<Dimensionless>>(packet, "gi.deferred-absorption", body, 1e-3)?;
+    set::<Quotient<Lag, Volume>>(packet, "gi.emptying-a", body, 10.0)?;
+    set::<Quotient<Lag, Volume>>(packet, "gi.emptying-b", body, 9.0)?;
+    set::<Dimensionless>(packet, "gi.emptying-half", body, 0.5)?;
+    set::<Volume>(packet, "gi.emptying-volume", body, 25.0)?;
+    set::<Quotient<Energy, Volume>>(packet, "gi.emptying-density", body, 1e5)?;
+    set::<Quotient<Energy, Glucose>>(packet, "gi.energy-glucose", body, 1e5)?;
+    set::<Quotient<Energy, Triglyceride>>(packet, "gi.energy-triglyceride", body, 1e6)?;
+    set::<Quotient<Energy, AminoAcids>>(packet, "gi.energy-amino-acids", body, 1e5)
 }
 
 /// The debt's oxygen to each lactate is the lactate burn's own counts, read from the compiled body.
@@ -1383,8 +1428,8 @@ const SPECIES_BOUNDS: [(Species, f64, f64, f64); 7] = [
     (Species::Water, 1e-1, 6e-3, 4e-3),
     (Species::Sodium, 9e-3, 9e-4, 5e-5),
     (Species::Chloride, 9e-3, 9e-4, 5e-5),
-    (Species::Potassium, 3e-4, 3e-5, 5e-7),
-    (Species::Vasopressin, 6e-2, 4e-3, 4e-4),
+    (Species::Potassium, 3e-4, 3e-5, 4e-7),
+    (Species::Vasopressin, 7e-2, 4e-3, 5e-4),
     (Species::NitrogenGas, 2e4, 2e1, 8.0),
 ];
 const SETTLING_TIME: u64 = 20 * SECOND;

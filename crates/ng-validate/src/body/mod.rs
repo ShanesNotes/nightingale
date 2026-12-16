@@ -16,7 +16,7 @@ pub use packet::{
     body_packet_with_steady_evaporation, body_packet_with_the_drive_scale_held, body_start_guess,
 };
 pub use schema::body_schema;
-pub use table::{HOLD_TABLE, Held, Hold, Release};
+pub use table::{DEFERRED_ABSORPTION, HOLD_TABLE, Held, Hold, Release};
 
 use crate::{AssemblyCase, CaseAssembly};
 use ng_contract::*;
@@ -38,20 +38,29 @@ impl CaseAssembly for WholeBody {
             body_awake(at),
             body_room(at),
             body_clock(at),
-            body_standing_intake(at),
+            body_standing_intake(at, STANDING_INTAKE_EXPONENT),
         ]
     }
 }
 pub type BodyCase = AssemblyCase<WholeBody>;
 
-/// Past a 48-hour run, and a power of two seconds: a delivery's drive is its amount over its length, so over a power
-/// of two seconds it is each rate to the bit, and over some other lengths it is not (water's over 60 s is one ulp low).
-const STANDING_INTAKE_SECONDS: u64 = 1 << 18;
+/// The length is a power of two seconds because a delivery's drive is its amount over its length: over a power of two
+/// seconds it is each rate to the bit, and over some other lengths it is not (water's over 60 s is one ulp low).
+const STANDING_INTAKE_EXPONENT: u32 = 18;
+const _: () = assert!(
+    (1_u64 << STANDING_INTAKE_EXPONENT) > 48 * 3_600,
+    "the standing intake outlasts a 48-hour run"
+);
 
-fn body_standing_intake(from: SimTime) -> BoundaryEvent {
-    let seconds = STANDING_INTAKE_SECONDS;
+/// The standing intake from `from` for `1 << exponent` seconds.
+pub fn body_standing_intake(from: SimTime, exponent: u32) -> BoundaryEvent {
+    let ends = (1_u64.checked_shl(exponent))
+        .and_then(|seconds| seconds.checked_mul(1_000_000_000))
+        .and_then(|length| from.nanoseconds().checked_add(length))
+        .expect("the standing intake ends past the last instant a SimTime holds");
+    let seconds = 1_u64 << exponent;
     let span = seconds as f64;
-    let ends = SimTime::from_ns(from.nanoseconds() + seconds * 1_000_000_000);
+    let ends = SimTime::from_ns(ends);
     let meal = Meal::new(ends)
         .with(measure::<Water>(0.03 * span))
         .with(measure::<Sodium>(span))
@@ -119,6 +128,18 @@ fn exits(body: &mut Assembly<'_>, leaking: bool) -> Result<(), AdmissionError> {
         k.finish(rate, laws.every_mode(), class)
     });
     laws.transfer(Transfer::new(&urine, rate));
+    deliver::<Water>(&mut laws, &ports, "gut water", class)?;
+    deliver::<Sodium>(&mut laws, &ports, "gut sodium", class)?;
+    deliver::<Potassium>(&mut laws, &ports, "gut potassium", class)?;
+    deliver::<Chloride>(&mut laws, &ports, "gut chloride", class)?;
+    deliver::<Glucose>(&mut laws, &ports, "gut glucose", class)?;
+    deliver::<Triglyceride>(&mut laws, &ports, "gut triglyceride", class)?;
+    deliver::<AminoAcids>(&mut laws, &ports, "gut amino acids", class)?;
+    deliver::<DietBase>(&mut laws, &ports, "gut diet base", class)?;
+    deliver::<Calcium>(&mut laws, &ports, "gut calcium", class)?;
+    deliver::<Phosphate>(&mut laws, &ports, "gut phosphate", class)?;
+    deliver::<Magnesium>(&mut laws, &ports, "gut magnesium", class)?;
+    deliver::<Iron>(&mut laws, &ports, "gut iron", class)?;
     if leaking {
         leak::<Oxygen>(&mut laws, &ports, (OXYGEN_LEAK, "bd.oxygen-leak"), class)?;
         leak::<CarbonDioxide>(&mut laws, &ports, (CARBON_LEAK, "bd.carbon-dioxide-leak"), class)?;
@@ -131,6 +152,21 @@ fn exits(body: &mut Assembly<'_>, leaking: bool) -> Result<(), AdmissionError> {
         )?;
     }
     body.add(laws.finish());
+    Ok(())
+}
+
+fn deliver<'b, Q: Substance>(
+    laws: &mut FragmentBuilder<'b, Boundary>,
+    ports: &BoundaryPorts<'b>,
+    name: &'static str,
+    class: RateClass,
+) -> Result<(), AdmissionError> {
+    let BoundaryRoute { route, drive } = ports.route::<Q>(name)?;
+    let rate = laws.kernel(|mut k| {
+        let meal = k.read(&drive);
+        k.finish(meal, laws.every_mode(), class)
+    });
+    laws.transfer(Transfer::new(&route, rate));
     Ok(())
 }
 
