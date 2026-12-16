@@ -223,7 +223,6 @@ impl Point {
             carbon_dioxide: 2.0,
         }
     }
-    /// The base, with cells that hold water and nothing else.
     fn bare() -> Self {
         let mut point = Self::base();
         point.held[Pool::Cells as usize] = [0.0; 5];
@@ -551,8 +550,8 @@ fn urea_crossing(point: &Point) -> f64 {
     UREA_CROSSING * (point.strength(Pool::Interstitium, UREA) - point.strength(Pool::Cells, UREA))
 }
 
-/// The share of a burning reaction's rate the cells' oxygen allows: this ticket's adaptation, so that no reaction
-/// draws oxygen from a cell that holds none.
+/// The share of a burning reaction's rate the cells' oxygen allows, `c_O2 / (K_O + c_O2)`. No research row gives it:
+/// it keeps a reaction from drawing oxygen out of a cell that holds none.
 fn oxygen(point: &Point) -> f64 {
     point.oxygen / (OXYGEN_HALF * point.water[Pool::Cells as usize] + point.oxygen)
 }
@@ -1179,7 +1178,7 @@ const TUBULE_SHARE: f64 = 0.8;
 const DUCT_SHARE: [f64; 2] = [0.5, 0.99];
 
 /// The slice's exits, with urea into the tubule at a held rate and out of the central veins at first order. The
-/// filter keeps urea back, so these two stand in for it: they give the slice's urea one steady state to admit at.
+/// slice's filter keeps urea back, so these two are its urea's one way in and one way out.
 fn exits(body: &mut Assembly<'_>) -> Result<(), AdmissionError> {
     let (mut laws, ports) = body.boundary()?.parts();
     let urine = ports.route::<Water>("urine")?.route;
