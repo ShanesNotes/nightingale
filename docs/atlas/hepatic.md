@@ -37,7 +37,7 @@ Glycogenolysis in minutes, insulin-driven storage within an hour, glycogen exhau
 | | |
 |---|---|
 | Pulse reference | `HepaticModel.cpp` in Pulse REL_4_3_2 (empty); today's crate cites it line by line in its source headers |
-| Proposed crate | `ng-hepatic` (see the [crate map](https://github.com/ShanesNotes/nightingale-pulse/blob/bdc01c567f6cadacbd96728c0600a2e052882a59/docs/atlas/crate-map.md)) |
+| Crate | `ng-hepatic` (see the [crate map](https://github.com/ShanesNotes/nightingale-pulse/blob/bdc01c567f6cadacbd96728c0600a2e052882a59/docs/atlas/crate-map.md)) |
 
 ## Decided
 
