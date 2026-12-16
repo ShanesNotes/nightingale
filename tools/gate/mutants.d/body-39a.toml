@@ -78,3 +78,18 @@ old = '''ParameterContext::Site(Sites::CollapsibleBeds) => {
                     }'''
 new = '''ParameterContext::Site(Sites::CollapsibleBeds) => Some(Binding::Class(Class::CapillaryBed)),'''
 test = "-p ng-contract --test map_reads a_parameter_on_the_collapsible_beds_defaults_from_the_vascular_network"
+
+[[mutant]]
+name = "collapsible-beds-match-no-set"
+path = "crates/ng-contract/src/catalog.rs"
+old = '''        | (Sites::Speciated, Sites::Speciated)
+        | (Sites::CollapsibleBeds, Sites::CollapsibleBeds) => true,'''
+new = '''        | (Sites::Speciated, Sites::Speciated) => true,'''
+test = "-p ng-contract --test census the_readers_table_takes_the_collapsible_beds_beside_every_other_set_and_refuses_them_twice"
+
+[[mutant]]
+name = "collapsible-beds-not-a-set-of-beds"
+path = "crates/ng-contract/src/catalog.rs"
+old = '''Sites::Class(Class::CapillaryBed) | Sites::Tissue(_) | Sites::Besides(_) | Sites::CollapsibleBeds'''
+new = '''Sites::Class(Class::CapillaryBed) | Sites::Tissue(_) | Sites::Besides(_)'''
+test = "-p ng-contract --lib catalog::tests::the_collapsible_beds_are_a_set_of_capillary_beds_and_the_veins_are_not"

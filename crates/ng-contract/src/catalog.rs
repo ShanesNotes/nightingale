@@ -1393,3 +1393,14 @@ const _: () = {
     }
     assert!(n == plan.len());
 };
+
+#[cfg(test)]
+mod tests {
+    use super::{Sites, at_beds};
+
+    #[test]
+    fn the_collapsible_beds_are_a_set_of_capillary_beds_and_the_veins_are_not() {
+        assert!(at_beds(Sites::CollapsibleBeds));
+        assert!(!at_beds(Sites::Veins));
+    }
+}
