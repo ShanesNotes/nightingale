@@ -631,6 +631,11 @@ HOST_NAMES = frozenset({"std", "atomic", "env", "option_env", "thread_local"})
 INCLUDE_NAMES = frozenset({"include", "include_str", "include_bytes"})
 FILE_READERS: Mapping[str, frozenset[str]] = {"expect-test": frozenset({"expect_file"})}
 TEST_ONLY = (["test"], ["not", "(", "test", ")"])
+HOST_ESCAPE = (
+    'macro_rules! grab { ($s:ident :: $t:ident :: $u:ident) => { $s::fs::read_to_string("Cargo.toml") }; }\n'
+    "macro_rules! go { ($s:ident :: $t:ident :: $u:ident) => { $s::$t::spawn(|| 7_u8).join() }; }\n"
+    "fn planted() { let _ = grab!(std::thread::scope); let _ = go!(std::thread::scope); }\n"
+)
 
 
 def spelled(code: tuple[Token, ...], path: tuple[str, ...]) -> list[range]:
@@ -1109,7 +1114,8 @@ def closure_is_closed(ws: Workspace) -> list[Violation]:
     "seam",
     append("crates/ng-record/src/lib.rs", "use std::fs;\n"),
     append("crates/ng-validate/tests/body_day.rs", "use std::fs;\n"),
-    append("crates/ng-validate/tests/day.rs", "use std::thread::scope;\n"),
+    append("crates/ng-validate/tests/day.rs", "fn planted() { std::thread::scope(|_| ()); }\n"),
+    append("crates/ng-validate/tests/body_day.rs", HOST_ESCAPE),
 )
 def no_host_service(ws: Workspace) -> list[Violation]:
     code, out = "seam.host", []
@@ -2193,6 +2199,49 @@ def scan_cases() -> list[Violation]:
                     f"found {sorted(got) or 'nothing'}, the rules say {sorted(want) or 'nothing'}",
                 )
             )
+    return out
+
+
+CASE_TEST, SCOPE = "tests/case.rs", "std::thread::scope"
+SCOPE_CALL = "fn f() { std::thread::scope(|_| ()); }\n"
+HOST_CASES: tuple[tuple[str, str, str, str, bool | None], ...] = (
+    (CASE_TEST, SCOPE, CASE_TEST, SCOPE_CALL, False),
+    (CASE_TEST, SCOPE, CASE_TEST, SCOPE_CALL + "use std::fs;\n", True),
+    (CASE_TEST, SCOPE, "tests/other.rs", SCOPE_CALL, True),
+    (CASE_TEST, SCOPE, CASE_TEST, "fn f() {}\n", True),
+    (CASE_TEST, SCOPE, CASE_TEST, SCOPE_CALL + SCOPE_CALL, True),
+    (CASE_TEST, SCOPE, CASE_TEST, "fn f() { let g = std::thread::scope; g(|_| ()); }\n", True),
+    (CASE_TEST, SCOPE, CASE_TEST, "fn f() { std::thread::scope::x(); }\n", True),
+    (CASE_TEST, SCOPE, CASE_TEST, "use std::thread::scope;\nfn f() { scope(|_| ()); }\n", True),
+    (CASE_TEST, SCOPE, CASE_TEST, SCOPE_CALL + HOST_ESCAPE, True),
+    (CASE_TEST, SCOPE, CASE_TEST, "fn f() { let _ = go!(std::thread::scope(|_| ())); }\n", True),
+    (CASE_TEST, SCOPE, CASE_TEST, "fn f() { let _ = stringify!(std::thread::scope(|_| ())); }\n", True),
+    (CASE_TEST, SCOPE, CASE_TEST, "macro_rules! m { () => { std::thread::scope(|_| ()) }; }\nfn f() { m!(); }\n", True),
+    (CASE_TEST, SCOPE, CASE_TEST, "macro_rules! m { ($t:ident) => { std::$t::scope(|_| ()) }; }\n", True),
+    (CASE_TEST, SCOPE, CASE_TEST, "#[x(std::thread::scope(|_| ()))]\nfn f() {}\n", True),
+    ("src/lib.rs", SCOPE, "src/lib.rs", SCOPE_CALL, None),
+    ("tests/../src/lib.rs", SCOPE, "src/lib.rs", SCOPE_CALL, None),
+    (CASE_TEST, "std::thread", CASE_TEST, SCOPE_CALL, None),
+)
+CASE_SAYS = {None: "refuses the entry", True: "fires", False: "passes"}
+
+
+def host_cases() -> list[Violation]:
+    out = []
+    for n, (file, path, written, text, fires) in enumerate(HOST_CASES, 1):
+        entry = f'[[crate.host_allow]]\nfile = "{file}"\npath = "{path}"\nreason = "a case"\n'
+        try:
+            registry = parse_registry('schema = 1\nalways = []\ncrate_steps = []\n[[crate]]\nname = "ng-case"\n' + entry)
+        except GateError:
+            got = None
+        else:
+            src = parse_source(f"crates/ng-case/{written}", text)
+            member = Member("ng-case", "crates/ng-case", (), (), {}, (src,), ())
+            ws = Workspace(ROOT, frozenset(), frozenset(), registry, {}, {member.name: member}, {})
+            got = bool(no_host_service(ws))
+        if got != fires:
+            subject = f"case {n}, {path} in {file}, {written} ending {text.splitlines()[-1][:50]!r}"
+            out.append(Violation("host", subject, f"seam.host {CASE_SAYS[got]}, the rule says it {CASE_SAYS[fires]}"))
     return out
 
 
@@ -5336,13 +5385,14 @@ def seam() -> int:
     for v in found:
         print(v)
     probes, bites = run_probes(ws, tree_passes=not found)
-    cases = plan_cases(ws) + scan_cases() + comment_cases() + seal_cases()
+    cases = plan_cases(ws) + scan_cases() + host_cases() + comment_cases() + seal_cases()
     cases += part_cases() + line_cases() + [v for case in DRIVER_CASES for v in case()] + order_cases()
     for v in probes + cases:
         print(v)
     print(
         f"05-seam: {len(ws.members)} members against the crate table; {len(RULES)} rules, {bites} probes bite; "
-        f"{len(PLAN_CASES)} plan cases; {len(SCAN_CASES)} scan cases; {len(COMMENT_CASES)} comment cases; "
+        f"{len(PLAN_CASES)} plan cases; {len(SCAN_CASES)} scan cases; {len(HOST_CASES)} host cases; "
+        f"{len(COMMENT_CASES)} comment cases; "
         f"{len(SEAL_CASES)} seal cases; {len(PART_CASES)} part cases; {len(LINE_CASES)} line cases; "
         f"{len(DRIVER_CASES)} driver cases; {len(ORDER_CASES)} order cases; "
         f"{len(must_fail_rows(_read(ROOT / CONTRACT)))} must-fail rows"
