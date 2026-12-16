@@ -763,7 +763,7 @@ fn chloride_never_leaves_a_lumen_that_holds_none() -> Result<(), InitializationF
     })
 }
 
-/// A lumen whose chloride falls short of its potassium, so the row secretes, over a plasma holding no chloride.
+/// A lumen whose chloride falls short of its potassium, so the row secretes.
 #[test]
 fn chloride_never_leaves_a_plasma_that_holds_none() -> Result<(), InitializationFailure> {
     let mut point = lumen_holding(&[WATER, POTASSIUM]);
@@ -788,7 +788,6 @@ fn glucose_waits_for_the_lumens_sodium() -> Result<(), InitializationFailure> {
     })
 }
 
-/// A drink of water, sodium and potassium with no chloride, over a small intestine holding water alone.
 #[test]
 fn the_feces_take_no_chloride_the_stomach_does_not_empty_into_a_lumen_holding_none()
 -> Result<(), InitializationFailure> {
@@ -808,8 +807,7 @@ fn the_feces_take_no_chloride_the_stomach_does_not_empty_into_a_lumen_holding_no
 }
 
 /// The feces' exits are read as what the body's rows lose, absorption's rows among them, so the bound is 1e-12 of
-/// those rows' gross. The states: the base point, a drink of water, sodium and potassium over a small intestine holding
-/// them and no chloride, and the base point low in chloride.
+/// those rows' gross.
 #[test]
 fn the_feces_carry_no_charge_and_no_salt_out_of_a_lumen_holding_no_chloride()
 -> Result<(), InitializationFailure> {
@@ -845,7 +843,7 @@ fn the_feces_carry_no_charge_and_no_salt_out_of_a_lumen_holding_no_chloride()
 }
 
 /// Absorption is read on the gut bed's plasma, which no other row of the fixture moves, so the bound is 1e-12 of the
-/// three salt rows' gross there. The paired point's linear term is zero, so its absorption carries no charge.
+/// three salt rows' gross there.
 #[test]
 fn absorption_carries_no_charge_but_the_gated_linear_term_and_no_salt_out_of_a_lumen_holding_no_chloride()
 -> Result<(), InitializationFailure> {
@@ -915,7 +913,6 @@ fn a_fecal_or_drag_share_above_one_is_refused() -> Result<(), InitializationFail
     Ok(())
 }
 
-/// A lumen that draws water out of the gut bed's plasma, over a plasma holding no sodium or potassium.
 #[test]
 fn drag_carries_no_salt_out_of_a_plasma_that_holds_none() -> Result<(), InitializationFailure> {
     let mut point = Point::base();

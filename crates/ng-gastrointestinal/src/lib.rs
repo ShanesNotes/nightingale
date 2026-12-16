@@ -357,8 +357,7 @@ fn chloride_rate<'b, 'k, S, L: Bed<'b, At = S>>(
     k.scale(value, gate)
 }
 
-/// The lumen's chloride gate times the gut bed plasma's. Sodium, potassium and chloride each take this one gate, so
-/// absorption moves no charge but the gated linear term.
+/// Sodium, potassium and chloride each take this one gate, so absorption moves no charge but the gated linear term.
 fn salt_gate<'b, 'k, S, L: Bed<'b, At = S>>(
     k: &mut Kernel<'b, 'k, Gi, S>,
     at: &L,
