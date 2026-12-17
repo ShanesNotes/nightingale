@@ -17,23 +17,26 @@ type Knob<'b, U> = SiteParameter<'b, Cardiovascular, Blood, U>;
 /// volume; its slope at `V_u` is the share, after the collapsed compliance Shi, Lawford and Hose 2011 restate. Neither
 /// gives the numbers. The ratio needs `V_u` above zero, so a marked vein needs `cv.unstressed` above
 /// `cv.unstressed-gain`. Model default.
-fn collapsing<'b, 'k>(
-    k: &mut Kernel<'b, 'k, Cardiovascular, Veins>,
+fn collapsing<'b, 'k, C: SiteSet>(
+    k: &mut Kernel<'b, 'k, Cardiovascular, C>,
     lumen: &Lumen<'b>,
-    share: &SiteParameter<'b, Cardiovascular, Veins, Dimensionless>,
+    share: &Knob<'b, Dimensionless>,
     power: &Parameter<'b, Cardiovascular, Dimensionless>,
     width: &Parameter<'b, Cardiovascular, Volume>,
-) -> Expr<'b, 'k, Cardiovascular, Volume> {
+) -> Expr<'b, 'k, Cardiovascular, Volume>
+where
+    Blood: Includes<C>,
+{
     let (volume, unstressed) = lumen.volumes(k);
     let shrunk = shrinking(k, unstressed, volume, power);
     let (zero, soft) = (k.zero(), k.parameter(width));
     let below = k.smooth_min(shrunk, zero, soft);
-    let share = k.site_parameter(share);
+    let share = k.site_parameter_in(share);
     k.scale(below, share)
 }
 
-fn shrinking<'b, 'k>(
-    k: &mut Kernel<'b, 'k, Cardiovascular, Veins>,
+fn shrinking<'b, 'k, C>(
+    k: &mut Kernel<'b, 'k, Cardiovascular, C>,
     unstressed: Expr<'b, 'k, Cardiovascular, Volume>,
     volume: Expr<'b, 'k, Cardiovascular, Volume>,
     power: &Parameter<'b, Cardiovascular, Dimensionless>,
@@ -68,7 +71,7 @@ pub(crate) struct Walls<'b, 'h> {
     active: Knob<'b, Elastance>,
     inotropy: Knob<'b, Dimensionless>,
     collapse: Parameter<'b, Cardiovascular, Volume>,
-    share: SiteParameter<'b, Cardiovascular, Veins, Dimensionless>,
+    share: Knob<'b, Dimensionless>,
     power: Parameter<'b, Cardiovascular, Dimensionless>,
     collapsed: SiteTerm<'b, Cardiovascular, Veins, Volume>,
     activation: &'h StateSlot<'b, Cardiovascular, Dimensionless>,
@@ -130,10 +133,7 @@ impl<'b, 'h> Walls<'b, 'h> {
             unstressed,
             unstressed_gain,
         };
-        let share = cv.site_parameter::<Veins, Dimensionless>(
-            ParameterKey::new("cv.collapse-share"),
-            Admissible::nonnegative(),
-        );
+        let share = cv.site_parameter(ParameterKey::new("cv.collapse-share"), Admissible::nonnegative());
         let power = cv.parameter(ParameterKey::new("cv.collapse-power"), Admissible::positive());
         let collapsed = cv.site_term("vein collapse", |mut k| {
             let value = collapsing(&mut k, &lumen, &share, &power, &collapse);
@@ -153,8 +153,8 @@ impl<'b, 'h> Walls<'b, 'h> {
         }
     }
     /// `V - V_u`, with `V` the water's volume and the albumin's, `V_u = V_u_base - S E_a1` (research 02), held no
-    /// less than zero off the veins: a chamber or a bed below its unstressed volume collapses and sucks nothing in,
-    /// so it cannot pull itself dry. Model default.
+    /// less than zero at a site with no collapse term: a wall there sucks nothing in below its unstressed volume, so
+    /// it cannot pull itself dry. Model default.
     pub(crate) fn stressed<'k>(
         &self,
         k: &mut Kernel<'b, 'k, Cardiovascular, Blood>,
@@ -221,11 +221,14 @@ impl<'b, 'h> Walls<'b, 'h> {
     /// less refuses on its divisor. It is read at `V_u + smooth_min(V - V_u, 0, w)`, so it fades above `V_u` and the
     /// store joins `E s^2 / 2` there with its slope. That volume reaches zero at `w^2 / (4 V_u)`, where the term
     /// refuses. With a power above one the store grows without bound as the vein empties. Model default.
-    fn emptied<'k>(
+    fn emptied<'k, C: SiteSet>(
         &self,
-        k: &mut Kernel<'b, 'k, Cardiovascular, Veins>,
+        k: &mut Kernel<'b, 'k, Cardiovascular, C>,
         stiffness: Expr<'b, 'k, Cardiovascular, Elastance>,
-    ) -> Expr<'b, 'k, Cardiovascular, Energy> {
+    ) -> Expr<'b, 'k, Cardiovascular, Energy>
+    where
+        Blood: Includes<C>,
+    {
         let (volume, unstressed) = self.lumen.volumes(k);
         let stretched = k.subtract(volume, unstressed);
         let (zero, soft) = (k.zero(), k.parameter(&self.collapse));
@@ -246,7 +249,7 @@ impl<'b, 'h> Walls<'b, 'h> {
         let pressure: Expr<'_, '_, _, Pressure> = k.as_dimension(product);
         let product = k.multiply(pressure, unstressed);
         let work: Expr<'_, '_, _, Energy> = k.as_dimension(product);
-        let share = k.site_parameter(&self.share);
+        let share = k.site_parameter_in(&self.share);
         k.scale(work, share)
     }
     /// One mechanical store and one thermal store. Each blood site's wall holds `E s^2 / 2`, a marked vein's below

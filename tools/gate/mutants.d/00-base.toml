@@ -3376,10 +3376,10 @@ test = "-p ng-contract --test map_reads a_law_on_a_set_reads_at_its_own_site_the
 name = "collapse-floor-restored"
 path = "crates/ng-cardiovascular/src/walls.rs"
 old = '''
-    let share = k.site_parameter(share);
+    let share = k.site_parameter_in(share);
     k.scale(below, share)'''
 new = '''
-    let share = k.site_parameter(share);
+    let share = k.site_parameter_in(share);
     let none = k.subtract(below, below);
     k.scale(none, share)'''
 test = "-p ng-validate --test veins below_its_unstressed_volume_a_marked_vein_follows_the_closed_form"
@@ -3432,10 +3432,10 @@ test = "-p ng-validate --test veins below_its_unstressed_volume_a_marked_veins_s
 name = "store-negative-below"
 path = "crates/ng-cardiovascular/src/walls.rs"
 old = '''
-        let share = k.site_parameter(&self.share);
+        let share = k.site_parameter_in(&self.share);
         k.scale(work, share)'''
 new = '''
-        let share = k.site_parameter(&self.share);
+        let share = k.site_parameter_in(&self.share);
         let none = k.subtract(work, work);
         let lost = k.subtract(none, work);
         k.scale(lost, share)'''
@@ -3445,10 +3445,10 @@ test = "-p ng-validate --test veins below_its_unstressed_volume_a_marked_veins_s
 name = "store-factor-where-a-nerve-reaches"
 path = "crates/ng-cardiovascular/src/walls.rs"
 old = '''
-        let share = k.site_parameter(&self.share);
+        let share = k.site_parameter_in(&self.share);
         k.scale(work, share)'''
 new = '''
-        let share = k.site_parameter(&self.share);
+        let share = k.site_parameter_in(&self.share);
         let gain = k.site_parameter_in(&self.lumen.unstressed_gain);
         let quotient = k.divide(gain, unstressed);
         let factor: Expr<'_, '_, _, Dimensionless> = k.as_dimension(quotient);
