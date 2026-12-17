@@ -75,6 +75,8 @@ pub enum Sites {
     Veins,
     /// Every capillary bed, and the vessel segments the map samples: where speciation stands.
     Speciated,
+    /// The capillary beds the map marks as collapsible.
+    CollapsibleBeds,
 }
 mod sets {
     pub trait Sealed {}
@@ -146,6 +148,13 @@ impl Includes<CapillaryBed> for Speciated {}
 impl<T: TissueKind> Includes<Beds<T>> for Speciated {}
 impl<T: TissueKind> Includes<Besides<T>> for Speciated {}
 impl Includes<Speciated> for Blood {}
+/// The capillary beds `AnatomyBuilder::collapsible_bed` marks.
+pub enum CollapsibleBeds {}
+impl sets::Sealed for CollapsibleBeds {}
+impl SiteSet for CollapsibleBeds {
+    const SET: Sites = Sites::CollapsibleBeds;
+}
+impl Includes<CollapsibleBeds> for Blood {}
 
 site_classes!(
     CapillaryBed,
@@ -205,6 +214,7 @@ impl Seal for Sites {
             Sites::Besides(tissue) => (6, tissue as u64),
             Sites::Veins => (7, 0),
             Sites::Speciated => (8, 0),
+            Sites::CollapsibleBeds => (9, 0),
         };
         out.number(set);
         out.number(argument);
@@ -402,6 +412,7 @@ pub struct AnatomyBuilder {
     tissues: Vec<(SiteId, Tissue)>,
     veins: Vec<SiteId>,
     sampled: Vec<SiteId>,
+    collapsible_beds: Vec<SiteId>,
 }
 impl AnatomyBuilder {
     pub fn new() -> Self {
@@ -485,6 +496,11 @@ impl AnatomyBuilder {
     pub fn sample(&mut self, segment: &Site<VesselSegment>) {
         self.sampled.push(segment.id());
     }
+    /// This capillary bed is collapsible. A repeat is one fact, and `finish` refuses a bed off the vascular network,
+    /// marked or not.
+    pub fn collapsible_bed(&mut self, bed: &Site<CapillaryBed>) {
+        self.collapsible_beds.push(bed.id());
+    }
     /// Runs every check and refuses at the first that fails. An identical repeat of a relation is one
     /// fact, so neither repeats nor declaration order change the result.
     pub fn finish(self) -> Result<Anatomy, AdmissionError> {
@@ -514,6 +530,7 @@ struct Facts {
     tissues: Vec<(SiteId, Tissue)>,
     veins: Vec<SiteId>,
     sampled: Vec<SiteId>,
+    collapsible_beds: Vec<SiteId>,
 }
 impl Facts {
     fn resolve(builder: AnatomyBuilder) -> Result<Self, AnatomyDefect> {
@@ -551,6 +568,7 @@ impl Facts {
         .chain(builder.tissues.iter().map(|&(site, _)| site))
         .chain(builder.veins.iter().copied())
         .chain(builder.sampled.iter().copied())
+        .chain(builder.collapsible_beds.iter().copied())
         .chain(
             builder
                 .landmarks
@@ -574,6 +592,7 @@ impl Facts {
             tissues: relation(builder.tissues, same)?,
             veins: relation(builder.veins, same)?,
             sampled: relation(builder.sampled, same)?,
+            collapsible_beds: relation(builder.collapsible_beds, same)?,
             contains: relation(builder.contains, pair)?,
             vascular: relation(builder.vascular, pair)?,
             encloses: relation(builder.encloses, pair)?,
@@ -882,6 +901,7 @@ pub struct Anatomy {
     tissues: Vec<(SiteId, Tissue)>,
     veins: Vec<SiteId>,
     sampled: Vec<SiteId>,
+    collapsible_beds: Vec<SiteId>,
 }
 impl Anatomy {
     fn lay_out(facts: Facts, tree: Tree, enclosure: Enclosure) -> Self {
@@ -919,6 +939,7 @@ impl Anatomy {
             tissues: facts.tissues,
             veins: facts.veins,
             sampled: facts.sampled,
+            collapsible_beds: facts.collapsible_beds,
         }
     }
 
@@ -938,6 +959,7 @@ impl Anatomy {
             tissues,
             veins,
             sampled,
+            collapsible_beds,
         } = self;
         let mut bytes = Canonical::new("ng-contract anatomy 1");
         let index = |bytes: &mut Canonical, site: usize| bytes.number(site as u64);
@@ -1048,6 +1070,13 @@ impl Anatomy {
                 segment.seal(&mut bytes);
             }
         }
+        if !collapsible_beds.is_empty() {
+            bytes.number(u64::MAX - 3);
+            bytes.length(collapsible_beds.len());
+            for bed in collapsible_beds {
+                bed.seal(&mut bytes);
+            }
+        }
         bytes.digest()
     }
 
@@ -1129,6 +1158,7 @@ impl Anatomy {
                 Sites::Besides(tissue) => bed(site) && self.tissue(site) != Some(tissue),
                 Sites::Veins => self.veins.binary_search(&site).is_ok(),
                 Sites::Speciated => bed(site) || self.sampled.binary_search(&site).is_ok(),
+                Sites::CollapsibleBeds => self.collapsible_beds.binary_search(&site).is_ok(),
             })
             .collect()
     }

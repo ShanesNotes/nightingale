@@ -1438,6 +1438,7 @@ mod tests {
             (Sites::Besides(Tissue::Fat), [6, 8]),
             (Sites::Veins, [7, 0]),
             (Sites::Speciated, [8, 0]),
+            (Sites::CollapsibleBeds, [9, 0]),
         ];
         for (sites, words) in pinned {
             let mut sealed = Canonical::new("");

@@ -453,6 +453,19 @@
 //!     map.vein(segment);
 //! }
 //! ```
+//! Only a capillary bed is marked as collapsible.
+//! ```compile_fail,E0308
+//! use ng_contract::*;
+//! fn mark(map: &mut AnatomyBuilder, segment: &Site<VesselSegment>) {
+//!     map.collapsible_bed(segment);
+//! }
+//! ```
+//! ```
+//! use ng_contract::*;
+//! fn mark(map: &mut AnatomyBuilder, bed: &Site<CapillaryBed>) {
+//!     map.collapsible_bed(bed);
+//! }
+//! ```
 //! A law reads across sets only from a set that includes its own.
 //! ```compile_fail,E0277
 //! use ng_contract::*;
@@ -553,6 +566,29 @@
 //! use ng_contract::*;
 //! fn fluids<'b, 'k>(k: &mut Kernel<'b, 'k, Fluids, Blood>, base: Expr<'b, 'k, Fluids, Volume>,
 //!     collapse: &SiteTerm<'b, Cardiovascular, Veins, Volume>) -> Expr<'b, 'k, Fluids, Volume> {
+//!     k.add_from(base, collapse)
+//! }
+//! ```
+//! The collapsible beds are blood sites as the veins are: a law on blood adds a term on them, and neither a law on the
+//! urinary sites nor another owner's law does.
+//! ```
+//! use ng_contract::*;
+//! fn blood<'b, 'k>(k: &mut Kernel<'b, 'k, Cardiovascular, Blood>, base: Expr<'b, 'k, Cardiovascular, Volume>,
+//!     collapse: &SiteTerm<'b, Cardiovascular, CollapsibleBeds, Volume>) -> Expr<'b, 'k, Cardiovascular, Volume> {
+//!     k.add_from(base, collapse)
+//! }
+//! ```
+//! ```compile_fail,E0308
+//! use ng_contract::*;
+//! fn tract<'b, 'k>(k: &mut Kernel<'b, 'k, Cardiovascular, Urinary>, base: Expr<'b, 'k, Cardiovascular, Volume>,
+//!     collapse: &SiteTerm<'b, Cardiovascular, CollapsibleBeds, Volume>) -> Expr<'b, 'k, Cardiovascular, Volume> {
+//!     k.add_from(base, collapse)
+//! }
+//! ```
+//! ```compile_fail,E0308
+//! use ng_contract::*;
+//! fn fluids<'b, 'k>(k: &mut Kernel<'b, 'k, Fluids, Blood>, base: Expr<'b, 'k, Fluids, Volume>,
+//!     collapse: &SiteTerm<'b, Cardiovascular, CollapsibleBeds, Volume>) -> Expr<'b, 'k, Fluids, Volume> {
 //!     k.add_from(base, collapse)
 //! }
 //! ```
