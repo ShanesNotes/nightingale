@@ -78,10 +78,13 @@ run = ["50-workspace"]
 #                                              leaves out each entry's ignored test alone
 #   [[crate.host_allow]]                       one call of a host item that one test's source may make,
 #   file = "tests/a_test.rs"                   the path written whole with `(` right after it, outside
-#   path = "std::thread::scope"                every macro call, macro_rules! body and attribute;
-#   reason = "..."                             05-seam refuses every other host name in that file and
-#                                              the item in any other, and fails an entry whose file
-#                                              holds no such call or more than one
+#   path = "std::thread::scope"                every attribute, macro_rules! body and bracket opened
+#   reason = "..."                             right after a `!` (a macro call's, whatever its name);
+#                                              05-seam refuses every other host name in that file and
+#                                              the item in any other, refuses a name, number or
+#                                              punctuation mark in that file that is not ASCII, and
+#                                              fails an entry whose file holds no such call or more
+#                                              than one
 [[crate]]
 name = "ng-contract"
 
