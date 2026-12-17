@@ -906,8 +906,7 @@ def remove(path: str) -> Mutation:
 
 
 def allow(member: str, file: str, text: str = "") -> Mutation:
-    """The entry goes in before the first host_allow entry, so it joins that entry's row: give that row's member.
-    Any text is appended to the file first."""
+    """The entry goes in before the first host_allow entry, so it joins that entry's row: give that row's member."""
 
     def apply(root: pathlib.Path) -> None:
         if text:
