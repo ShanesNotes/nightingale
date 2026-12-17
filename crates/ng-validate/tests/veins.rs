@@ -423,6 +423,20 @@ fn a_bed_the_map_does_not_mark_keeps_the_floor_and_binds_no_collapse_share()
 }
 
 #[test]
+fn a_name_that_is_no_bed_of_the_slice_is_refused_as_undeclared() {
+    for (named, stray) in [
+        (&["no such bed"][..], "no such bed"),
+        (&["central veins"][..], "central veins"),
+        (&["liver bed"][..], "liver bed"),
+        (&["splanchnic bed", "splanchnic beds"][..], "splanchnic beds"),
+    ] {
+        let refused = Slice::with_collapsible_beds(named).err();
+        let undeclared = AdmissionError::Anatomy(AnatomyDefect::Undeclared { site: stray });
+        assert_eq!(refused, Some(undeclared), "{named:?}");
+    }
+}
+
+#[test]
 fn below_its_unstressed_volume_a_marked_beds_store_is_the_work_of_its_pressure()
 -> Result<(), InitializationFailure> {
     let body = marked_beds()?;
