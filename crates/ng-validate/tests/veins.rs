@@ -27,6 +27,10 @@ fn algebraic(owner: &'static str, local: &'static str, at: Context) -> RowKind {
     let law = LawName { owner, local };
     RowKind::Algebraic(Slot { law, at })
 }
+fn memory(owner: &'static str, local: &'static str, at: Context) -> RowKind {
+    let law = LawName { owner, local };
+    RowKind::Memory(Slot { law, at })
+}
 fn pressure(site: SiteId) -> RowKind {
     algebraic("CV", "blood pressure", Context::Site(site))
 }
@@ -158,13 +162,14 @@ fn staged(
     key: &'static str,
     volumes: &[f64],
 ) -> Result<Vec<Vec<f64>>, InitializationFailure> {
-    staged_on(body, arena_packet(body)?, key, volumes)
+    staged_on(body, arena_packet(body)?, key, None, volumes)
 }
 
 fn staged_on(
     body: &CompiledBody,
     packet: ParameterPacket<SyntheticFixture>,
     key: &'static str,
+    activation: Option<f64>,
     volumes: &[f64],
 ) -> Result<Vec<Vec<f64>>, InitializationFailure> {
     let lens = arena_lens(body)?;
@@ -179,6 +184,12 @@ fn staged_on(
     );
     let held = workspace.unknowns_mut()[albumin];
     let stages = workspace.fitted_slots().start;
+    if let Some(activation) = activation {
+        let heart = index(body, memory("CV", "activation", Context::Body));
+        for slot in (0..stages).filter(|slot| slot % body.rows().len() == heart) {
+            workspace.unknowns_mut()[slot] = activation;
+        }
+    }
     let mut each = Vec::with_capacity(volumes.len());
     for volume in volumes {
         for slot in (0..stages).filter(|slot| slot % body.rows().len() == water) {
@@ -454,10 +465,27 @@ fn at_its_unstressed_volume_a_marked_beds_store_and_its_slope_join_the_store_abo
     Ok(())
 }
 
+/// No bed of the slice contracts: this active elastance is the fixture's alone, and synthetic.
+const ACTIVE: f64 = 3.0;
+
+fn contracting(
+    body: &CompiledBody,
+    key: &'static str,
+) -> Result<ParameterPacket<SyntheticFixture>, AdmissionError> {
+    let mut packet = arena_packet(body)?;
+    packet.synthetic(
+        ParameterKey::new("cv.active-elastance"),
+        Binding::Site(bed(key)),
+        Measure::<Elastance>::new(ACTIVE)?,
+        "bed fixture: synthetic",
+    )?;
+    Ok(packet)
+}
+
 /// Activation stiffens a wall by its contractile elastance, and the stroke work is the store that stiffness holds
 /// times the activation's rate. So as a marked bed empties below `V_u` its store grows, and the work into the elastic
-/// store grows with it in the proportion the two keep above `V_u`. No bed of the slice contracts: the active elastance
-/// here is the fixture's alone, and synthetic.
+/// store grows with it in the proportion the two keep above `V_u`. The activation is staged at a half: at the zero the
+/// workspace starts with, a wall's elastance is its passive one, and a store on either keeps the proportion.
 #[test]
 fn as_a_marked_bed_empties_the_stroke_work_into_its_wall_follows_its_store()
 -> Result<(), InitializationFailure> {
@@ -472,15 +500,8 @@ fn as_a_marked_bed_empties_the_stroke_work_into_its_wall_follows_its_store()
         index(&body, algebraic("CV", "elastic energy", Context::Body)),
     );
     for (key, _, unstressed) in BEDS {
-        let mut packet = arena_packet(&body)?;
-        packet.synthetic(
-            ParameterKey::new("cv.active-elastance"),
-            Binding::Site(bed(key)),
-            Measure::<Elastance>::new(3.0)?,
-            "bed fixture: synthetic",
-        )?;
         let volumes = [unstressed, unstressed + 50.0, unstressed / 2.0, unstressed / 4.0];
-        let staged = staged_on(&body, packet, key, &volumes)?;
+        let staged = staged_on(&body, contracting(&body, key)?, key, Some(0.5), &volumes)?;
         let rise = |at: usize, row: usize| staged[0][row] - staged[at][row];
         let above = rise(1, store) / rise(1, energy);
         assert!(
@@ -500,6 +521,48 @@ fn as_a_marked_bed_empties_the_stroke_work_into_its_wall_follows_its_store()
                 "{key} at {} mL: the stroke work moves by {below} of the store, and by {above} above",
                 volumes[at]
             );
+        }
+    }
+    Ok(())
+}
+
+/// A site's store at an elastance of one, as the walls write it: `s^2 / 2`, and below `V_u` the share of
+/// `V_u ((V_s - V_u) - (V_s / V_u) shrunk) / (n - 1)`, read at `V_s = V_u + smooth_min(V - V_u, 0, w)`, with `n` the
+/// slice's 1.5.
+fn unit_store(unstressed: f64, volume: f64) -> f64 {
+    let stretched = smooth_max(volume - unstressed, WIDTH);
+    let short = -smooth_max(unstressed - volume, WIDTH);
+    let smoothed = unstressed + short;
+    let ratio = unstressed / smoothed;
+    let shrunk = (unstressed / 1.5) * (1.0 - ratio * ratio.sqrt());
+    let collapsed = unstressed * (short - smoothed / unstressed * shrunk) / 0.5;
+    0.5 * stretched * stretched + SHARE * collapsed
+}
+
+/// A wall's elastance is `E_passive + a E_active (1 + S E_b1)`, and below `V_u` a marked bed's store holds the whole
+/// of it, not the passive part alone. The staged workspace reads the junction's effect as one and the slice's `E_b1`
+/// is one, so the splanchnic bed, which a nerve reaches, contracts at twice its active elastance, and the peritubular
+/// bed, which none reaches, at its active elastance.
+#[test]
+fn at_an_activation_above_zero_a_marked_beds_store_holds_its_whole_elastance()
+-> Result<(), InitializationFailure> {
+    let body = marked_beds()?;
+    let energy = index(&body, algebraic("CV", "elastic energy", Context::Body));
+    for ((key, passive, unstressed), contractile) in BEDS.into_iter().zip([2.0 * ACTIVE, ACTIVE]) {
+        let volumes = [unstressed, unstressed / 2.0, unstressed / 4.0];
+        let rest = unit_store(unstressed, unstressed);
+        for activation in [0.5, 1.0] {
+            let staged = staged_on(&body, contracting(&body, key)?, key, Some(activation), &volumes)?;
+            let elastance = passive + activation * contractile;
+            for at in [1, 2] {
+                let grown = staged[0][energy] - staged[at][energy];
+                let held = elastance * (unit_store(unstressed, volumes[at]) - rest);
+                assert!(
+                    (grown - held).abs() <= 1e-9 * held,
+                    "{key} at {} mL and activation {activation}: the store grew {grown} against {held}",
+                    volumes[at]
+                );
+            }
         }
     }
     Ok(())
