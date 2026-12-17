@@ -3416,7 +3416,7 @@ old = '''
         let doubled: Expr<'_, '_, _, Energy> = k.as_dimension(product);
         let share = k.parameter(half);
         let held = k.scale(doubled, share);
-        k.add_from(held, below)'''
+        below.add_to(k, held)'''
 new = '''
         let stretched = self.stressed(k);
         let product = k.multiply(stiffness, stretched);
