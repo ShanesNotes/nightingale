@@ -56,3 +56,17 @@ old = '''    map.collapsible_bed(&liver);
 '''
 new = ''''''
 test = "-p ng-validate --test body the_whole_body_marks_the_slices_four_veins_and_no_other_vessel"
+
+[[mutant]]
+name = "slice-bed-map-drops-a-name-that-is-no-bed"
+path = "crates/ng-validate/src/slice.rs"
+old = '''    for &name in collapsible {
+        let bed = AnatomyBuilder::new().site::<CapillaryBed>(name, at(0.0)?);
+        map.collapsible_bed(&bed);
+    }'''
+new = '''    for bed in [&lung, &splanchnic, &leg, &glomerular, &peritubular] {
+        if collapsible.contains(&bed.id().key()) {
+            map.collapsible_bed(bed);
+        }
+    }'''
+test = "-p ng-validate --test veins a_name_that_is_no_bed_of_the_slice_is_refused_as_undeclared"

@@ -23,7 +23,7 @@ pub fn arena_anatomy() -> Result<Anatomy, AdmissionError> {
     anatomy_marking(&[])
 }
 
-fn anatomy_marking(collapsible: &[&str]) -> Result<Anatomy, AdmissionError> {
+fn anatomy_marking(collapsible: &[&'static str]) -> Result<Anatomy, AdmissionError> {
     let mut map = AnatomyBuilder::new();
     let body = map.site::<TissueSite>("body", at(0.0)?);
     let heart = map.site::<TissueSite>("heart", at(0.5)?);
@@ -153,10 +153,10 @@ fn anatomy_marking(collapsible: &[&str]) -> Result<Anatomy, AdmissionError> {
     for vein in [&pulmonary_vein, &central_veins, &splanchnic_veins, &leg_veins] {
         map.vein(vein);
     }
-    for bed in [&lung, &splanchnic, &leg, &glomerular, &peritubular] {
-        if collapsible.contains(&bed.id().key()) {
-            map.collapsible_bed(bed);
-        }
+    // A handle from another builder marks the bed this map declares under that key, and `finish` refuses any other.
+    for &name in collapsible {
+        let bed = AnatomyBuilder::new().site::<CapillaryBed>(name, at(0.0)?);
+        map.collapsible_bed(&bed);
     }
     map.unsupplied(&[
         right_atrium.id(),
@@ -1216,8 +1216,8 @@ pub trait CaseAssembly {
 pub struct Slice;
 impl Slice {
     /// A fixture for the walls' tests: the slice with the named beds marked as collapsible, which its own map never
-    /// does. With none named it is the slice.
-    pub fn with_collapsible_beds(beds: &[&str]) -> Result<CompiledBody, AdmissionError> {
+    /// does. With none named it is the slice. A name that is no capillary bed of the slice is refused as undeclared.
+    pub fn with_collapsible_beds(beds: &[&'static str]) -> Result<CompiledBody, AdmissionError> {
         assembled(schema_over(anatomy_marking(beds)?)?)
     }
 }
