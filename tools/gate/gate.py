@@ -430,6 +430,11 @@ def _skip_quoted(text: str, i: int, quote: str) -> int:
 
 
 def lex(text: str, first_line: int = 1) -> tuple[list[Token], list[tuple[int, str]]]:
+    # rustc drops a first line that starts `#!` unless `[` is the next token, and ends that line where the raw file
+    # does; the text here reads a lone carriage return as a line end, so the gate reads no such line.
+    head = text.removeprefix("\ufeff")
+    if head.startswith("#!") and not head.startswith("#!["):
+        raise LexError(f"line {first_line}: a first line that starts `#!` and not `#![`, which rustc drops")
     tokens: list[Token] = []
     docs: list[tuple[int, str]] = []
     i, line, n = 0, first_line, len(text)
@@ -640,7 +645,8 @@ HOST_ESCAPE = (
 
 def _held_by_macro(code: tuple[Token, ...]) -> list[bool]:
     """A macro may rebuild any path from the names it is given, so a token inside a macro call's, a macro_rules!
-    body's or an attribute's delimiters counts as given to one."""
+    body's or an attribute's delimiters counts as given to one. A delimiter right after `!` counts as a macro
+    call's whatever stands before the `!`, so a name this scan reads apart from rustc frees nothing."""
 
     def at(j: int, kind: str, value: str | None = None) -> bool:
         return j >= 0 and code[j].kind == kind and (value is None or code[j].value == value)
@@ -648,11 +654,10 @@ def _held_by_macro(code: tuple[Token, ...]) -> list[bool]:
     held, stack = [], []
     for k, t in enumerate(code):
         if t.kind == "punct" and t.value in ("(", "[", "{"):
-            bang = at(k - 1, "punct", "!")
             stack.append(
-                (bang and at(k - 2, "ident"))
+                at(k - 1, "punct", "!")
                 or (at(k - 1, "ident") and at(k - 2, "punct", "!") and at(k - 3, "ident", "macro_rules"))
-                or (t.value == "[" and (at(k - 1, "punct", "#") or (bang and at(k - 2, "punct", "#"))))
+                or (t.value == "[" and at(k - 1, "punct", "#"))
             )
         held.append(any(stack))
         if t.kind == "punct" and t.value in (")", "]", "}") and stack:
@@ -1158,6 +1163,17 @@ def no_host_service(ws: Workspace) -> list[Violation]:
                     "no workspace crate may name it, even as an alias or a macro argument; rename or remove it",
                 )
                 for t in host_hits(s, [a.path for a in mine])
+            ]
+            out += [
+                Violation(
+                    code,
+                    f"{s.path}:{t.line}",
+                    f"`{t.value}` holds U+{ord(next(c for c in t.value if not c.isascii())):04X}; every name, number "
+                    "and punctuation mark of a file a host_allow entry names is ASCII, where the gate reads them as "
+                    "rustc does; write it in ASCII",
+                )
+                for t in (s.code if mine else ())
+                if not (t.kind == "literal" and t.written) and not t.value.isascii()
             ]
         out += [
             Violation(
