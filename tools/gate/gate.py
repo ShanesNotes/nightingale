@@ -2159,6 +2159,7 @@ def plan_cases(ws: Workspace) -> list[Violation]:
 
 
 HOST, INCLUDE, CFG = frozenset({"seam.host"}), frozenset({"seam.include"}), frozenset({"seam.cfg"})
+UNREAD = frozenset({"unreadable"})
 SCAN_CASES: tuple[tuple[str, frozenset[str]], ...] = (
     ("use std::fs;", HOST),
     ("// std::fs\n/* std /* nested */ std::fs */\nfn f() {}", frozenset()),
@@ -2204,22 +2205,30 @@ SCAN_CASES: tuple[tuple[str, frozenset[str]], ...] = (
     ('#[cfg(feature = "x")]\nfn f() {}', CFG),
     ("#[cfg_attr(test, cfg(any()))]\nfn f() {}", CFG),
     ("fn f() -> bool { cfg!(debug_assertions) }", CFG),
+    ("#!/*\nuse std::fs;\n// */", UNREAD),
+    ("\ufeff#!/*\nuse std::fs;\n// */", UNREAD),
+    ("#!/bin/x\n/*\nuse std::fs;\n// */", UNREAD),
+    ("#![allow(unused)]\nuse std::fs;", HOST),
 )
 
 
 def scan_cases() -> list[Violation]:
     out = []
     for text, want in SCAN_CASES:
-        src = parse_source("crates/ng-case/src/case.rs", text)
-        got = {
-            code
-            for code, hits in (
-                ("seam.host", host_hits(src)),
-                ("seam.include", include_hits(src, "crates/ng-case")),
-                ("seam.cfg", cfg_hits(src)),
-            )
-            if hits
-        }
+        try:
+            src = parse_source("crates/ng-case/src/case.rs", text)
+        except GateError:
+            got = set(UNREAD)
+        else:
+            got = {
+                code
+                for code, hits in (
+                    ("seam.host", host_hits(src)),
+                    ("seam.include", include_hits(src, "crates/ng-case")),
+                    ("seam.cfg", cfg_hits(src)),
+                )
+                if hits
+            }
         if got != want:
             out.append(
                 Violation(
@@ -2248,6 +2257,12 @@ HOST_CASES: tuple[tuple[str, str, str, str, bool | None], ...] = (
     (CASE_TEST, SCOPE, CASE_TEST, "macro_rules! m { () => { std::thread::scope(|_| ()) }; }\nfn f() { m!(); }\n", True),
     (CASE_TEST, SCOPE, CASE_TEST, "macro_rules! m { ($t:ident) => { std::$t::scope(|_| ()) }; }\n", True),
     (CASE_TEST, SCOPE, CASE_TEST, "#[x(std::thread::scope(|_| ()))]\nfn f() {}\n", True),
+    (CASE_TEST, SCOPE, CASE_TEST, "#![x(std::thread::scope(|_| ()))]\nfn f() {}\n", True),
+    (CASE_TEST, SCOPE, CASE_TEST, "fn f() { g\u200e!(std::thread::scope(|_| ())); }\n", True),
+    (CASE_TEST, SCOPE, CASE_TEST, "fn f() { \u0915\u093e!(std::thread::scope(|_| ())); }\n", True),
+    (CASE_TEST, SCOPE, CASE_TEST, "macro_rules! \u0915\u093e { () => { std::thread::scope(|_| ()) }; }\n", True),
+    (CASE_TEST, SCOPE, CASE_TEST, "#\u200e[x(std::thread::scope(|_| ()))]\nfn f() {}\n", True),
+    (CASE_TEST, SCOPE, CASE_TEST, "fn f() -> bool { !{ std::thread::scope(|_| ()); true } }\n", True),
     ("src/lib.rs", SCOPE, "src/lib.rs", SCOPE_CALL, None),
     ("tests/../src/lib.rs", SCOPE, "src/lib.rs", SCOPE_CALL, None),
     (CASE_TEST, "std::thread", CASE_TEST, SCOPE_CALL, None),
