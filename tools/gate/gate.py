@@ -171,6 +171,13 @@ class FullSkip:
 
 
 @dataclasses.dataclass(frozen=True)
+class HostAllow:
+    file: str
+    sha256: str
+    reason: str
+
+
+@dataclasses.dataclass(frozen=True)
 class CrateRow:
     name: str
     smoke: tuple[str, ...] = ()
@@ -178,6 +185,7 @@ class CrateRow:
     f64_allow: tuple[F64Allow, ...] = ()
     seal_skip: tuple[SealSkip, ...] = ()
     full_skip: tuple[FullSkip, ...] = ()
+    host_allow: tuple[HostAllow, ...] = ()
 
 
 @dataclasses.dataclass(frozen=True)
@@ -239,7 +247,7 @@ def parse_registry(text: str) -> Registry:
     crates = []
     for i, c in enumerate(raw.get("crate", [])):
         where = f"{PATHS}: crate {i + 1}"
-        _table(c, where, {"name"}, {"smoke", "dev_external", "f64_allow", "seal_skip", "full_skip"})
+        _table(c, where, {"name"}, {"smoke", "dev_external", "f64_allow", "seal_skip", "full_skip", "host_allow"})
         dev = c.get("dev_external", {})
         if not isinstance(dev, dict) or not all(
             isinstance(v, str) and re.fullmatch(r"=\d+\.\d+\.\d+", v) for v in dev.values()
@@ -265,6 +273,12 @@ def parse_registry(text: str) -> Registry:
             if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", a["test"]):
                 raise GateError(f"{where}: full_skip {j + 1}: test is a test function's name")
             full.append(FullSkip(a["test"], a["reason"]))
+        hosts = []
+        for j, a in enumerate(c.get("host_allow", [])):
+            a = _table(a, f"{where}: host_allow {j + 1}", {"file", "sha256", "reason"})
+            if not all(isinstance(a[k], str) and a[k].strip() for k in ("file", "sha256", "reason")):
+                raise GateError(f"{where}: host_allow {j + 1}: file, sha256 and reason must be non-empty")
+            hosts.append(HostAllow(a["file"], a["sha256"], a["reason"]))
         crates.append(
             CrateRow(
                 c["name"],
@@ -273,6 +287,7 @@ def parse_registry(text: str) -> Registry:
                 tuple(allows),
                 tuple(skips),
                 tuple(full),
+                tuple(hosts),
             )
         )
     return Registry(
@@ -876,6 +891,31 @@ def append(path: str, text: str) -> Mutation:
     return Mutation(f"append {first!r} to {path}" if first else f"write {path}", apply)
 
 
+def copy(path: str, to: str) -> Mutation:
+    def apply(root: pathlib.Path) -> None:
+        shutil.copyfile(root / path, root / to)
+
+    return Mutation(f"copy {path} to {to}", apply)
+
+
+def remove(path: str) -> Mutation:
+    def apply(root: pathlib.Path) -> None:
+        (root / path).unlink()
+
+    return Mutation(f"remove {path}", apply)
+
+
+def allow(member: str, file: str) -> Mutation:
+    """The entry goes in before the first host_allow entry, so it joins that entry's row: give that row's member."""
+
+    def apply(root: pathlib.Path) -> None:
+        digest = hashlib.sha256((root / member / file).read_bytes()).hexdigest()
+        entry = f'[[crate.host_allow]]\nfile = "{file}"\nsha256 = "{digest}"\nreason = "a probe"\n\n'
+        edit(PATHS, r"^(?=\[\[crate\.host_allow\]\])", entry).apply(root)
+
+    return Mutation(f"name {member}/{file} by its hash in a host_allow entry", apply)
+
+
 def add_member(name: str, row: bool) -> Mutation:
     def apply(root: pathlib.Path) -> None:
         d = root / "crates" / name
@@ -1070,19 +1110,51 @@ def closure_is_closed(ws: Workspace) -> list[Violation]:
     ]
 
 
-@rule("seam.host", "seam", append("crates/ng-record/src/lib.rs", "use std::fs;\n"))
+AT_ONCE = "crates/ng-validate/tests/at_once/mod.rs"
+
+
+@rule(
+    "seam.host",
+    "seam",
+    append("crates/ng-record/src/lib.rs", "use std::fs;\n"),
+    edit(AT_ONCE, r"\bscoped\b", "Scoped"),
+    copy(AT_ONCE, "crates/ng-validate/tests/at_once/copy.rs"),
+    edit(PATHS, r'^(sha256 = "\w+)\w"', r'\1"'),
+    remove(AT_ONCE),
+    allow("crates/ng-validate", "src/lib.rs"),
+)
 def no_host_service(ws: Workspace) -> list[Violation]:
-    return [
-        Violation(
-            "seam.host",
-            f"{s.path}:{t.line}",
-            f"`{t.value}` names a host service (files, threads, the clock, the environment); "
-            "no workspace crate may name it, even as an alias or a macro argument; rename or remove it",
-        )
-        for m in sorted(ws.members.values(), key=lambda m: m.name)
-        for s in m.sources
-        for t in host_hits(s)
-    ]
+    out = []
+    for m in sorted(ws.members.values(), key=lambda m: m.name):
+        row, sources = ws.registry.row(m.name), {s.path for s in m.sources}
+        held = {
+            a: f"{m.dir}/{a.file}" in sources
+            and a.file.startswith("tests/")
+            and hashlib.sha256((ws.root / m.dir / a.file).read_bytes()).hexdigest() == a.sha256
+            for a in (row.host_allow if row else ())
+        }
+        out += [
+            Violation(
+                "seam.host",
+                f"{s.path}:{t.line}",
+                f"`{t.value}` names a host service (files, threads, the clock, the environment); "
+                "no workspace crate may name it, even as an alias or a macro argument; rename or remove it",
+            )
+            for s in m.sources
+            if not any(ok and s.path == f"{m.dir}/{a.file}" for a, ok in held.items())
+            for t in host_hits(s)
+        ]
+        out += [
+            Violation(
+                "seam.host",
+                f"{m.dir}/{a.file}",
+                "the host_allow entry needs a file under its crate's tests/ whose bytes hash to its sha256; "
+                "review the file and restate the hash, or drop the entry",
+            )
+            for a, ok in held.items()
+            if not ok
+        ]
+    return out
 
 
 @rule(
