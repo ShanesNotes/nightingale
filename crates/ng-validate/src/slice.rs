@@ -20,6 +20,10 @@ fn at(axial: f64) -> Result<Position, AdmissionError> {
 /// Grouped as record 0002 asks. Heights are synthetic and run from the hip. An edge into a bed stands for its arterioles,
 /// and the edge from the systemic arteries into the glomerular bed is the renal afferent edge.
 pub fn arena_anatomy() -> Result<Anatomy, AdmissionError> {
+    anatomy_marking(&[])
+}
+
+fn anatomy_marking(collapsible: &[&str]) -> Result<Anatomy, AdmissionError> {
     let mut map = AnatomyBuilder::new();
     let body = map.site::<TissueSite>("body", at(0.0)?);
     let heart = map.site::<TissueSite>("heart", at(0.5)?);
@@ -149,6 +153,11 @@ pub fn arena_anatomy() -> Result<Anatomy, AdmissionError> {
     for vein in [&pulmonary_vein, &central_veins, &splanchnic_veins, &leg_veins] {
         map.vein(vein);
     }
+    for bed in [&lung, &splanchnic, &leg, &glomerular, &peritubular] {
+        if collapsible.contains(&bed.id().key()) {
+            map.collapsible_bed(bed);
+        }
+    }
     map.unsupplied(&[
         right_atrium.id(),
         left_atrium.id(),
@@ -215,7 +224,11 @@ fn site<C: SiteClass>(key: &'static str) -> Result<SiteId, AdmissionError> {
 
 /// Which species live where, and where each route crosses the boundary: composition data, so a law names neither.
 pub fn arena_schema() -> Result<Schema, AdmissionError> {
-    let mut schema = Schema::new(arena_anatomy()?)?;
+    schema_over(arena_anatomy()?)
+}
+
+fn schema_over(anatomy: Anatomy) -> Result<Schema, AdmissionError> {
+    let mut schema = Schema::new(anatomy)?;
     schema.partial_volume(Measure::new(1.0)?)?;
     fn ions<Q: Substance>(schema: &mut Schema) {
         schema.carry::<Q, Blood>(Space::Plasma);
@@ -481,7 +494,11 @@ fn exits(body: &mut Assembly<'_>) -> Result<(), AdmissionError> {
 
 /// The composition root, where every system meets the slice's schema.
 pub fn arena_body() -> Result<CompiledBody, AdmissionError> {
-    assemble(arena_schema()?, |mut body| {
+    assembled(arena_schema()?)
+}
+
+fn assembled(schema: Schema) -> Result<CompiledBody, AdmissionError> {
+    assemble(schema, |mut body| {
         hold_outside_slice(&mut body)?;
         arena_organs(&mut body)?;
         body.compile()
@@ -1190,6 +1207,13 @@ pub trait CaseAssembly {
 }
 
 pub struct Slice;
+impl Slice {
+    /// A fixture for the walls' tests: the slice with the named beds marked as collapsible, which its own map never
+    /// does. With none named it is the slice.
+    pub fn with_collapsible_beds(beds: &[&str]) -> Result<CompiledBody, AdmissionError> {
+        assembled(schema_over(anatomy_marking(beds)?)?)
+    }
+}
 impl CaseAssembly for Slice {
     fn compiled() -> Result<CompiledBody, AdmissionError> {
         arena_body()
