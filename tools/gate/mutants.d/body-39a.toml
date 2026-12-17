@@ -1,0 +1,95 @@
+[[mutant]]
+name = "collapsible-beds-sealed-when-none"
+path = "crates/ng-contract/src/anatomy.rs"
+old = '''if !collapsible_beds.is_empty() {'''
+new = '''if true {'''
+test = "-p ng-contract --test anatomy a_map_seals_its_collapsible_beds_after_its_samples_and_no_block_when_it_marks_none"
+
+[[mutant]]
+name = "collapsible-beds-left-out-of-the-digest"
+path = "crates/ng-contract/src/anatomy.rs"
+old = '''if !collapsible_beds.is_empty() {'''
+new = '''if false {'''
+test = "-p ng-contract --test anatomy a_collapsible_bed_enters_the_digest_and_its_repeat_is_one_fact"
+
+[[mutant]]
+name = "collapsible-bed-marks-kept-as-declared"
+path = "crates/ng-contract/src/anatomy.rs"
+old = '''collapsible_beds: relation(builder.collapsible_beds, same)?,'''
+new = '''collapsible_beds: builder.collapsible_beds,'''
+test = "-p ng-contract --test anatomy two_collapsible_beds_seal_apart_from_one_and_in_either_order"
+
+[[mutant]]
+name = "collapsible-bed-tag-is-the-sample-tag"
+path = "crates/ng-contract/src/anatomy.rs"
+old = '''bytes.number(u64::MAX - 3);'''
+new = '''bytes.number(u64::MAX - 2);'''
+test = "-p ng-contract --test anatomy a_map_seals_its_collapsible_beds_after_its_samples_and_no_block_when_it_marks_none"
+
+[[mutant]]
+name = "collapsible-bed-count-not-sealed"
+path = "crates/ng-contract/src/anatomy.rs"
+old = '''            bytes.length(collapsible_beds.len());
+'''
+new = ''''''
+test = "-p ng-contract --test anatomy a_map_seals_its_collapsible_beds_after_its_samples_and_no_block_when_it_marks_none"
+
+[[mutant]]
+name = "collapsible-bed-sealed-by-key-alone"
+path = "crates/ng-contract/src/anatomy.rs"
+old = '''bed.seal(&mut bytes);'''
+new = '''bytes.text(bed.key);'''
+test = "-p ng-contract --test anatomy a_map_seals_its_collapsible_beds_after_its_samples_and_no_block_when_it_marks_none"
+
+[[mutant]]
+name = "collapsible-bed-not-declared-admitted"
+path = "crates/ng-contract/src/anatomy.rs"
+old = '''        .chain(builder.collapsible_beds.iter().copied())
+'''
+new = ''''''
+test = "-p ng-contract --test anatomy a_collapsible_bed_this_anatomy_does_not_declare_is_refused"
+
+[[mutant]]
+name = "unreachable-bed-not-refused"
+path = "crates/ng-contract/src/anatomy.rs"
+old = '''            return Err(AnatomyDefect::UnreachableBed { bed: self.key(bed) });'''
+new = '''            let _ = bed;'''
+test = "-p ng-contract --test anatomy a_collapsible_bed_off_the_vascular_network_is_refused_as_any_bed_is"
+
+[[mutant]]
+name = "collapsible-beds-seal-as-speciated"
+path = "crates/ng-contract/src/anatomy.rs"
+old = '''            Sites::CollapsibleBeds => (9, 0),'''
+new = '''            Sites::CollapsibleBeds => (8, 0),'''
+test = "-p ng-contract --lib each_kind_of_site_set_seals_to_two_words_of_its_own"
+
+[[mutant]]
+name = "collapsible-beds-are-every-bed"
+path = "crates/ng-contract/src/anatomy.rs"
+old = '''Sites::CollapsibleBeds => self.collapsible_beds.binary_search(&site).is_ok(),'''
+new = '''Sites::CollapsibleBeds => bed(site),'''
+test = "-p ng-contract --test map_reads a_law_on_the_collapsible_beds_stands_at_the_beds_the_map_marks"
+
+[[mutant]]
+name = "collapsible-bed-parameter-defaults-by-class"
+path = "crates/ng-contract/src/compile.rs"
+old = '''ParameterContext::Site(Sites::CollapsibleBeds) => {
+                        Some(Binding::Network(Network::Vascular))
+                    }'''
+new = '''ParameterContext::Site(Sites::CollapsibleBeds) => Some(Binding::Class(Class::CapillaryBed)),'''
+test = "-p ng-contract --test map_reads a_parameter_on_the_collapsible_beds_defaults_from_the_vascular_network"
+
+[[mutant]]
+name = "collapsible-beds-match-no-set"
+path = "crates/ng-contract/src/catalog.rs"
+old = '''        | (Sites::Speciated, Sites::Speciated)
+        | (Sites::CollapsibleBeds, Sites::CollapsibleBeds) => true,'''
+new = '''        | (Sites::Speciated, Sites::Speciated) => true,'''
+test = "-p ng-contract --test census the_readers_table_takes_the_collapsible_beds_beside_every_other_set_and_refuses_them_twice"
+
+[[mutant]]
+name = "collapsible-beds-not-a-set-of-beds"
+path = "crates/ng-contract/src/catalog.rs"
+old = '''Sites::Class(Class::CapillaryBed) | Sites::Tissue(_) | Sites::Besides(_) | Sites::CollapsibleBeds'''
+new = '''Sites::Class(Class::CapillaryBed) | Sites::Tissue(_) | Sites::Besides(_)'''
+test = "-p ng-contract --lib catalog::tests::the_collapsible_beds_are_a_set_of_capillary_beds_and_the_veins_are_not"

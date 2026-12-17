@@ -664,7 +664,11 @@ fn a_vein_that_only_receives_blood_is_admitted() -> Result<(), AdmissionError> {
     Ok(())
 }
 
-fn ring(tissue: bool, veins: &[&str], sampled: &[&str]) -> Result<Digest, AdmissionError> {
+fn ring_map(
+    tissue: bool,
+    veins: &[&str],
+    sampled: &[&str],
+) -> Result<(AnatomyBuilder, Site<CapillaryBed>), AdmissionError> {
     let mut map = AnatomyBuilder::new();
     let body = map.site::<TissueSite>("body", at(0.0)?);
     let artery = map.site::<VesselSegment>("artery", at(0.0)?);
@@ -686,7 +690,11 @@ fn ring(tissue: bool, veins: &[&str], sampled: &[&str]) -> Result<Digest, Admiss
     for &segment in sampled {
         map.sample(if segment == "artery" { &artery } else { &upper });
     }
-    Ok(map.finish()?.digest())
+    Ok((map, bed))
+}
+
+fn ring(tissue: bool, veins: &[&str], sampled: &[&str]) -> Result<Digest, AdmissionError> {
+    Ok(ring_map(tissue, veins, sampled)?.0.finish()?.digest())
 }
 
 fn number(out: &mut Vec<u8>, number: u64) {
@@ -699,7 +707,7 @@ fn site_id(out: &mut Vec<u8>, key: &str, class: Class) {
     number(out, class as u64);
 }
 
-fn ring_by_hand(tissue: bool, veins: &[&str], sampled: &[&str]) -> Digest {
+fn ring_bytes(tissue: bool, veins: &[&str], sampled: &[&str]) -> Vec<u8> {
     let mut out = Vec::new();
     let tag = "ng-contract anatomy 1";
     number(&mut out, tag.len() as u64);
@@ -760,7 +768,11 @@ fn ring_by_hand(tissue: bool, veins: &[&str], sampled: &[&str]) -> Digest {
             site_id(&mut out, key, Class::VesselSegment);
         }
     }
-    Digest::of_canonical(&out)
+    out
+}
+
+fn ring_by_hand(tissue: bool, veins: &[&str], sampled: &[&str]) -> Digest {
+    Digest::of_canonical(&ring_bytes(tissue, veins, sampled))
 }
 
 #[test]
@@ -873,5 +885,83 @@ fn a_map_that_marks_no_vein_keeps_the_digest_it_had_before_veins() -> Result<(),
         hex,
         "8a829560b4b67915e7ae30543902f322c1a1c03a5b7dee9fbca3d7ce5b25263b"
     );
+    Ok(())
+}
+
+fn collapsible(marks: &[&str]) -> Result<Digest, AdmissionError> {
+    let Manufactured {
+        mut map,
+        first,
+        second,
+        ..
+    } = manufactured()?;
+    for &mark in marks {
+        map.collapsible_bed(if mark == "bed 1" { &first } else { &second });
+    }
+    Ok(map.finish()?.digest())
+}
+
+#[test]
+fn a_collapsible_bed_enters_the_digest_and_its_repeat_is_one_fact() -> Result<(), AdmissionError> {
+    assert_ne!(collapsible(&["bed 1"])?, collapsible(&[])?);
+    assert_eq!(collapsible(&["bed 1", "bed 1"])?, collapsible(&["bed 1"])?);
+    Ok(())
+}
+
+#[test]
+fn two_collapsible_beds_seal_apart_from_one_and_in_either_order() -> Result<(), AdmissionError> {
+    assert_ne!(collapsible(&["bed 1", "bed 2"])?, collapsible(&["bed 1"])?);
+    assert_ne!(collapsible(&["bed 1"])?, collapsible(&["bed 2"])?);
+    assert_eq!(
+        collapsible(&["bed 2", "bed 1"])?,
+        collapsible(&["bed 1", "bed 2"])?
+    );
+    Ok(())
+}
+
+#[test]
+fn a_map_seals_its_collapsible_beds_after_its_samples_and_no_block_when_it_marks_none()
+-> Result<(), AdmissionError> {
+    for marked in [false, true] {
+        let (mut map, bed) = ring_map(true, &["upper vein"], &["artery"])?;
+        let mut by_hand = ring_bytes(true, &["upper vein"], &["artery"]);
+        if marked {
+            map.collapsible_bed(&bed);
+            number(&mut by_hand, u64::MAX - 3);
+            number(&mut by_hand, 1);
+            site_id(&mut by_hand, "bed", Class::CapillaryBed);
+        }
+        assert_eq!(map.finish()?.digest(), Digest::of_canonical(&by_hand), "{marked}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_collapsible_bed_this_anatomy_does_not_declare_is_refused() -> Result<(), AdmissionError> {
+    let Manufactured { mut map, .. } = manufactured()?;
+    let elsewhere = AnatomyBuilder::new().site::<CapillaryBed>("elsewhere", at(0.0)?);
+    map.collapsible_bed(&elsewhere);
+    assert_eq!(
+        map.finish().err(),
+        refused(AnatomyDefect::Undeclared { site: "elsewhere" })
+    );
+    Ok(())
+}
+
+#[test]
+fn a_collapsible_bed_off_the_vascular_network_is_refused_as_any_bed_is() -> Result<(), AdmissionError> {
+    for marked in [false, true] {
+        let Manufactured { mut map, organ, .. } = manufactured()?;
+        let stray = map.site::<CapillaryBed>("stray", at(1.0)?);
+        map.contain(organ.id(), stray.id());
+        if marked {
+            map.collapsible_bed(&stray);
+        }
+        assert_eq!(
+            map.finish().err(),
+            refused(AnatomyDefect::UnreachableBed { bed: "stray" }),
+            "{marked}"
+        );
+    }
     Ok(())
 }
