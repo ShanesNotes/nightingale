@@ -1836,3 +1836,86 @@ fn a_parameter_on_the_veins_defaults_from_the_vascular_network() -> Result<(), I
     body.bind(packet)?;
     Ok(())
 }
+
+fn two_beds(marks: usize) -> Result<(Schema, [SiteId; 4]), AdmissionError> {
+    let mut map = AnatomyBuilder::new();
+    let root = map.site::<TissueSite>("body", at()?);
+    let artery = map.site::<VesselSegment>("artery", at()?);
+    let upper = map.site::<CapillaryBed>("upper bed", at()?);
+    let lower = map.site::<CapillaryBed>("lower bed", at()?);
+    let vein = map.site::<VesselSegment>("vein", at()?);
+    let sites = [artery.id(), upper.id(), lower.id(), vein.id()];
+    for (at, &site) in sites.iter().enumerate() {
+        map.contain(root.id(), site);
+        map.connect(Network::Vascular, site, sites[(at + 1) % sites.len()]);
+    }
+    map.unsupplied(&sites);
+    for bed in [&upper, &lower].into_iter().take(marks) {
+        map.collapsible_bed(bed);
+    }
+    let mut schema = Schema::new(map.finish()?)?;
+    schema.partial_volume(Measure::new(1.0)?)?;
+    schema.leave_out(Space::Interstitium, "a bench with no tissue");
+    schema.leave_out(Space::Cells, "a bench with no tissue");
+    Ok((schema, sites))
+}
+
+fn a_parameter_on_the_collapsible_beds(marks: usize) -> Result<(CompiledBody, [SiteId; 4]), AdmissionError> {
+    let (schema, sites) = two_beds(marks)?;
+    let body = assemble(schema, |mut body| {
+        let class = fast()?;
+        let (mut cv, ports) = body.cardiovascular()?.parts();
+        let route = ports.circulation(&mut cv);
+        let still = cv.edge_kernel(|mut k| {
+            let zero = k.zero::<Rate<Water>>();
+            k.finish(zero, cv.every_mode(), class)
+        });
+        cv.transfer_along(&route, still);
+        let share = cv.site_parameter::<CollapsibleBeds, Dimensionless>(
+            ParameterKey::new("cv.bed-share"),
+            Admissible::finite(),
+        );
+        let (bed, _) =
+            cv.site_field::<CollapsibleBeds, Dimensionless>("collapsible bed", Admissible::finite());
+        let held = cv.site_kernel(|mut k| {
+            let value = k.site_parameter(&share);
+            k.finish(value, cv.every_mode(), class)
+        });
+        cv.define_at(&bed, held);
+        body.add(cv.finish());
+        body.compile()
+    })?;
+    Ok((body, sites))
+}
+
+#[test]
+fn a_law_on_the_collapsible_beds_stands_at_the_beds_the_map_marks() -> Result<(), AdmissionError> {
+    for marks in 0..=2 {
+        let (body, [_, upper, lower, _]) = a_parameter_on_the_collapsible_beds(marks)?;
+        let mut beds: Vec<SiteId> = [upper, lower].into_iter().take(marks).collect();
+        beds.sort_unstable();
+        assert_eq!(rows_of(&body, "collapsible bed"), beds, "{marks}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_parameter_on_the_collapsible_beds_defaults_from_the_vascular_network()
+-> Result<(), InitializationFailure> {
+    let (body, [_, upper, _, _]) = a_parameter_on_the_collapsible_beds(1)?;
+    let key = ParameterKey::new("cv.bed-share");
+    let slots: Vec<(Binding, Option<Binding>)> = (body.parameters().iter())
+        .filter(|slot| slot.key() == key)
+        .map(|slot| (slot.binding(), slot.default_binding()))
+        .collect();
+    assert_eq!(
+        slots,
+        vec![(Binding::Site(upper), Some(Binding::Network(Network::Vascular)))]
+    );
+    let mut packet = ParameterPacket::new();
+    let value = Measure::<Dimensionless>::new(0.25)?;
+    packet.synthetic(key, Binding::Network(Network::Vascular), value, "synthetic")?;
+    packet.start_rest(&body, |_| 0.0, "synthetic")?;
+    body.bind(packet)?;
+    Ok(())
+}

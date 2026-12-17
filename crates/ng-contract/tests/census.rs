@@ -312,6 +312,55 @@ fn the_readers_table_refuses_two_rows_for_one_reader_and_set() {
 }
 
 #[test]
+fn the_readers_table_takes_the_collapsible_beds_beside_every_other_set_and_refuses_them_twice() {
+    use ng_contract::{Class, Tissue};
+    let at = |sites| SpeciationReader {
+        sites,
+        ..reader("NS", &[], &[HELD])
+    };
+    let classes = [
+        Class::CapillaryBed,
+        Class::VesselSegment,
+        Class::Junction,
+        Class::EnclosedSpace,
+        Class::TissueSite,
+        Class::NerveSegment,
+    ];
+    let tissues = [
+        Tissue::Lung,
+        Tissue::Gut,
+        Tissue::Muscle,
+        Tissue::Glomerulus,
+        Tissue::Tubule,
+        Tissue::Brain,
+        Tissue::Heart,
+        Tissue::Liver,
+        Tissue::Fat,
+        Tissue::Skin,
+        Tissue::Bone,
+    ];
+    let named = [
+        Sites::Blood,
+        Sites::Urinary,
+        Sites::Alimentary,
+        Sites::Airway,
+        Sites::Veins,
+        Sites::Speciated,
+    ];
+    let others = (named.into_iter())
+        .chain(classes.map(Sites::Class))
+        .chain(tissues.map(Sites::Tissue))
+        .chain(tissues.map(Sites::Besides));
+    let beds = at(Sites::CollapsibleBeds);
+    for other in others {
+        let (after, before) = ([beds, at(other)], [at(other), beds]);
+        assert!(SpeciationReader::one_row_per_reader_and_set(&after), "{other:?}");
+        assert!(SpeciationReader::one_row_per_reader_and_set(&before), "{other:?}");
+    }
+    assert!(!SpeciationReader::one_row_per_reader_and_set(&[beds, beds]));
+}
+
+#[test]
 fn shared_substrate_ten_gains_metabolisms_reader_of_the_acetylcholine_effect_at_the_skins_beds() {
     assert_eq!(EFFECT_READERS.len(), 1, "one reader beside the 38 arrows");
     let row = EFFECT_READERS[0];
