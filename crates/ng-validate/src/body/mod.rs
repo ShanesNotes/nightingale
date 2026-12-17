@@ -20,7 +20,7 @@ pub use table::{DEFERRED_ABSORPTION, HOLD_TABLE, Held, Hold, Release};
 
 use crate::{AssemblyCase, CaseAssembly};
 use ng_contract::*;
-use schema::{CARBON_LEAK, NITROGEN_LEAK, OXYGEN_LEAK, VASOPRESSIN_LEAK};
+use schema::{CARBON_LEAK, NITROGEN_LEAK, OXYGEN_LEAK, VASOPRESSIN_LEAK, WATER_LOSS};
 
 pub struct WholeBody;
 impl CaseAssembly for WholeBody {
@@ -108,7 +108,15 @@ fn measure<U>(value: f64) -> Measure<U> {
     Measure::new(value).unwrap_or_else(|_| unreachable!("a finite room"))
 }
 
-fn exits(body: &mut Assembly<'_>, leaking: bool) -> Result<(), AdmissionError> {
+/// The routes a test's body adds to the whole body's exits.
+#[derive(Clone, Copy)]
+enum Added {
+    Nothing,
+    Leaks,
+    WaterLoss,
+}
+
+fn exits(body: &mut Assembly<'_>, added: Added) -> Result<(), AdmissionError> {
     let (mut laws, ports) = body.boundary()?.parts();
     let urine = ports.route::<Water>("urine")?.route;
     let rest = laws.parameter::<Water>(ParameterKey::new("bd.bladder-rest"), Admissible::nonnegative());
@@ -140,16 +148,20 @@ fn exits(body: &mut Assembly<'_>, leaking: bool) -> Result<(), AdmissionError> {
     deliver::<Phosphate>(&mut laws, &ports, "gut phosphate", class)?;
     deliver::<Magnesium>(&mut laws, &ports, "gut magnesium", class)?;
     deliver::<Iron>(&mut laws, &ports, "gut iron", class)?;
-    if leaking {
-        leak::<Oxygen>(&mut laws, &ports, (OXYGEN_LEAK, "bd.oxygen-leak"), class)?;
-        leak::<CarbonDioxide>(&mut laws, &ports, (CARBON_LEAK, "bd.carbon-dioxide-leak"), class)?;
-        leak::<NitrogenGas>(&mut laws, &ports, (NITROGEN_LEAK, "bd.nitrogen-gas-leak"), class)?;
-        leak::<Vasopressin>(
-            &mut laws,
-            &ports,
-            (VASOPRESSIN_LEAK, "bd.vasopressin-leak"),
-            class,
-        )?;
+    match added {
+        Added::Nothing => {}
+        Added::Leaks => {
+            leak::<Oxygen>(&mut laws, &ports, (OXYGEN_LEAK, "bd.oxygen-leak"), class)?;
+            leak::<CarbonDioxide>(&mut laws, &ports, (CARBON_LEAK, "bd.carbon-dioxide-leak"), class)?;
+            leak::<NitrogenGas>(&mut laws, &ports, (NITROGEN_LEAK, "bd.nitrogen-gas-leak"), class)?;
+            leak::<Vasopressin>(
+                &mut laws,
+                &ports,
+                (VASOPRESSIN_LEAK, "bd.vasopressin-leak"),
+                class,
+            )?;
+        }
+        Added::WaterLoss => leak::<Water>(&mut laws, &ports, (WATER_LOSS, "bd.water-loss"), class)?,
     }
     body.add(laws.finish());
     Ok(())
@@ -189,7 +201,7 @@ fn leak<'b, Q: Substance>(
 
 /// The composition root of the whole body: the slice's systems, and every other card held.
 pub fn whole_body() -> Result<CompiledBody, AdmissionError> {
-    assembled(body_schema()?, false)
+    assembled(body_schema()?, Added::Nothing)
 }
 
 /// The whole body with four steady leaks for its certificate's tests, each into the body at the signed rate its
@@ -199,13 +211,22 @@ pub fn whole_body() -> Result<CompiledBody, AdmissionError> {
 pub fn whole_body_leaking() -> Result<CompiledBody, AdmissionError> {
     let mut schema = body_schema()?;
     schema::leaks(&mut schema)?;
-    assembled(schema, true)
+    assembled(schema, Added::Leaks)
 }
 
-fn assembled(schema: Schema, leaking: bool) -> Result<CompiledBody, AdmissionError> {
+/// The whole body with one synthetic route for the liver bed's fast: water out of the central veins' blood at the
+/// rate `bd.water-loss` states times the void gate, so the blood loses in a minute what a fast takes from it in hours.
+/// No body loses water this way.
+pub fn whole_body_losing_water() -> Result<CompiledBody, AdmissionError> {
+    let mut schema = body_schema()?;
+    schema::water_loss(&mut schema)?;
+    assembled(schema, Added::WaterLoss)
+}
+
+fn assembled(schema: Schema, added: Added) -> Result<CompiledBody, AdmissionError> {
     assemble(schema, |mut body| {
         holds::hold_every_card(&mut body)?;
-        exits(&mut body, leaking)?;
+        exits(&mut body, added)?;
         let fragment = ng_cardiovascular::declare_in_the_whole_body(body.cardiovascular()?)?;
         body.add(fragment);
         let fragment = ng_fluids::declare(body.fluids()?)?;

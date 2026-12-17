@@ -183,6 +183,9 @@ pub fn body_anatomy() -> Result<Anatomy, AdmissionError> {
     for vein in [&pulmonary_vein, &central_veins, &portal_vein, &leg_veins] {
         map.vein(vein);
     }
+    // In a fast the blood takes its loss at the liver bed, which rests just below its unstressed volume and emptied
+    // with no collapse branch to slow its outflow (body ticket 39). No other bed is marked.
+    map.collapsible_bed(&liver);
     map.unsupplied(&[
         right_atrium.id(),
         left_atrium.id(),
