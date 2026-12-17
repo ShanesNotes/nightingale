@@ -905,10 +905,13 @@ def remove(path: str) -> Mutation:
     return Mutation(f"remove {path}", apply)
 
 
-def allow(member: str, file: str) -> Mutation:
-    """The entry goes in before the first host_allow entry, so it joins that entry's row: give that row's member."""
+def allow(member: str, file: str, text: str = "") -> Mutation:
+    """The entry goes in before the first host_allow entry, so it joins that entry's row: give that row's member.
+    Any text is appended to the file first."""
 
     def apply(root: pathlib.Path) -> None:
+        if text:
+            append(f"{member}/{file}", text).apply(root)
         digest = hashlib.sha256((root / member / file).read_bytes()).hexdigest()
         entry = f'[[crate.host_allow]]\nfile = "{file}"\nsha256 = "{digest}"\nreason = "a probe"\n\n'
         edit(PATHS, r"^(?=\[\[crate\.host_allow\]\])", entry).apply(root)
@@ -1122,6 +1125,9 @@ AT_ONCE = "crates/ng-validate/tests/at_once/mod.rs"
     edit(PATHS, r'^(sha256 = "\w+)\w"', r'\1"'),
     remove(AT_ONCE),
     allow("crates/ng-validate", "src/lib.rs"),
+    allow("crates/ng-validate", "src/tests/x.rs", "use std::fs;\n"),
+    append("crates/ng-validate/src/tests/at_once/mod.rs", "use std::fs;\n"),
+    copy("crates/ng-validate/src/lib.rs", AT_ONCE),
 )
 def no_host_service(ws: Workspace) -> list[Violation]:
     out = []
