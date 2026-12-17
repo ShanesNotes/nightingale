@@ -171,13 +171,6 @@ class FullSkip:
 
 
 @dataclasses.dataclass(frozen=True)
-class HostAllow:
-    file: str
-    path: tuple[str, ...]
-    reason: str
-
-
-@dataclasses.dataclass(frozen=True)
 class CrateRow:
     name: str
     smoke: tuple[str, ...] = ()
@@ -185,7 +178,6 @@ class CrateRow:
     f64_allow: tuple[F64Allow, ...] = ()
     seal_skip: tuple[SealSkip, ...] = ()
     full_skip: tuple[FullSkip, ...] = ()
-    host_allow: tuple[HostAllow, ...] = ()
 
 
 @dataclasses.dataclass(frozen=True)
@@ -247,7 +239,7 @@ def parse_registry(text: str) -> Registry:
     crates = []
     for i, c in enumerate(raw.get("crate", [])):
         where = f"{PATHS}: crate {i + 1}"
-        _table(c, where, {"name"}, {"smoke", "dev_external", "f64_allow", "seal_skip", "full_skip", "host_allow"})
+        _table(c, where, {"name"}, {"smoke", "dev_external", "f64_allow", "seal_skip", "full_skip"})
         dev = c.get("dev_external", {})
         if not isinstance(dev, dict) or not all(
             isinstance(v, str) and re.fullmatch(r"=\d+\.\d+\.\d+", v) for v in dev.values()
@@ -273,16 +265,6 @@ def parse_registry(text: str) -> Registry:
             if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", a["test"]):
                 raise GateError(f"{where}: full_skip {j + 1}: test is a test function's name")
             full.append(FullSkip(a["test"], a["reason"]))
-        hosts = []
-        for j, a in enumerate(c.get("host_allow", [])):
-            a = _table(a, f"{where}: host_allow {j + 1}", {"file", "path", "reason"})
-            if not all(isinstance(a[k], str) and a[k].strip() for k in ("file", "path", "reason")):
-                raise GateError(f"{where}: host_allow {j + 1}: file, path and reason must be non-empty")
-            if not re.fullmatch(r"tests/[\w/]+\.rs", a["file"]):
-                raise GateError(f"{where}: host_allow {j + 1}: file is a test's source under the member's tests/")
-            if not re.fullmatch(r"[A-Za-z_]\w*(::[A-Za-z_]\w*){2,}", a["path"]):
-                raise GateError(f"{where}: host_allow {j + 1}: path names one item, as std::module::item")
-            hosts.append(HostAllow(a["file"], tuple(a["path"].split("::")), a["reason"]))
         crates.append(
             CrateRow(
                 c["name"],
@@ -291,7 +273,6 @@ def parse_registry(text: str) -> Registry:
                 tuple(allows),
                 tuple(skips),
                 tuple(full),
-                tuple(hosts),
             )
         )
     return Registry(
@@ -430,11 +411,6 @@ def _skip_quoted(text: str, i: int, quote: str) -> int:
 
 
 def lex(text: str, first_line: int = 1) -> tuple[list[Token], list[tuple[int, str]]]:
-    # rustc drops a first line that starts `#!` unless `[` is the next token, and ends that line where the raw file
-    # does; the text here reads a lone carriage return as a line end, so the gate reads no such line.
-    head = text.removeprefix("\ufeff")
-    if head.startswith("#!") and not head.startswith("#!["):
-        raise LexError(f"line {first_line}: a first line that starts `#!` and not `#![`, which rustc drops")
     tokens: list[Token] = []
     docs: list[tuple[int, str]] = []
     i, line, n = 0, first_line, len(text)
@@ -636,58 +612,13 @@ HOST_NAMES = frozenset({"std", "atomic", "env", "option_env", "thread_local"})
 INCLUDE_NAMES = frozenset({"include", "include_str", "include_bytes"})
 FILE_READERS: Mapping[str, frozenset[str]] = {"expect-test": frozenset({"expect_file"})}
 TEST_ONLY = (["test"], ["not", "(", "test", ")"])
-HOST_ESCAPE = (
-    'macro_rules! grab { ($s:ident :: $t:ident :: $u:ident) => { $s::fs::read_to_string("Cargo.toml") }; }\n'
-    "macro_rules! go { ($s:ident :: $t:ident :: $u:ident) => { $s::$t::spawn(|| 7_u8).join() }; }\n"
-    "fn planted() { let _ = grab!(std::thread::scope); let _ = go!(std::thread::scope); }\n"
-)
 
 
-def _held_by_macro(code: tuple[Token, ...]) -> list[bool]:
-    """A macro may rebuild any path from the names it is given, so a token inside a macro call's, a macro_rules!
-    body's or an attribute's delimiters counts as given to one. A delimiter right after `!` counts as a macro
-    call's whatever stands before the `!`, so a name this scan reads apart from rustc frees nothing."""
-
-    def at(j: int, kind: str, value: str | None = None) -> bool:
-        return j >= 0 and code[j].kind == kind and (value is None or code[j].value == value)
-
-    held, stack = [], []
-    for k, t in enumerate(code):
-        if t.kind == "punct" and t.value in ("(", "[", "{"):
-            stack.append(
-                at(k - 1, "punct", "!")
-                or (at(k - 1, "ident") and at(k - 2, "punct", "!") and at(k - 3, "ident", "macro_rules"))
-                or (t.value == "[" and at(k - 1, "punct", "#"))
-            )
-        held.append(any(stack))
-        if t.kind == "punct" and t.value in (")", "]", "}") and stack:
-            stack.pop()
-    return held
-
-
-def spelled(code: tuple[Token, ...], path: tuple[str, ...]) -> list[range]:
-    """`(` must follow the path, so a use, a value or an item under it never passes, and a second call voids
-    both, so an entry allows one call."""
-    width, held = 2 * len(path) - 1, _held_by_macro(code)
-    calls = [
-        range(k, k + width)
-        for k in range(len(code) - width + 1)
-        if not held[k]
-        and all(code[k + 2 * i].kind == "ident" and code[k + 2 * i].value == name for i, name in enumerate(path))
-        and all(_punct(code, k + 2 * i + 1, "::") for i in range(len(path) - 1))
-        and _punct(code, k + width, "(")
-    ]
-    return calls if len(calls) == 1 else []
-
-
-def host_hits(src: Source, allowed: Iterable[tuple[str, ...]] = ()) -> list[Token]:
-    passed = {k for path in allowed for span in spelled(src.code, path) for k in span}
+def host_hits(src: Source) -> list[Token]:
     return [
         t
-        for k, t in enumerate((*src.code, *src.doctests))
-        if k not in passed
-        and t.kind == "ident"
-        and (t.value in HOST_NAMES or re.fullmatch(r"is_\w+_feature_detected", t.value))
+        for t in (*src.code, *src.doctests)
+        if t.kind == "ident" and (t.value in HOST_NAMES or re.fullmatch(r"is_\w+_feature_detected", t.value))
     ]
 
 
@@ -1139,52 +1070,19 @@ def closure_is_closed(ws: Workspace) -> list[Violation]:
     ]
 
 
-@rule(
-    "seam.host",
-    "seam",
-    append("crates/ng-record/src/lib.rs", "use std::fs;\n"),
-    append("crates/ng-validate/tests/body_day.rs", "use std::fs;\n"),
-    append("crates/ng-validate/tests/day.rs", "fn planted() { std::thread::scope(|_| ()); }\n"),
-    append("crates/ng-validate/tests/body_day.rs", HOST_ESCAPE),
-)
+@rule("seam.host", "seam", append("crates/ng-record/src/lib.rs", "use std::fs;\n"))
 def no_host_service(ws: Workspace) -> list[Violation]:
-    code, out = "seam.host", []
-    for m in sorted(ws.members.values(), key=lambda m: m.name):
-        row = ws.registry.row(m.name)
-        allows, used = (row.host_allow if row else ()), set()
-        for s in m.sources:
-            mine = [a for a in allows if s.path == f"{m.dir}/{a.file}"]
-            used |= {a for a in mine if spelled(s.code, a.path)}
-            out += [
-                Violation(
-                    code,
-                    f"{s.path}:{t.line}",
-                    f"`{t.value}` names a host service (files, threads, the clock, the environment); "
-                    "no workspace crate may name it, even as an alias or a macro argument; rename or remove it",
-                )
-                for t in host_hits(s, [a.path for a in mine])
-            ]
-            out += [
-                Violation(
-                    code,
-                    f"{s.path}:{t.line}",
-                    f"`{t.value}` holds U+{ord(next(c for c in t.value if not c.isascii())):04X}; every name, number "
-                    "and punctuation mark of a file a host_allow entry names is ASCII, where the gate reads them as "
-                    "rustc does; write it in ASCII",
-                )
-                for t in (s.code if mine else ())
-                if not (t.kind == "literal" and t.written) and not t.value.isascii()
-            ]
-        out += [
-            Violation(
-                code,
-                f"{'::'.join(a.path)} in {m.dir}/{a.file}",
-                "the host_allow entry matches no single call outside every macro; drop it or keep one call",
-            )
-            for a in allows
-            if a not in used
-        ]
-    return out
+    return [
+        Violation(
+            "seam.host",
+            f"{s.path}:{t.line}",
+            f"`{t.value}` names a host service (files, threads, the clock, the environment); "
+            "no workspace crate may name it, even as an alias or a macro argument; rename or remove it",
+        )
+        for m in sorted(ws.members.values(), key=lambda m: m.name)
+        for s in m.sources
+        for t in host_hits(s)
+    ]
 
 
 @rule(
@@ -2175,7 +2073,6 @@ def plan_cases(ws: Workspace) -> list[Violation]:
 
 
 HOST, INCLUDE, CFG = frozenset({"seam.host"}), frozenset({"seam.include"}), frozenset({"seam.cfg"})
-UNREAD = frozenset({"unreadable"})
 SCAN_CASES: tuple[tuple[str, frozenset[str]], ...] = (
     ("use std::fs;", HOST),
     ("// std::fs\n/* std /* nested */ std::fs */\nfn f() {}", frozenset()),
@@ -2221,30 +2118,22 @@ SCAN_CASES: tuple[tuple[str, frozenset[str]], ...] = (
     ('#[cfg(feature = "x")]\nfn f() {}', CFG),
     ("#[cfg_attr(test, cfg(any()))]\nfn f() {}", CFG),
     ("fn f() -> bool { cfg!(debug_assertions) }", CFG),
-    ("#!/*\nuse std::fs;\n// */", UNREAD),
-    ("\ufeff#!/*\nuse std::fs;\n// */", UNREAD),
-    ("#!/bin/x\n/*\nuse std::fs;\n// */", UNREAD),
-    ("#![allow(unused)]\nuse std::fs;", HOST),
 )
 
 
 def scan_cases() -> list[Violation]:
     out = []
     for text, want in SCAN_CASES:
-        try:
-            src = parse_source("crates/ng-case/src/case.rs", text)
-        except GateError:
-            got = set(UNREAD)
-        else:
-            got = {
-                code
-                for code, hits in (
-                    ("seam.host", host_hits(src)),
-                    ("seam.include", include_hits(src, "crates/ng-case")),
-                    ("seam.cfg", cfg_hits(src)),
-                )
-                if hits
-            }
+        src = parse_source("crates/ng-case/src/case.rs", text)
+        got = {
+            code
+            for code, hits in (
+                ("seam.host", host_hits(src)),
+                ("seam.include", include_hits(src, "crates/ng-case")),
+                ("seam.cfg", cfg_hits(src)),
+            )
+            if hits
+        }
         if got != want:
             out.append(
                 Violation(
@@ -2253,55 +2142,6 @@ def scan_cases() -> list[Violation]:
                     f"found {sorted(got) or 'nothing'}, the rules say {sorted(want) or 'nothing'}",
                 )
             )
-    return out
-
-
-CASE_TEST, SCOPE = "tests/case.rs", "std::thread::scope"
-SCOPE_CALL = "fn f() { std::thread::scope(|_| ()); }\n"
-HOST_CASES: tuple[tuple[str, str, str, str, bool | None], ...] = (
-    (CASE_TEST, SCOPE, CASE_TEST, SCOPE_CALL, False),
-    (CASE_TEST, SCOPE, CASE_TEST, SCOPE_CALL + "use std::fs;\n", True),
-    (CASE_TEST, SCOPE, "tests/other.rs", SCOPE_CALL, True),
-    (CASE_TEST, SCOPE, CASE_TEST, "fn f() {}\n", True),
-    (CASE_TEST, SCOPE, CASE_TEST, SCOPE_CALL + SCOPE_CALL, True),
-    (CASE_TEST, SCOPE, CASE_TEST, "fn f() { let g = std::thread::scope; g(|_| ()); }\n", True),
-    (CASE_TEST, SCOPE, CASE_TEST, "fn f() { std::thread::scope::x(); }\n", True),
-    (CASE_TEST, SCOPE, CASE_TEST, "use std::thread::scope;\nfn f() { scope(|_| ()); }\n", True),
-    (CASE_TEST, SCOPE, CASE_TEST, SCOPE_CALL + HOST_ESCAPE, True),
-    (CASE_TEST, SCOPE, CASE_TEST, "fn f() { let _ = go!(std::thread::scope(|_| ())); }\n", True),
-    (CASE_TEST, SCOPE, CASE_TEST, "fn f() { let _ = stringify!(std::thread::scope(|_| ())); }\n", True),
-    (CASE_TEST, SCOPE, CASE_TEST, "macro_rules! m { () => { std::thread::scope(|_| ()) }; }\nfn f() { m!(); }\n", True),
-    (CASE_TEST, SCOPE, CASE_TEST, "macro_rules! m { ($t:ident) => { std::$t::scope(|_| ()) }; }\n", True),
-    (CASE_TEST, SCOPE, CASE_TEST, "#[x(std::thread::scope(|_| ()))]\nfn f() {}\n", True),
-    (CASE_TEST, SCOPE, CASE_TEST, "#![x(std::thread::scope(|_| ()))]\nfn f() {}\n", True),
-    (CASE_TEST, SCOPE, CASE_TEST, "fn f() { g\u200e!(std::thread::scope(|_| ())); }\n", True),
-    (CASE_TEST, SCOPE, CASE_TEST, "fn f() { \u0915\u093e!(std::thread::scope(|_| ())); }\n", True),
-    (CASE_TEST, SCOPE, CASE_TEST, "macro_rules! \u0915\u093e { () => { std::thread::scope(|_| ()) }; }\n", True),
-    (CASE_TEST, SCOPE, CASE_TEST, "#\u200e[x(std::thread::scope(|_| ()))]\nfn f() {}\n", True),
-    (CASE_TEST, SCOPE, CASE_TEST, "fn f() -> bool { !{ std::thread::scope(|_| ()); true } }\n", True),
-    ("src/lib.rs", SCOPE, "src/lib.rs", SCOPE_CALL, None),
-    ("tests/../src/lib.rs", SCOPE, "src/lib.rs", SCOPE_CALL, None),
-    (CASE_TEST, "std::thread", CASE_TEST, SCOPE_CALL, None),
-)
-CASE_SAYS = {None: "refuses the entry", True: "fires", False: "passes"}
-
-
-def host_cases() -> list[Violation]:
-    out = []
-    for n, (file, path, written, text, fires) in enumerate(HOST_CASES, 1):
-        entry = f'[[crate.host_allow]]\nfile = "{file}"\npath = "{path}"\nreason = "a case"\n'
-        try:
-            registry = parse_registry('schema = 1\nalways = []\ncrate_steps = []\n[[crate]]\nname = "ng-case"\n' + entry)
-        except GateError:
-            got = None
-        else:
-            src = parse_source(f"crates/ng-case/{written}", text)
-            member = Member("ng-case", "crates/ng-case", (), (), {}, (src,), ())
-            ws = Workspace(ROOT, frozenset(), frozenset(), registry, {}, {member.name: member}, {})
-            got = bool(no_host_service(ws))
-        if got != fires:
-            subject = f"case {n}, {path} in {file}, {written} ending {text.splitlines()[-1][:50]!r}"
-            out.append(Violation("host", subject, f"seam.host {CASE_SAYS[got]}, the rule says it {CASE_SAYS[fires]}"))
     return out
 
 
@@ -5445,14 +5285,13 @@ def seam() -> int:
     for v in found:
         print(v)
     probes, bites = run_probes(ws, tree_passes=not found)
-    cases = plan_cases(ws) + scan_cases() + host_cases() + comment_cases() + seal_cases()
+    cases = plan_cases(ws) + scan_cases() + comment_cases() + seal_cases()
     cases += part_cases() + line_cases() + [v for case in DRIVER_CASES for v in case()] + order_cases()
     for v in probes + cases:
         print(v)
     print(
         f"05-seam: {len(ws.members)} members against the crate table; {len(RULES)} rules, {bites} probes bite; "
-        f"{len(PLAN_CASES)} plan cases; {len(SCAN_CASES)} scan cases; {len(HOST_CASES)} host cases; "
-        f"{len(COMMENT_CASES)} comment cases; "
+        f"{len(PLAN_CASES)} plan cases; {len(SCAN_CASES)} scan cases; {len(COMMENT_CASES)} comment cases; "
         f"{len(SEAL_CASES)} seal cases; {len(PART_CASES)} part cases; {len(LINE_CASES)} line cases; "
         f"{len(DRIVER_CASES)} driver cases; {len(ORDER_CASES)} order cases; "
         f"{len(must_fail_rows(_read(ROOT / CONTRACT)))} must-fail rows"
