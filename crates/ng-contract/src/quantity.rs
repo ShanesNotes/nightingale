@@ -427,6 +427,13 @@ impl<U> Measure<U> {
     }
 }
 
+/// The relative part of the certificate's closure floor: a window's balance may miss by this share of the gross it
+/// exchanges. Admission holds charge's net flow over the cycle to the same share.
+pub const CLOSURE_RELATIVE: Measure<Dimensionless> = Measure {
+    value: 1e-12,
+    unit: PhantomData,
+};
+
 /// Where a value is mathematically admissible. A trial that leaves it is refused, while a
 /// `ValidityRange`, where a law is trusted, only reports.
 pub struct Admissible<U> {

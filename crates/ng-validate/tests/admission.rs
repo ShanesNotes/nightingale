@@ -1126,6 +1126,100 @@ fn a_net_boundary_flow_over_the_cycle_is_refused_with_its_quantity() {
     assert_eq!(short_by(1e-10), None);
 }
 
+fn routed<'b, Q: Substance>(
+    laws: &mut FragmentBuilder<'b, Boundary>,
+    ports: &BoundaryPorts<'b>,
+    name: &'static str,
+) -> Result<(), AdmissionError> {
+    let class = RateClass::new(RateBand::Wave, 3_600_000_000_000)?;
+    let BoundaryRoute { route, drive } = ports.route::<Q>(name)?;
+    let rate = laws.kernel(|mut k| {
+        let value = k.read(&drive);
+        k.finish(value, laws.every_mode(), class)
+    });
+    laws.transfer(Transfer::new(&route, rate));
+    Ok(())
+}
+
+fn salt_pool() -> Result<(CompiledBody, SiteId), AdmissionError> {
+    let mut map = AnatomyBuilder::new();
+    let gut = map.site::<VesselSegment>("gut", origin()).id();
+    let mut schema = Schema::new(map.finish()?)?;
+    schema.pool::<Sodium>(gut, Space::Lumen)?;
+    schema.pool::<Chloride>(gut, Space::Lumen)?;
+    schema.boundary::<Water>("water in", BoundaryDirection::IntoBody, gut, Space::Lumen)?;
+    schema.boundary::<Sodium>("sodium in", BoundaryDirection::IntoBody, gut, Space::Lumen)?;
+    schema.boundary::<Sodium>("sodium out", BoundaryDirection::OutOfBody, gut, Space::Lumen)?;
+    schema.boundary::<Chloride>("chloride in", BoundaryDirection::IntoBody, gut, Space::Lumen)?;
+    schema.boundary::<Chloride>("chloride out", BoundaryDirection::OutOfBody, gut, Space::Lumen)?;
+    let body = assemble(schema, |mut body| {
+        let (mut laws, ports) = body.boundary()?.parts();
+        routed::<Water>(&mut laws, &ports, "water in")?;
+        routed::<Sodium>(&mut laws, &ports, "sodium in")?;
+        routed::<Sodium>(&mut laws, &ports, "sodium out")?;
+        routed::<Chloride>(&mut laws, &ports, "chloride in")?;
+        routed::<Chloride>(&mut laws, &ports, "chloride out")?;
+        body.add(laws.finish());
+        body.compile()
+    })?;
+    Ok((body, gut))
+}
+
+fn over_the_cycle<Q>(boundary: &'static str, amount: f64) -> Delivered<Q> {
+    Delivered {
+        boundary,
+        amount: measure(amount),
+        ends: at(PERIOD_NS),
+    }
+}
+
+#[test]
+fn a_cycle_whose_ions_each_hold_and_carry_charge_past_its_closure_is_refused_with_charge() {
+    let (body, gut) = salt_pool().expect("a body");
+    let lumen = |species| RowKind::Amount {
+        site: gut,
+        space: Space::Lumen,
+        species,
+    };
+    let short_by = |a: f64| {
+        let mut packet = ParameterPacket::periodic(cycle(4));
+        packet.within(admission_tolerance());
+        (packet.start(lumen(Species::Water), measure::<Water>(1_000.0), NOTE)).expect("once");
+        (packet.start(lumen(Species::Sodium), measure::<Sodium>(100.0), NOTE)).expect("once");
+        (packet.start(lumen(Species::Chloride), measure::<Chloride>(100.0), NOTE)).expect("once");
+        let inputs = [
+            BoundaryInput::Sodium(over_the_cycle("sodium in", 1.0)),
+            BoundaryInput::Sodium(over_the_cycle("sodium out", 1.0 - a)),
+            BoundaryInput::Chloride(over_the_cycle("chloride in", 1.0)),
+            BoundaryInput::Chloride(over_the_cycle("chloride out", 1.0 + a)),
+        ];
+        let events = (inputs.into_iter().enumerate())
+            .map(|(index, input)| {
+                let id = InputId::new(Digest::of_canonical(&index.to_be_bytes()));
+                BoundaryEvent::new(id, at(0), input)
+            })
+            .collect();
+        let boundary = BoundaryPort::new(events).expect("parsed");
+        let lens = body.lens(Vec::new(), count(SECOND)).expect("a lens");
+        let (system, solved) = solve_fixture(&body, packet, boundary, &lens, at(0)).expect("a system");
+        let history = MethodHistory::new(Digest::of_canonical(b"a schema"), at(0), Vec::new());
+        system.admit(solved, history).err()
+    };
+    let quantity = (body.conserved_basis().ids())
+        .find(|quantity| quantity.book() == Book::Charge)
+        .expect("charge");
+    assert_eq!(
+        short_by(1e-10),
+        Some(InitializationFailure::NetBoundaryFlow { quantity }),
+        "charge's net 2e-10 is past 1e-12 of the gross 4 and inside each ion's 1.1e-9 and charge's own total's 1e-9"
+    );
+    assert_eq!(
+        short_by(1e-12),
+        None,
+        "charge's net 2e-12 is inside 1e-12 of the gross 4, 4e-12"
+    );
+}
+
 /// One pool's change does not fit in a float, so a difference taken before the sum loses what moved.
 #[test]
 fn a_total_moved_by_less_than_a_pools_rounding_is_refused() {
