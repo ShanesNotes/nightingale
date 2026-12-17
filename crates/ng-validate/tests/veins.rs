@@ -540,9 +540,8 @@ fn as_a_marked_bed_empties_the_stroke_work_into_its_wall_follows_its_store()
     Ok(())
 }
 
-/// A site's store at an elastance of one, as the walls write it: `s^2 / 2`, and below `V_u` the share of
-/// `V_u ((V_s - V_u) - (V_s / V_u) shrunk) / (n - 1)`, read at `V_s = V_u + smooth_min(V - V_u, 0, w)`, with `n` the
-/// slice's 1.5.
+/// A site's store at an elastance of one, in the forms the walls' `stored` and `emptied` state. The power is the
+/// slice's 1.5, so `(V_u / V_s)^n` is the ratio times its root and `n - 1` is a half.
 fn unit_store(unstressed: f64, volume: f64) -> f64 {
     let stretched = smooth_max(volume - unstressed, WIDTH);
     let short = -smooth_max(unstressed - volume, WIDTH);
