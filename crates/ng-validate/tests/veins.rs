@@ -48,7 +48,6 @@ fn either(body: &CompiledBody, kinds: [RowKind; 2]) -> usize {
 fn wall_row(body: &CompiledBody, key: &'static str) -> usize {
     either(body, [vessel(key), bed(key)].map(pressure))
 }
-/// What the blood holds at a site: a vessel's lumen or a bed's plasma.
 fn blood(body: &CompiledBody, key: &'static str, species: Species) -> usize {
     let plasma = RowKind::Amount {
         site: bed(key),

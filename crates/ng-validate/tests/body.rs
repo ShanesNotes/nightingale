@@ -383,7 +383,6 @@ fn the_whole_body_compiles_on_its_holds() {
     }
 }
 
-/// The slice's four veins and the one bed the whole body marks as collapsible.
 const COLLAPSING: [&str; 5] = [
     "central veins",
     "leg veins",

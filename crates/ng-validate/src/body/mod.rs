@@ -108,7 +108,6 @@ fn measure<U>(value: f64) -> Measure<U> {
     Measure::new(value).unwrap_or_else(|_| unreachable!("a finite room"))
 }
 
-/// The routes a test's body adds to the whole body's exits.
 #[derive(Clone, Copy)]
 enum Added {
     Nothing,
