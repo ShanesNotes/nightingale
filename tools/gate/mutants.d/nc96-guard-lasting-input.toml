@@ -1,0 +1,12 @@
+[[mutant]]
+name = "nc96-lasting-reads-from-instances-alone"
+path = "crates/ng-contract/src/body.rs"
+old = '''
+            .flat_map(|instance| &instance.inputs)
+            .chain(layout.setters.iter().flat_map(|setter| &setter.inputs))
+            .chain(layout.guards.iter().flat_map(|guard| &guard.inputs))
+'''
+new = '''
+            .flat_map(|instance| &instance.inputs)
+'''
+test = "-p ng-contract --test solved_modes admission_refuses_unstated_sleep_read_only_by_a_guard"

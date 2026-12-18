@@ -16,6 +16,10 @@ fn reading() -> RowKind {
 }
 
 fn body() -> Result<CompiledBody, AdmissionError> {
+    switching_body(false)
+}
+
+fn switching_body(sleep_scales_return_threshold: bool) -> Result<CompiledBody, AdmissionError> {
     let mut map = AnatomyBuilder::new();
     let origin = Position::new(measure(0.0), measure(0.0), measure(0.0));
     let site = map.site::<TissueSite>("body", origin).id();
@@ -46,6 +50,12 @@ fn body() -> Result<CompiledBody, AdmissionError> {
         ns.event(Guard::new(entering, Crossing::Rising, a.to(&b)?));
         let leaving = ns.kernel(|mut k| {
             let (zero, value, threshold) = (k.zero(), k.state(&x), k.parameter(&threshold));
+            let threshold = if sleep_scales_return_threshold {
+                let asleep = k.asleep();
+                k.scale(threshold, asleep)
+            } else {
+                threshold
+            };
             let negative = k.subtract(zero, value);
             let gap = k.subtract(negative, threshold);
             k.finish(gap, b.only(), class)
@@ -86,6 +96,7 @@ struct Start {
     start_up: bool,
     fit_up: bool,
     history: &'static [u8],
+    sleep: Option<Sleep>,
 }
 const BASE: Start = Start {
     moment_ns: 0,
@@ -93,9 +104,10 @@ const BASE: Start = Start {
     start_up: false,
     fit_up: false,
     history: b"one history",
+    sleep: None,
 };
 
-fn system(body: &CompiledBody, moment_ns: u64) -> Result<InitializationSystem<'_>, InitializationFailure> {
+fn system(body: &CompiledBody, start: Start) -> Result<InitializationSystem<'_>, InitializationFailure> {
     let period = NonZeroU64::new(2_000_000_000).expect("not zero");
     let cycle = Cycle::new(period, NonZeroU32::new(2).expect("not zero"))?;
     let mut packet = ParameterPacket::periodic(cycle);
@@ -143,13 +155,18 @@ fn system(body: &CompiledBody, moment_ns: u64) -> Result<InitializationSystem<'_
         vec![ChannelSpec::new("gauge", reading()).averaged(NonZeroU64::new(2).expect("not zero"))],
         NonZeroU64::new(1_000_000_000).expect("not zero"),
     )?;
-    let port = BoundaryPort::new(Vec::new())?;
-    let request = InitializationRequest::at(SimTime::from_ns(moment_ns)).reading(&lens);
+    let moment = SimTime::from_ns(start.moment_ns);
+    let sleep = (start.sleep.into_iter()).map(|sleep| {
+        let id = InputId::new(Digest::of_canonical(b"sleep"));
+        BoundaryEvent::new(id, moment, BoundaryInput::Sleep(sleep))
+    });
+    let port = BoundaryPort::new(sleep.collect())?;
+    let request = InitializationRequest::at(moment).reading(&lens);
     Ok(body.initialization(body.bind(packet)?, port, request)?)
 }
 
 fn admitted(body: &CompiledBody, start: Start) -> Result<InitialRevision, InitializationFailure> {
-    let system = system(body, start.moment_ns)?;
+    let system = system(body, start)?;
     let mut workspace = system.workspace();
     if start.through_b {
         let rest = workspace.unknowns_mut().to_vec();
@@ -265,7 +282,7 @@ fn a_mode_the_ring_moved_is_reported_as_solved() -> Result<(), InitializationFai
 #[test]
 fn a_guard_that_reads_no_value_names_its_mode() -> Result<(), InitializationFailure> {
     let body = body()?;
-    let system = system(&body, 0)?;
+    let system = system(&body, BASE)?;
     let mut workspace = system.workspace();
     workspace.unknowns_mut().fill(f64::NAN);
     let law = LawName {
@@ -277,5 +294,33 @@ fn a_guard_that_reads_no_value_names_its_mode() -> Result<(), InitializationFail
         matches!(swept, Err(InitializationFailure::Undefined { law: failed }) if failed == law),
         "{swept:?}"
     );
+    Ok(())
+}
+
+/// Body 05: "A body that reads one with no value at the anchor moment is refused (`InputUnstated`)."
+#[test]
+fn admission_refuses_unstated_sleep_read_only_by_a_guard() -> Result<(), InitializationFailure> {
+    let body = switching_body(true)?;
+    let expected = AdmissionError::InputUnstated {
+        input: Lasting::Sleep,
+    };
+    assert_eq!(admitted(&body, BASE).err(), Some(expected.into()));
+    Ok(())
+}
+
+/// Asleep scales the return threshold by one, so each body admits through either mode once sleep is stated.
+#[test]
+fn a_guard_reads_the_sleep_the_port_states() -> Result<(), InitializationFailure> {
+    for scaled in [false, true] {
+        let body = switching_body(scaled)?;
+        for through_b in [false, true] {
+            let start = Start {
+                through_b,
+                sleep: Some(Sleep::Nrem),
+                ..BASE
+            };
+            admitted(&body, start)?;
+        }
+    }
     Ok(())
 }
