@@ -509,6 +509,39 @@ fn a_window_that_belongs_to_two_changes_blocks_at_the_first_after_its_first_valu
 }
 
 #[test]
+fn two_ranged_changes_block_while_a_window_from_the_first_ones_shift_reaches_the_second() {
+    let changes = [sitting_up_for(2 * SECOND), change("seated", "standing", SECOND)];
+    let set = every_and_brief_changes(&changes);
+    let standing_up_after = |apart: u64| {
+        let day = day(&[
+            (0, "supine"),
+            (10 * SECOND, "seated"),
+            ((10 + apart) * SECOND, "standing"),
+        ]);
+        each_second(&set, &day, &[10.0; 20])
+    };
+    let report = standing_up_after(4);
+    let named = RangeGap::NoChangeRange {
+        row: reading(),
+        method: METHOD,
+        from: Activity::new("seated"),
+        to: Activity::new("standing"),
+        at: at(14 * SECOND),
+    };
+    assert_eq!(
+        (report.verdict(), report.gaps()),
+        (CheckVerdict::Blocked, [named].as_slice()),
+        "the 4 s window from 11 s, the last value in sitting up's 2 s, reaches standing up at 14 s"
+    );
+    let report = standing_up_after(5);
+    assert_eq!(
+        (report.verdict(), report.gaps()),
+        (CheckVerdict::Pass, [].as_slice()),
+        "5 s apart is further than the 4 s window and the 2 s shift less two 1 s grid periods"
+    );
+}
+
+#[test]
 fn a_change_between_activities_with_different_ranges_and_none_of_its_own_blocks_naming_the_change() {
     let day = day(&[(0, "supine"), (4 * SECOND, "seated")]);
     let report = each_second(&sitting_up(None), &day, &AROUND_SITTING_UP);
@@ -667,6 +700,76 @@ fn a_stretch_between_two_ranged_changes_shorter_than_a_window_is_counted_and_nam
         [("xx.every", at(11 * SECOND), at(13 * SECOND), 3)],
         "the values from sitting up's 1 s to standing up, one short of a 4 s window"
     );
+}
+
+#[test]
+fn a_run_shorter_than_a_window_counts_and_names_each_of_its_values() {
+    let set = set(
+        vec![range("xx.every", Scope::Every, sliding(4 * SECOND), 0.0, 20.0)],
+        Vec::new(),
+    );
+    let report = each_second(&set, &day(&[(0, "supine")]), &[90.0; 3]);
+    assert_eq!(
+        stretches(&report),
+        [("xx.every", at(0), at(2 * SECOND), 3)],
+        "the values at 0 s to 2 s, the first among them, with no 4 s window"
+    );
+    assert_eq!(result(&report, "xx.every").stretched(), 3);
+}
+
+#[test]
+fn two_stretches_on_one_range_with_a_value_between_them_are_named_apart() {
+    let changes = [sitting_up_for(SECOND), change("seated", "standing", SECOND)];
+    let day = day(&[(0, "supine"), (3 * SECOND, "seated"), (7 * SECOND, "standing")]);
+    let mut values = [10.0; 14];
+    values[..3].fill(90.0);
+    values[4..7].fill(90.0);
+    let report = each_second(&every_and_brief_changes(&changes), &day, &values);
+    assert_eq!(
+        (report.verdict(), report.gaps()),
+        (CheckVerdict::Pass, [].as_slice())
+    );
+    assert_eq!(
+        stretches(&report),
+        [
+            ("xx.every", at(0), at(2 * SECOND), 3),
+            ("xx.every", at(4 * SECOND), at(6 * SECOND), 3),
+        ],
+        "sitting up owns the value at 3 s, so the stretch before it and the one after its 1 s are two"
+    );
+    assert_eq!(result(&report, "xx.every").stretched(), 6);
+}
+
+#[test]
+fn a_stretch_in_an_activity_with_its_own_range_is_counted_on_that_range() {
+    let supine = Scope::During(Activity::new("supine"));
+    let set = set(
+        vec![
+            range("xx.supine", supine, sliding(4 * SECOND), 0.0, 20.0),
+            range("xx.every", Scope::Every, sliding(4 * SECOND), 0.0, 20.0),
+            range(
+                "xx.sitting-up",
+                sitting_up_for(2 * SECOND),
+                sliding(2 * SECOND),
+                0.0,
+                100.0,
+            ),
+        ],
+        Vec::new(),
+    );
+    let mut values = [10.0; 12];
+    values[..3].fill(90.0);
+    let report = each_second(&set, &day(&[(0, "supine"), (3 * SECOND, "seated")]), &values);
+    assert_eq!(
+        stretches(&report),
+        [("xx.supine", at(0), at(2 * SECOND), 3)],
+        "the values at 0 s to 2 s lie in supine, so supine's range counts them, not the every-activity range"
+    );
+    let counted = (
+        result(&report, "xx.supine").stretched(),
+        result(&report, "xx.every").stretched(),
+    );
+    assert_eq!(counted, (3, 0));
 }
 
 fn nights(night: [f64; 4]) -> RangeReport {

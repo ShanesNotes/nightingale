@@ -32,3 +32,24 @@ path = "crates/ng-validate/src/healthy/range.rs"
 old = '''if slider.within[span] == Some(range) {'''
 new = '''if true {'''
 test = "-p ng-validate --lib healthy::tests::a_changes_own_window_of_the_stretchs_length_leaves_it_counted_on_its_activitys_range"
+
+[[mutant]]
+name = "healthy-range-stretch-tail-index-one-low"
+path = "crates/ng-validate/src/healthy/range.rs"
+old = '''let first = self.received + 1 - self.held.len() as u64;'''
+new = '''let first = self.received - self.held.len() as u64;'''
+test = "-p ng-validate --lib healthy::tests::a_run_shorter_than_a_window_counts_and_names_each_of_its_values"
+
+[[mutant]]
+name = "healthy-range-stretches-on-one-range-merged"
+path = "crates/ng-validate/src/healthy/range.rs"
+old = '''Some(open) if (open.range, open.through + 1) == (range, index) => {'''
+new = '''Some(open) if open.range == range => {'''
+test = "-p ng-validate --lib healthy::tests::two_stretches_on_one_range_with_a_value_between_them_are_named_apart"
+
+[[mutant]]
+name = "healthy-range-stretch-on-the-every-activity-range"
+path = "crates/ng-validate/src/healthy/range.rs"
+old = '''let Some(range) = self.within[value.span].filter(|_| index > self.judged_through && !owned) else {'''
+new = '''let Some(range) = self.every.filter(|_| index > self.judged_through && !owned) else {'''
+test = "-p ng-validate --lib healthy::tests::a_stretch_in_an_activity_with_its_own_range_is_counted_on_that_range"
