@@ -2,6 +2,7 @@
 
 Type: task
 Status: open
+Claimed by: w6-b33a
 Blocked by: none
 
 **Why.** These are debts in the strength of the whole body's tests, not in the body's model. [Ticket 06](06-whole-body-on-holds.md) resolved once the body marked its veins, so the first loops (tickets 08, 13, 17 and 22) start from there. The debts close before pass 1 is checked, so [ticket 24](24-the-synthetic-day.md) waits on this ticket.
