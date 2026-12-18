@@ -4,7 +4,7 @@ Spec: [solver contract](../../../docs/architecture/solver-contract.md), the para
 
 Type: task
 
-Status: claimed
+Status: resolved
 
 Claimed by: w6-nc40
 
@@ -16,11 +16,13 @@ The contract accepts the stretch as a tradeoff. What it lacks is the trace a cut
 
 **What to build:** the range report counts, for each range, the values at the run's start or end that no judged window held, and names each such stretch by its reading, its range and its span.
 
-- [ ] The probe above gives a report that counts its three values and names the stretch, with a test. The same probe with the change at 4 s, where one window lies before the change, counts none
-- [ ] The same at the run's end: a run that ends inside a window's length of an activity's start counts and names its tail, with a test
-- [ ] A mutant row that drops the count is CAUGHT by those tests, on the PR's head (`tools/mutate.py --only`)
-- [ ] The contract's tradeoff and the glossary say the stretch is counted and named, and whether a counted stretch blocks the verdict is stated as a model default
+- [x] The probe above gives a report that counts its three values and names the stretch, with a test. The same probe with the change at 4 s, where one window lies before the change, counts none
+- [x] The same at the run's end: a run that ends inside a window's length of an activity's start counts and names its tail, with a test
+- [x] A mutant row that drops the count is CAUGHT by those tests, on the PR's head (`tools/mutate.py --only`)
+- [x] The contract's tradeoff and the glossary say the stretch is counted and named, and whether a counted stretch blocks the verdict is stated as a model default
 
 **Non-goals:** judging the stretch against any range, and any change to which windows a range judges.
 
 This lands before [body ticket 24](../../body/issues/24-the-synthetic-day.md), which reads the range report on a 24 h run.
+
+Resolved by nightingale#311.
