@@ -276,8 +276,6 @@ fn site<C: SiteClass>(key: &'static str) -> Result<SiteId, AdmissionError> {
     Ok(AnatomyBuilder::new().site::<C>(key, origin()?).id())
 }
 
-/// The slice's schema and systems, with acetylcholine in `spaces` at the sinoatrial junction. With all three it is the
-/// slice.
 fn slice_with_sinoatrial_spaces(spaces: &[Space]) -> Result<CompiledBody, AdmissionError> {
     let mut schema = Schema::new(arena_anatomy()?)?;
     schema.partial_volume(Measure::new(1.0)?)?;
@@ -331,7 +329,6 @@ enum Route {
     Reuptake,
 }
 
-/// One junction that holds `Q` in `spaces`, and the nervous card's `route` of `Q` at a rate of zero.
 fn routed<Q: Substance>(spaces: &[Space], route: Route) -> Result<CompiledBody, AdmissionError> {
     let mut map = AnatomyBuilder::new();
     let root = map.site::<TissueSite>("body", origin()?).id();
@@ -365,7 +362,6 @@ fn nervous(local: &'static str) -> LawName {
     }
 }
 
-/// The law, the junction and the space of a refusal for a pool left out, and a panic on anything else.
 fn left_out(compiled: Result<CompiledBody, AdmissionError>) -> (LawName, &'static str, Space) {
     match compiled {
         Err(AdmissionError::Compile(CompileDefect::LeftOutTouched { law, site, space })) => {
@@ -401,7 +397,6 @@ fn a_pump_without_a_vesicle_names_the_missing_release_pool() -> Result<(), Initi
     Ok(())
 }
 
-/// The bound pool alone is some of acetylcholine's pools, so the pump refuses it as it refuses a vesicle with no cleft.
 #[test]
 fn a_pump_holding_some_acetylcholine_names_each_pool_its_release_moves() {
     for (spaces, missing) in [
@@ -468,8 +463,6 @@ fn the_slices_sinoatrial_junction_without_its_vesicle_names_the_missing_release_
     );
 }
 
-/// The slice holds acetylcholine at the sinoatrial junction alone and norepinephrine at every junction, so its other
-/// junctions hold none of acetylcholine's pools while its release and reuptake stand. No receptor effect reads one.
 #[test]
 fn the_slices_junctions_without_acetylcholine_still_compile_to_its_model() -> Result<(), AdmissionError> {
     let body = slice_with_sinoatrial_spaces(&[Space::Vesicle, Space::Cleft, Space::Bound])?;
