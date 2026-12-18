@@ -60,3 +60,5 @@ fn a_pump_without_a_vesicle_names_the_missing_release_pool() -> Result<(), Initi
 The test reads the refusal after `bind`, so a refusal `bind` gave under that name would pass it too. The build also asserts on `compiled_with_pump_spaces` alone, to show that compile is what refuses.
 
 **Non-goals:** which nerve serves a junction, which is [native-contract 90](90-a-release-reads-the-nerve-that-serves-its-junction.md), and a junction's transmitter amounts, which [native-contract 93](93-the-receptors-effect-stays-in-its-unit-interval.md) bounds.
+
+Resolved in nightingale#314.
