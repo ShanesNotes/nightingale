@@ -1,0 +1,59 @@
+[[mutant]]
+name = "body-17a-endocrine-amount-reads-water"
+path = "crates/ng-contract/src/scope/endocrine.rs"
+old = '''ReadPort::pool(Q::SPECIES)'''
+new = '''ReadPort::pool(crate::Species::Water)'''
+test = "-p ng-contract --test hormone_reads the_endocrine_card_reads_a_blood_pools_amount_at_a_landmark_on_blood_and_none_off_it"
+
+[[mutant]]
+name = "body-17a-endocrine-effect-reads-the-free-ligand"
+path = "crates/ng-contract/src/scope/endocrine.rs"
+old = '''effect::<_, _, Q>()'''
+new = '''ReadPort::pool(Q::SPECIES)'''
+test = "-p ng-contract --test hormone_reads the_endocrine_card_reads_a_receptors_effect_at_a_landmark_on_blood_and_none_off_it"
+
+[[mutant]]
+name = "body-17a-nervous-amount-reads-water"
+path = "crates/ng-contract/src/scope.rs"
+old = '''pub fn amount<Q: Substance>(&self) -> ReadPort<'b, Nervous, PerSite<Blood, Q>> {
+        ReadPort::pool(Q::SPECIES)'''
+new = '''pub fn amount<Q: Substance>(&self) -> ReadPort<'b, Nervous, PerSite<Blood, Q>> {
+        ReadPort::pool(Species::Water)'''
+test = "-p ng-contract --test hormone_reads the_nervous_card_reads_a_blood_pools_amount_at_a_landmark_on_blood_and_none_off_it"
+
+[[mutant]]
+name = "body-17a-renal-junction-effect-reads-the-free-ligand"
+path = "crates/ng-contract/src/scope.rs"
+old = '''pub fn junction_effect<Q: Substance>(&self) -> ReadPort<'b, Renal, PerSite<Junction, Dimensionless>> {
+        effect::<_, _, Q>()'''
+new = '''pub fn junction_effect<Q: Substance>(&self) -> ReadPort<'b, Renal, PerSite<Junction, Dimensionless>> {
+        ReadPort::pool(Q::SPECIES)'''
+test = "-p ng-contract --test hormone_reads the_renal_card_reads_a_receptors_effect_at_the_junction_that_supplies_the_glomerular_bed"
+
+[[mutant]]
+name = "body-17a-vessel-segment-binds-nothing"
+path = "crates/ng-contract/src/compile.rs"
+old = '''Class::VesselSegment => Space::Lumen,'''
+new = '''Class::VesselSegment => return None,'''
+test = "-p ng-contract --test hormone_reads a_binding_at_a_vessel_segment_moves_its_ligand_from_the_lumen_to_the_bound_pool"
+
+[[mutant]]
+name = "body-17a-vessel-segment-binds-from-plasma"
+path = "crates/ng-contract/src/compile.rs"
+old = '''Class::VesselSegment => Space::Lumen,'''
+new = '''Class::VesselSegment => Space::Plasma,'''
+test = "-p ng-contract --test hormone_reads a_binding_at_a_vessel_segment_whose_lumen_lacks_its_ligand_is_refused_by_name"
+
+[[mutant]]
+name = "body-17a-vessel-segment-holds-no-bound-pool"
+path = "crates/ng-contract/src/scope.rs"
+old = '''Class::VesselSegment => &[Space::Lumen, Space::Bound],'''
+new = '''Class::VesselSegment => &[Space::Lumen],'''
+test = "-p ng-contract --test hormone_reads a_vessel_segment_takes_a_bound_pool_and_a_tissue_site_refuses_one"
+
+[[mutant]]
+name = "body-17a-tissue-site-holds-a-bound-pool"
+path = "crates/ng-contract/src/scope.rs"
+old = '''Class::TissueSite => &[Space::Elastic, Space::Thermal, Space::Gas],'''
+new = '''Class::TissueSite => &[Space::Elastic, Space::Thermal, Space::Gas, Space::Bound],'''
+test = "-p ng-contract --test hormone_reads a_vessel_segment_takes_a_bound_pool_and_a_tissue_site_refuses_one"

@@ -389,7 +389,7 @@ pub enum Space {
     Fluid,
     Vesicle,
     Cleft,
-    /// Ligand held on its receptors, at a junction or a bed.
+    /// Ligand held on its receptors, at a junction, a bed or a vessel segment.
     Bound,
     /// The mechanical energy held in stretched walls: one store, on the tissue site that stands for the body.
     Elastic,
@@ -411,7 +411,7 @@ impl Space {
                 Space::Thermal,
                 Space::Gas,
             ],
-            Class::VesselSegment => &[Space::Lumen],
+            Class::VesselSegment => &[Space::Lumen, Space::Bound],
             Class::EnclosedSpace => &[Space::Fluid],
             Class::Junction => &[Space::Vesicle, Space::Cleft, Space::Bound],
             Class::TissueSite => &[Space::Elastic, Space::Thermal, Space::Gas],
@@ -941,6 +941,28 @@ impl<'b> NervousPorts<'b> {
         laws.request(family);
         SiteRoute::requested(family)
     }
+    /// The blood's amount of `Q` at every blood site: a capillary bed's plasma, or a vessel segment's lumen.
+    /// ```compile_fail,E0308
+    /// use ng_contract::*;
+    /// fn read<'b>(ports: &NervousPorts<'b>) -> ReadPort<'b, Renal, PerSite<Blood, Sodium>> {
+    ///     ports.amount::<Sodium>()
+    /// }
+    /// ```
+    /// ```compile_fail,E0308
+    /// use ng_contract::*;
+    /// fn read<'b>(ports: &NervousPorts<'b>) -> ReadPort<'b, Nervous, PerSite<Junction, Sodium>> {
+    ///     ports.amount::<Sodium>()
+    /// }
+    /// ```
+    /// ```
+    /// use ng_contract::*;
+    /// fn read<'b>(ports: &NervousPorts<'b>) -> ReadPort<'b, Nervous, PerSite<Blood, Sodium>> {
+    ///     ports.amount::<Sodium>()
+    /// }
+    /// ```
+    pub fn amount<Q: Substance>(&self) -> ReadPort<'b, Nervous, PerSite<Blood, Q>> {
+        ReadPort::pool(Q::SPECIES)
+    }
 }
 pub struct RenalPorts<'b> {
     processes: Vec<&'static str>,
@@ -990,6 +1012,28 @@ impl<'b> RenalPorts<'b> {
         })
     }
     pub fn effect<Q: Substance>(&self) -> ReadPort<'b, Renal, PerSite<Blood, Dimensionless>> {
+        effect::<_, _, Q>()
+    }
+    /// A receptor's effect at the junction that supplies a site, which a law there reads with `Kernel::at_junction`.
+    /// ```compile_fail,E0308
+    /// use ng_contract::*;
+    /// fn read<'b>(ports: &RenalPorts<'b>) -> ReadPort<'b, Nervous, PerSite<Junction, Dimensionless>> {
+    ///     ports.junction_effect::<Norepinephrine>()
+    /// }
+    /// ```
+    /// ```compile_fail,E0308
+    /// use ng_contract::*;
+    /// fn read<'b>(ports: &RenalPorts<'b>) -> ReadPort<'b, Renal, PerSite<Blood, Dimensionless>> {
+    ///     ports.junction_effect::<Norepinephrine>()
+    /// }
+    /// ```
+    /// ```
+    /// use ng_contract::*;
+    /// fn read<'b>(ports: &RenalPorts<'b>) -> ReadPort<'b, Renal, PerSite<Junction, Dimensionless>> {
+    ///     ports.junction_effect::<Norepinephrine>()
+    /// }
+    /// ```
+    pub fn junction_effect<Q: Substance>(&self) -> ReadPort<'b, Renal, PerSite<Junction, Dimensionless>> {
         effect::<_, _, Q>()
     }
     /// The route of a boundary process the renal card owns. Refuses one the schema does not place.
