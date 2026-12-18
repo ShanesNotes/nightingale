@@ -4,7 +4,7 @@ Spec: [solver contract](../../../docs/architecture/solver-contract.md), section 
 
 Type: task
 
-Status: claimed
+Status: resolved
 
 Claimed by: w6-nc93
 
@@ -20,11 +20,15 @@ A run at main `446e29f9` shows it. A start with two bound on one receptor site a
 
 **The slice's pins.** The receptor card is a law of the slice, so a changed declaration moves the slice's model hash. The fix either holds the slice's model hash, packet, seals and pins as they are, and says how, such as a check at admission that is no part of the declaration, or moves them once in this PR with the reason for each.
 
-- [ ] The test below is red before the change and green after it, in `crates/ng-validate/tests/alveolar.rs`
-- [ ] The same refusal at the sinoatrial junction, on a fixture of the slice
-- [ ] A bound amount equal to the sites admits, with effect 1
-- [ ] A mutant row that removes the refusal, CAUGHT by the test
-- [ ] The slice's pins stay, or move once with the reason, as said above
+- [x] The test below is red before the change and green after it, in `crates/ng-validate/tests/alveolar.rs`
+- [x] The same refusal at the sinoatrial junction, on a fixture of the slice
+- [x] A bound amount equal to the sites admits, with effect 1
+- [x] A mutant row that removes the refusal, CAUGHT by the test
+- [x] The slice's pins stay, or move once with the reason, as said above
+
+The refusal reads the effect as admission holds it, so an effect past one by less than the tolerance admission holds every row to is the admitted state.
+
+Resolved in nightingale#312.
 
 The test. The fixture's `Case` gains `bound_from_vesicle`, zero in `AT_REST`, which the packet moves from the vesicle's amount to the bound one:
 
