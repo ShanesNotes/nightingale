@@ -2,7 +2,6 @@
 
 Type: task
 Status: open
-Claimed by: w6-b33a
 Blocked by: none
 
 **Why.** These are debts in the strength of the whole body's tests, not in the body's model. [Ticket 06](06-whole-body-on-holds.md) resolved once the body marked its veins, so the first loops (tickets 08, 13, 17 and 22) start from there. The debts close before pass 1 is checked, so [ticket 24](24-the-synthetic-day.md) waits on this ticket.
@@ -43,6 +42,6 @@ From the checks of nightingale#302:
 - [ ] A test names the standing intake's length. `STANDING_INTAKE_EXPONENT` in `crates/ng-validate/src/body/mod.rs` is private, so `the_body_anchors_sleep_the_room_the_clock_and_the_standing_intake_from_that_time` accepts any one exponent from 0 to 31 whose events give the anchored digest. Exponent 19 passed it and was caught by the seal pin of `the_whole_body_admits_runs_its_first_minute_and_holds_its_pins`
 - [ ] The water bolus's flow asserts read the bolus. In `a_water_bolus_dilutes_the_blood_and_leaves_its_gases_where_they_were` in `crates/ng-validate/tests/body_run.rs`, the resistance ratio's and the flow's asserts are identities of the coronary viscosity law, the second equal to the first since the flow clause left, so both pass with no bolus. Only the arterial and hematocrit asserts tell the bolus apart
 
-Body 33a closed eleven of these boxes and pinned the bolus's length that the first box names. Body 33b, after body 14, carries the six still open.
+Body 33a (nightingale#310) closed eleven of these boxes and pinned the bolus's length that the first box names. Body 33b, after body 14, carries the six still open.
 
 **Non-goals:** any change to the body's model, its packet or its pins. A row budget, which foundation 14 owns.
