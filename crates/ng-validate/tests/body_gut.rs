@@ -3,7 +3,7 @@ extern crate alloc;
 #[allow(dead_code)]
 mod body_common;
 
-use body_common::{MILLISECOND, SECOND, count, every_column, finite, lead};
+use body_common::{MILLISECOND, SECOND, count, every_column, finite, gate, lead};
 use core::fmt::Write;
 use ng_contract::*;
 use ng_record::{AuthorizedInput, Checkpoint, Curve, HistorySegment, Running, Session};
@@ -22,6 +22,14 @@ const STANDING: [Species; 4] = [
 ];
 const FUELS: [Species; 3] = [Species::Glucose, Species::Triglyceride, Species::AminoAcids];
 const UNABSORBED_WATER: f64 = 0.05;
+/// Synthetic: the rate at which water leaves the central veins' blood in the liver bed's fast, and that fast's length
+/// and reads.
+const WATER_LOSS: f64 = 5.0;
+const FAST: u64 = 51;
+const FAST_READS: [u64; 5] = [10, 20, 30, 40, 50];
+/// With the liver bed unmarked that loss emptied the bed, and a law that divides by its water refused, before the
+/// blood's water had fallen this far. A fast at the body's own pace did so at about 175 (body ticket 39).
+const EMPTIED_AT: f64 = 196.0;
 /// Each amount and extent is read to its leading binary64 and summed in binary64, at most 16 reads and 16 operations
 /// each off by at most `2^-53` of the sum of the terms' magnitudes; the bound is twice that.
 const BOUND: f64 = 32.0 * f64::EPSILON;
@@ -85,12 +93,14 @@ struct Pass {
 impl Start {
     fn on(events: Vec<BoundaryEvent>) -> Self {
         let body = whole_body().expect("compiled");
+        let packet = body_packet(&body).expect("a packet");
+        Self::of(body, packet, events)
+    }
+
+    fn of(body: CompiledBody, packet: ParameterPacket<SyntheticFixture>, events: Vec<BoundaryEvent>) -> Self {
         let core = ng_solver::Core::new(LONGEST_STEP);
         let (saved, identity) = {
-            let (packet, lens) = (
-                body_packet(&body).expect("a packet"),
-                body_lens(&body).expect("a lens"),
-            );
+            let lens = body_lens(&body).expect("a lens");
             let port = BoundaryPort::new(events).expect("the anchor's events");
             let admitted = admit_at(&body, packet, port, &core, &lens, anchor_moment(), &KeepsNothing)
                 .unwrap_or_else(|refused| panic!("admission refused: {refused:?}"));
@@ -339,13 +349,7 @@ fn column(body: &CompiledBody, law: LawName, (from, to): (&str, &str), species: 
     found[0]
 }
 
-#[test]
-fn a_drink_reaches_the_blood_after_the_stomach_and_the_small_intestine() {
-    let start = Start::on(WholeBody::anchored(anchor_moment()));
-    let body = &start.body;
-    let steady = start.pass(Vec::new(), PASS, &READS);
-    let drunk = start.pass(vec![drink()], PASS, &READS);
-    let water = |key: &str| pool(body, key, Space::Lumen, Species::Water);
+fn blood_water(body: &CompiledBody) -> Vec<RowId> {
     let holds = |site: SiteId, space: Space| {
         (body.rows().iter()).any(|row| {
             row.kind()
@@ -368,6 +372,17 @@ fn a_drink_reaches_the_blood_after_the_stomach_and_the_small_intestine() {
         .map(|row| row.id())
         .collect();
     assert_eq!(blood.len(), 21, "a plasma or a vessel lumen holding hemoglobin");
+    blood
+}
+
+#[test]
+fn a_drink_reaches_the_blood_after_the_stomach_and_the_small_intestine() {
+    let start = Start::on(WholeBody::anchored(anchor_moment()));
+    let body = &start.body;
+    let steady = start.pass(Vec::new(), PASS, &READS);
+    let drunk = start.pass(vec![drink()], PASS, &READS);
+    let water = |key: &str| pool(body, key, Space::Lumen, Species::Water);
+    let blood = blood_water(body);
     let row = |kind: RowKind| {
         (body.rows().iter())
             .find(|row| row.kind() == kind)
@@ -613,4 +628,59 @@ fn a_meal_empties_and_is_absorbed_over_four_hours() {
     assert!(fed.broke.is_none(), "{report}");
     assert!(fed.closed[stomach] < 0.01 * delivered, "{report}");
     assert!((fecal - UNABSORBED_WATER * emptied).abs() <= bound, "{report}");
+}
+
+/// Body ticket 39's run, on a synthetic loss in place of hours of fasting: the loss opens as the standing intake ends,
+/// a second in.
+#[test]
+fn a_fast_past_the_blood_water_loss_that_emptied_the_liver_bed_leaves_water_in_it() {
+    let anchor = anchor_moment();
+    let body = whole_body_losing_water().expect("compiled");
+    let mut packet = body_packet(&body).expect("a packet");
+    let stated = packet.synthetic(
+        ParameterKey::new("bd.water-loss"),
+        Binding::Body,
+        finite::<Rate<Water>>(WATER_LOSS),
+        "synthetic: a test's water loss",
+    );
+    stated.expect("once");
+    let events = vec![
+        body_awake(anchor),
+        body_room(anchor),
+        body_clock(anchor),
+        body_standing_intake(anchor, 0),
+        gate(0, Gate::Shut),
+    ];
+    let start = Start::of(body, packet, events);
+    let body = &start.body;
+    let fast = start.pass(vec![gate(SECOND, Gate::Open)], FAST, &FAST_READS);
+    let blood = blood_water(body);
+    let liver = pool(body, "liver bed", Space::Plasma, Species::Water);
+    let liver = (body.rows().iter())
+        .find(|row| row.kind() == liver)
+        .expect("a row")
+        .id()
+        .index();
+    let lost = |rows: &[f64]| -> f64 {
+        (blood.iter())
+            .map(|row| fast.opened[row.index()] - rows[row.index()])
+            .sum()
+    };
+    let seen: Vec<(f64, &Vec<f64>)> = (fast.reads.iter())
+        .map(|(time, rows)| (*time, rows))
+        .chain([(FAST as f64, &fast.closed)])
+        .collect();
+    let mut report = String::new();
+    for (time, rows) in &seen {
+        writeln!(
+            report,
+            "at {time:.3} s the blood's water has fallen by {:.3} and the liver bed's plasma holds {:.3}",
+            lost(rows),
+            rows[liver]
+        )
+        .expect("a string takes it");
+    }
+    assert_eq!(seen.len(), FAST_READS.len() + 1, "{report}");
+    assert!(lost(&fast.closed) > EMPTIED_AT, "{report}");
+    assert!(seen.iter().all(|(_, rows)| rows[liver] > 0.0), "{report}");
 }

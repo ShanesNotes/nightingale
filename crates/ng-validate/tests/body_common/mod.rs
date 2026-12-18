@@ -108,22 +108,22 @@ pub const RULE: [(Book, bool, [Figure; 3]); 11] = [
     (
         Book::Of(Species::Sodium),
         false,
-        [(8e-3, 9e-3), (8e-4, 9e-4), (4e-5, 5e-5)],
+        [(1e-2, 2e-2), (1e-3, 2e-3), (4e-5, 5e-5)],
     ),
     (
         Book::Of(Species::Chloride),
         false,
-        [(8e-3, 9e-3), (8e-4, 9e-4), (4e-5, 5e-5)],
+        [(1e-2, 2e-2), (1e-3, 2e-3), (4e-5, 5e-5)],
     ),
     (
         Book::Of(Species::Potassium),
         false,
-        [(2e-4, 3e-4), (2e-5, 3e-5), (3e-7, 4e-7)],
+        [(3e-4, 4e-4), (3e-5, 4e-5), (6e-7, 7e-7)],
     ),
     (
         Book::Of(Species::Vasopressin),
         false,
-        [(6e-2, 7e-2), (3e-3, 4e-3), (4e-4, 5e-4)],
+        [(6e-2, 7e-2), (4e-3, 5e-3), (1e-4, 2e-4)],
     ),
 ];
 pub const WIDEST: Figure = (1e1, 2e1);

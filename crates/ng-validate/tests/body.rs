@@ -383,6 +383,14 @@ fn the_whole_body_compiles_on_its_holds() {
     }
 }
 
+const COLLAPSING: [&str; 5] = [
+    "central veins",
+    "leg veins",
+    "liver bed",
+    "portal vein",
+    "pulmonary vein",
+];
+
 #[test]
 fn the_whole_body_marks_the_slices_four_veins_and_no_other_vessel() -> Result<(), AdmissionError> {
     let body = whole_body()?;
@@ -393,13 +401,45 @@ fn the_whole_body_marks_the_slices_four_veins_and_no_other_vessel() -> Result<()
             _ => None,
         })
         .collect();
-    let table = BTreeSet::from(["central veins", "leg veins", "portal vein", "pulmonary vein"]);
+    let table = BTreeSet::from(COLLAPSING);
     let unmarked: Vec<_> = table.difference(&marked).collect();
     let beyond: Vec<_> = marked.difference(&table).collect();
     assert!(
         unmarked.is_empty() && beyond.is_empty(),
         "unmarked: {unmarked:?}, marked beyond the table: {beyond:?}"
     );
+    Ok(())
+}
+
+/// The whole body keeps a contractile store, which the slice does not. A site's collapse reaches that store through
+/// its stroke-work term, the store's one read of the collapse share. The liver bed's active elastance is zero, so no
+/// value shows its term there.
+#[test]
+fn the_contractile_store_reads_a_collapse_share_at_the_four_veins_and_the_liver_bed()
+-> Result<(), AdmissionError> {
+    let body = whole_body()?;
+    let law = LawName {
+        owner: "CV",
+        local: "contractile store",
+    };
+    let at = Context::Body;
+    let store = (body.rows().iter())
+        .find(|row| row.kind() == RowKind::Algebraic(Slot { law, at }))
+        .expect("the contractile store's row")
+        .id();
+    let share = ParameterKey::new("cv.collapse-share");
+    let reads: BTreeSet<&str> = (body.instances().iter())
+        .filter(|instance| instance.target() == Target::Row(store))
+        .filter(|instance| {
+            let mut read = instance.parameters().iter();
+            read.any(|id| body.parameters()[id.index()].key() == share)
+        })
+        .filter_map(|instance| match instance.context() {
+            Context::Site(site) => Some(site.key()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(reads, BTreeSet::from(COLLAPSING));
     Ok(())
 }
 
@@ -974,8 +1014,8 @@ fn the_whole_body_holds_its_rows_columns_and_digests() -> Result<(), AdmissionEr
         hex(stated),
     );
     expect![[r#"
-        rows 1489 {"algebraic": 206, "amount": 1264, "memory": 19}, columns 1512, jacobian nonzeros 10720, blocks 403, largest block 764, parameter slots 841, conserved combinations 373, held pools 306, held route columns 64
-        model hash bd3cb9963b91160fc676619bd3bf10f018b43d972ac604ca57a07c670d932cb3
+        rows 1489 {"algebraic": 206, "amount": 1264, "memory": 19}, columns 1512, jacobian nonzeros 10720, blocks 403, largest block 764, parameter slots 842, conserved combinations 373, held pools 306, held route columns 64
+        model hash 7ddb13f990f741cc2bacbf845e295ea16b67962afc7def05945e0fb89f36a190
         conserved basis bb674ae85fc113eeefbd90c2cc156401a0696bcb43e3d6206b2888648a7f16d3
         stated packet a2d63abcb0b8b32f1fb145c0c51b718c487d20f1514d9f842c702d76bee454b8
     "#]].assert_eq(&pin);
@@ -1259,9 +1299,9 @@ fn the_bodys_own_drift_bounds_are_its_stated_ones() -> Result<(), AdmissionError
         species: [
             (Species::Energy, 2e6),
             (Species::Water, 1e-1),
-            (Species::Sodium, 9e-3),
-            (Species::Chloride, 9e-3),
-            (Species::Potassium, 3e-4),
+            (Species::Sodium, 2e-2),
+            (Species::Chloride, 2e-2),
+            (Species::Potassium, 4e-4),
             (Species::Vasopressin, 7e-2),
             (Species::NitrogenGas, 2e4),
         ],

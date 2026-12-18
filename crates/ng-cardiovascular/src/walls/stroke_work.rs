@@ -1,4 +1,4 @@
-use super::Walls;
+use super::{Collapse, Walls};
 use crate::rhythm::Heart;
 use ng_contract::catalog::{Defines, MyocardialWorkAndBedFlow};
 use ng_contract::*;
@@ -10,7 +10,7 @@ impl<'b, 'h> Walls<'b, 'h> {
         ports: &CardiovascularPorts<'b>,
         heart: &Heart<'b>,
         half: &Parameter<'b, Cardiovascular, Dimensionless>,
-        below: &SiteTerm<'b, Cardiovascular, Veins, Energy>,
+        below: &Collapse<'b, Energy>,
         wave: RateClass,
     ) {
         let work = ports.stroke_work(cv);
@@ -44,7 +44,7 @@ impl<'b, 'h> Walls<'b, 'h> {
         cv: &mut FragmentBuilder<'b, Cardiovascular>,
         heart: &Heart<'b>,
         half: &Parameter<'b, Cardiovascular, Dimensionless>,
-        below: &SiteTerm<'b, Cardiovascular, Veins, Energy>,
+        below: &Collapse<'b, Energy>,
         wave: RateClass,
     ) {
         let line: MyocardialWorkAndBedFlow<Defines<'b, Cardiovascular>> = cv.emit();

@@ -1,4 +1,4 @@
-use super::Walls;
+use super::{Collapse, Walls};
 use ng_contract::*;
 
 impl<'b, 'h> Walls<'b, 'h> {
@@ -7,7 +7,7 @@ impl<'b, 'h> Walls<'b, 'h> {
         cv: &mut FragmentBuilder<'b, Cardiovascular>,
         half: &Parameter<'b, Cardiovascular, Dimensionless>,
         elastic: &AlgebraicSlot<'b, Cardiovascular, Energy>,
-        below: &SiteTerm<'b, Cardiovascular, Veins, Energy>,
+        below: &Collapse<'b, Energy>,
         wave: RateClass,
     ) {
         let row = cv.kernel(|mut k| {
