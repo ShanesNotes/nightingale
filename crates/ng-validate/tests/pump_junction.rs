@@ -55,14 +55,19 @@ fn effect(drive: f64) -> f64 {
     steady(drive)[2] / SITES
 }
 
+fn origin() -> Result<Position, AdmissionError> {
+    Ok(Position::new(
+        Measure::new(0.0)?,
+        Measure::new(0.0)?,
+        Measure::new(0.0)?,
+    ))
+}
+
 fn compiled() -> Result<CompiledBody, AdmissionError> {
-    let origin = || -> Result<Position, AdmissionError> {
-        Ok(Position::new(
-            Measure::new(0.0)?,
-            Measure::new(0.0)?,
-            Measure::new(0.0)?,
-        ))
-    };
+    compiled_with_pump_spaces(&[Space::Vesicle, Space::Cleft, Space::Bound])
+}
+
+fn compiled_with_pump_spaces(spaces: &[Space]) -> Result<CompiledBody, AdmissionError> {
     let mut map = AnatomyBuilder::new();
     let root = map.site::<TissueSite>("body", origin()?).id();
     let junction = map.site::<Junction>(JUNCTION, origin()?).id();
@@ -70,7 +75,7 @@ fn compiled() -> Result<CompiledBody, AdmissionError> {
     map.landmark(Landmark::RespiratoryPump, junction, junction);
     let mut schema = Schema::new(map.finish()?)?;
     schema.partial_volume(Measure::new(1.0)?)?;
-    for space in [Space::Vesicle, Space::Cleft, Space::Bound] {
+    for &space in spaces {
         schema.pool::<Acetylcholine>(junction, space)?;
     }
     assemble(schema, |mut body| {
@@ -264,5 +269,223 @@ fn the_pumps_effect_follows_a_step_in_the_drive_within_a_tenth_of_a_second()
         close(late, high, 1e-9),
         "late in inspiration the effect is {late}, the closed form at the peak {high}"
     );
+    Ok(())
+}
+
+fn site<C: SiteClass>(key: &'static str) -> Result<SiteId, AdmissionError> {
+    Ok(AnatomyBuilder::new().site::<C>(key, origin()?).id())
+}
+
+/// The slice's schema and systems, with acetylcholine in `spaces` at the sinoatrial junction. With all three it is the
+/// slice.
+fn slice_with_sinoatrial_spaces(spaces: &[Space]) -> Result<CompiledBody, AdmissionError> {
+    let mut schema = Schema::new(arena_anatomy()?)?;
+    schema.partial_volume(Measure::new(1.0)?)?;
+    fn ions<Q: Substance>(schema: &mut Schema) {
+        schema.carry::<Q, Blood>(Space::Plasma);
+        schema.carry::<Q, Blood>(Space::Lumen);
+        schema.carry::<Q, CapillaryBed>(Space::Interstitium);
+        schema.carry::<Q, Urinary>(Space::Lumen);
+    }
+    ions::<Sodium>(&mut schema);
+    ions::<Potassium>(&mut schema);
+    ions::<Chloride>(&mut schema);
+    schema.carry::<Albumin, Blood>(Space::Plasma);
+    schema.carry::<Albumin, Blood>(Space::Lumen);
+    schema.carry::<Albumin, CapillaryBed>(Space::Interstitium);
+    schema.carry::<Vasopressin, Blood>(Space::Plasma);
+    schema.carry::<Vasopressin, Blood>(Space::Lumen);
+    for space in [Space::Vesicle, Space::Cleft, Space::Bound] {
+        schema.carry::<Norepinephrine, Junction>(space);
+    }
+    for &space in spaces {
+        schema.pool::<Acetylcholine>(site::<Junction>("sinoatrial junction")?, space)?;
+    }
+    schema.pool::<Vasopressin>(site::<CapillaryBed>("peritubular bed")?, Space::Bound)?;
+    let body = site::<TissueSite>("body")?;
+    schema.pool::<Energy>(body, Space::Elastic)?;
+    schema.pool::<Energy>(body, Space::Thermal)?;
+    let (into, out) = (BoundaryDirection::IntoBody, BoundaryDirection::OutOfBody);
+    let splanchnic = site::<VesselSegment>("splanchnic veins")?;
+    schema.boundary::<Water>("gut water", into, splanchnic, Space::Lumen)?;
+    schema.boundary::<Sodium>("gut sodium", into, splanchnic, Space::Lumen)?;
+    schema.boundary::<Potassium>("gut potassium", into, splanchnic, Space::Lumen)?;
+    schema.boundary::<Chloride>("gut chloride", into, splanchnic, Space::Lumen)?;
+    let leg = site::<CapillaryBed>("leg bed")?;
+    schema.boundary::<Water>("skin water", out, leg, Space::Interstitium)?;
+    schema.drain("urine", site::<VesselSegment>("bladder")?, Space::Lumen)?;
+    schema.boundary::<Energy>("heat", out, body, Space::Thermal)?;
+    let veins = site::<VesselSegment>("central veins")?;
+    schema.boundary::<Vasopressin>("vasopressin secretion", into, veins, Space::Lumen)?;
+    schema.boundary::<Vasopressin>("vasopressin clearance", out, veins, Space::Lumen)?;
+    assemble(schema, |mut body| {
+        hold_outside_slice(&mut body)?;
+        arena_organs(&mut body)?;
+        body.compile()
+    })
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Route {
+    Release,
+    Reuptake,
+}
+
+/// One junction that holds `Q` in `spaces`, and the nervous card's `route` of `Q` at a rate of zero.
+fn routed<Q: Substance>(spaces: &[Space], route: Route) -> Result<CompiledBody, AdmissionError> {
+    let mut map = AnatomyBuilder::new();
+    let root = map.site::<TissueSite>("body", origin()?).id();
+    let junction = map.site::<Junction>("junction", origin()?).id();
+    map.contain(root, junction);
+    let mut schema = Schema::new(map.finish()?)?;
+    for &space in spaces {
+        schema.pool::<Q>(junction, space)?;
+    }
+    assemble(schema, |mut body| {
+        let class = RateClass::new(RateBand::Reflex, SECOND)?;
+        let (mut ns, ports) = body.nervous()?.parts();
+        let moved = match route {
+            Route::Release => ports.release::<Q>(&mut ns),
+            Route::Reuptake => ports.reuptake::<Q>(&mut ns),
+        };
+        let still = ns.site_kernel(|mut k| {
+            let zero = k.zero::<Rate<Q>>();
+            k.finish(zero, ns.every_mode(), class)
+        });
+        ns.transfer_at(&moved, still);
+        body.add(ns.finish());
+        body.compile()
+    })
+}
+
+fn nervous(local: &'static str) -> LawName {
+    LawName {
+        owner: Nervous::CARD,
+        local,
+    }
+}
+
+/// The law, the junction and the space of a refusal for a pool left out, and a panic on anything else.
+fn left_out(compiled: Result<CompiledBody, AdmissionError>) -> (LawName, &'static str, Space) {
+    match compiled {
+        Err(AdmissionError::Compile(CompileDefect::LeftOutTouched { law, site, space })) => {
+            (law, site.key(), space)
+        }
+        Err(other) => panic!("refused as {other:?}, not as a pool left out"),
+        Ok(_) => panic!("compiled"),
+    }
+}
+
+#[test]
+fn a_pump_without_a_vesicle_names_the_missing_release_pool() -> Result<(), InitializationFailure> {
+    run(HELD, |_, _| ())?;
+    let result = compiled_with_pump_spaces(&[Space::Cleft, Space::Bound])
+        .and_then(|body| body.bind(packet(&body, HELD)?));
+    match result {
+        Err(AdmissionError::Compile(CompileDefect::LeftOutTouched { law, site, space })) => {
+            assert_eq!(site.key(), JUNCTION);
+            assert_eq!(space, Space::Vesicle);
+            assert_eq!(law.owner, Nervous::CARD);
+            assert!(matches!(
+                law.local,
+                "release acetylcholine" | "reuptake acetylcholine"
+            ));
+        }
+        Err(other) => panic!("the missing vesicle at {JUNCTION} was reported as {other:?}"),
+        Ok(_) => panic!("bound the pump without its acetylcholine vesicle"),
+    }
+    assert_eq!(
+        left_out(compiled_with_pump_spaces(&[Space::Cleft, Space::Bound])),
+        (nervous("release acetylcholine"), JUNCTION, Space::Vesicle)
+    );
+    Ok(())
+}
+
+/// The bound pool alone is some of acetylcholine's pools, so the pump refuses it as it refuses a vesicle with no cleft.
+#[test]
+fn a_pump_holding_some_acetylcholine_names_each_pool_its_release_moves() {
+    for (spaces, missing) in [
+        (&[Space::Vesicle, Space::Bound][..], Space::Cleft),
+        (&[Space::Vesicle], Space::Cleft),
+        (&[Space::Cleft], Space::Vesicle),
+        (&[Space::Bound], Space::Vesicle),
+    ] {
+        assert_eq!(
+            left_out(compiled_with_pump_spaces(spaces)),
+            (nervous("release acetylcholine"), JUNCTION, missing),
+            "the pump's acetylcholine in {spaces:?}"
+        );
+    }
+}
+
+#[test]
+fn a_reuptake_at_a_junction_holding_some_acetylcholine_names_each_pool_it_moves() {
+    for (spaces, missing) in [
+        (&[Space::Cleft, Space::Bound][..], Space::Vesicle),
+        (&[Space::Vesicle, Space::Bound], Space::Cleft),
+    ] {
+        assert_eq!(
+            left_out(routed::<Acetylcholine>(spaces, Route::Reuptake)),
+            (nervous("reuptake acetylcholine"), "junction", missing),
+            "acetylcholine in {spaces:?}"
+        );
+    }
+}
+
+#[test]
+fn norepinephrine_names_each_pool_its_release_and_reuptake_move() {
+    for (route, spaces, local, missing) in [
+        (
+            Route::Release,
+            &[Space::Cleft, Space::Bound][..],
+            "release norepinephrine",
+            Space::Vesicle,
+        ),
+        (
+            Route::Reuptake,
+            &[Space::Vesicle],
+            "reuptake norepinephrine",
+            Space::Cleft,
+        ),
+    ] {
+        assert_eq!(
+            left_out(routed::<Norepinephrine>(spaces, route)),
+            (nervous(local), "junction", missing),
+            "{route:?} of norepinephrine in {spaces:?}"
+        );
+    }
+}
+
+#[test]
+fn the_slices_sinoatrial_junction_without_its_vesicle_names_the_missing_release_pool() {
+    assert_eq!(
+        left_out(slice_with_sinoatrial_spaces(&[Space::Cleft, Space::Bound])),
+        (
+            nervous("release acetylcholine"),
+            "sinoatrial junction",
+            Space::Vesicle
+        )
+    );
+}
+
+/// The slice holds acetylcholine at the sinoatrial junction alone and norepinephrine at every junction, so its other
+/// junctions hold none of acetylcholine's pools while its release and reuptake stand. No receptor effect reads one.
+#[test]
+fn the_slices_junctions_without_acetylcholine_still_compile_to_its_model() -> Result<(), AdmissionError> {
+    let body = slice_with_sinoatrial_spaces(&[Space::Vesicle, Space::Cleft, Space::Bound])?;
+    assert_eq!(body.model_hash(), arena_body()?.model_hash());
+    let holding = |wanted: Species| {
+        let mut sites: Vec<&str> = (body.rows().iter())
+            .filter_map(|row| match row.kind() {
+                RowKind::Amount { site, species, .. } if species == wanted => Some(site.key()),
+                _ => None,
+            })
+            .collect();
+        sites.sort_unstable();
+        sites.dedup();
+        sites
+    };
+    assert_eq!(holding(Species::Acetylcholine), ["sinoatrial junction"]);
+    assert!(holding(Species::Norepinephrine).len() > 1);
     Ok(())
 }

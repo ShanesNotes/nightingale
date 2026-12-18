@@ -297,7 +297,7 @@ impl Family {
     }
     pub(crate) fn missing_pool(self, owner: &'static str) -> MissingPool {
         match self {
-            Family::Release(_) | Family::Reuptake(_) => MissingPool::DropEither,
+            Family::Release(_) | Family::Reuptake(_) => MissingPool::DropIfNone,
             Family::Across(Wall::Cell, Sites::Class(crate::Class::CapillaryBed), Species::Iron)
                 if owner == crate::Hematology::CARD =>
             {
@@ -339,6 +339,7 @@ impl Family {
 pub(crate) enum MissingPool {
     Refuse,
     DropEither,
+    DropIfNone,
     SelectBy(End),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
