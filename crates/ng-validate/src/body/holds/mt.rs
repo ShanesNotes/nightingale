@@ -9,9 +9,7 @@ pub(super) fn metabolism(body: &mut Assembly<'_>) -> Result<(), AdmissionError> 
     supplies.extend(FAT_FEED);
     supplies.extend(CELL_WATER_OUT);
     let declaration = HeldDeclaration::<Metabolism>::new(supplies, Vec::new(), FIXED)
-        .pool::<Glucose, CapillaryBed>(Space::Interstitium)
         .pool::<FattyAcids, CapillaryBed>(Space::Interstitium)
-        .pool::<Lactate, CapillaryBed>(Space::Interstitium)
         .pool::<Triglyceride, Beds<Fat>>(Space::Cells)
         .pool::<Glycerol, Beds<Fat>>(Space::Cells);
     let mut held = body.hold(declaration)?;

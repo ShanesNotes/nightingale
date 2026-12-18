@@ -1178,7 +1178,7 @@ const TUBULE_SHARE: f64 = 0.8;
 const DUCT_SHARE: [f64; 2] = [0.5, 0.99];
 
 /// The slice's exits, with urea into the tubule at a held rate and out of the central veins at first order. The
-/// slice's filter keeps urea back, so these two are its urea's one way in and one way out.
+/// slice's filter passes urea too, so a read of the tubule's own reclaim names a glomerular plasma that holds none.
 fn exits(body: &mut Assembly<'_>) -> Result<(), AdmissionError> {
     let (mut laws, ports) = body.boundary()?.parts();
     let urine = ports.route::<Water>("urine")?.route;
@@ -1237,6 +1237,7 @@ fn slice_with_urea() -> Result<CompiledBody, AdmissionError> {
     let mut schema = arena_schema()?;
     schema.carry::<Urea, Blood>(Space::Plasma);
     schema.carry::<Urea, Blood>(Space::Lumen);
+    schema.carry::<Urea, CapillaryBed>(Space::Interstitium);
     schema.carry::<Urea, Urinary>(Space::Lumen);
     let (into, out) = (BoundaryDirection::IntoBody, BoundaryDirection::OutOfBody);
     schema.boundary::<Urea>(FILTERED, into, site::<VesselSegment>(TUBULE)?, Space::Lumen)?;
@@ -1322,6 +1323,12 @@ impl Tract<'_, '_> {
                 if site.key() == at && held == species)
         })
     }
+    fn plasma(&self, at: &'static str, species: Species) -> usize {
+        self.row(at, |kind| {
+            matches!(kind, RowKind::Amount { site, space: Space::Plasma, species: held }
+                if site.key() == at && held == species)
+        })
+    }
     fn flow(&self, local: &'static str, from: &'static str, to: &'static str) -> usize {
         self.row(local, |kind| {
             matches!(kind, RowKind::Algebraic(Slot { law, at: Context::Edge { from: up, to: down } })
@@ -1393,6 +1400,7 @@ fn the_kidney_reclaims_urea_at_its_clearance_on_both_branches_of_each_segment()
             tract.flow("tubular flow", DUCT, BLADDER),
         );
         let effect = tract.effect();
+        let unfiltered = tract.plasma(GLOMERULAR, Species::Urea);
         let tubule = [
             tract.lumen(TUBULE, Species::Water),
             tract.lumen(TUBULE, Species::Urea),
@@ -1408,6 +1416,7 @@ fn the_kidney_reclaims_urea_at_its_clearance_on_both_branches_of_each_segment()
             let passed = inflow - inflow * TUBULE_SHARE;
             let read = tract.at(&[
                 (filtration, inflow),
+                (unfiltered, 0.0),
                 (down, 0.0),
                 (tubule[0], water),
                 (tubule[1], urea),

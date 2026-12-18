@@ -406,9 +406,7 @@ pub const HOLD_TABLE: &[Hold] = &[
         Ticket(17, FL),
         "01:WA-08, 01:RL-17",
     ),
-    pool::<Glucose, CapillaryBed>(MT, Interstitium, KEPT_BACK, Ticket(9, FL), "01:FL-02, 01:SP-05"),
     pool::<FattyAcids, CapillaryBed>(MT, Interstitium, KEPT_BACK, Ticket(9, FL), "01:FL-02, 01:SP-08"),
-    pool::<Lactate, CapillaryBed>(MT, Interstitium, KEPT_BACK, Ticket(9, FL), "01:FL-02, 01:SP-12"),
     pool::<Triglyceride, Beds<Fat>>(MT, Cells, UNCROSSED, Ticket(16, MT), "01:FU-14, 01:RL-16"),
     pool::<Glycerol, Beds<Fat>>(MT, Cells, UNCROSSED, Ticket(16, MT), "01:FU-14"),
     route(
@@ -439,10 +437,6 @@ pub const HOLD_TABLE: &[Hold] = &[
         Ticket(18, HP),
         "01:FA-01, 01:HP-04",
     ),
-    pool::<Glycerol, Beds<Liver>>(HP, Cells, UNCROSSED, Ticket(14, HP), "01:FU-19"),
-    pool::<AminoAcids, Beds<Liver>>(HP, Cells, UNCROSSED, Ticket(14, HP), "01:FU-23"),
-    pool::<Urea, Beds<Liver>>(HP, Cells, UNCROSSED, Ticket(14, HP), "01:NI-04, 01:RL-14"),
-    pool::<Glycogen, Beds<Liver>>(HP, Cells, UNCROSSED, Ticket(14, HP), "01:FU-03, 01:RL-14"),
     pool::<Ketones, Beds<Liver>>(
         HP,
         Cells,
@@ -457,9 +451,7 @@ pub const HOLD_TABLE: &[Hold] = &[
         Ticket(16, MT),
         "01:RD-07, 01:FU-18, 01:RL-16",
     ),
-    pool::<Glycerol, CapillaryBed>(HP, Interstitium, KEPT_BACK, Ticket(14, FL), "01:FL-02, 01:SP-09"),
     pool::<Ketones, CapillaryBed>(HP, Interstitium, KEPT_BACK, Ticket(16, FL), "01:FL-02, 01:SP-13"),
-    pool::<Urea, CapillaryBed>(HP, Interstitium, KEPT_BACK, Ticket(14, FL), "01:FL-02, 01:SP-14"),
     route(
         HC,
         "hemoglobin production",
