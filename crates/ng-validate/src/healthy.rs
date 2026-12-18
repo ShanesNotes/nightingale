@@ -12,7 +12,7 @@ mod returns;
 mod tests;
 
 use range::RangeFold;
-pub use range::{RangeFailure, RangeGap, RangeReport, RangeResult};
+pub use range::{RangeFailure, RangeGap, RangeReport, RangeResult, RangeStretch};
 use returns::{AnchorPlan, ReturnFold};
 pub use returns::{AnchorReturn, ReturnGap, ReturnReport};
 

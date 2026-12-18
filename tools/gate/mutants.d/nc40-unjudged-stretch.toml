@@ -1,0 +1,34 @@
+[[mutant]]
+name = "healthy-range-stretch-counts-one-value"
+path = "crates/ng-validate/src/healthy/range.rs"
+old = '''open.values += 1;'''
+new = '''open.values += 0;'''
+test = "-p ng-validate --lib healthy::tests::a_stretch_from_admission_shorter_than_a_window_before_a_ranged_change_is_counted_and_named"
+
+[[mutant]]
+name = "healthy-range-stretch-unnamed"
+path = "crates/ng-validate/src/healthy/range.rs"
+old = '''result.stretches.push(RangeStretch {'''
+new = '''let _ = (RangeStretch {'''
+test = "-p ng-validate --lib healthy::tests::a_stretch_from_admission_shorter_than_a_window_before_a_ranged_change_is_counted_and_named"
+
+[[mutant]]
+name = "healthy-range-stretch-at-the-runs-end-dropped"
+path = "crates/ng-validate/src/healthy/range.rs"
+old = '''for (index, value) in (first..).zip(core::mem::take(&mut self.held)) {'''
+new = '''for (index, value) in (first..).zip(core::mem::take(&mut self.held)).take(0) {'''
+test = "-p ng-validate --lib healthy::tests::a_run_that_ends_within_a_window_of_a_ranged_change_counts_and_names_its_tail"
+
+[[mutant]]
+name = "healthy-range-stretch-counts-the-time-a-change-owns"
+path = "crates/ng-validate/src/healthy/range.rs"
+old = '''Across::Own { shift_ends_ns, .. } if value.covers < shift_ends_ns);'''
+new = '''Across::Own { shift_ends_ns, .. } if value.covers < shift_ends_ns && false);'''
+test = "-p ng-validate --lib healthy::tests::a_stretch_from_admission_shorter_than_a_window_before_a_ranged_change_is_counted_and_named"
+
+[[mutant]]
+name = "healthy-range-stretch-held-by-a-changes-window"
+path = "crates/ng-validate/src/healthy/range.rs"
+old = '''if slider.within[span] == Some(range) {'''
+new = '''if true {'''
+test = "-p ng-validate --lib healthy::tests::a_changes_own_window_of_the_stretchs_length_leaves_it_counted_on_its_activitys_range"

@@ -144,9 +144,10 @@ fn each_second(set: &HealthyRangeSet<SyntheticFixture>, day: &DayActivities, val
 }
 
 fn result(report: &RangeReport, id: &str) -> RangeResult {
-    *(report.results().iter())
+    (report.results().iter())
         .find(|result| result.range() == id)
         .expect("a result for the range")
+        .clone()
 }
 
 fn failure(report: &RangeReport, id: &str) -> (SimTime, u64, Option<Compensated>) {
@@ -553,6 +554,118 @@ fn a_window_across_two_shared_changes_is_judged_by_the_every_activity_range() {
         failure(&report, "xx.every"),
         (at(4 * SECOND), 4 * SECOND, Some(value(25.0))),
         "the window of the values at 1 s to 4 s, from a through b to c"
+    );
+}
+
+fn every_and_brief_changes(changes: &[Scope]) -> HealthyRangeSet<SyntheticFixture> {
+    let mut ranges = vec![range("xx.every", Scope::Every, sliding(4 * SECOND), 0.0, 20.0)];
+    let ids = ["xx.sitting-up", "xx.standing-up"];
+    for (&id, &change) in ids.iter().zip(changes) {
+        ranges.push(range(id, change, sliding(2 * SECOND), 0.0, 100.0));
+    }
+    set(ranges, Vec::new())
+}
+
+fn stretches(report: &RangeReport) -> Vec<(&'static str, SimTime, SimTime, u64)> {
+    (report.stretches())
+        .map(|stretch| (stretch.range(), stretch.first(), stretch.last(), stretch.values()))
+        .collect()
+}
+
+fn outside_first(changing_at: u64) -> RangeReport {
+    let mut values = [10.0; 12];
+    values[..3].fill(90.0);
+    let set = every_and_brief_changes(&[sitting_up_for(2 * SECOND)]);
+    each_second(&set, &day(&[(0, "supine"), (changing_at, "seated")]), &values)
+}
+
+#[test]
+fn a_stretch_from_admission_shorter_than_a_window_before_a_ranged_change_is_counted_and_named() {
+    let report = outside_first(3 * SECOND);
+    assert_eq!(
+        (report.verdict(), report.gaps()),
+        (CheckVerdict::Pass, [].as_slice()),
+        "90s outside 0 to 20 before the change at 3 s, in no 4 s window, and a counted stretch does not block"
+    );
+    assert_eq!(
+        stretches(&report),
+        [("xx.every", at(0), at(2 * SECOND), 3)],
+        "the values at 0 s to 2 s, though the change's own 2 s window reaches the one at 2 s"
+    );
+    let counted = (
+        result(&report, "xx.every").stretched(),
+        result(&report, "xx.sitting-up").stretched(),
+    );
+    assert_eq!(counted, (3, 0));
+    let named = report.stretches().next().expect("a stretch");
+    assert_eq!((named.row(), named.method()), (reading(), METHOD));
+}
+
+#[test]
+fn a_window_before_the_change_leaves_no_stretch_at_the_runs_start() {
+    let report = outside_first(4 * SECOND);
+    assert_eq!(stretches(&report), []);
+    assert_eq!(result(&report, "xx.every").stretched(), 0);
+    assert_eq!(
+        failure(&report, "xx.every"),
+        (at(3 * SECOND), 4 * SECOND, Some(value(70.0))),
+        "the window of the values at 0 s to 3 s lies before the change at 4 s"
+    );
+}
+
+#[test]
+fn a_run_that_ends_within_a_window_of_a_ranged_change_counts_and_names_its_tail() {
+    let set = every_and_brief_changes(&[sitting_up_for(SECOND)]);
+    let day = day(&[(0, "supine"), (8 * SECOND, "seated")]);
+    let mut values = [10.0; 13];
+    values[9..].fill(90.0);
+    let report = each_second(&set, &day, &values[..11]);
+    assert_eq!(
+        (report.verdict(), report.gaps()),
+        (CheckVerdict::Pass, [].as_slice())
+    );
+    assert_eq!(
+        stretches(&report),
+        [("xx.every", at(9 * SECOND), at(10 * SECOND), 2)],
+        "the values after sitting up's 1 s, short of a 4 s window when the run ends"
+    );
+    let report = each_second(&set, &day, &values);
+    assert_eq!(stretches(&report), []);
+    assert_eq!(
+        failure(&report, "xx.every"),
+        (at(12 * SECOND), 4 * SECOND, Some(value(90.0))),
+        "a run that reaches a window past the shift judges the tail"
+    );
+}
+
+#[test]
+fn a_changes_own_window_of_the_stretchs_length_leaves_it_counted_on_its_activitys_range() {
+    let day = day(&[(0, "supine"), (2 * SECOND, "seated")]);
+    let report = each_second(&sitting_up_dips(Vec::new()), &day, &[5000.0; 12]);
+    assert_eq!(report.gaps(), []);
+    assert_eq!(
+        stretches(&report),
+        [("xx.every", at(0), at(SECOND), 2)],
+        "sitting up's 4 s window from 0 s judges them against its own range, not the every-activity range"
+    );
+}
+
+#[test]
+fn a_stretch_between_two_ranged_changes_shorter_than_a_window_is_counted_and_named() {
+    let changes = [sitting_up_for(SECOND), change("seated", "standing", SECOND)];
+    let day = day(&[(0, "supine"), (10 * SECOND, "seated"), (14 * SECOND, "standing")]);
+    let mut values = [10.0; 22];
+    values[11..14].fill(90.0);
+    let report = each_second(&every_and_brief_changes(&changes), &day, &values);
+    assert_eq!(
+        (report.verdict(), report.gaps()),
+        (CheckVerdict::Pass, [].as_slice()),
+        "no window of any range holds the value at 12 s"
+    );
+    assert_eq!(
+        stretches(&report),
+        [("xx.every", at(11 * SECOND), at(13 * SECOND), 3)],
+        "the values from sitting up's 1 s to standing up, one short of a 4 s window"
     );
 }
 
