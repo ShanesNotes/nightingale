@@ -1134,7 +1134,8 @@ const fn same_sites(a: Sites, b: Sites) -> bool {
         | (Sites::Alimentary, Sites::Alimentary)
         | (Sites::Airway, Sites::Airway)
         | (Sites::Veins, Sites::Veins)
-        | (Sites::Speciated, Sites::Speciated) => true,
+        | (Sites::Speciated, Sites::Speciated)
+        | (Sites::CollapsibleBeds, Sites::CollapsibleBeds) => true,
         _ => false,
     }
 }
@@ -1286,7 +1287,7 @@ const _: () = {
 const fn at_beds(sites: Sites) -> bool {
     matches!(
         sites,
-        Sites::Class(Class::CapillaryBed) | Sites::Tissue(_) | Sites::Besides(_)
+        Sites::Class(Class::CapillaryBed) | Sites::Tissue(_) | Sites::Besides(_) | Sites::CollapsibleBeds
     )
 }
 
@@ -1392,3 +1393,14 @@ const _: () = {
     }
     assert!(n == plan.len());
 };
+
+#[cfg(test)]
+mod tests {
+    use super::{Sites, at_beds};
+
+    #[test]
+    fn the_collapsible_beds_are_a_set_of_capillary_beds_and_the_veins_are_not() {
+        assert!(at_beds(Sites::CollapsibleBeds));
+        assert!(!at_beds(Sites::Veins));
+    }
+}

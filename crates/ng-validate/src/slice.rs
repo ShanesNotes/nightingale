@@ -20,6 +20,10 @@ fn at(axial: f64) -> Result<Position, AdmissionError> {
 /// Grouped as record 0002 asks. Heights are synthetic and run from the hip. An edge into a bed stands for its arterioles,
 /// and the edge from the systemic arteries into the glomerular bed is the renal afferent edge.
 pub fn arena_anatomy() -> Result<Anatomy, AdmissionError> {
+    anatomy_marking(&[])
+}
+
+fn anatomy_marking(collapsible: &[&'static str]) -> Result<Anatomy, AdmissionError> {
     let mut map = AnatomyBuilder::new();
     let body = map.site::<TissueSite>("body", at(0.0)?);
     let heart = map.site::<TissueSite>("heart", at(0.5)?);
@@ -149,6 +153,11 @@ pub fn arena_anatomy() -> Result<Anatomy, AdmissionError> {
     for vein in [&pulmonary_vein, &central_veins, &splanchnic_veins, &leg_veins] {
         map.vein(vein);
     }
+    // A handle from another builder marks the bed this map declares under that key, and `finish` refuses any other.
+    for &name in collapsible {
+        let bed = AnatomyBuilder::new().site::<CapillaryBed>(name, at(0.0)?);
+        map.collapsible_bed(&bed);
+    }
     map.unsupplied(&[
         right_atrium.id(),
         left_atrium.id(),
@@ -215,7 +224,11 @@ fn site<C: SiteClass>(key: &'static str) -> Result<SiteId, AdmissionError> {
 
 /// Which species live where, and where each route crosses the boundary: composition data, so a law names neither.
 pub fn arena_schema() -> Result<Schema, AdmissionError> {
-    let mut schema = Schema::new(arena_anatomy()?)?;
+    schema_over(arena_anatomy()?)
+}
+
+fn schema_over(anatomy: Anatomy) -> Result<Schema, AdmissionError> {
+    let mut schema = Schema::new(anatomy)?;
     schema.partial_volume(Measure::new(1.0)?)?;
     fn ions<Q: Substance>(schema: &mut Schema) {
         schema.carry::<Q, Blood>(Space::Plasma);
@@ -481,7 +494,11 @@ fn exits(body: &mut Assembly<'_>) -> Result<(), AdmissionError> {
 
 /// The composition root, where every system meets the slice's schema.
 pub fn arena_body() -> Result<CompiledBody, AdmissionError> {
-    assemble(arena_schema()?, |mut body| {
+    assembled(arena_schema()?)
+}
+
+fn assembled(schema: Schema) -> Result<CompiledBody, AdmissionError> {
+    assemble(schema, |mut body| {
         hold_outside_slice(&mut body)?;
         arena_organs(&mut body)?;
         body.compile()
@@ -520,7 +537,6 @@ pub fn arena_seed() -> Seed {
     Seed::new([1, 2, 3, 4])
 }
 
-const CLOSURE_RELATIVE: f64 = 1e-12;
 /// The last places of a combination's total one row update in `next_state` may round. `Compensated::plus` is the
 /// accurate double-word sum of Joldes, Muller and Popescu (ACM Transactions on Mathematical Software 44(2), 2017),
 /// within 3u^2 + 13u^3 of its result, under 4 last places; a coefficient other than one rounds its product under
@@ -609,8 +625,12 @@ pub fn certificate_with(
     drifts: &impl DriftTable,
 ) -> Result<CertificatePolicy, AdmissionError> {
     fn limits<U: Substance>(quantity: QuantityId, drift: f64) -> Result<QuantityPolicy, AdmissionError> {
-        let relative = Measure::new(CLOSURE_RELATIVE)?;
-        QuantityPolicy::new(quantity, Measure::<U>::new(0.0)?, relative, Measure::new(drift)?)
+        QuantityPolicy::new(
+            quantity,
+            Measure::<U>::new(0.0)?,
+            CLOSURE_RELATIVE,
+            Measure::new(drift)?,
+        )
     }
     struct Limits(QuantityId, f64);
     impl Visit for Limits {
@@ -623,8 +643,12 @@ pub fn certificate_with(
     impl<T: DriftTable> Visit for Bounded<'_, T> {
         type Output = Result<QuantityPolicy, AdmissionError>;
         fn visit<Q: Substance>(self) -> Self::Output {
-            let relative = Measure::new(CLOSURE_RELATIVE)?;
-            QuantityPolicy::new(self.0, Measure::<Q>::new(0.0)?, relative, self.1.drift::<Q>()?)
+            QuantityPolicy::new(
+                self.0,
+                Measure::<Q>::new(0.0)?,
+                CLOSURE_RELATIVE,
+                self.1.drift::<Q>()?,
+            )
         }
     }
     let basis = body.conserved_basis();
@@ -658,12 +682,12 @@ pub fn certificate_with(
         Book::Element(element) => QuantityPolicy::element(
             quantity,
             Measure::new(0.0)?,
-            Measure::new(CLOSURE_RELATIVE)?,
+            CLOSURE_RELATIVE,
             drifts
                 .element(element, &sites(combination))?
                 .map_or_else(|| Measure::new(SYNTHETIC_DRIFT), Ok)?,
         ),
-        Book::Charge => QuantityPolicy::charge(quantity, Measure::new(0.0)?, Measure::new(CLOSURE_RELATIVE)?),
+        Book::Charge => QuantityPolicy::charge(quantity, Measure::new(0.0)?, CLOSURE_RELATIVE),
     });
     let quantities = quantities.collect::<Result<Vec<_>, _>>()?;
     let policy = CertificatePolicy::new(basis, quantities, ExpectedDrift::Zero, windows)?
@@ -1190,6 +1214,13 @@ pub trait CaseAssembly {
 }
 
 pub struct Slice;
+impl Slice {
+    /// A fixture for the walls' tests: the slice with the named beds marked as collapsible, which its own map never
+    /// does. With none named it is the slice. A name that is no capillary bed of the slice is refused as undeclared.
+    pub fn with_collapsible_beds(beds: &[&'static str]) -> Result<CompiledBody, AdmissionError> {
+        assembled(schema_over(anatomy_marking(beds)?)?)
+    }
+}
 impl CaseAssembly for Slice {
     fn compiled() -> Result<CompiledBody, AdmissionError> {
         arena_body()

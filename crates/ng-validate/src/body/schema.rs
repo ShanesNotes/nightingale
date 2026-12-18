@@ -183,6 +183,13 @@ pub(super) fn leaks(schema: &mut Schema) -> Result<(), AdmissionError> {
     schema.boundary::<Vasopressin>(VASOPRESSIN_LEAK, into, veins, Space::Lumen)
 }
 
+pub(super) const WATER_LOSS: &str = "water loss";
+
+pub(super) fn water_loss(schema: &mut Schema) -> Result<(), AdmissionError> {
+    let veins = site::<VesselSegment>("central veins")?;
+    schema.boundary::<Water>(WATER_LOSS, BoundaryDirection::OutOfBody, veins, Space::Lumen)
+}
+
 fn boundaries(schema: &mut Schema) -> Result<(), AdmissionError> {
     let portal = site::<VesselSegment>("portal vein")?;
     let stomach = site::<VesselSegment>("stomach")?;

@@ -251,6 +251,9 @@ The largest part of the vascular network in which every site reaches every other
 **Tissue bed**:
 A capillary bed with the tissue it serves (its plasma, interstitial fluid and cells), where blood and tissue exchange.
 
+**Collapsible bed**:
+A capillary bed that the map marks as one whose wall gives way as it empties, as a vein's does. The marked beds are a site set, and every collapsible bed is a blood site.
+
 **Organ**:
 A named part of the containment tree where several networks meet inside one enclosure, such as the kidney or the heart. It owns no pool and no law of its own; its behavior comes from the laws of its site classes and the networks that run through it.
 _Avoid_: organ compartment, compartment
@@ -262,7 +265,7 @@ One of the 13 body systems in the atlas, such as cardiovascular, fluids, renal o
 What a capillary bed serves: lung, gut, muscle, glomerulus, tubule, brain, heart, liver, fat, skin or bone. The map states it, so a site set can name one tissue's beds, and a split bed keeps its tissue.
 
 **Site set**:
-A site class, or the sites a relation picks across classes: those of one network (blood, the urinary tract, the gut, the airway), the veins the map marks, the speciated sites, or the capillary beds that serve one tissue or any other. A set includes another when every site of the other is one of its own: blood includes the veins, the speciated sites and the capillary beds. This is not containment, the part-of tree. A law on a set is still one law.
+A site class, or the sites a relation picks across classes: those of one network (blood, the urinary tract, the gut, the airway), the veins and the collapsible beds the map marks, the speciated sites, or the capillary beds that serve one tissue or any other. A set includes another when every site of the other is one of its own: blood includes the veins, the collapsible beds, the speciated sites and the capillary beds. This is not containment, the part-of tree. A law on a set is still one law.
 
 **Speciated site**:
 A capillary bed or a sampled segment: where speciation stands. The speciated sites are a site set.
@@ -990,7 +993,7 @@ What a core's declared error scales allow a row at a value: the absolute scale t
 The arena's result for one solver core under one arena protocol: the run the arena timed, with its throughput and numerical health, a certificate of the history that run ended on, accuracy evidence of its solver core on every manufactured case and the first slice window at the model-default bound, replay evidence of its run identity, and the day checks of its day plan, whose fed run must end on its seal. Each part is its own result with the policy values it was judged by, so a failed part leaves the others standing. A part from another run, or from a gate that did not run, is missing evidence and never a pass.
 
 **Policy value**:
-A model default the validation crate sets for a gate and every result reports: the accuracy tolerances, a slice window's margin, distance floor, landing tolerance, grid and reference refinements, the error scales, each core's minimum interval, the certificate's closure floor and the count of last places one row update may round.
+A model default the validation crate sets for a gate and every result reports: the accuracy tolerances, a slice window's margin, distance floor, landing tolerance, grid and reference refinements, the error scales, each core's minimum interval, the certificate's closure floor (its relative part is the contract's `CLOSURE_RELATIVE`, which admission reads too; a certificate's result reports it and `InitializationProvenance` does not) and the count of last places one row update may round.
 
 **Pulse**:
 The Pulse Physiology Engine, a reference to compare against and never a pass bar (rule 6). A Pulse diff, a match to published data and clinical validity are three separate claims.
