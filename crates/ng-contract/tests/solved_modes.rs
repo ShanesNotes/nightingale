@@ -297,7 +297,6 @@ fn a_guard_that_reads_no_value_names_its_mode() -> Result<(), InitializationFail
     Ok(())
 }
 
-/// Body 05: "A body that reads one with no value at the anchor moment is refused (`InputUnstated`)."
 #[test]
 fn admission_refuses_unstated_sleep_read_only_by_a_guard() -> Result<(), InitializationFailure> {
     let body = switching_body(true)?;
@@ -308,7 +307,6 @@ fn admission_refuses_unstated_sleep_read_only_by_a_guard() -> Result<(), Initial
     Ok(())
 }
 
-/// Asleep scales the return threshold by one, so each body admits through either mode once sleep is stated.
 #[test]
 fn a_guard_reads_the_sleep_the_port_states() -> Result<(), InitializationFailure> {
     for scaled in [false, true] {
