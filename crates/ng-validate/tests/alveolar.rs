@@ -77,6 +77,7 @@ struct Case {
     rest_drive: f64,
     share_fall: f64,
     upright: bool,
+    bound_from_vesicle: f64,
 }
 
 const AT_REST: Case = Case {
@@ -97,6 +98,7 @@ const AT_REST: Case = Case {
     rest_drive: 0.0,
     share_fall: 1.0,
     upright: false,
+    bound_from_vesicle: 0.0,
 };
 
 /// A breath through a stiff airway and a narrow head, so the volume follows the static solution and the gas moves
@@ -479,9 +481,9 @@ fn packet(body: &CompiledBody, unit: Case) -> Result<ParameterPacket<SyntheticFi
             };
             let [vesicle, cleft, bound] = steady(unit.rest_drive);
             match (species, space) {
-                (Species::Acetylcholine, Space::Vesicle) => vesicle,
+                (Species::Acetylcholine, Space::Vesicle) => vesicle - unit.bound_from_vesicle,
                 (Species::Acetylcholine, Space::Cleft) => cleft,
-                (Species::Acetylcholine, _) => bound,
+                (Species::Acetylcholine, _) => bound + unit.bound_from_vesicle,
                 (Species::Oxygen, Space::Gas) => shares[0] * volume / vo,
                 (Species::CarbonDioxide, Space::Gas) => shares[1] * volume / vc,
                 (Species::NitrogenGas, Space::Gas) => shares[2] * volume / vn,
@@ -1501,6 +1503,104 @@ fn a_small_pump_at_full_mixing_share_holds_its_positive_stated_work() -> Result<
     assert!(
         close(held, stated, 0.01) && close(field, stated, 0.01),
         "after one resting second the memory is {held:e} and arrow 84 is {field:e}, the stated mean {stated:e}"
+    );
+    Ok(())
+}
+
+#[test]
+fn the_pump_refuses_a_bound_amount_above_its_receptor_capacity() -> Result<(), InitializationFailure> {
+    let held = Case {
+        pump: 7.2,
+        rest_drive: 0.5,
+        ..AT_REST
+    };
+    let junction = site::<Junction>(JUNCTION)?;
+    let bound = RowKind::Amount {
+        site: junction,
+        species: Species::Acetylcholine,
+        space: Space::Bound,
+    };
+    let (bound_row, effect, force) = run(held, 0, |body, session| {
+        let effect = algebraic(body, "effect acetylcholine");
+        let force = algebraic(body, "pump_force");
+        assert!(close(now(&session, force), rest_force(held), 1e-9));
+        (row(body, bound), effect, force)
+    })?;
+    let overfilled = Case {
+        bound_from_vesicle: 2.0 * SITES - steady(held.rest_drive)[2],
+        ..held
+    };
+    match run(overfilled, 0, |_, session| {
+        (
+            now(&session, bound_row),
+            now(&session, effect),
+            now(&session, force),
+        )
+    }) {
+        Ok((amount, effect, force)) => panic!(
+            "admitted {amount} bound at {JUNCTION} with {SITES} receptor site: effect {effect}, pump force {force}, PImax {}",
+            held.pump
+        ),
+        Err(InitializationFailure::Admission(AdmissionError::StartOutsideSet { row })) if row == bound => {}
+        Err(InitializationFailure::Inconsistent {
+            row: AdmissionRow::Body(row),
+        }) if row == bound_row || row == effect => {}
+        Err(InitializationFailure::Admission(AdmissionError::ParameterOutsideSet {
+            key,
+            binding: Binding::Site(site),
+        })) if site == junction && key == ParameterKey::new("rc.ach-sites") => {}
+        Err(InitializationFailure::Undefined { law })
+            if law.owner == Receptor::CARD
+                && matches!(law.local, "binding acetylcholine" | "effect acetylcholine") => {}
+        Err(other) => return Err(other),
+    }
+    Ok(())
+}
+
+fn at_full_sites(past: f64) -> Result<(f64, f64, f64), InitializationFailure> {
+    let held = Case {
+        pump: 7.2,
+        rest_drive: 0.5,
+        ..AT_REST
+    };
+    let full = Case {
+        bound_from_vesicle: SITES * (1.0 + past) - steady(held.rest_drive)[2],
+        ..held
+    };
+    let bound = RowKind::Amount {
+        site: site::<Junction>(JUNCTION)?,
+        species: Species::Acetylcholine,
+        space: Space::Bound,
+    };
+    run(full, 0, |body, session| {
+        (
+            now(&session, row(body, bound)),
+            now(&session, algebraic(body, "effect acetylcholine")),
+            now(&session, algebraic(body, "pump_force")),
+        )
+    })
+}
+
+#[test]
+fn the_pump_admits_a_bound_amount_equal_to_its_receptor_capacity_at_full_effect()
+-> Result<(), InitializationFailure> {
+    let (amount, effect, force) = at_full_sites(0.0)?;
+    assert!(
+        amount == SITES && effect == 1.0 && force == 7.2,
+        "admitted {amount} bound at {JUNCTION} with {SITES} receptor site: effect {effect}, pump force {force}"
+    );
+    Ok(())
+}
+
+/// Admission holds every row to the packet's tolerance, `1e-9` at the effect's size of one, so an effect past one by
+/// less than that is the admitted state.
+#[test]
+fn the_pump_admits_an_effect_past_one_by_less_than_its_tolerance() -> Result<(), InitializationFailure> {
+    let past = 0.25e-9;
+    let (amount, effect, _) = at_full_sites(past)?;
+    assert!(
+        effect > 1.0 && close(effect, 1.0 + past, 1e-12),
+        "admitted {amount} bound at {JUNCTION} with {SITES} receptor site: effect {effect}"
     );
     Ok(())
 }

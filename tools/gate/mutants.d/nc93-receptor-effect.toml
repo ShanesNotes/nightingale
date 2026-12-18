@@ -1,0 +1,27 @@
+[[mutant]]
+name = "nc93-pump-effect-unchecked"
+path = "crates/ng-contract/src/admission.rs"
+old = '''            let outside = effects[row] && !self.effect_held(value, self.parameters.sizes[row]);'''
+new = '''            let outside = false;'''
+test = "-p ng-validate --test alveolar the_pump_refuses_a_bound_amount_above_its_receptor_capacity"
+
+[[mutant]]
+name = "nc93-sinoatrial-effect-unchecked"
+path = "crates/ng-contract/src/admission.rs"
+old = '''            let outside = effects[row] && !self.effect_held(value, self.parameters.sizes[row]);'''
+new = '''            let outside = false;'''
+test = "-p ng-validate --test slice the_sinoatrial_junction_refuses_a_bound_amount_above_its_receptor_capacity"
+
+[[mutant]]
+name = "nc93-effect-held-exactly"
+path = "crates/ng-contract/src/admission.rs"
+old = '''        AdmissibleSet::UnitInterval.holds(Compensated::exact(value)) || self.held(past, value, size).is_some()'''
+new = '''        AdmissibleSet::UnitInterval.holds(Compensated::exact(value))'''
+test = "-p ng-validate --test alveolar the_pump_admits_an_effect_past_one_by_less_than_its_tolerance"
+
+[[mutant]]
+name = "nc93-effect-below-zero-unchecked"
+path = "crates/ng-contract/src/admission.rs"
+old = '''        let past = if value < 0.0 { -value } else { value - 1.0 };'''
+new = '''        let past = value - 1.0;'''
+test = "-p ng-validate --test slice the_sinoatrial_junction_refuses_an_effect_below_zero"
