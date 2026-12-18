@@ -74,3 +74,5 @@ index d0f7e62..4712732 100644
 Sleep scales the threshold of the guard from mode `b` back to `a`. The packet starts in `a` with `x = 0` and the threshold for entering `b` at 1, so the return guard stays disarmed through admission, and no law instance reads sleep.
 
 **Non-goals:** which lasting inputs a body reads, and the rule that an input scales a gain or a set point (ticket 05's review by reading).
+
+**The fix.** In nightingale#312: `CompiledBody::seal` adds the guards' inputs to the lasting reads, beside the law instances' and the setters'.
