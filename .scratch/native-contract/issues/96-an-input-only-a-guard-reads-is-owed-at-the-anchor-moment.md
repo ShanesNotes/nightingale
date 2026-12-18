@@ -4,7 +4,7 @@ Spec: [solver contract](../../../docs/architecture/solver-contract.md), section 
 
 Type: task
 
-Status: claimed
+Status: resolved
 
 Claimed by: w6-nc96
 
@@ -18,10 +18,10 @@ Blocks: none
 
 **Live or waiting.** By reading main: no guard reads an input through the lasting binding (`Bound::Lasting`) today. Outside tests the one law that reads a lasting input that way is the chemoreflex's scale in `crates/ng-nervous/src/chemoreflex.rs`, which reads sleep and is no guard. But the valves' guards read heights, and a height stands on posture, a lasting input: both guards in `crates/ng-cardiovascular/src/valves.rs` take the head across the valve through `drive` in `crates/ng-cardiovascular/src/shared.rs`, which calls `Kernel::fall`, the upstream height less the downstream under the drive frame's posture, and the compiler binds that read as `Bound::Height`. Admission's check reads only the lasting reads, and posture is not among them. When no posture is stated at the anchor moment, the opening frame's trunk and legs are zero (`DriveFrame::default` in `crates/ng-contract/src/boundary.rs`), so every height reads zero and admission returns `Ok`, for a guard's height read and a law instance's alike. So for sleep and the other lasting inputs read as values the hole is waiting, and for posture it is open today wherever a body states none at the anchor moment. No body ticket plans a guard on any other lasting input: the bladder's void in [body ticket 22](../../body/issues/22-the-bladder.md) is a gate a law multiplies by, not a threshold, so this ticket blocks none.
 
-- [ ] The test below is red before the change and green after it, in `crates/ng-contract/tests/solved_modes.rs`
-- [ ] A body whose guards read no lasting input keeps its bytes: its model hash, its admitted seals and its pins, or the PR moves them once with the reason
-- [ ] A mutant row that collects the lasting reads from the instances alone, CAUGHT by the test
-- [ ] The fix covers every lasting input a guard reads as a value. Posture, which a law or a guard reads through a height, is [native-contract 98](98-posture-is-owed-at-the-anchor-moment.md)'s
+- [x] The test below is red before the change and green after it, in `crates/ng-contract/tests/solved_modes.rs`
+- [x] A body whose guards read no lasting input keeps its bytes: its model hash, its admitted seals and its pins, or the PR moves them once with the reason
+- [x] A mutant row that collects the lasting reads from the instances alone, CAUGHT by the test
+- [x] The fix covers every lasting input a guard reads as a value. Posture, which a law or a guard reads through a height, is [native-contract 98](98-posture-is-owed-at-the-anchor-moment.md)'s
 
 The test, from the break-it pass on nightingale#214, as a patch to `crates/ng-contract/tests/solved_modes.rs`:
 
