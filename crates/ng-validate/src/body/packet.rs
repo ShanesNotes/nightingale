@@ -1479,7 +1479,12 @@ fn carbon_dioxide(packet: &mut ParameterPacket<SyntheticFixture>) -> Result<(), 
 /// Energy's figures are sized by native-contract 85's rule from the reference run, which includes the airway's latent
 /// heat (body ticket 12), and are sized again when body tickets 13 to 16 land. The payers of the stroke work and of the
 /// work of breathing take a hydrogen bound of their own, since their cells settle as their works do, and each is judged
-/// on its own. Oxygen and carbon dioxide as species keep only held pools that never move, so the slice's bound for an
+/// on its own. So does the liver's: its cells trade their fuels with the blood (body ticket 14), so their hydrogen is
+/// one quantity with the blood's fuels, which with no meal only the held feeds and the held water drain at the liver's
+/// cells move (`holds/mt.rs`). The held glucose feed gives less as the cells' glucose rises, and that is the figure: it
+/// is taken in the run's last windows, where it is still growing, as the salts' excess is. Nitrogen keeps the slice's
+/// bound for an element, since the body's own intake carries no amino acids and the reference run moves none to size
+/// one on. Oxygen and carbon dioxide as species keep only held pools that never move, so the slice's bound for an
 /// unmoved species holds them.
 const ELEMENT_BOUNDS: [(Element, f64, f64, f64); 3] = [
     (Element::Carbon, 7e2, 3e1, 1e1),
@@ -1488,6 +1493,8 @@ const ELEMENT_BOUNDS: [(Element, f64, f64, f64); 3] = [
 ];
 const PAYER_HYDROGEN: (f64, f64, f64) = (0.4, 4e-2, 2e-2);
 const PAYERS: [&str; 2] = [STROKE_PAYER, BREATH_PAYER];
+const LIVER_HYDROGEN: (f64, f64, f64) = (7e-2, 6e-3, 2e-5);
+const LIVER: &str = "liver bed";
 const SPECIES_BOUNDS: [(Species, f64, f64, f64); 7] = [
     (Species::Energy, 2e6, 2e5, 8e4),
     (Species::Water, 1e-1, 6e-3, 4e-3),
@@ -1510,6 +1517,9 @@ impl BodyDrifts {
     fn of_element(element: Element, at: &[SiteId]) -> Option<(f64, f64, f64)> {
         if element == Element::Hydrogen && at.iter().all(|site| PAYERS.contains(&site.key())) {
             return Some(PAYER_HYDROGEN);
+        }
+        if element == Element::Hydrogen && at.iter().any(|site| site.key() == LIVER) {
+            return Some(LIVER_HYDROGEN);
         }
         let named = ELEMENT_BOUNDS.iter().find(|(named, ..)| *named == element);
         named.map(|&(_, drift, settled, settling)| (drift, settled, settling))
