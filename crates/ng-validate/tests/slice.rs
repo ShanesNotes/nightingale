@@ -517,12 +517,10 @@ fn a_loop_of_two_couplings_is_solved_as_one_coupled_step() -> Result<(), Initial
     Ok(())
 }
 
-/// The arena table's acetylcholine receptor at every junction: `rc.ach-sites` and `rc.ach-efficacy`.
-const ACH_SITES: f64 = 1.0;
-const ACH_EFFICACY: f64 = 2.0;
+const ARENA_ACH_SITES: f64 = 1.0;
+const ARENA_ACH_EFFICACY: f64 = 2.0;
 
-/// The slice admits a cycle, whose solve carries the bound amount to an orbit within the sites, so this hands
-/// admission the slice's workspace with the sinoatrial junction's bound amount and effect set at every stage.
+/// The slice's cycle solve carries the bound amount to an orbit within the sites, so these set its workspace by hand.
 fn admitted_at_the_sinoatrial_junction(
     bound: f64,
     effect: f64,
@@ -571,23 +569,23 @@ fn admitted_at_the_sinoatrial_junction(
 #[test]
 fn the_sinoatrial_junction_refuses_a_bound_amount_above_its_receptor_capacity()
 -> Result<(), InitializationFailure> {
-    let bound = 2.0 * ACH_SITES;
-    let weighted = ACH_EFFICACY * bound;
-    let effect = weighted / (ACH_SITES - bound + weighted);
+    let bound = 2.0 * ARENA_ACH_SITES;
+    let weighted = ARENA_ACH_EFFICACY * bound;
+    let effect = weighted / (ARENA_ACH_SITES - bound + weighted);
     let (row, refused) = admitted_at_the_sinoatrial_junction(bound, effect)?;
     assert_eq!(
         refused,
         Some(InitializationFailure::Inconsistent {
             row: AdmissionRow::Body(row),
         }),
-        "{bound} bound at the sinoatrial junction with {ACH_SITES} receptor site: effect {effect}"
+        "{bound} bound at the sinoatrial junction with {ARENA_ACH_SITES} receptor site: effect {effect}"
     );
     Ok(())
 }
 
 #[test]
 fn the_sinoatrial_junction_refuses_an_effect_below_zero() -> Result<(), InitializationFailure> {
-    let (row, refused) = admitted_at_the_sinoatrial_junction(ACH_SITES / 2.0, -0.5)?;
+    let (row, refused) = admitted_at_the_sinoatrial_junction(ARENA_ACH_SITES / 2.0, -0.5)?;
     assert_eq!(
         refused,
         Some(InitializationFailure::Inconsistent {

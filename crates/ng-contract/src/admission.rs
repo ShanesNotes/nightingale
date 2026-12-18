@@ -303,8 +303,8 @@ fn algebraic(kind: RowKind) -> bool {
     matches!(kind, RowKind::Algebraic(_))
 }
 
-/// A receptor's effect row. Its effect runs from 0 to 1 only while the bound amount stays within the sites (research
-/// 02), and its row's set is sealed in every model hash, so admission holds the interval here instead.
+/// The effect runs from 0 to 1 only while the bound amount stays within the sites (research 02). The row's set is
+/// sealed in every model hash, so admission holds the interval here.
 fn receptor_effect(kind: RowKind) -> bool {
     matches!(kind, RowKind::Algebraic(slot) if slot.law.owner == Receptor::CARD
         && Species::ALL.iter().any(|species| slot.law.local == species.names()[4]))
@@ -1781,7 +1781,6 @@ impl InitializationSystem<'_> {
         let within = defect == 0.0 || (defect.is_finite() && defect <= scale);
         within.then(|| if scale > 0.0 { defect / scale } else { 0.0 })
     }
-    /// An effect in its unit interval, or past it by no more than the tolerance holds its row to.
     fn effect_held(&self, value: f64, size: f64) -> bool {
         let past = if value < 0.0 { -value } else { value - 1.0 };
         AdmissibleSet::UnitInterval.holds(Compensated::exact(value)) || self.held(past, value, size).is_some()

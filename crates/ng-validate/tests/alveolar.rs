@@ -29,6 +29,7 @@ const PER_AMOUNT: f64 = 0.1;
 /// The run's length in seconds: at some packets a mode near ten seconds leaves 1e-4 at 60 s and 1e-10 at 240 s.
 const SETTLED: u64 = 240;
 const TOLERANCE: f64 = 1e-6;
+const ADMISSION_ABSOLUTE: f64 = 1e-9;
 const DEAD_SPACE_ELASTANCE: f64 = 1e-2;
 const DEAD_SPACE: f64 = 500.0;
 const WATER_VOLUME: f64 = 10.0;
@@ -511,7 +512,10 @@ fn packet(body: &CompiledBody, unit: Case) -> Result<ParameterPacket<SyntheticFi
     };
     packet.start_mode(breath, "rest", NOTE)?;
     packet.start_rest(body, guess, NOTE)?;
-    packet.within(ErrorScales::uniform(Measure::new(1e-9)?, Measure::new(1e-10)?)?);
+    packet.within(ErrorScales::uniform(
+        Measure::new(ADMISSION_ABSOLUTE)?,
+        Measure::new(1e-10)?,
+    )?);
     Ok(packet)
 }
 
@@ -1592,11 +1596,9 @@ fn the_pump_admits_a_bound_amount_equal_to_its_receptor_capacity_at_full_effect(
     Ok(())
 }
 
-/// Admission holds every row to the packet's tolerance, `1e-9` at the effect's size of one, so an effect past one by
-/// less than that is the admitted state.
 #[test]
 fn the_pump_admits_an_effect_past_one_by_less_than_its_tolerance() -> Result<(), InitializationFailure> {
-    let past = 0.25e-9;
+    let past = ADMISSION_ABSOLUTE / 4.0;
     let (amount, effect, _) = at_full_sites(past)?;
     assert!(
         effect > 1.0 && close(effect, 1.0 + past, 1e-12),
