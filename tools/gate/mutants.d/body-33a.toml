@@ -45,8 +45,10 @@ test = "-p ng-validate --test chemoreflex awake_the_drive_scale_adds_the_periphe
 [[mutant]]
 name = "work-memory-held-in-diastole"
 path = "crates/ng-cardiovascular/src/walls/stroke_work.rs"
-old = '''let value = k.relax(none, now, pace);'''
-new = '''let value = { let _ = none; k.relax(now, now, pace) };'''
+old = '''let (none, now, pace) = (k.zero(), k.state(&memory), k.parameter(&speed));
+            let value = k.relax(none, now, pace);'''
+new = '''let (now, pace) = (k.state(&memory), k.parameter(&speed));
+            let value = k.relax(now, now, pace);'''
 test = "-p ng-validate --test viscosity the_work_memory_falls_toward_zero_in_diastole_at_the_speed_it_follows_the_store_in_systole"
 
 [[mutant]]
