@@ -4,7 +4,9 @@ Spec: [solver contract](../../../docs/architecture/solver-contract.md), the para
 
 Type: task
 
-Status: open
+Status: claimed
+
+Claimed by: w6-nc40
 
 Blocked by: none
 
