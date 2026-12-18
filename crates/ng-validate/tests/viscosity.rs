@@ -626,14 +626,23 @@ fn only_the_payers_burn_follows(
 fn the_work_follows_the_contractile_store_in_systole_and_the_field_is_the_memory()
 -> Result<(), InitializationFailure> {
     let body = whole_body()?;
-    let (held, store, activation, work) = (
+    let (held, store, activation, work, rate, phase) = (
         index(&body, memory("work memory")),
         index(&body, algebraic("CV", "contractile store", Context::Body)),
         index(&body, memory("activation")),
         index(&body, algebraic("CV", "myocardial_work", Context::Body)),
+        index(&body, algebraic("CV", "rate", Context::Body)),
+        index(&body, memory("phase")),
     );
     let at = |memory: f64, stored: f64, field: f64| {
-        vec![(held, memory), (store, stored), (activation, 0.0), (work, field)]
+        vec![
+            (held, memory),
+            (store, stored),
+            (activation, 0.0),
+            (work, field),
+            (rate, 1.0),
+            (phase, 0.0),
+        ]
     };
     let each = [
         at(0.0, 1e4, 0.0),
@@ -663,6 +672,11 @@ fn the_work_follows_the_contractile_store_in_systole_and_the_field_is_the_memory
         assert!(
             itself * once < 0.0,
             "leg {leg}: the memory moves with itself as with the store"
+        );
+        let seconds = -first[phase];
+        assert!(
+            (itself - 0.25 * 1e4 * seconds).abs() <= 1e-9 * itself.abs(),
+            "leg {leg}: the memory moves by {itself} with 1e4 of itself over {seconds} s, not at cv.work-speed's 0.25"
         );
         assert_eq!(row(3, work), 0.0, "leg {leg}: the field is not the memory");
         assert_eq!(row(4, work).abs(), 2e4, "leg {leg}: the field is not the memory");
@@ -713,12 +727,22 @@ fn phase_through_the_cycle(
 fn the_work_memory_falls_toward_zero_in_diastole_at_the_speed_it_follows_the_store_in_systole()
 -> Result<(), InitializationFailure> {
     let body = whole_body()?;
-    let (held, store, activation) = (
+    let (held, store, activation, rate, phase) = (
         index(&body, memory("work memory")),
         index(&body, algebraic("CV", "contractile store", Context::Body)),
         index(&body, memory("activation")),
+        index(&body, algebraic("CV", "rate", Context::Body)),
+        index(&body, memory("phase")),
     );
-    let at = |memory: f64, stored: f64| vec![(held, memory), (store, stored), (activation, 0.0)];
+    let at = |memory: f64, stored: f64| {
+        vec![
+            (held, memory),
+            (store, stored),
+            (activation, 0.0),
+            (rate, 1.0),
+            (phase, 0.0),
+        ]
+    };
     let each = [
         at(0.0, 1e4),
         at(1e4, 1e4),
@@ -731,11 +755,18 @@ fn the_work_memory_falls_toward_zero_in_diastole_at_the_speed_it_follows_the_sto
     let staged = staged_in(&body, body_packet(&body)?, &each, legs, cycle)?;
     let [systole, diastole] =
         [0, 1].map(|leg| (staged.iter()).map(|state| state[leg][held]).collect::<Vec<_>>());
+    let seconds = -staged[0][1][phase];
     assert_ne!(systole[1], systole[4], "the tenth point's leg is not in systole");
     assert_eq!(diastole[0], 0.0, "the memory moves in diastole with none held");
     assert!(
         diastole[1] > 0.0,
         "the memory does not fall in diastole: {}",
+        diastole[1]
+    );
+    assert_eq!(
+        diastole[1].to_bits(),
+        (0.25 * 1e4 * seconds).to_bits(),
+        "the memory falls by {} over a leg of {seconds} s, not at cv.work-speed's 0.25 of the 1e4 it holds",
         diastole[1]
     );
     assert_eq!(

@@ -52,6 +52,29 @@ new = '''let (now, pace) = (k.state(&memory), k.parameter(&speed));
 test = "-p ng-validate --test viscosity the_work_memory_falls_toward_zero_in_diastole_at_the_speed_it_follows_the_store_in_systole"
 
 [[mutant]]
+name = "work-speed-doubled-in-both-modes"
+path = "crates/ng-cardiovascular/src/walls/stroke_work.rs"
+old = '''            let (now, pace) = (k.state(&memory), k.parameter(&speed));
+            let value = k.relax(work, now, pace);
+            k.finish(value, heart.systole.only(), wave)
+        });
+        cv.memory_rate(&memory, rising);
+        let falling = cv.kernel(|mut k| {
+            let (none, now, pace) = (k.zero(), k.state(&memory), k.parameter(&speed));
+            let value = k.relax(none, now, pace);'''
+new = '''            let (now, pace) = (k.state(&memory), k.parameter(&speed));
+            let pace = k.add(pace, pace);
+            let value = k.relax(work, now, pace);
+            k.finish(value, heart.systole.only(), wave)
+        });
+        cv.memory_rate(&memory, rising);
+        let falling = cv.kernel(|mut k| {
+            let (none, now, pace) = (k.zero(), k.state(&memory), k.parameter(&speed));
+            let pace = k.add(pace, pace);
+            let value = k.relax(none, now, pace);'''
+test = "-p ng-validate --test viscosity the_work_"
+
+[[mutant]]
 name = "payer-oxygen-per-energy-doubled"
 path = "crates/ng-validate/src/body/packet.rs"
 old = '''"mt.oxygen-per-energy", body, 1.0 / ENERGY_PER_OXYGEN)?;'''
