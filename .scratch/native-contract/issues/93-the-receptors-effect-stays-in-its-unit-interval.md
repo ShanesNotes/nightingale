@@ -28,7 +28,7 @@ A run at main `446e29f9` shows it. A start with two bound on one receptor site a
 
 The refusal reads the effect as admission holds it, so an effect past one by less than the tolerance admission holds every row to is the admitted state.
 
-Resolved in nightingale#312.
+Resolved in nightingale#313.
 
 The test. The fixture's `Case` gains `bound_from_vesicle`, zero in `AT_REST`, which the packet moves from the vesicle's amount to the bound one:
 
