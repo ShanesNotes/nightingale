@@ -1061,9 +1061,10 @@ fn awake_the_wake_drive_and_the_gains_fall_leave_every_bit_of_the_drive_scale()
     Ok(())
 }
 
-/// The test above compares two runs of one law, so it cannot see the arms added to each other first, which moves a
-/// rounding at 456 of this packet's 6,003 accepted states. So one of them is pinned to the bits 11b's law gives on the
-/// same packet, with no wake drive and no gain's fall stated, since 11b's law reads neither.
+/// The test above compares two runs of one law, so it cannot see either other order of the arms: added to each other
+/// first, which moves a rounding at 456 of this packet's accepted states, or the central arm taken first, which moves
+/// 901. Both move the state at 3.002 s, so it is pinned to the bits 11b's law gives on the same packet, with no wake
+/// drive and no gain's fall stated, since 11b's law reads neither.
 #[test]
 fn awake_the_drive_scale_adds_the_peripheral_arm_to_its_rest_before_it_takes_the_central_arm_away()
 -> Result<(), InitializationFailure> {
@@ -1078,11 +1079,11 @@ fn awake_the_drive_scale_adds_the_peripheral_arm_to_its_rest_before_it_takes_the
     let reference = ReferenceIntegrator::new(SECOND / 1_000).with_floor(floor);
     let samples = trace(unit, &reference)?;
     let pinned = (samples.iter())
-        .find(|sample| sample.at.to_bits() == 3.025_f64.to_bits())
-        .expect("an accepted state at 3.025 s");
+        .find(|sample| sample.at.to_bits() == 3.002_f64.to_bits())
+        .expect("an accepted state at 3.002 s");
     assert!(
-        pinned.scale.to_bits() == 0x3ff0_2b16_e240_9068,
-        "at 3.025 s the drive scale is {} ({:016x})",
+        pinned.scale.to_bits() == 0x3ff0_2a0e_1d33_0da6,
+        "at 3.002 s the drive scale is {} ({:016x})",
         pinned.scale,
         pinned.scale.to_bits()
     );

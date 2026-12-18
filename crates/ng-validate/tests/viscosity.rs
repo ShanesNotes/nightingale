@@ -46,7 +46,7 @@ fn staged_on(
     each: &[Vec<(usize, f64)>],
 ) -> Result<Vec<Vec<f64>>, InitializationFailure> {
     let first = |workspace: &AdmissionWorkspace| vec![workspace.legs_of(0)[0]];
-    let staged = staged_in(body, packet, each, first)?;
+    let staged = staged_in(body, packet, each, first, |_, _| Ok(()))?;
     Ok(staged.into_iter().flatten().collect())
 }
 
@@ -55,6 +55,7 @@ fn staged_in(
     packet: ParameterPacket<SyntheticFixture>,
     each: &[Vec<(usize, f64)>],
     legs: impl Fn(&AdmissionWorkspace) -> Vec<LegHandle>,
+    prepare: impl FnOnce(&InitializationSystem<'_>, &mut AdmissionWorkspace) -> Result<(), InitializationFailure>,
 ) -> Result<Vec<Vec<Vec<f64>>>, InitializationFailure> {
     let lens = body_lens(body)?;
     let parameters = body.bind(packet)?;
@@ -62,6 +63,7 @@ fn staged_in(
     let request = InitializationRequest::at(anchor_moment()).reading(&lens);
     let system = body.initialization(parameters, port, request)?;
     let mut workspace = system.workspace();
+    prepare(&system, &mut workspace)?;
     let stages = workspace.fitted_slots().start;
     let rows = body.rows().len();
     let mut residuals = Vec::with_capacity(each.len());
@@ -422,6 +424,80 @@ fn every_beds_inflow_but_the_liver_the_peritubular_and_the_pulmonary_bed_widens_
     Ok(())
 }
 
+/// Line 90's form keeps a bed's inflow resistance to the bit at no debt. At the packet's rest each bed's cells hold
+/// their rest lactate, so each debt law gives the rest's debt and every bed's inflow keeps its resistance within 4 ulp.
+/// The pulmonary and the peritubular bed lose no share of theirs, so with lactate in their cells each of their debt
+/// laws gives a debt and their inflows keep their resistance to the bit.
+#[test]
+fn every_beds_inflow_keeps_its_resistance_at_rest_and_the_lung_and_the_peritubular_bed_at_a_debt()
+-> Result<(), InitializationFailure> {
+    let body = whole_body()?;
+    let rows: Vec<RowKind> = body.rows().iter().map(Row::kind).collect();
+    let beds = BEDS.map(site::<CapillaryBed>);
+    let inflows: Vec<(SiteId, usize)> = (0..rows.len())
+        .filter_map(|at| match rows[at] {
+            RowKind::Algebraic(slot) if slot.law.owner == "CV" && slot.law.local == "circulation" => {
+                match slot.at {
+                    Context::Edge { to, .. } if beds.contains(&to) => Some((to, at)),
+                    _ => None,
+                }
+            }
+            _ => None,
+        })
+        .collect();
+    let owed = beds.map(|bed| index(&body, debt(bed)));
+    let pressures: Vec<usize> = (0..rows.len())
+        .filter(|&at| matches!(rows[at], RowKind::Algebraic(slot) if slot.law.owner == "CV" && slot.law.local.contains("pressure")))
+        .collect();
+    let mut base: Vec<(usize, f64)> = (pressures.iter().enumerate())
+        .map(|(n, &at)| (at, 10.0 + 7.0 * n as f64))
+        .collect();
+    base.push((index(&body, viscosity()), 1.0));
+    base.extend(inflows.iter().map(|&(_, at)| (at, 0.0)));
+    let loaded: Vec<(usize, f64)> = (BEDS.iter())
+        .map(|bed| (index(&body, cells(bed, Species::Lactate)), 1.0))
+        .collect();
+    let unowed: Vec<(usize, f64)> = owed.iter().map(|&at| (at, 0.0)).collect();
+    let first = staged(
+        &body,
+        &[
+            [base.clone(), unowed.clone()].concat(),
+            [base.clone(), loaded.clone(), unowed].concat(),
+        ],
+    )?;
+    let laws = |state: &[f64]| -> Vec<(usize, f64)> { owed.iter().map(|&at| (at, -state[at])).collect() };
+    let second = staged(
+        &body,
+        &[
+            [base.clone(), laws(&first[0])].concat(),
+            [base, loaded, laws(&first[1])].concat(),
+        ],
+    )?;
+    let flow = |state: &[f64], at: usize| -state[at];
+    assert_eq!(inflows.len(), 10);
+    for &(bed, at) in &inflows {
+        let (free, kept) = (flow(&first[0], at), flow(&second[0], at));
+        assert!(
+            free != 0.0 && (kept / free - 1.0).abs() <= 4.0 * f64::EPSILON,
+            "the {}'s inflow at rest flows {kept} against {free} with no debt",
+            bed.key()
+        );
+    }
+    for silent in ["pulmonary bed", "peritubular bed"] {
+        let bed = site::<CapillaryBed>(silent);
+        let owes = -first[1][index(&body, debt(bed))];
+        assert!(owes > 0.0, "the {silent}'s cells hold lactate and it owes {owes}");
+        for &(_, at) in inflows.iter().filter(|(to, _)| *to == bed) {
+            assert_eq!(
+                flow(&second[1], at).to_bits(),
+                flow(&first[0], at).to_bits(),
+                "the {silent}'s inflow sees its debt of {owes}"
+            );
+        }
+    }
+    Ok(())
+}
+
 fn cells(bed: &'static str, species: Species) -> RowKind {
     RowKind::Amount {
         site: site::<CapillaryBed>(bed),
@@ -496,6 +572,17 @@ fn only_the_muscle_beds_burn_follows_the_work_of_breathing_and_in_proportion()
 
 /// Each bed's cells hold oxygen at 10,000 mmHg, so every oxygen rate sits at its demand and the burns move with the
 /// demand alone.
+fn saturated(body: &CompiledBody) -> Vec<(usize, f64)> {
+    let mut plenty: Vec<(usize, f64)> = (BEDS.iter())
+        .map(|bed| (index(body, cells(bed, Species::Water)), 1_000.0))
+        .collect();
+    plenty.extend(
+        BEDS.iter()
+            .map(|bed| (index(body, cells(bed, Species::Oxygen)), 10_000.0)),
+    );
+    plenty
+}
+
 fn only_the_payers_burn_follows(
     owner: &'static str,
     field: &'static str,
@@ -507,13 +594,9 @@ fn only_the_payers_burn_follows(
     let oxygen: Vec<usize> = (BEDS.iter())
         .map(|bed| index(&body, cells(bed, Species::Oxygen)))
         .collect();
-    let mut plenty: Vec<(usize, f64)> = (BEDS.iter())
-        .map(|bed| (index(&body, cells(bed, Species::Water)), 1_000.0))
-        .collect();
-    plenty.extend(oxygen.iter().map(|row| (*row, 10_000.0)));
     let each: Vec<_> = [0.0, step, 2.0 * step]
         .iter()
-        .map(|w| [plenty.clone(), vec![(work, *w)]].concat())
+        .map(|w| [saturated(&body), vec![(work, *w)]].concat())
         .collect();
     let staged = staged(&body, &each)?;
     for (bed, row) in BEDS.iter().zip(&oxygen) {
@@ -538,8 +621,8 @@ fn only_the_payers_burn_follows(
     Ok(())
 }
 
-/// Every leg a staged start holds is in systole, the start's mode, so diastole's fall shows only in a run, where the
-/// work's whole-beat mean meets what the stroke work paid.
+/// Every leg a staged start holds is in systole, the start's mode. The test after it runs the phase through the cycle
+/// into diastole.
 #[test]
 fn the_work_follows_the_contractile_store_in_systole_and_the_field_is_the_memory()
 -> Result<(), InitializationFailure> {
@@ -567,7 +650,7 @@ fn the_work_follows_the_contractile_store_in_systole_and_the_field_is_the_memory
             .flatten()
             .collect()
     };
-    let staged = staged_in(&body, body_packet(&body)?, &each, every)?;
+    let staged = staged_in(&body, body_packet(&body)?, &each, every, |_, _| Ok(()))?;
     assert!(!staged[0].is_empty());
     for (leg, first) in staged[0].iter().enumerate() {
         let row = |state: usize, row: usize| staged[state][leg][row];
@@ -585,5 +668,155 @@ fn the_work_follows_the_contractile_store_in_systole_and_the_field_is_the_memory
         assert_eq!(row(3, work), 0.0, "leg {leg}: the field is not the memory");
         assert_eq!(row(4, work).abs(), 2e4, "leg {leg}: the field is not the memory");
     }
+    Ok(())
+}
+
+/// The phase through the cycle, each grid point's end stage at its share of the cycle and its interior stage a third of
+/// the way into its leg, swept until its topology settles, so the legs past the systole's end are in diastole. Each
+/// valve's flow is forward in every stage, or an open valve at no head and no flow would hold its guard at zero.
+fn phase_through_the_cycle(
+    body: &CompiledBody,
+) -> impl FnOnce(&InitializationSystem<'_>, &mut AdmissionWorkspace) -> Result<(), InitializationFailure> {
+    let phase = index(body, memory("phase"));
+    let rows = body.rows().len();
+    let valves: Vec<usize> = (0..rows)
+        .filter(|&at| matches!(body.rows()[at].kind(), RowKind::Memory(slot) if slot.law.local == "valves"))
+        .collect();
+    move |system, workspace| {
+        let stages = workspace.fitted_slots().start;
+        for slot in (0..stages).filter(|slot| valves.contains(&(slot % rows))) {
+            workspace.unknowns_mut()[slot] = 1.0;
+        }
+        let points = system.points();
+        for point in 0..points {
+            let end = if point == 0 {
+                1.0
+            } else {
+                point as f64 / points as f64
+            };
+            let (last, interior) = (workspace.endpoint(point).start, workspace.interior(point).start);
+            workspace.unknowns_mut()[last + phase] = end;
+            workspace.unknowns_mut()[interior + phase] = end - 2.0 / (3.0 * points as f64);
+        }
+        for _ in 0..2 * points {
+            if !system.sweep(workspace)? {
+                return Ok(());
+            }
+        }
+        panic!("the cycle's topology does not settle");
+    }
+}
+
+/// Line 78's work memory falls in diastole toward zero, first order at `cv.work-speed`, the speed it follows the store
+/// at in systole, and reads no store there. With the phase run through the cycle, the tenth grid point's leg is in
+/// systole and the sixtieth's in diastole.
+#[test]
+fn the_work_memory_falls_toward_zero_in_diastole_at_the_speed_it_follows_the_store_in_systole()
+-> Result<(), InitializationFailure> {
+    let body = whole_body()?;
+    let (held, store, activation) = (
+        index(&body, memory("work memory")),
+        index(&body, algebraic("CV", "contractile store", Context::Body)),
+        index(&body, memory("activation")),
+    );
+    let at = |memory: f64, stored: f64| vec![(held, memory), (store, stored), (activation, 0.0)];
+    let each = [
+        at(0.0, 1e4),
+        at(1e4, 1e4),
+        at(2e4, 1e4),
+        at(1e4, 3e4),
+        at(1e4, 0.0),
+    ];
+    let legs = |workspace: &AdmissionWorkspace| vec![workspace.legs_of(10)[0], workspace.legs_of(60)[0]];
+    let cycle = phase_through_the_cycle(&body);
+    let staged = staged_in(&body, body_packet(&body)?, &each, legs, cycle)?;
+    let [systole, diastole] =
+        [0, 1].map(|leg| (staged.iter()).map(|state| state[leg][held]).collect::<Vec<_>>());
+    assert_ne!(systole[1], systole[4], "the tenth point's leg is not in systole");
+    assert_eq!(diastole[0], 0.0, "the memory moves in diastole with none held");
+    assert!(
+        diastole[1] > 0.0,
+        "the memory does not fall in diastole: {}",
+        diastole[1]
+    );
+    assert_eq!(
+        diastole[2],
+        2.0 * diastole[1],
+        "the memory's fall is not first order"
+    );
+    assert_eq!(
+        diastole[3].to_bits(),
+        diastole[1].to_bits(),
+        "the memory reads the store in diastole"
+    );
+    assert_eq!(
+        diastole[1].to_bits(),
+        systole[4].to_bits(),
+        "the memory falls at another speed than it follows the store at"
+    );
+    Ok(())
+}
+
+fn thermal(bed: &'static str) -> RowKind {
+    RowKind::Amount {
+        site: site::<CapillaryBed>(bed),
+        species: Species::Energy,
+        space: Space::Thermal,
+    }
+}
+
+/// The coronary bed pays the heart's work in oxygen at `mt.oxygen-per-energy`, the oxygen its burns take for each unit
+/// of energy they release, so a unit of work adds a unit of energy a second to its heat. With its cells saturated the
+/// oxygen rate is its demand times `(1 + sqrt(1 + w^2)) / 2`, a ten-thousandth over at the width share `w` of 0.02.
+/// The phase runs at the rate row's value, so the phase's row at a rate of one reads the leg's length.
+#[test]
+fn a_unit_of_the_hearts_work_adds_a_unit_to_the_coronary_beds_heat() -> Result<(), InitializationFailure> {
+    let body = whole_body()?;
+    let (work, rate, phase, heat) = (
+        index(&body, algebraic("CV", "myocardial_work", Context::Body)),
+        index(&body, algebraic("CV", "rate", Context::Body)),
+        index(&body, memory("phase")),
+        index(&body, thermal("coronary bed")),
+    );
+    let step = 18_000.0;
+    let each: Vec<_> = [0.0, step]
+        .iter()
+        .map(|w| [saturated(&body), vec![(rate, 1.0), (work, *w)]].concat())
+        .collect();
+    let staged = staged(&body, &each)?;
+    let seconds = -staged[0][phase];
+    let added = (staged[0][heat] - staged[1][heat]) / seconds / step;
+    assert!(
+        seconds > 0.0 && (added - 1.0).abs() <= 2e-4,
+        "a unit of work adds {added} a second to the coronary bed's heat over a leg of {seconds} s"
+    );
+    Ok(())
+}
+
+/// The coronary bed pays the heart's work, so its stated demand is a basal value: its design 8 less the oxygen of the
+/// resting work, 1.32 for the 18,072 a second measured on this body, so at that work it burns the whole 8. Its cells'
+/// fatty acids feed the fatty acid burn alone, a fixed share of the oxygen rate, so their row's step from cells holding
+/// no oxygen, where the oxygen rate is exactly zero, to saturated cells is the oxygen rate times one factor.
+#[test]
+fn the_coronary_bed_burns_its_design_8_at_the_resting_work_and_its_basal_with_none()
+-> Result<(), InitializationFailure> {
+    let body = whole_body()?;
+    let work = index(&body, algebraic("CV", "myocardial_work", Context::Body));
+    let (oxygen, fat) = (
+        index(&body, cells("coronary bed", Species::Oxygen)),
+        index(&body, cells("coronary bed", Species::FattyAcids)),
+    );
+    let each: Vec<_> = [(0.0, 0.0), (0.0, 1e4), (18_072.0, 0.0), (18_072.0, 1e4)]
+        .iter()
+        .map(|&(w, held)| [saturated(&body), vec![(work, w), (oxygen, held)]].concat())
+        .collect();
+    let staged = staged(&body, &each)?;
+    let burn = |at: usize| staged[at + 1][fat] - staged[at][fat];
+    let (basal, resting) = (burn(0), burn(2));
+    let share = basal / resting;
+    assert!(
+        resting > 0.0 && (share - (8.0 - 1.32) / 8.0).abs() <= 1e-4,
+        "with no work the coronary bed burns {share} of what it burns at the resting work"
+    );
     Ok(())
 }
