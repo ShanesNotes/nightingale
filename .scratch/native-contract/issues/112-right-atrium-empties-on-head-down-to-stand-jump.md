@@ -10,7 +10,7 @@ Blocked by: none
 
 Blocks: [generative-physiology 04](../../generative-physiology/issues/04-teacher-audit.md)
 
-**Seat Freeze Rule `G`:** Parked while [native-contract 110](110-stalled-stage-rebuilds-before-accepting-above-defect-limit.md) -> [native-contract 100](100-the-body-moves-after-admission-what-moves-and-why.md) settles whole-body salt drift so the serial Rust queue stays undisturbed.
+**Seat Freeze Rule `M`:** [native-contract 110](110-stalled-stage-rebuilds-before-accepting-above-defect-limit.md) and [native-contract 100](100-the-body-moves-after-admission-what-moves-and-why.md) are resolved. The whole-body salt drift they did not settle is [body 17](../../body/issues/17-volume-hormones.md)'s and [body 30](../../body/issues/30-step-plans-on-the-whole-body.md)'s.
 
 **Question:** Why does `amount/right atrium/Lumen/Water` drain to empty ~1.8 to 2.1 s after an instantaneous transition from `head-down` (`trunk -0.2`, `legs horizontal`) to `stand` (`trunk 1.0`, `legs standing`) or `sit` (`trunk 1.0`, `legs seated`), and how does that split between chamber wall collapse vs. instantaneous `+1.2` posture step jumps?
 
