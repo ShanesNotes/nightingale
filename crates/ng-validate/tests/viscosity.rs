@@ -424,7 +424,7 @@ fn every_beds_inflow_but_the_liver_the_peritubular_and_the_pulmonary_bed_widens_
     Ok(())
 }
 
-/// Line 90's form keeps a bed's inflow resistance to the bit at no debt. At the packet's rest each bed's cells hold
+/// Arrow 90's form keeps a bed's inflow resistance to the bit at no debt. At the packet's rest each bed's cells hold
 /// their rest lactate, so each debt law gives the rest's debt and every bed's inflow keeps its resistance within 4 ulp.
 /// The pulmonary and the peritubular bed lose no share of theirs, so with lactate in their cells each of their debt
 /// laws gives a debt and their inflows keep their resistance to the bit.
@@ -621,8 +621,7 @@ fn only_the_payers_burn_follows(
     Ok(())
 }
 
-/// Every leg a staged start holds is in systole, the start's mode. The test after it runs the phase through the cycle
-/// into diastole.
+/// Every leg a staged start holds is in systole, the start's mode.
 #[test]
 fn the_work_follows_the_contractile_store_in_systole_and_the_field_is_the_memory()
 -> Result<(), InitializationFailure> {
@@ -707,7 +706,7 @@ fn phase_through_the_cycle(
     }
 }
 
-/// Line 78's work memory falls in diastole toward zero, first order at `cv.work-speed`, the speed it follows the store
+/// Arrow 78's work memory falls in diastole toward zero, first order at `cv.work-speed`, the speed it follows the store
 /// at in systole, and reads no store there. With the phase run through the cycle, the tenth grid point's leg is in
 /// systole and the sixtieth's in diastole.
 #[test]
