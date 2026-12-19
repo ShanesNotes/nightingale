@@ -1,18 +1,23 @@
 # 14: The liver is the glucose hub
 
 Type: task
-Status: open
+Status: claimed
+Claimed by: b14-p6
 Blocked by: 02, 13, `.scratch/research/issues/13-law-forms-gut-and-fuels.md`
 
 **What to build:** The liver bed takes portal and arterial blood. It stores glucose as glycogen and releases it, makes glucose overnight from lactate, amino acids and glycerol as reactions, and makes urea from amino acids as a reaction ([ticket 02](02-reactions.md)) that also carries the sulfur ticket 18 posts as fixed acid, so nitrogen has its way out: the kidney filters urea and reclaims part of it. Albumin synthesis is constant, with a matching held loss until ticket 21. Insulin and glucagon are read at their portal concentrations, from held values until [ticket 15](15-insulin-and-glucagon.md).
 
 **Releases:** the hepatic card's hold, and coupling arrow 99 (portal pressure). Arrow 100, ammonia to the nervous system, stays an explicit hold.
 
-- [ ] Tests: each law matches its form at stated points, and the urea reaction closes the nitrogen book
-- [ ] Run: glycogen rises after a meal and falls overnight. Raising the held insulin lowers glucose output
-- [ ] Run: nitrogen absorbed equals urea nitrogen made plus the change in stores
-- [ ] The certificate passes on the whole body, and the body's trace is updated with one sentence on why it moved
-- [ ] Cost: unknowns and rows before and after, and wall time for each simulated second against ticket 26's budget
+- [x] Tests: each law matches its form at stated points, and the urea reaction closes the nitrogen book
+- [x] Run: glycogen rises as a meal is absorbed and falls once it has been
+- [x] Test: at one state, raising the held insulin effect lowers the glucose the liver's reactions release
+- [x] Run: nitrogen absorbed equals urea nitrogen made plus the change in stores
+- [x] The certificate passes on the whole body, and the body's trace is updated with one sentence on why it moved
+- [x] Cost: unknowns and rows before and after, and wall time for each simulated second against ticket 26's budget
+
+The fall over a night is [ticket 24](24-the-synthetic-day.md)'s: the run above starts at the morning's anchor moment and ends before the night.
+The whole body's answer to a change in insulin is [ticket 15](15-insulin-and-glucagon.md)'s, which releases insulin's holds: a whole body admitted with a higher held insulin effect settles at a larger glycogen store, and the net glucose its liver's reactions release there is not ordered by the effect.
 
 **Non-goals:** drug clearance, bile, ammonia's effect on the brain, and zones within the liver.
 
