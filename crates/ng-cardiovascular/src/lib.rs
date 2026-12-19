@@ -21,6 +21,7 @@ mod circulation;
 mod rhythm;
 mod shared;
 mod valves;
+mod wall_stress;
 mod walls;
 
 use afferents::afferents;
@@ -73,4 +74,16 @@ fn declare_with<'b>(
         carriage::carriage(&mut cv, carried, wave);
     }
     Ok(cv.finish())
+}
+
+/// Arrow 79's atrial wall stress alone, from the read of the blood's pressure, for a body whose endocrine card reads
+/// it.
+pub fn atrial_wall_stress<'b>(
+    cv: &mut FragmentBuilder<'b, Cardiovascular>,
+    ports: &CardiovascularPorts<'b>,
+    pressure: &ReadPort<'b, Cardiovascular, PerSite<Blood, Pressure>>,
+) -> Result<(), AdmissionError> {
+    let wave = RateClass::new(RateBand::Wave, WAVE_NS)?;
+    wall_stress::atrial_wall_stress(cv, ports, pressure, wave);
+    Ok(())
 }

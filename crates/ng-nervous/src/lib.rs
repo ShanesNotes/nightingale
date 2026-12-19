@@ -18,6 +18,7 @@ mod shared;
 mod sympathetic_traffic;
 mod thermostat;
 mod vagal_traffic;
+mod vasopressin_drive;
 
 const REFLEX_NS: u64 = 1_000_000_000;
 const SET_POINT_NS: u64 = 3_600_000_000_000;
@@ -121,4 +122,15 @@ pub fn chemoreflex<'b>(
     let reflex = RateClass::new(RateBand::Reflex, REFLEX_NS)?;
     let slow = RateClass::new(RateBand::Hours, SET_POINT_NS)?;
     Ok(chemoreflex::declare(ns, reflex, slow))
+}
+
+/// Arrow 89's vasopressin drive alone, from the plasma's osmolality at the osmoreceptor and the blood's water at the
+/// volume receptor, for a body whose endocrine card reads it.
+pub fn vasopressin_drive<'b>(
+    ns: &mut FragmentBuilder<'b, Nervous>,
+    ports: &NervousPorts<'b>,
+) -> Result<(), AdmissionError> {
+    let reflex = RateClass::new(RateBand::Reflex, REFLEX_NS)?;
+    vasopressin_drive::declare(ns, ports, reflex);
+    Ok(())
 }
