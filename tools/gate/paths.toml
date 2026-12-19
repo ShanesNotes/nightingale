@@ -298,6 +298,9 @@ name = "ng-gastrointestinal"
 name = "ng-hepatic"
 
 [[crate]]
+name = "ng-endocrine"
+
+[[crate]]
 name = "ng-solver"
 
 [[crate]]

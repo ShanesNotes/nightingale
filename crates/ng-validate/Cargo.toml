@@ -9,6 +9,7 @@ publish.workspace = true
 ng-blood-chemistry = { path = "../ng-blood-chemistry" }
 ng-cardiovascular = { path = "../ng-cardiovascular" }
 ng-contract = { path = "../ng-contract" }
+ng-endocrine = { path = "../ng-endocrine" }
 ng-fluids = { path = "../ng-fluids" }
 ng-gastrointestinal = { path = "../ng-gastrointestinal" }
 ng-hematology = { path = "../ng-hematology" }
