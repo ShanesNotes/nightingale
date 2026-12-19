@@ -84,13 +84,17 @@ struct Checked {
 }
 
 fn checked(case: &TwoReservoirs, set: &HealthyRangeSet<SyntheticFixture>) -> Checked {
+    checked_on(case, set, &day())
+}
+
+fn checked_on(case: &TwoReservoirs, set: &HealthyRangeSet<SyntheticFixture>, day: &DayActivities) -> Checked {
     let core = ReferenceIntegrator::new(8 * SECOND);
     let store = MemoryStore::default();
     let body = case.body();
     let bare = BareLens::new(body, &lens(case)).expect("this body's lens");
     let anchors = case.packet().expect("a packet").anchors();
     let mut session = case.admit(&core, &store).expect("admitted");
-    let mut checks = ReadingChecks::new(body, &bare, set, &day(), anchors, &session).expect("the checks");
+    let mut checks = ReadingChecks::new(body, &bare, set, day, anchors, &session).expect("the checks");
     while session.record().accepted().time() < case.end() {
         session = step(session);
         checks.read(&session).expect("the next revision");
@@ -155,6 +159,65 @@ fn a_corrected_set_rechecks_a_finished_replay_and_gives_a_new_result_for_the_sam
         (first.returns.run(), first.returns.set()),
         (first.run, first.range.set())
     );
+}
+
+#[test]
+fn the_report_counts_and_names_a_stretch_before_a_ranged_change_soon_after_admission() {
+    let case = excursion();
+    let ranged = |id, scope, seconds| {
+        let averaging = Averaging::Sliding(count(seconds * SECOND));
+        let (low, high) = (water(490_000.0), water(700_000.0));
+        HealthyRange::synthetic(
+            id,
+            amount(&case),
+            METHOD,
+            scope,
+            averaging,
+            low,
+            high,
+            "synthetic",
+        )
+        .expect("a range")
+    };
+    let (supine, seated) = (Activity::new("supine"), Activity::new("seated"));
+    let sitting_up = Scope::Change {
+        from: supine,
+        to: seated,
+        lasting: count(2 * SECOND),
+    };
+    let ranges = vec![
+        ranged("xx.reservoir", Scope::Every, 4),
+        ranged("xx.sitting-up", sitting_up, 2),
+    ];
+    let set = HealthyRangeSet::synthetic(ranges, Vec::new()).expect("a set");
+    let day = DayActivities::new(vec![(at(0), supine), (at(3), seated)]).expect("a day");
+    let checked = checked_on(&case, &set, &day);
+    let range = &checked.range;
+    assert_eq!(
+        (range.verdict(), range.gaps()),
+        (CheckVerdict::Pass, [].as_slice())
+    );
+    let named: Vec<(&'static str, RowKind, &'static str, SimTime, SimTime, u64)> = (range.stretches())
+        .map(|named| {
+            (
+                named.range(),
+                named.row(),
+                named.method(),
+                named.first(),
+                named.last(),
+                named.values(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        named,
+        [("xx.reservoir", amount(&case), METHOD, at(0), at(2), 3)],
+        "the values read each second from admission until sitting up at 3 s"
+    );
+    let counted: Vec<(&'static str, u64)> = (range.results().iter())
+        .map(|result| (result.range(), result.stretched()))
+        .collect();
+    assert_eq!(counted, [("xx.reservoir", 3), ("xx.sitting-up", 0)]);
 }
 
 #[test]
