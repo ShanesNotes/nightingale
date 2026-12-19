@@ -1,11 +1,15 @@
 //! The endocrine card's ten boundary laws of the volume hormones and the two reads they need, arrows 79 and 89, each
-//! read against its form. Every value is synthetic. The fixture is seven blood sites on one still circulation: the two
+//! read against its form. Every value is synthetic. The fixture is eight blood sites on one still circulation: the two
 //! atria inside a chest whose pressure the fixture states, the systemic arteries, the central veins, and the brain,
-//! pulmonary and glomerular beds. Each of the ten laws moves a pool no other law moves, so a pool's rate is one law's.
+//! pulmonary, glomerular and peritubular beds. Arrow 98's rate is the renal card's own law, so the fixture holds what
+//! that law reads and no more of a kidney: a tubule and a duct that hold sodium, and the junction that supplies the
+//! glomerular bed, with no edge that filters or reclaims. Angiotensin II binds and acts by the receptor card's own
+//! laws, at the arteries, where the fixture's adrenal is, and at the glomerular bed. Each of the ten laws moves a pool
+//! no other law moves, so a pool's rate is one law's, but for angiotensin II at the arteries: its clearance and its
+//! binding there share the free pool.
 
 use core::cell::RefCell;
 use core::num::NonZeroU64;
-use ng_contract::catalog::{Defines, ReninSecretion};
 use ng_contract::*;
 use ng_validate::*;
 
@@ -20,10 +24,14 @@ const VEINS: &str = "central veins";
 const BRAIN: &str = "brain bed";
 const LUNG: &str = "pulmonary bed";
 const GLOMERULUS: &str = "glomerular bed";
+const PERITUBULAR: &str = "peritubular bed";
+const TUBULE: &str = "renal tubule";
+const DUCT: &str = "collecting duct";
+const NERVE: &str = "renal junction";
 
 /// Each blood site's water, the pressure the fixture states there, and a scale on every other amount it holds, so
 /// no two sites hold a species alike and a law that reads another site reads another value.
-const SITES: [(&str, f64, f64, f64); 7] = [
+const SITES: [(&str, f64, f64, f64); 8] = [
     (RIGHT, 30.0, 14.0, 0.25),
     (LEFT, 50.0, 20.0, 0.5),
     (ARTERIES, 16.0, 5.0, 2.0),
@@ -31,8 +39,11 @@ const SITES: [(&str, f64, f64, f64); 7] = [
     (BRAIN, 80.0, 7.0, 1.0),
     (LUNG, 40.0, 11.0, 8.0),
     (GLOMERULUS, 64.0, 13.0, 16.0),
+    (PERITUBULAR, 48.0, 6.0, 32.0),
 ];
 const PARTIAL_VOLUME: f64 = 0.5;
+/// Each lumen's water, the pressure the fixture states there, and its sodium.
+const LUMENS: [(&str, f64, f64, f64); 2] = [(TUBULE, 10.0, 1.25, 12.0), (DUCT, 8.0, 2.25, 6.0)];
 
 /// Every species the species table marks osmotic that blood holds. Of its seventeen, ammonium and the cell anion are
 /// in no blood pool. A site holds the first at its scale, the second at twice it, and so on.
@@ -60,13 +71,32 @@ const HORMONES: [(Species, f64); 5] = [
     (Species::NatriureticPeptide, 11.0),
     (Species::Vasopressin, 13.0),
 ];
+/// What each receptor's sites hold bound, and the junction's cleft holds, where a test states no other amount.
 const BOUND: f64 = 9.0;
 
 const ATRIAL_WEIGHTS: [f64; 2] = [2.0 / 3.0, 1.0 / 3.0];
 const CHEST_PRESSURE: f64 = -4.0;
-const EFFECT: f64 = 0.45;
-const RENIN_STATED: f64 = 0.75;
 const MEMORY: f64 = 18.0;
+const WALL_STRESS_MEMORY: &str = "atrial wall stress memory";
+/// Where the renal card's memory of the peritubular bed's pressure starts. No law of the fixture reads it.
+const PRESSURE_MEMORY: f64 = 4.5;
+
+/// Angiotensin II's receptor: its sites at the adrenal and at the glomerular bed, and its rates and efficacy.
+const ADRENAL_SITES: f64 = 22.0;
+const GLOMERULAR_SITES: f64 = 26.0;
+const RECEPTOR_ON: f64 = 0.02;
+const RECEPTOR_OFF: f64 = 0.11;
+const EFFICACY: f64 = 4.0;
+const NERVE_EFFECT: f64 = 0.45;
+
+const RENIN_RATE: f64 = 0.75;
+const RENIN_NERVE_GAIN: f64 = 0.7;
+const RENIN_ANGIOTENSIN_GAIN: f64 = 0.55;
+const RENIN_MACULA_GAIN: f64 = 1.4;
+const RENIN_SODIUM: f64 = 1.2;
+const RENIN_WIDTH: f64 = 0.65;
+const MIDDLE: f64 = 0.5;
+const PRESSURE_SPEED: f64 = 0.06;
 
 const RENIN_CLEARANCE: f64 = 0.4;
 const ANGIOTENSIN_PER_RENIN: f64 = 0.03;
@@ -101,9 +131,12 @@ fn at() -> Result<Position, AdmissionError> {
     ))
 }
 
-fn blood_site(key: &'static str) -> Result<SiteId, AdmissionError> {
+fn site_id(key: &'static str) -> Result<SiteId, AdmissionError> {
     Ok(match key {
-        BRAIN | LUNG | GLOMERULUS => AnatomyBuilder::new().site::<CapillaryBed>(key, at()?).id(),
+        BRAIN | LUNG | GLOMERULUS | PERITUBULAR => {
+            AnatomyBuilder::new().site::<CapillaryBed>(key, at()?).id()
+        }
+        NERVE => AnatomyBuilder::new().site::<Junction>(key, at()?).id(),
         _ => AnatomyBuilder::new().site::<VesselSegment>(key, at()?).id(),
     })
 }
@@ -115,24 +148,27 @@ macro_rules! in_blood {
     )+};
 }
 
-/// Angiotensin II's binding at the one site that holds it bound, at no rate, and its effect there, which the fixture
-/// states.
-fn held_effect(body: &mut Assembly<'_>, class: RateClass) -> Result<(), AdmissionError> {
+/// Norepinephrine at the renal junction, bound at no rate and with the effect the fixture states, and the receptor
+/// card's own binding and effect of the volume hormones.
+fn receptors(body: &mut Assembly<'_>, class: RateClass) -> Result<(), AdmissionError> {
     let (mut rc, ports) = body.receptor()?.parts();
-    let binding = ports.binding::<Blood, AngiotensinII>(&mut rc);
+    let binding = ports.binding::<Junction, Norepinephrine>(&mut rc);
     let none = rc.site_kernel(|mut k| {
-        let zero = k.zero::<Rate<AngiotensinII>>();
+        let zero = k.zero::<Rate<Norepinephrine>>();
         k.finish(zero, rc.every_mode(), class)
     });
     rc.transfer_at(&binding, none);
-    let output = ports.effect::<Blood, AngiotensinII>(&mut rc);
-    let stated =
-        rc.site_parameter::<Blood, Dimensionless>(ParameterKey::new("rc.effect"), Admissible::finite());
+    let output = ports.effect::<Junction, Norepinephrine>(&mut rc);
+    let stated = rc.site_parameter::<Junction, Dimensionless>(
+        ParameterKey::new("rc.nerve-effect"),
+        Admissible::finite(),
+    );
     let effect = rc.site_kernel(|mut k| {
         let value = k.site_parameter(&stated);
         k.finish(value, rc.every_mode(), class)
     });
     rc.define_at(&output, effect);
+    ng_receptor::volume_hormone_receptors(&mut rc, &ports)?;
     body.add(rc.finish());
     Ok(())
 }
@@ -146,16 +182,35 @@ fn bench() -> Result<CompiledBody, AdmissionError> {
     let veins = map.site::<VesselSegment>(VEINS, at()?).id();
     let brain = map.site::<CapillaryBed>(BRAIN, at()?).id();
     let lung = map.site::<CapillaryBed>(LUNG, at()?).id();
-    let glomerulus = map.site::<CapillaryBed>(GLOMERULUS, at()?).id();
+    let glomerular = map.site::<CapillaryBed>(GLOMERULUS, at()?);
+    let peritubular = map.site::<CapillaryBed>(PERITUBULAR, at()?);
+    let tubule = map.site::<VesselSegment>(TUBULE, at()?).id();
+    let duct = map.site::<VesselSegment>(DUCT, at()?).id();
+    let nerve = map.site::<Junction>(NERVE, at()?);
     let chest = map.site::<EnclosedSpace>("chest", at()?);
-    for site in [right, left, arteries, veins, brain, lung, glomerulus, chest.id()] {
+    let (glomerulus, around) = (glomerular.id(), peritubular.id());
+    for site in [
+        right,
+        left,
+        arteries,
+        veins,
+        brain,
+        lung,
+        glomerulus,
+        around,
+        tubule,
+        duct,
+        nerve.id(),
+        chest.id(),
+    ] {
         map.contain(root, site);
     }
     for (from, to) in [
         (arteries, brain),
         (brain, veins),
         (arteries, glomerulus),
-        (glomerulus, veins),
+        (glomerulus, around),
+        (around, veins),
         (veins, right),
         (right, lung),
         (lung, left),
@@ -173,6 +228,11 @@ fn bench() -> Result<CompiledBody, AdmissionError> {
     map.landmark(Landmark::Adrenal, arteries, arteries);
     map.landmark(Landmark::VolumeReceptor, veins, veins);
     map.landmark(Landmark::Osmoreceptor, brain, brain);
+    map.connect(Network::Urinary, tubule, duct);
+    map.serves(&glomerular, Tissue::Glomerulus);
+    map.serves(&peritubular, Tissue::Tubule);
+    map.supply(&nerve, &[glomerulus]);
+    map.landmark(Landmark::MaculaDensa, tubule, tubule);
     let mut schema = Schema::new(map.finish()?)?;
     schema.partial_volume(Measure::new(PARTIAL_VOLUME)?)?;
     for space in [Space::Interstitium, Space::Cells, Space::Fluid] {
@@ -183,7 +243,11 @@ fn bench() -> Result<CompiledBody, AdmissionError> {
         FixedAcid, DietBase, Calcium, Magnesium, Phosphate, Renin, AngiotensinII, Aldosterone,
         NatriureticPeptide, Vasopressin
     );
+    schema.carry::<Sodium, Urinary>(Space::Lumen);
+    schema.carry::<Norepinephrine, Junction>(Space::Cleft);
+    schema.carry::<Norepinephrine, Junction>(Space::Bound);
     schema.pool::<AngiotensinII>(arteries, Space::Bound)?;
+    schema.pool::<AngiotensinII>(glomerulus, Space::Bound)?;
     schema.process::<Secretion<Renin>>(glomerulus, Space::Plasma)?;
     schema.process::<AngiotensinIIMade>(lung, Space::Plasma)?;
     schema.process::<Secretion<Aldosterone>>(veins, Space::Lumen)?;
@@ -223,18 +287,27 @@ fn bench() -> Result<CompiledBody, AdmissionError> {
         rs.define_at(&ports.enclosure_pressure, outside);
         body.add(rs.finish());
 
-        let (mut rn, _) = body.renal()?.parts();
-        let line: ReninSecretion<Defines<'_, Renal>> = rn.emit();
-        let stated =
-            rn.parameter::<Rate<Renin>>(ParameterKey::new("rn.renin-stated"), Admissible::nonnegative());
-        let rate = rn.kernel(|mut k| {
-            let value = k.parameter(&stated);
+        let (mut rn, ports) = body.renal()?.parts();
+        let (row, lumen) = rn.site_field::<Urinary, Pressure>("lumen pressure", Admissible::finite());
+        let stated = rn.site_parameter::<Urinary, Pressure>(
+            ParameterKey::new("rn.lumen-pressure"),
+            Admissible::finite(),
+        );
+        let value = rn.site_kernel(|mut k| {
+            let value = k.site_parameter(&stated);
             k.finish(value, rn.every_mode(), class)
         });
-        rn.define(&line.renin_secretion, rate);
+        rn.define_at(&row, value);
+        let tubular = ports.tubular(&mut rn);
+        let still = rn.edge_kernel(|mut k| {
+            let zero = k.zero::<Rate<Water>>();
+            k.finish(zero, rn.every_mode(), class)
+        });
+        rn.transfer_along(&tubular, still);
+        ng_renal::volume_answer(&mut rn, &ports, &lumen)?;
         body.add(rn.finish());
 
-        held_effect(&mut body, class)?;
+        receptors(&mut body, class)?;
 
         let (mut ns, ports) = body.nervous()?.parts();
         ng_nervous::vasopressin_drive(&mut ns, &ports)?;
@@ -253,8 +326,9 @@ struct Point {
     /// The blood's pressure in the right and the left atrium.
     atria: [f64; 2],
     chest: f64,
-    effect: f64,
-    renin_stated: f64,
+    /// What the adrenal's receptors hold of angiotensin II.
+    bound: f64,
+    /// What the endocrine card's memory of atrial wall stress holds.
     memory: f64,
     hour: u64,
     keys: Vec<(&'static str, f64)>,
@@ -265,8 +339,7 @@ impl Point {
         Self {
             atria: [site_of(RIGHT).2, site_of(LEFT).2],
             chest: CHEST_PRESSURE,
-            effect: EFFECT,
-            renin_stated: RENIN_STATED,
+            bound: BOUND,
             memory: MEMORY,
             hour: 0,
             keys: Vec::new(),
@@ -289,6 +362,11 @@ impl Point {
     fn volume(&self, site: &str) -> f64 {
         PARTIAL_VOLUME * self.amount(site, Species::Water)
     }
+    /// Angiotensin II's effect at the adrenal. Research 02: `E = eps theta / (1 + (eps - 1) theta)` with
+    /// `theta = B / R`, written in amounts.
+    fn effect(&self) -> f64 {
+        EFFICACY * self.bound / ((ADRENAL_SITES - self.bound) + EFFICACY * self.bound)
+    }
     fn key(&self, key: &str, stated: f64) -> f64 {
         (self.keys.iter())
             .find(|&&(named, _)| named == key)
@@ -303,6 +381,13 @@ fn site_of(site: &str) -> (&'static str, f64, f64, f64) {
 }
 
 fn held(site: &str, species: Species) -> f64 {
+    if let Some((_, water, _, sodium)) = LUMENS.into_iter().find(|&(key, ..)| key == site) {
+        return match species {
+            Species::Water => water,
+            Species::Sodium => sodium,
+            _ => panic!("the {site} holds no {species:?}"),
+        };
+    }
     let (_, water, _, scale) = site_of(site);
     if species == Species::Water {
         return water;
@@ -333,25 +418,53 @@ fn packet(body: &CompiledBody, point: &Point) -> Result<ParameterPacket<Syntheti
     let mut stated = Vec::new();
     let (p, s, whole) = (&mut packet, &mut stated, Binding::Body);
     for (site, pressure) in [(RIGHT, point.atria[0]), (LEFT, point.atria[1])] {
-        set::<Pressure>(p, s, "cv.pressure", Binding::Site(blood_site(site)?), pressure)?;
+        set::<Pressure>(p, s, "cv.pressure", Binding::Site(site_id(site)?), pressure)?;
     }
     for (site, _, pressure, _) in &SITES[2..] {
-        set::<Pressure>(p, s, "cv.pressure", Binding::Site(blood_site(site)?), *pressure)?;
+        set::<Pressure>(p, s, "cv.pressure", Binding::Site(site_id(site)?), *pressure)?;
     }
     for (site, weight) in [RIGHT, LEFT].into_iter().zip(ATRIAL_WEIGHTS) {
-        set::<Dimensionless>(p, s, "cv.atrial-weight", Binding::Site(blood_site(site)?), weight)?;
+        set::<Dimensionless>(p, s, "cv.atrial-weight", Binding::Site(site_id(site)?), weight)?;
     }
     let elsewhere = Binding::Network(Network::Vascular);
     set::<Dimensionless>(p, s, "cv.atrial-weight", elsewhere, 0.0)?;
     set::<Pressure>(p, s, "rs.chest-pressure", whole, point.chest)?;
+
     set::<Dimensionless>(
         p,
         s,
-        "rc.effect",
-        Binding::Site(blood_site(ARTERIES)?),
-        point.effect,
+        "rc.nerve-effect",
+        Binding::Site(site_id(NERVE)?),
+        NERVE_EFFECT,
     )?;
-    set::<Rate<Renin>>(p, s, "rn.renin-stated", whole, point.renin_stated)?;
+    for (site, total) in [(ARTERIES, ADRENAL_SITES), (GLOMERULUS, GLOMERULAR_SITES)] {
+        let here = Binding::Site(site_id(site)?);
+        set::<AngiotensinII>(p, s, "rc.angiotensin-ii-sites", here, total)?;
+    }
+    let blood = Binding::Network(Network::Vascular);
+    let (key, value) = ("rc.angiotensin-ii-on", RECEPTOR_ON);
+    set::<Affinity<Concentration<AngiotensinII>>>(p, s, key, blood, value)?;
+    set::<Rate<Dimensionless>>(p, s, "rc.angiotensin-ii-off", blood, RECEPTOR_OFF)?;
+    set::<Dimensionless>(p, s, "rc.angiotensin-ii-efficacy", blood, EFFICACY)?;
+
+    for (site, _, pressure, _) in LUMENS {
+        set::<Pressure>(p, s, "rn.lumen-pressure", Binding::Site(site_id(site)?), pressure)?;
+    }
+    let (key, value) = ("rn.renin-rate", RENIN_RATE);
+    set::<Rate<Renin>>(p, s, key, whole, point.key(key, value))?;
+    for (key, value) in [
+        ("rn.renin-sympathetic-gain", RENIN_NERVE_GAIN),
+        ("rn.renin-angiotensin-gain", RENIN_ANGIOTENSIN_GAIN),
+        ("rn.renin-macula-gain", RENIN_MACULA_GAIN),
+        ("rn.logistic-middle", MIDDLE),
+    ] {
+        set::<Dimensionless>(p, s, key, whole, point.key(key, value))?;
+    }
+    for (key, value) in [("rn.renin-sodium", RENIN_SODIUM), ("rn.renin-width", RENIN_WIDTH)] {
+        set::<Concentration<Sodium>>(p, s, key, whole, point.key(key, value))?;
+    }
+    let (key, value) = ("rn.peritubular-pressure-speed", PRESSURE_SPEED);
+    set::<Rate<Dimensionless>>(p, s, key, whole, point.key(key, value))?;
 
     for (key, value) in [
         ("ns.avp-threshold", DRIVE_THRESHOLD),
@@ -415,8 +528,7 @@ fn packet(body: &CompiledBody, point: &Point) -> Result<ParameterPacket<Syntheti
     set::<Rate<Vasopressin>>(p, s, key, whole, point.key(key, value))?;
     // No two of the fixture's own values are alike, so a law that reads another's key or site gives another rate.
     let base = Point::base();
-    let own = (base.atria, base.chest, base.effect, base.renin_stated);
-    if point.keys.is_empty() && (point.atria, point.chest, point.effect, point.renin_stated) == own {
+    if point.keys.is_empty() && (point.atria, point.chest) == (base.atria, base.chest) {
         for (at, value) in stated.iter().enumerate() {
             assert!(
                 !stated[at + 1..].contains(value),
@@ -427,10 +539,17 @@ fn packet(body: &CompiledBody, point: &Point) -> Result<ParameterPacket<Syntheti
 
     let start = |kind: RowKind| match kind {
         RowKind::Amount {
-            space: Space::Bound, ..
+            site,
+            space: Space::Bound,
+            species: Species::AngiotensinII,
+        } if site.key() == ARTERIES => point.bound,
+        RowKind::Amount {
+            space: Space::Bound | Space::Cleft,
+            ..
         } => BOUND,
         RowKind::Amount { site, species, .. } => point.amount(site.key(), species),
-        RowKind::Memory(_) => point.memory,
+        RowKind::Memory(slot) if slot.law.local == WALL_STRESS_MEMORY => point.memory,
+        RowKind::Memory(_) => PRESSURE_MEMORY,
         RowKind::Algebraic(_) => 0.0,
     };
     packet.start_rest(body, start, NOTE)?;
@@ -507,10 +626,19 @@ impl Read {
                 if site.key() == at && species == of && space != Space::Bound)
         })]
     }
+    /// The rate of what a site's receptors hold bound of a species, where the fixture gives them a pool.
+    fn taken(&self, at: &str, of: Species) -> Option<f64> {
+        let found = self.rows.iter().position(|&kind| {
+            matches!(kind, RowKind::Amount { site, space: Space::Bound, species }
+                if site.key() == at && species == of)
+        });
+        found.map(|row| self.rates[row])
+    }
     fn memory_rate(&self) -> f64 {
-        self.rates[self.row("the wall stress memory", |kind| {
-            matches!(kind, RowKind::Memory(_))
-        })]
+        self.rates[self.row(
+            "the wall stress memory",
+            |kind| matches!(kind, RowKind::Memory(slot) if slot.law.local == WALL_STRESS_MEMORY),
+        )]
     }
     fn field(&self, local: &str) -> f64 {
         self.held[self.row(local, |kind| {
@@ -623,7 +751,7 @@ fn drive(point: &Point) -> [f64; 2] {
 /// Research 14: `R = R0 (1 + S_A E_AT1) smooth_max(c_K - K0, 0, w) / dK`.
 fn aldosterone(point: &Point) -> [f64; 2] {
     let potassium = point.amount(ARTERIES, Species::Potassium) / point.volume(ARTERIES);
-    let gain = ALDOSTERONE_RATE * (1.0 + ALDOSTERONE_GAIN * point.effect);
+    let gain = ALDOSTERONE_RATE * (1.0 + ALDOSTERONE_GAIN * point.effect());
     above(potassium, POTASSIUM_THRESHOLD, POTASSIUM_WIDTH, POTASSIUM_SCALE).map(|term| gain * term)
 }
 
@@ -666,44 +794,65 @@ const ABOVE_OPERATIONS: u32 = 10;
 /// it and the drive's own row.
 const DRIVE_OPERATIONS: u32 = 14 + 2 + 1 + 3 + ABOVE_OPERATIONS + 1;
 
+/// The rate is the renal card's own law, whose form that card's fixture reads. Here the law's `R0` moves it.
 #[test]
 fn renin_enters_at_the_rate_arrow_98_states() -> Result<(), InitializationFailure> {
     let body = bench()?;
-    for stated in [RENIN_STATED, 2.5] {
-        let point = Point {
-            renin_stated: stated,
-            ..Point::base()
-        };
-        let entering = read(&body, &point)?.rate(GLOMERULUS, Species::Renin);
+    let mut rates = Vec::new();
+    for scale in [RENIN_RATE, 2.5] {
+        let read = read(&body, &Point::base().with("rn.renin-rate", scale))?;
+        let stated = read.field("renin_secretion");
+        let entering = read.rate(GLOMERULUS, Species::Renin);
         near("renin's secretion", entering, [stated, stated], 1);
+        rates.push(stated);
     }
+    assert!(0.0 < rates[0], "arrow 98 states no renin: {rates:?}");
+    rising("arrow 98's rate as the renal law's `R0` rises", &rates);
     Ok(())
 }
 
 /// Research 14: `k c`, a volume clearance times the concentration, and the volume is the water's amount times the
-/// schema's partial volume.
-fn leaves_by_volume(hormone: Species, clearance: f64) -> Result<(), InitializationFailure> {
+/// schema's partial volume. Where the site's receptors bind the hormone, what they take up leaves the free pool and
+/// stays at the site, so the clearance is the fall of the free and the bound pool together: two more sums, on the
+/// clearance and on what the receptors take up.
+fn leaves_by_volume(hormone: Species, clearance: f64, binds: bool) -> Result<(), InitializationFailure> {
     let body = bench()?;
     for (amount, water) in [(held(ARTERIES, hormone), 16.0), (0.5, 100.0), (40.0, 2.0)] {
         let point = Point::base()
             .holding(ARTERIES, hormone, amount)
             .holding(ARTERIES, Species::Water, water);
         let want = clearance * (amount / (PARTIAL_VOLUME * water));
-        let leaving = -read(&body, &point)?.rate(ARTERIES, hormone);
-        near(&format!("{hormone:?}'s clearance"), leaving, [want, want], 3);
+        let read = read(&body, &point)?;
+        let free = read.rate(ARTERIES, hormone);
+        let taken = read.taken(ARTERIES, hormone);
+        assert_eq!(
+            taken.is_some_and(|taken| taken.abs() > 0.0),
+            binds,
+            "what the arteries' receptors take up of {hormone:?} is {taken:?}"
+        );
+        let (leaving, size, operations) = match taken {
+            Some(taken) => (-(free + taken), want + taken.abs(), 5),
+            None => (-free, want, 3),
+        };
+        near(
+            &format!("{hormone:?}'s clearance"),
+            leaving,
+            [want, size],
+            operations,
+        );
     }
     Ok(())
 }
 
 #[test]
 fn renin_leaves_at_its_volume_clearance_times_its_concentration() -> Result<(), InitializationFailure> {
-    leaves_by_volume(Species::Renin, RENIN_CLEARANCE)
+    leaves_by_volume(Species::Renin, RENIN_CLEARANCE, false)
 }
 
 #[test]
 fn angiotensin_ii_leaves_at_its_volume_clearance_times_its_concentration() -> Result<(), InitializationFailure>
 {
-    leaves_by_volume(Species::AngiotensinII, ANGIOTENSIN_CLEARANCE)
+    leaves_by_volume(Species::AngiotensinII, ANGIOTENSIN_CLEARANCE, true)
 }
 
 /// Research 14: `k_A c_R V`, with `c_R` renin's concentration in the pulmonary bed's plasma and `V` that plasma's
@@ -727,8 +876,9 @@ fn angiotensin_ii_is_made_at_its_rate_for_each_renin_times_the_renin_its_plasma_
 }
 
 /// Two for the concentration, the term above the threshold, one for the rate and four for the gain's factor, which
-/// the law writes as two terms, and one for the row the effect is read through.
-const ALDOSTERONE_OPERATIONS: u32 = 2 + ABOVE_OPERATIONS + 1 + 4 + 1;
+/// the law writes as two terms, four for the effect of the adrenal's occupancy, and one for the row the effect is
+/// read through.
+const ALDOSTERONE_OPERATIONS: u32 = 2 + ABOVE_OPERATIONS + 1 + 4 + 4 + 1;
 
 #[test]
 fn aldosterone_enters_at_research_14s_form() -> Result<(), InitializationFailure> {
@@ -738,11 +888,11 @@ fn aldosterone_enters_at_research_14s_form() -> Result<(), InitializationFailure
         base.clone(),
         base.clone().holding(ARTERIES, Species::Potassium, 0.8),
         Point {
-            effect: 0.0,
+            bound: 0.0,
             ..base.clone()
         }
         .holding(ARTERIES, Species::Potassium, 12.0),
-        Point { effect: 0.9, ..base }.holding(ARTERIES, Species::Water, 40.0),
+        Point { bound: 18.0, ..base }.holding(ARTERIES, Species::Water, 40.0),
     ];
     for point in points {
         let entering = read(&body, &point)?.rate(VEINS, Species::Aldosterone);
@@ -771,14 +921,16 @@ fn aldosterone_rises_as_the_adrenals_potassium_rises_alone() -> Result<(), Initi
 #[test]
 fn aldosterone_rises_as_angiotensin_iis_effect_rises_alone() -> Result<(), InitializationFailure> {
     let body = bench()?;
-    let mut rates = Vec::new();
-    for effect in [0.0, 0.45, 0.9] {
+    let (mut effects, mut rates) = (Vec::new(), Vec::new());
+    for bound in [0.0, BOUND, 18.0] {
         let point = Point {
-            effect,
+            bound,
             ..Point::base()
         };
+        effects.push(point.effect());
         rates.push(read(&body, &point)?.rate(VEINS, Species::Aldosterone));
     }
+    rising("angiotensin II's effect at the adrenal", &effects);
     rising("aldosterone's secretion", &rates);
     Ok(())
 }
