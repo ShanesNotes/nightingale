@@ -154,3 +154,252 @@ path = "crates/ng-nervous/src/vasopressin_drive.rs"
 old = '''FixedAcid, DietBase, Calcium, Magnesium, Phosphate'''
 new = '''FixedAcid, DietBase, Calcium, Magnesium'''
 test = "-p ng-validate --test volume_hormones_laws arrow_89s_drive_is_research_14s_form"
+
+[[mutant]]
+name = "body-17-angiotensin-ii-crosses-the-wall-up-its-concentration"
+path = "crates/ng-fluids/src/shared.rs"
+old = '''let difference = k.subtract(inside, outside);'''
+new = '''let difference = k.subtract(outside, inside);'''
+test = "-p ng-validate --test volume_hormones_kidney angiotensin_ii_crosses_each_capillary_wall_down_its_concentration"
+
+[[mutant]]
+name = "body-17-aldosterone-crosses-the-wall-on-the-plasmas-water-alone"
+path = "crates/ng-fluids/src/shared.rs"
+old = '''let (held, solvent) = (k.at_site(&route.to_amount()), k.at_site(&water.to_amount()));'''
+new = '''let (held, solvent) = (k.at_site(&route.to_amount()), k.at_site(&water.from_amount()));'''
+test = "-p ng-validate --test volume_hormones_kidney aldosterone_crosses_each_capillary_wall_down_its_concentration"
+
+[[mutant]]
+name = "body-17-natriuretic-peptide-crosses-at-twice-the-walls-conductance"
+path = "crates/ng-fluids/src/shared.rs"
+old = '''let open = k.site_parameter(wall);'''
+new = '''let open = k.site_parameter(wall);
+        let open = k.add(open, open);'''
+test = "-p ng-validate --test volume_hormones_kidney the_natriuretic_peptide_crosses_each_capillary_wall_down_its_concentration"
+
+[[mutant]]
+name = "body-17-angiotensin-ii-binding-runs-backwards"
+path = "crates/ng-receptor/src/shared.rs"
+old = '''let net = k.subtract(binding, unbinding);'''
+new = '''let net = k.subtract(unbinding, binding);'''
+test = "-p ng-validate --test volume_hormones_kidney angiotensin_ii_binds_by_mass_action_on_its_plasma_concentration"
+
+[[mutant]]
+name = "body-17-aldosterone-unbinds-into-its-bound-pool"
+path = "crates/ng-receptor/src/shared.rs"
+old = '''let unbinding = k.relax(bound, zero, leaving);'''
+new = '''let unbinding = k.relax(zero, bound, leaving);'''
+test = "-p ng-validate --test volume_hormones_kidney aldosterone_binds_by_mass_action_on_its_plasma_concentration"
+
+[[mutant]]
+name = "body-17-natriuretic-peptide-binds-more-as-its-sites-fill"
+path = "crates/ng-receptor/src/shared.rs"
+old = '''let empty = k.subtract(sites, bound);
+        let meeting = k.multiply(free, empty);'''
+new = '''let empty = k.add(sites, bound);
+        let meeting = k.multiply(free, empty);'''
+test = "-p ng-validate --test volume_hormones_kidney the_natriuretic_peptide_binds_by_mass_action_on_its_plasma_concentration"
+
+[[mutant]]
+name = "body-17-angiotensin-ii-effect-is-over-every-site"
+path = "crates/ng-receptor/src/shared.rs"
+old = '''let whole = k.add(empty, weighted);'''
+new = '''let whole = k.add(empty, bound);'''
+test = "-p ng-validate --test volume_hormones_kidney angiotensin_iis_effect_is_research_02s_form_of_its_occupancy"
+
+[[mutant]]
+name = "body-17-aldosterone-effect-is-its-empty-sites"
+path = "crates/ng-receptor/src/shared.rs"
+old = '''let ratio = k.divide(weighted, whole);'''
+new = '''let ratio = k.divide(empty, whole);'''
+test = "-p ng-validate --test volume_hormones_kidney aldosterones_effect_is_research_02s_form_of_its_occupancy"
+
+[[mutant]]
+name = "body-17-natriuretic-peptide-effect-weighs-its-efficacy-twice"
+path = "crates/ng-receptor/src/shared.rs"
+old = '''let weighted = k.scale(bound, eps);'''
+new = '''let weighted = k.scale(bound, eps);
+        let weighted = k.scale(weighted, eps);'''
+test = "-p ng-validate --test volume_hormones_kidney the_natriuretic_peptides_effect_is_research_02s_form_of_its_occupancy"
+
+[[mutant]]
+name = "body-17-filtration-clock-cosine-is-the-sine"
+path = "crates/ng-renal/src/filtration.rs"
+old = '''(&day_cosine, cosine)'''
+new = '''(&day_cosine, sine)'''
+test = "-p ng-validate --test volume_hormones_kidney between_two_times_of_day_filtration_differs_only_by_the_clocks_factor_on_its_coefficient"
+
+[[mutant]]
+name = "body-17-filtration-clock-sine-is-the-cosine"
+path = "crates/ng-renal/src/filtration.rs"
+old = '''(&day_sine, sine)'''
+new = '''(&day_sine, cosine)'''
+test = "-p ng-validate --test volume_hormones_kidney filtration_is_the_slices_form_scaled_by_the_clock_at_four_times_of_day"
+
+[[mutant]]
+name = "body-17-filtration-clock-terms-leave-the-flow"
+path = "crates/ng-renal/src/filtration.rs"
+old = '''flow = k.add(flow, term);'''
+new = '''flow = k.subtract(flow, term);'''
+test = "-p ng-validate --test volume_hormones_kidney filtration_is_the_slices_form_scaled_by_the_clock_at_four_times_of_day"
+
+[[mutant]]
+name = "body-17-pressure-memory-leaves-the-pressure"
+path = "crates/ng-renal/src/volume_answer.rs"
+old = '''let off = k.deviation(seen, held);'''
+new = '''let off = k.deviation(seen, held);
+        let none = k.zero();
+        let off = k.subtract(none, off);'''
+test = "-p ng-validate --test volume_hormones_kidney the_pressure_memory_follows_the_bloods_pressure_at_the_tubules_bed"
+
+[[mutant]]
+name = "body-17-pressure-memory-reads-the-glomerular-bed"
+path = "crates/ng-renal/src/volume_answer.rs"
+old = '''let each = rn.site_kernel::<Beds<Tubule>, _, _>(|mut k| {'''
+new = '''let each = rn.site_kernel::<Beds<Glomerulus>, _, _>(|mut k| {'''
+test = "-p ng-validate --test volume_hormones_kidney the_pressure_memory_reads_the_tubules_bed_and_no_other_site"
+
+[[mutant]]
+name = "body-17-sodium-reclaim-rises-with-the-pressure-memory"
+path = "crates/ng-renal/src/volume_answer.rs"
+old = '''let below = k.deviation(center, held);'''
+new = '''let below = k.deviation(center, held);
+        let none = k.zero();
+        let below = k.subtract(none, below);'''
+test = "-p ng-validate --test volume_hormones_kidney sodiums_reclaim_falls_as_the_pressure_memory_rises_alone"
+
+[[mutant]]
+name = "body-17-sodium-reclaim-adds-the-logistics-middle"
+path = "crates/ng-renal/src/volume_answer.rs"
+old = '''let shift = k.subtract(opened, half);'''
+new = '''let shift = k.add(opened, half);'''
+test = "-p ng-validate --test volume_hormones_kidney sodium_is_reclaimed_at_research_14s_form_on_each_edge"
+
+[[mutant]]
+name = "body-17-sodium-reclaim-falls-with-angiotensin-ii"
+path = "crates/ng-renal/src/volume_answer.rs"
+old = '''let by_angiotensin = k.add(by_pressure, term);'''
+new = '''let by_angiotensin = k.subtract(by_pressure, term);'''
+test = "-p ng-validate --test volume_hormones_kidney sodiums_reclaim_rises_as_angiotensin_iis_effect_rises_alone"
+
+[[mutant]]
+name = "body-17-sodium-reclaim-drops-aldosterones-term"
+path = "crates/ng-renal/src/volume_answer.rs"
+old = '''let by_aldosterone = k.add(by_angiotensin, term);'''
+new = '''let term = k.subtract(term, term);
+        let by_aldosterone = k.add(by_angiotensin, term);'''
+test = "-p ng-validate --test volume_hormones_kidney sodiums_reclaim_rises_as_aldosterones_effect_rises_alone"
+
+[[mutant]]
+name = "body-17-sodium-reclaim-rises-with-the-natriuretic-peptide"
+path = "crates/ng-renal/src/volume_answer.rs"
+old = '''k.subtract(by_aldosterone, term)'''
+new = '''k.add(by_aldosterone, term)'''
+test = "-p ng-validate --test volume_hormones_kidney sodiums_reclaim_falls_as_the_natriuretic_peptides_effect_rises_alone"
+
+[[mutant]]
+name = "body-17-sodium-reclaim-swaps-its-angiotensin-and-aldosterone-gains"
+path = "crates/ng-renal/src/volume_answer.rs"
+old = '''k.parameter(&self.angiotensin.0),
+            k.downstream(&self.angiotensin.1),
+        );
+        let by = k.scale(gain, at1);
+        let term = k.scale(by_pressure, by);
+        let by_angiotensin = k.add(by_pressure, term);
+        let (gain, mr) = (
+            k.parameter(&self.aldosterone.0),'''
+new = '''k.parameter(&self.aldosterone.0),
+            k.downstream(&self.angiotensin.1),
+        );
+        let by = k.scale(gain, at1);
+        let term = k.scale(by_pressure, by);
+        let by_angiotensin = k.add(by_pressure, term);
+        let (gain, mr) = (
+            k.parameter(&self.angiotensin.0),'''
+test = "-p ng-validate --test volume_hormones_kidney sodium_is_reclaimed_at_research_14s_form_on_each_edge"
+
+[[mutant]]
+name = "body-17-potassium-secretion-falls-with-aldosterone"
+path = "crates/ng-renal/src/volume_answer.rs"
+old = '''let by_aldosterone = k.add(plain, term);'''
+new = '''let by_aldosterone = k.subtract(plain, term);'''
+test = "-p ng-validate --test volume_hormones_kidney potassiums_secretion_rises_as_aldosterones_effect_rises_alone"
+
+[[mutant]]
+name = "body-17-potassium-secretion-falls-with-the-plasmas-potassium"
+path = "crates/ng-renal/src/volume_answer.rs"
+old = '''let ratio = k.divide(seen, reference);'''
+new = '''let ratio = k.divide(reference, seen);'''
+test = "-p ng-validate --test volume_hormones_kidney potassiums_secretion_rises_as_the_plasmas_potassium_rises_alone"
+
+[[mutant]]
+name = "body-17-potassium-secretion-falls-with-delivery"
+path = "crates/ng-renal/src/volume_answer.rs"
+old = '''let off = k.subtract(delivered, usual);'''
+new = '''let off = k.subtract(usual, delivered);'''
+test = "-p ng-validate --test volume_hormones_kidney potassiums_secretion_rises_as_more_is_delivered_alone"
+
+[[mutant]]
+name = "body-17-potassium-secretion-swaps-its-floor-and-width"
+path = "crates/ng-renal/src/volume_answer.rs"
+old = '''let (least, width) = (k.parameter(&self.least), k.parameter(&self.width));'''
+new = '''let (least, width) = (k.parameter(&self.width), k.parameter(&self.least));'''
+test = "-p ng-validate --test volume_hormones_kidney potassiums_reclaim_is_its_crossing_less_research_14s_secretion_on_each_edge"
+
+[[mutant]]
+name = "body-17-potassium-secretion-enters-the-plasma"
+path = "crates/ng-renal/src/volume_answer.rs"
+old = '''k.subtract(back, secreted)'''
+new = '''k.add(back, secreted)'''
+test = "-p ng-validate --test volume_hormones_kidney potassiums_reclaim_is_its_crossing_less_research_14s_secretion_on_each_edge"
+
+[[mutant]]
+name = "body-17-chloride-pairs-potassiums-crossing-and-not-its-net-rate"
+path = "crates/ng-renal/src/volume_answer.rs"
+old = '''let beside = secretion.net(&mut k, &transport, &sodium, &potassium);'''
+new = '''let beside = transport.crossing(&mut k, &sodium, &potassium);'''
+test = "-p ng-validate --test volume_hormones_kidney on_each_edge_chloride_is_reclaimed_at_sodiums_rate_plus_potassiums_net_rate"
+
+[[mutant]]
+name = "body-17-renin-falls-as-the-macula-densa-sees-less-sodium"
+path = "crates/ng-renal/src/renin.rs"
+old = '''let below = k.subtract(center, seen);'''
+new = '''let below = k.subtract(seen, center);'''
+test = "-p ng-validate --test volume_hormones_kidney renin_rises_as_the_macula_densa_sees_less_sodium_alone"
+
+[[mutant]]
+name = "body-17-renin-adds-the-logistics-middle"
+path = "crates/ng-renal/src/renin.rs"
+old = '''let shift = k.subtract(opened, half);'''
+new = '''let shift = k.add(opened, half);'''
+test = "-p ng-validate --test volume_hormones_kidney renin_is_secreted_at_research_14s_form"
+
+[[mutant]]
+name = "body-17-renin-drops-the-nerves-term"
+path = "crates/ng-renal/src/renin.rs"
+old = '''let raised = k.add(most, term);'''
+new = '''let term = k.subtract(term, term);
+        let raised = k.add(most, term);'''
+test = "-p ng-validate --test volume_hormones_kidney renin_rises_as_norepinephrines_effect_at_the_junction_rises_alone"
+
+[[mutant]]
+name = "body-17-renin-rises-with-angiotensin-ii"
+path = "crates/ng-renal/src/renin.rs"
+old = '''let value = k.subtract(raised, term);'''
+new = '''let value = k.add(raised, term);'''
+test = "-p ng-validate --test volume_hormones_kidney renin_falls_as_angiotensin_iis_effect_at_the_glomerular_bed_rises_alone"
+
+[[mutant]]
+name = "body-17-renin-swaps-its-nerve-and-angiotensin-gains"
+path = "crates/ng-renal/src/renin.rs"
+old = '''let (gain, nerve) = (k.parameter(&sympathetic), k.at_junction(&beta));
+        let by = k.scale(gain, nerve);
+        let term = k.scale(most, by);
+        let raised = k.add(most, term);
+        let (gain, fed_back) = (k.parameter(&angiotensin), k.at_site_in(&at1));'''
+new = '''let (gain, nerve) = (k.parameter(&angiotensin), k.at_junction(&beta));
+        let by = k.scale(gain, nerve);
+        let term = k.scale(most, by);
+        let raised = k.add(most, term);
+        let (gain, fed_back) = (k.parameter(&sympathetic), k.at_site_in(&at1));'''
+test = "-p ng-validate --test volume_hormones_kidney renin_is_secreted_at_research_14s_form"
