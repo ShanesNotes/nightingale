@@ -527,6 +527,23 @@ fn a_meal_leaves_the_lumens_only_by_absorption_chyle_and_the_fecal_exit() {
     let gut_out = glucose(circulation, ("gut bed", "portal vein"));
     let portal_out = glucose(sinusoids, ("portal vein", "liver bed"));
     let liver_in = glucose(sinusoids, ("systemic arteries", "liver bed"));
+    let across_the_wall = |local: &'static str| {
+        let law = LawName {
+            owner: Fluids::CARD,
+            local,
+        };
+        let found: Vec<ColumnId> = (every_column(body).into_iter())
+            .filter(|column| body.columns()[column.index()].origin() == law)
+            .filter(|column| {
+                count(body, *column, |site, species, space| {
+                    RowKind::Amount { site, species, space } == gut
+                }) != 0.0
+            })
+            .collect();
+        assert_eq!(found.len(), 1, "{law:?} at the gut bed's plasma glucose");
+        found[0]
+    };
+    let (exchanged, filtered) = (across_the_wall("exchange glucose"), across_the_wall("starling"));
     let into = |column: ColumnId, kind: RowKind| {
         let on = count(body, column, |site, species, space| {
             RowKind::Amount { site, species, space } == kind
@@ -551,7 +568,7 @@ fn a_meal_leaves_the_lumens_only_by_absorption_chyle_and_the_fecal_exit() {
         let moved = columns.iter().map(|column| into(*column, kind)).sum::<f64>();
         (change - moved, bound(&fed) + bound(&steady))
     };
-    let (gut_residual, gut_bound) = closes(gut, &[absorbed, gut_in, gut_out]);
+    let (gut_residual, gut_bound) = closes(gut, &[absorbed, gut_in, gut_out, exchanged, filtered]);
     let (portal_residual, portal_bound) = closes(portal, &[gut_out, portal_out]);
     let (from_portal, from_arteries) = (into(portal_out, liver), into(liver_in, liver));
     let taken = into(gut_in, gut);
