@@ -566,24 +566,16 @@ fn each_hold_names_the_ticket_that_releases_it_and_its_body_01_line() {
         MT Route("bone bed glucose feed") Ticket(16, "MT") 01:FU-05
         MT Route("bone bed fatty acid feed") Ticket(16, "MT") 01:FU-15
         MT Route("bone bed cell water out") Ticket(17, "FL") 01:WA-08, 01:RL-17
-        MT Pool(Glucose, Interstitium, Class(CapillaryBed)) Ticket(9, "FL") 01:FL-02, 01:SP-05
         MT Pool(FattyAcids, Interstitium, Class(CapillaryBed)) Ticket(9, "FL") 01:FL-02, 01:SP-08
-        MT Pool(Lactate, Interstitium, Class(CapillaryBed)) Ticket(9, "FL") 01:FL-02, 01:SP-12
         MT Pool(Triglyceride, Cells, Tissue(Fat)) Ticket(16, "MT") 01:FU-14, 01:RL-16
         MT Pool(Glycerol, Cells, Tissue(Fat)) Ticket(16, "MT") 01:FU-14
         HP Route("insulin first pass") Ticket(15, "HP") 01:HP-06, 01:HO-01
         HP Route("albumin synthesis") Ticket(21, "HP") 01:BP-12, 01:HP-05, 01:RL-21
         HP Route("albumin loss") Ticket(21, "HP") 01:BP-14, 01:HP-05, 01:RL-21
         HP Route("fixed acid made") Ticket(18, "HP") 01:FA-01, 01:HP-04
-        HP Pool(Glycerol, Cells, Tissue(Liver)) Ticket(14, "HP") 01:FU-19
-        HP Pool(AminoAcids, Cells, Tissue(Liver)) Ticket(14, "HP") 01:FU-23
-        HP Pool(Urea, Cells, Tissue(Liver)) Ticket(14, "HP") 01:NI-04, 01:RL-14
-        HP Pool(Glycogen, Cells, Tissue(Liver)) Ticket(14, "HP") 01:FU-03, 01:RL-14
         HP Pool(Ketones, Cells, Tissue(Liver)) Ticket(16, "HP") 01:RD-07, 01:FU-16..FU-17, 01:RL-16
         HP Pool(Ketones, Cells, Besides(Liver)) Ticket(16, "MT") 01:RD-07, 01:FU-18, 01:RL-16
-        HP Pool(Glycerol, Interstitium, Class(CapillaryBed)) Ticket(14, "FL") 01:FL-02, 01:SP-09
         HP Pool(Ketones, Interstitium, Class(CapillaryBed)) Ticket(16, "FL") 01:FL-02, 01:SP-13
-        HP Pool(Urea, Interstitium, Class(CapillaryBed)) Ticket(14, "FL") 01:FL-02, 01:SP-14
         HC Route("hemoglobin production") Ticket(21, "HC") 01:BP-01, 01:RL-21
         HC Route("hemoglobin destruction") Ticket(21, "HC") 01:BP-03, 01:RL-21
         HC Pool(Iron, Cells, Tissue(Liver)) Ticket(21, "HC") 01:BP-07..BP-08, 01:RL-21
@@ -642,10 +634,11 @@ fn the_hold_table_is_the_compiled_bodys_coverage_manifest_row_for_row() -> Resul
         HOLD_TABLE.len() - routes
     );
     expect![[r#"
-        holds 121: routes 64, pools 57
-        by card {"BC": 18, "EN": 25, "GI": 7, "HC": 6, "HP": 13, "MS": 14, "MT": 38}
-        by ticket {"09": 3, "14": 6, "15": 9, "16": 36, "17": 34, "18": 6, "19": 14, "20": 3, "21": 9, "kept": 1}
-    "#]].assert_eq(&pin);
+        holds 113: routes 64, pools 49
+        by card {"BC": 18, "EN": 25, "GI": 7, "HC": 6, "HP": 7, "MS": 14, "MT": 36}
+        by ticket {"09": 1, "15": 9, "16": 36, "17": 34, "18": 6, "19": 14, "20": 3, "21": 9, "kept": 1}
+    "#]]
+    .assert_eq(&pin);
     Ok(())
 }
 
@@ -874,16 +867,123 @@ fn fl_crosses_each_wall_with_only_the_species_body_01_gives_it() -> Result<(), A
         capillary wall: Potassium by {"exchange potassium", "starling"} at 11 beds
         capillary wall: Chloride by {"exchange chloride", "starling"} at 11 beds
         capillary wall: Albumin by {"exchange albumin", "starling"} at 11 beds
-        capillary wall: AminoAcids by {"starling"} at 11 beds
+        capillary wall: Glucose by {"exchange glucose", "starling"} at 11 beds
+        capillary wall: Glycerol by {"exchange glycerol", "starling"} at 11 beds
+        capillary wall: AminoAcids by {"exchange amino acids", "starling"} at 11 beds
+        capillary wall: Lactate by {"exchange lactate", "starling"} at 11 beds
+        capillary wall: Urea by {"exchange urea", "starling"} at 11 beds
+        cell membrane: Urea by {"cell membrane urea"} at 1 beds
         lymph: Water by {"lymph"} at 11 beds
         lymph: Sodium by {"lymph"} at 11 beds
         lymph: Potassium by {"lymph"} at 11 beds
         lymph: Chloride by {"lymph"} at 11 beds
         lymph: Albumin by {"lymph"} at 11 beds
+        lymph: Glucose by {"lymph"} at 11 beds
         lymph: Triglyceride by {"lymph"} at 11 beds
+        lymph: Glycerol by {"lymph"} at 11 beds
         lymph: AminoAcids by {"lymph"} at 11 beds
+        lymph: Lactate by {"lymph"} at 11 beds
+        lymph: Urea by {"lymph"} at 11 beds
     "#]]
     .assert_eq(&(pin.join("\n") + "\n"));
+    Ok(())
+}
+
+const WALL_SOLUTES: [(Species, &str); 5] = [
+    (Species::Glucose, "glucose"),
+    (Species::Lactate, "lactate"),
+    (Species::Glycerol, "glycerol"),
+    (Species::Urea, "urea"),
+    (Species::AminoAcids, "amino acids"),
+];
+
+type Moved = Vec<(&'static str, Space, Species, i64)>;
+
+#[test]
+fn five_solutes_cross_every_wall_and_urea_alone_passes_the_filter_and_crosses_the_livers_cells_by_fl()
+-> Result<(), AdmissionError> {
+    let body = whole_body()?;
+    let law = |owner: &str, local: &str| -> Vec<Moved> {
+        let mut columns: Vec<Moved> = (body.columns().iter())
+            .filter(|column| column.origin().owner == owner && column.origin().local == local)
+            .map(|column| {
+                let mut moved: Moved = (column.terms().iter())
+                    .map(|&(row, count)| {
+                        let (site, space, species) = pool_of(&body, row);
+                        (site.key(), space, species, count)
+                    })
+                    .collect();
+                moved.sort_unstable();
+                moved
+            })
+            .collect();
+        columns.sort_unstable();
+        columns
+    };
+    let carrying = |columns: &[Moved], species: Species| {
+        (columns.iter())
+            .filter(|moved| moved.iter().any(|end| end.2 == species))
+            .count()
+    };
+    let (starling, lymph) = (law(Fluids::CARD, "starling"), law(Fluids::CARD, "lymph"));
+    let filter = law(Renal::CARD, "filtration");
+    for (species, name) in WALL_SOLUTES {
+        let urea = species == Species::Urea;
+        let mut walls: Vec<Moved> = (BEDS.iter())
+            .map(|&bed| {
+                vec![
+                    (bed, Space::Plasma, species, -1),
+                    (bed, Space::Interstitium, species, 1),
+                ]
+            })
+            .collect();
+        walls.sort_unstable();
+        assert_eq!(
+            law(Fluids::CARD, &format!("exchange {name}")),
+            walls,
+            "{name} across the capillary walls"
+        );
+        assert_eq!(
+            (carrying(&starling, species), carrying(&lymph, species)),
+            (BEDS.len(), BEDS.len()),
+            "{name} as cargo of the walls' water and of the lymph"
+        );
+        let membrane: Moved = vec![
+            ("liver bed", Space::Interstitium, species, -1),
+            ("liver bed", Space::Cells, species, 1),
+        ];
+        let by = |card: &str| law(card, &format!("cell membrane {name}"));
+        let (crosses, stands_back) = if urea {
+            (Fluids::CARD, Hepatic::CARD)
+        } else {
+            (Hepatic::CARD, Fluids::CARD)
+        };
+        assert_eq!(
+            (by(crosses), by(stands_back)),
+            (vec![membrane], Vec::new()),
+            "{name} across the liver's cell membrane by {crosses}"
+        );
+        assert_eq!(
+            carrying(&filter, species),
+            usize::from(urea),
+            "{name} through the filter"
+        );
+    }
+    let reclaim = law(Renal::CARD, "reclaim urea");
+    let mut lumens: Vec<&str> = (reclaim.iter().flatten())
+        .filter(|end| end.1 == Space::Lumen)
+        .map(|end| end.0)
+        .collect();
+    lumens.sort_unstable();
+    assert_eq!(
+        lumens,
+        ["collecting duct", "renal tubule"],
+        "the urea reclaim's edges"
+    );
+    assert!(
+        (reclaim.iter().flatten()).all(|end| end.2 == Species::Urea),
+        "the urea reclaim moves {reclaim:?}"
+    );
     Ok(())
 }
 
@@ -1014,10 +1114,10 @@ fn the_whole_body_holds_its_rows_columns_and_digests() -> Result<(), AdmissionEr
         hex(stated),
     );
     expect![[r#"
-        rows 1489 {"algebraic": 206, "amount": 1264, "memory": 19}, columns 1512, jacobian nonzeros 10720, blocks 403, largest block 764, parameter slots 842, conserved combinations 373, held pools 306, held route columns 64
-        model hash 7ddb13f990f741cc2bacbf845e295ea16b67962afc7def05945e0fb89f36a190
-        conserved basis bb674ae85fc113eeefbd90c2cc156401a0696bcb43e3d6206b2888648a7f16d3
-        stated packet a2d63abcb0b8b32f1fb145c0c51b718c487d20f1514d9f842c702d76bee454b8
+        rows 1489 {"algebraic": 206, "amount": 1264, "memory": 19}, columns 1668, jacobian nonzeros 11356, blocks 352, largest block 822, parameter slots 870, conserved combinations 320, held pools 258, held route columns 64
+        model hash 06e580a1c3bde6c60d39cdcf40230422bb2cbb9bd780f9cfc2a773a0c1f3b76d
+        conserved basis baa7671b56902608eff98c80a796515eb49e898b65ac3fd15a2ffd9eb2fa62a5
+        stated packet 8a4f37b361e76af5b3925e1705220a98a98309b462e540232729417920fcae43
     "#]].assert_eq(&pin);
     Ok(())
 }
@@ -1268,6 +1368,7 @@ fn the_bodys_own_drift_bounds_are_its_stated_ones() -> Result<(), AdmissionError
         species: [(Species, f64); 7],
         elements: [(Element, f64); 3],
         payer_hydrogen: f64,
+        liver_hydrogen: f64,
     }
     impl DriftTable for Stated {
         fn names(&self, species: Species) -> bool {
@@ -1284,6 +1385,9 @@ fn the_bodys_own_drift_bounds_are_its_stated_ones() -> Result<(), AdmissionError
                     .all(|site| matches!(site.key(), "coronary bed" | "muscle bed"))
             {
                 return Measure::new(self.payer_hydrogen).map(Some);
+            }
+            if element == Element::Hydrogen && at.iter().any(|site| site.key() == "liver bed") {
+                return Measure::new(self.liver_hydrogen).map(Some);
             }
             let named = self.elements.iter().find(|(named, _)| *named == element);
             named.map(|(_, drift)| Measure::new(*drift)).transpose()
@@ -1311,6 +1415,7 @@ fn the_bodys_own_drift_bounds_are_its_stated_ones() -> Result<(), AdmissionError
             (Element::Oxygen, 1e4),
         ],
         payer_hydrogen: 0.4,
+        liver_hydrogen: 7e-2,
     };
     // The body's policy also states windows between breath edges, which `body_run`'s RULE holds, so its drift bounds
     // are compared one combination at a time.
@@ -1342,6 +1447,11 @@ fn the_bodys_own_drift_bounds_are_its_stated_ones() -> Result<(), AdmissionError
             ..stated
         };
         assert_ne!(policy, digest(&moved)?, "the payer's hydrogen times {by}");
+        let moved = Stated {
+            liver_hydrogen: stated.liver_hydrogen * by,
+            ..stated
+        };
+        assert_ne!(policy, digest(&moved)?, "the liver's hydrogen times {by}");
     }
     Ok(())
 }
@@ -1446,5 +1556,118 @@ fn each_beds_burns_carry_their_fuels_atoms_and_energy_into_its_cells_and_heat() 
         seen[which] += 1;
     }
     assert_eq!(seen, [11, 11]);
+    Ok(())
+}
+
+const BURNS: [&str; 4] = ["fatty acid burn", "glucose burn", "glycolysis", "lactate burn"];
+type Reaction = (&'static str, &'static [(Species, i64)], i64);
+
+const LIVER_REACTIONS: [Reaction; 5] = [
+    (
+        "glycogen made",
+        &[
+            (Species::Glucose, -20),
+            (Species::Oxygen, -6),
+            (Species::Glycogen, 19),
+            (Species::CarbonDioxide, 6),
+            (Species::Water, 25),
+        ],
+        81_000,
+    ),
+    (
+        "glycogen broken down",
+        &[
+            (Species::Glycogen, -1),
+            (Species::Water, -1),
+            (Species::Glucose, 1),
+        ],
+        1_000,
+    ),
+    (
+        "glucose from lactate",
+        &[
+            (Species::Lactate, -3),
+            (Species::Oxygen, -3),
+            (Species::Glucose, 1),
+            (Species::CarbonDioxide, 3),
+            (Species::Water, 3),
+        ],
+        35_000,
+    ),
+    (
+        "glucose from glycerol",
+        &[
+            (Species::Glycerol, -2),
+            (Species::Oxygen, -1),
+            (Species::Glucose, 1),
+            (Species::Water, 2),
+        ],
+        24_000,
+    ),
+    (
+        "amino acids into urea and glucose",
+        &[
+            (Species::AminoAcids, -8),
+            (Species::Oxygen, -6),
+            (Species::Urea, 4),
+            (Species::Glucose, 3),
+            (Species::CarbonDioxide, 2),
+            (Species::Water, 2),
+        ],
+        100_000,
+    ),
+];
+
+#[test]
+fn the_liver_bed_takes_heat_from_the_four_burns_and_the_livers_five_reactions_each_once()
+-> Result<(), AdmissionError> {
+    let body = whole_body()?;
+    let mut posting: BTreeMap<&str, Vec<(&str, &str)>> = BTreeMap::new();
+    for column in body.columns() {
+        let Context::Site(bed) = column.context() else {
+            continue;
+        };
+        let at = |species, space| RowKind::Amount {
+            site: bed,
+            species,
+            space,
+        };
+        let terms: Vec<(RowKind, i64)> = (column.terms().iter())
+            .map(|(row, count)| (body.rows()[row.index()].kind(), *count))
+            .collect();
+        let heat = at(Species::Energy, Space::Thermal);
+        if !BEDS.contains(&bed.key()) || !terms.iter().any(|&(row, count)| row == heat && count > 0) {
+            continue;
+        }
+        let origin = column.origin();
+        posting
+            .entry(bed.key())
+            .or_default()
+            .push((origin.owner, origin.local));
+        if origin.owner != Hepatic::CARD {
+            continue;
+        }
+        let (_, cells, energy) = (LIVER_REACTIONS.iter())
+            .find(|(name, ..)| *name == origin.local)
+            .unwrap_or_else(|| panic!("{origin:?} is none of the liver's five reactions"));
+        let wanted: Vec<(RowKind, i64)> = (cells.iter())
+            .map(|&(species, count)| (at(species, Space::Cells), count))
+            .chain([(heat, *energy)])
+            .collect();
+        assert_eq!(terms.len(), wanted.len(), "{origin:?}: {terms:?}");
+        for term in &wanted {
+            assert!(terms.contains(term), "{origin:?} lacks {term:?}: {terms:?}");
+        }
+    }
+    for bed in BEDS {
+        let mut stated: Vec<(&str, &str)> = BURNS.map(|burn| (Metabolism::CARD, burn)).to_vec();
+        if *bed == "liver bed" {
+            stated.extend(LIVER_REACTIONS.map(|(name, ..)| (Hepatic::CARD, name)));
+        }
+        let mut laws = posting.remove(bed).unwrap_or_default();
+        laws.sort_unstable();
+        stated.sort_unstable();
+        assert_eq!(laws, stated, "the laws that post heat in the {bed}");
+    }
     Ok(())
 }
