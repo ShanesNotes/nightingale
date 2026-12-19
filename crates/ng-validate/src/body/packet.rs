@@ -1514,7 +1514,7 @@ fn respiratory(
     }
     set::<Pressure>(packet, "rs.room-pressure", body, 700.0)?;
     set::<Pressure>(packet, "rs.water-vapour-pressure", body, 50.0)?;
-    set::<Pressure>(packet, "rs.head-width", body, 0.01)?;
+    set::<Pressure>(packet, "rs.head-width", body, HEAD_WIDTH)?;
     set::<Elastance>(packet, "rs.lung-elastance", body, LUNG_ELASTANCE)?;
     set::<Elastance>(packet, "rs.wall-elastance", body, WALL_ELASTANCE)?;
     set::<Volume>(packet, "rs.lung-rest-volume", body, 38_250.0)?;
@@ -1625,6 +1625,7 @@ const LINING_SPEED: f64 = 10.0;
 const DEAD_SPACE: f64 = 3_400.0;
 const DEAD_SPACE_ELASTANCE: f64 = 6.4e-4;
 const AIRWAY_CONDUCTANCE: f64 = 15_600.0;
+const HEAD_WIDTH: f64 = 0.01;
 const CAROTID_ABOVE_ARTERIES: f64 = 0.2;
 
 struct BreathRhythm {
@@ -1674,8 +1675,8 @@ pub fn body_breath() -> Result<BodyBreath, AdmissionError> {
     })
 }
 
-/// The breath's alveolar ventilation, which the pump is fitted to give: two mixed exchanges in series ventilate the
-/// alveolar unit at half the mixing exchange.
+/// The breath's alveolar ventilation, which the lining reads: two mixed exchanges in series ventilate the alveolar
+/// unit at half the mixing exchange.
 fn alveolar_ventilation() -> f64 {
     MIXING / 2.0
 }
@@ -1705,12 +1706,13 @@ impl BreathRhythm {
         let falling = end * (1.0 - exp(-self.fall * expiring)) / self.fall;
         (rising + falling) * self.rate
     }
-    /// The breath's swing at the mechanics' static solution that ventilates the alveolar unit as the mixing exchange
-    /// does. Two mixed exchanges in series put the alveolar unit at `2 P / M`, and a breath of volume `V_T` through a
-    /// mixed dead space `V_D` at `P T / (V_T - V_D tanh(V_T / 2 V_D))` while the alveolar gas holds through the breath,
-    /// so `V_T` solves `V_T - V_D tanh(V_T / 2 V_D) = M T / 2` by Newton's method.
+    /// The breath's tidal volume that ventilates the alveolar unit as the breath at rest does, where each exchange is
+    /// the mixing exchange `M` plus `G w / 2`, the bulk flow the smoothed head carries each way at zero head. Two such
+    /// exchanges in series put the alveolar unit at `2 P / X` for `X = M + G w / 2`, and a breath of volume `V_T`
+    /// through a mixed dead space `V_D` at `P T / (V_T - V_D tanh(V_T / 2 V_D))` while the alveolar gas holds through
+    /// the breath, so `V_T` solves `V_T - V_D tanh(V_T / 2 V_D) = X T / 2` by Newton's method.
     fn tidal(&self) -> f64 {
-        let goal = MIXING / (2.0 * self.rate);
+        let goal = (MIXING + AIRWAY_CONDUCTANCE * HEAD_WIDTH / 2.0) / (2.0 * self.rate);
         let mut tidal = goal + DEAD_SPACE;
         for _ in 0..50 {
             let decay = exp(-tidal / DEAD_SPACE);
@@ -1720,11 +1722,11 @@ impl BreathRhythm {
         }
         tidal
     }
-    /// `PImax`, so that the pump junction's effect swings the static solution by the tidal volume: `P_mus = PImax E`
-    /// swings by `PImax (E_1 - E_0)` for the effect's least and most over a breath once breaths repeat.
+    /// `PImax`, so that the alveolar unit's volume swings by the tidal volume over a breath once breaths repeat. The
+    /// mechanics are linear in the pump's pressure, so that swing is `PImax` times the swing at a pressure of one.
     fn pump(&self) -> f64 {
-        let Stepped { least, most, .. } = self.stepped();
-        self.tidal() * (LUNG_ELASTANCE + WALL_ELASTANCE) / (most - least)
+        let Stepped { x_least, x_most, .. } = self.stepped();
+        self.tidal() / (x_most - x_least)
     }
     fn rest_force(&self) -> f64 {
         self.pump() * PUMP.effect(self.mean_drive())
@@ -1758,8 +1760,8 @@ impl BreathRhythm {
         let mut junction = PUMP.steady(drive);
         let (mut x, mut y) = (0.0, 0.0);
         let mut last = Stepped {
-            least: f64::INFINITY,
-            most: f64::NEG_INFINITY,
+            x_least: f64::INFINITY,
+            x_most: f64::NEG_INFINITY,
             work: 0.0,
         };
         for breath in 1..=BREATHS {
@@ -1778,11 +1780,11 @@ impl BreathRhythm {
                     y = (y + STEP * filling) / (1.0 + STEP * AIRWAY_CONDUCTANCE * DEAD_SPACE_ELASTANCE);
                     let inflow = AIRWAY_CONDUCTANCE * DEAD_SPACE_ELASTANCE * y;
                     if breath == BREATHS {
-                        if pressure < last.least {
-                            last.least = pressure;
+                        if x < last.x_least {
+                            last.x_least = x;
                         }
-                        if pressure > last.most {
-                            last.most = pressure;
+                        if x > last.x_most {
+                            last.x_most = x;
                         }
                         if inflow > 0.0 {
                             last.work += pressure * inflow * STEP;
@@ -1802,8 +1804,8 @@ impl BreathRhythm {
 }
 
 struct Stepped {
-    least: f64,
-    most: f64,
+    x_least: f64,
+    x_most: f64,
     work: f64,
 }
 
