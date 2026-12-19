@@ -1097,6 +1097,23 @@ fn in_a_room_wetter_than_the_lung_the_lining_returns_water_to_the_interstitium()
     Ok(())
 }
 
+/// At rest the lining feeds the alveolar ventilation the breath is fitted to times the saturated vapour share less
+/// the room's water share. The extent over the first second is pinned bit for bit, so a change to the feed's
+/// arithmetic at rest shows here.
+#[test]
+fn at_rest_the_lining_keeps_every_bit_of_its_first_seconds_extent() -> Result<(), InitializationFailure> {
+    let moved = run(AT_REST, 1, |body, session| {
+        let at = session.record().accepted().time().nanoseconds();
+        extents(&session, &every_column(body), at)[lining_column(body).index()]
+    })?;
+    assert!(
+        moved.to_bits() == 0x402f_059c_dd67_e8cb,
+        "over its first second the lining moved {moved} ({:016x})",
+        moved.to_bits()
+    );
+    Ok(())
+}
+
 /// With the breath running, the draw takes the alveolar gas's water toward its limit at 10 a second, so the water
 /// settles with the dry gas, whose slowest mode `BREATHING_SETTLED` puts near seventy seconds. After 900 s the room's
 /// take meets the lining's extent to 1e-3.
