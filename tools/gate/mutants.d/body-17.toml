@@ -11,3 +11,146 @@ path = "crates/ng-contract/src/scope.rs"
 old = '''Class::NerveSegment => &[],'''
 new = '''Class::NerveSegment => &[Space::Bound],'''
 test = "-p ng-contract --test hormone_reads a_bed_a_vessel_segment_and_a_junction_take_a_bound_pool_and_no_enclosed_space_or_nerve_segment_takes_one"
+
+[[mutant]]
+name = "body-17-renin-secretion-drops-its-stated-rate"
+path = "crates/ng-endocrine/src/renin.rs"
+old = '''let stated = k.read(&line.renin_secretion);'''
+new = '''let stated = k.read(&line.renin_secretion);
+        let stated = k.subtract(stated, stated);'''
+test = "-p ng-validate --test volume_hormones_laws renin_enters_at_the_rate_arrow_98_states"
+
+[[mutant]]
+name = "body-17-renin-clears-into-its-pool"
+path = "crates/ng-endocrine/src/clearance.rs"
+old = '''let volume = k.volume(water);'''
+new = '''let volume = k.volume(water);
+        let none = k.zero();
+        let held = k.subtract(none, held);'''
+test = "-p ng-validate --test volume_hormones_laws renin_leaves_at_its_volume_clearance_times_its_concentration"
+
+[[mutant]]
+name = "body-17-angiotensin-ii-clears-over-twice-its-volume"
+path = "crates/ng-endocrine/src/clearance.rs"
+old = '''let volume = k.volume(water);'''
+new = '''let volume = k.volume(water);
+        let volume = k.add(volume, volume);'''
+test = "-p ng-validate --test volume_hormones_laws angiotensin_ii_leaves_at_its_volume_clearance_times_its_concentration"
+
+[[mutant]]
+name = "body-17-renin-unmakes-angiotensin-ii"
+path = "crates/ng-endocrine/src/renin.rs"
+old = '''let product = k.multiply(per_renin, renin);'''
+new = '''let none = k.zero();
+        let renin = k.subtract(none, renin);
+        let product = k.multiply(per_renin, renin);'''
+test = "-p ng-validate --test volume_hormones_laws angiotensin_ii_is_made_at_its_rate_for_each_renin_times_the_renin_its_plasma_holds"
+
+[[mutant]]
+name = "body-17-aldosterone-falls-as-potassium-rises"
+path = "crates/ng-endocrine/src/aldosterone.rs"
+old = '''let above = k.subtract(seen, threshold);'''
+new = '''let above = k.subtract(threshold, seen);'''
+test = "-p ng-validate --test volume_hormones_laws aldosterone_rises_as_the_adrenals_potassium_rises_alone"
+
+[[mutant]]
+name = "body-17-aldosterone-falls-as-the-effect-rises"
+path = "crates/ng-endocrine/src/aldosterone.rs"
+old = '''let rate = k.add(plain, raised);'''
+new = '''let rate = k.subtract(plain, raised);'''
+test = "-p ng-validate --test volume_hormones_laws aldosterone_rises_as_angiotensin_iis_effect_rises_alone"
+
+[[mutant]]
+name = "body-17-aldosterone-clears-into-its-pool"
+path = "crates/ng-endocrine/src/clearance.rs"
+old = '''let leaving = k.relax(held, zero, pace);'''
+new = '''let leaving = k.relax(zero, held, pace);'''
+test = "-p ng-validate --test volume_hormones_laws aldosterone_leaves_first_order_in_the_amount_its_pool_holds"
+
+[[mutant]]
+name = "body-17-peptide-falls-as-its-memory-rises"
+path = "crates/ng-endocrine/src/natriuretic_peptide.rs"
+old = '''let above = k.subtract(zero, below);'''
+new = '''let above = k.subtract(below, zero);'''
+test = "-p ng-validate --test volume_hormones_laws the_natriuretic_peptide_enters_at_research_14s_form_read_through_its_memory"
+
+[[mutant]]
+name = "body-17-wall-stress-memory-leaves-the-stress"
+path = "crates/ng-endocrine/src/natriuretic_peptide.rs"
+old = '''let off = k.deviation(stress, held);'''
+new = '''let off = k.deviation(stress, held);
+        let none = k.zero();
+        let off = k.subtract(none, off);'''
+test = "-p ng-validate --test volume_hormones_laws the_wall_stress_memory_follows_arrow_79s_stress"
+
+[[mutant]]
+name = "body-17-peptide-clearance-reads-no-amount"
+path = "crates/ng-endocrine/src/clearance.rs"
+old = '''let leaving = k.relax(held, zero, pace);'''
+new = '''let leaving = k.relax(zero, zero, pace);'''
+test = "-p ng-validate --test volume_hormones_laws the_natriuretic_peptide_leaves_first_order_in_the_amount_its_pool_holds"
+
+[[mutant]]
+name = "body-17-vasopressin-reads-no-drive"
+path = "crates/ng-endocrine/src/vasopressin.rs"
+old = '''let plain = k.scale(most, drive);'''
+new = '''let plain = most;'''
+test = "-p ng-validate --test volume_hormones_laws vasopressin_rises_as_the_plasmas_osmoles_rise_alone"
+
+[[mutant]]
+name = "body-17-vasopressin-clock-cosine-is-the-sine"
+path = "crates/ng-endocrine/src/vasopressin.rs"
+old = '''(&day_cosine, cosine)'''
+new = '''(&day_cosine, sine)'''
+test = "-p ng-validate --test volume_hormones_laws between_two_times_of_day_vasopressin_differs_only_by_the_clocks_factor_on_its_gain"
+
+[[mutant]]
+name = "body-17-vasopressin-clock-sine-is-the-cosine"
+path = "crates/ng-endocrine/src/vasopressin.rs"
+old = '''(&day_sine, sine)'''
+new = '''(&day_sine, cosine)'''
+test = "-p ng-validate --test volume_hormones_laws vasopressin_enters_at_research_14s_form_at_four_times_of_day"
+
+[[mutant]]
+name = "body-17-vasopressin-clock-term-leaves-the-drive"
+path = "crates/ng-endocrine/src/vasopressin.rs"
+old = '''let term = k.scale(plain, amplitude);'''
+new = '''let term = k.scale(most, amplitude);'''
+test = "-p ng-validate --test volume_hormones_laws between_two_times_of_day_vasopressin_differs_only_by_the_clocks_factor_on_its_gain"
+
+[[mutant]]
+name = "body-17-vasopressin-clears-at-twice-its-speed"
+path = "crates/ng-endocrine/src/clearance.rs"
+old = '''let leaving = k.relax(held, zero, pace);'''
+new = '''let leaving = k.relax(held, zero, pace);
+        let leaving = k.add(leaving, leaving);'''
+test = "-p ng-validate --test volume_hormones_laws vasopressin_leaves_first_order_in_the_amount_its_pool_holds"
+
+[[mutant]]
+name = "body-17-wall-stress-reads-no-outside-pressure"
+path = "crates/ng-cardiovascular/src/wall_stress.rs"
+old = '''let across = k.subtract(inside, outside);'''
+new = '''let across = inside;'''
+test = "-p ng-validate --test volume_hormones_laws arrow_79_is_the_pressure_across_each_atrial_wall_in_the_atrias_weights"
+
+[[mutant]]
+name = "body-17-wall-stress-weighs-the-bloods-pressure-alone"
+path = "crates/ng-cardiovascular/src/wall_stress.rs"
+old = '''let value = k.scale(across, weight);'''
+new = '''let value = k.scale(inside, weight);
+        let value = k.subtract(value, outside);'''
+test = "-p ng-validate --test volume_hormones_laws arrow_79_is_the_pressure_across_each_atrial_wall_in_the_atrias_weights"
+
+[[mutant]]
+name = "body-17-vasopressin-drive-rises-with-the-central-volume"
+path = "crates/ng-nervous/src/vasopressin_drive.rs"
+old = '''let (off, slope) = (k.subtract(central, reference), k.parameter(&slope));'''
+new = '''let (off, slope) = (k.subtract(reference, central), k.parameter(&slope));'''
+test = "-p ng-validate --test volume_hormones_laws vasopressin_rises_as_the_central_veins_empty_alone"
+
+[[mutant]]
+name = "body-17-vasopressin-drive-drops-an-osmotic-species"
+path = "crates/ng-nervous/src/vasopressin_drive.rs"
+old = '''FixedAcid, DietBase, Calcium, Magnesium, Phosphate'''
+new = '''FixedAcid, DietBase, Calcium, Magnesium'''
+test = "-p ng-validate --test volume_hormones_laws arrow_89s_drive_is_research_14s_form"
