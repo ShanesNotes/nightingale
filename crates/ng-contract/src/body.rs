@@ -84,6 +84,7 @@ impl CompiledBody {
         let mut lasting: Vec<Lasting> = (layout.instances.iter())
             .flat_map(|instance| &instance.inputs)
             .chain(layout.setters.iter().flat_map(|setter| &setter.inputs))
+            .chain(layout.guards.iter().flat_map(|guard| &guard.inputs))
             .filter_map(|input| match *input {
                 Bound::Lasting(input) => Some(input),
                 _ => None,
