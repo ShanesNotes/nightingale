@@ -1,6 +1,7 @@
-//! Admission and the receptor's effect, on a body of the receptor card alone. The sinoatrial junction binds
-//! norepinephrine and acetylcholine and the peritubular bed binds vasopressin, as in the slice, and no law reads an
-//! effect, so a start is refused here only for what the receptor's own rows hold. Every value is synthetic.
+//! Admission and the receptor's effect. The first fixture is a body of the receptor card alone: the sinoatrial
+//! junction binds norepinephrine and acetylcholine and the peritubular bed binds vasopressin, as in the slice, and no
+//! law reads an effect, so a start is refused there only for what the receptor's own rows hold. The others are one
+//! junction with one row set from a parameter. Every value is synthetic.
 
 use core::num::{NonZeroU32, NonZeroU64};
 use ng_contract::*;
@@ -302,10 +303,11 @@ fn a_cycle_refuses_an_effect_past_one_at_any_one_stage() -> Result<(), Initializ
     Ok(())
 }
 
-/// Below zero the effect needs no interval of its own. No bound amount is below zero and the law's divisor is refused
-/// at zero, so the law's value is never below zero, and the row's own defect refuses a value set below it.
+/// The receptor's own law is never below zero: no bound amount is below zero and the law's divisor is refused at
+/// zero. So its row's own defect refuses a value set below zero as the effect's lower line does, at one tolerance,
+/// and this start cannot tell the two apart.
 #[test]
-fn an_effect_set_below_zero_is_refused_by_its_own_row() -> Result<(), InitializationFailure> {
+fn the_receptors_law_holds_an_effect_set_below_zero_to_one_tolerance() -> Result<(), InitializationFailure> {
     let body = compiled()?;
     let at = effect(&body, ACETYLCHOLINE);
     let mut unit = WITHIN;
@@ -336,45 +338,174 @@ fn a_bound_amount_past_the_laws_pole_is_refused_as_undefined() -> Result<(), Ini
     Ok(())
 }
 
-fn pressure_field(local: &'static str) -> Result<CompiledBody, AdmissionError> {
+const RECEPTOR_KEY: &str = "rc.held";
+const CHEMISTRY_KEY: &str = "bc.held";
+
+fn one_junction() -> Result<(Schema, SiteId), AdmissionError> {
     let mut map = AnatomyBuilder::new();
-    let root = map.site::<TissueSite>("body", origin()?);
-    let junction = map.site::<Junction>(JUNCTION, origin()?);
-    map.contain(root.id(), junction.id());
-    let schema = Schema::new(map.finish()?)?;
+    let root = map.site::<TissueSite>("body", origin()?).id();
+    let junction = map.site::<Junction>(JUNCTION, origin()?).id();
+    map.contain(root, junction);
+    Ok((Schema::new(map.finish()?)?, junction))
+}
+
+fn slow() -> Result<RateClass, AdmissionError> {
+    RateClass::new(RateBand::Wave, 3_600 * SECOND)
+}
+
+/// The law is a parameter that holds any finite value, so the row's own defect is zero wherever the parameter is set.
+fn set_from_parameter<'b, O: Owner, U: Dimension>(
+    laws: &mut FragmentBuilder<'b, O>,
+    output: &Output<'b, O, PerSite<Junction, U>>,
+    key: &'static str,
+) -> Result<(), AdmissionError> {
+    let class = slow()?;
+    let held = laws.site_parameter::<Junction, U>(ParameterKey::new(key), Admissible::finite());
+    let value = laws.site_kernel(|mut k| {
+        let value = k.site_parameter(&held);
+        k.finish(value, laws.every_mode(), class)
+    });
+    laws.define_at(output, value);
+    Ok(())
+}
+
+fn receptor_field<U: Dimension>(local: &'static str) -> Result<CompiledBody, AdmissionError> {
+    let (schema, _) = one_junction()?;
     assemble(schema, |mut body| {
-        let class = RateClass::new(RateBand::Wave, 3_600 * SECOND)?;
         let (mut receptor, _) = body.receptor()?.parts();
-        let (output, _) = receptor.site_field::<Junction, Pressure>(local, Admissible::finite());
-        let held =
-            receptor.site_parameter::<Junction, Pressure>(ParameterKey::new("rc.held"), Admissible::finite());
-        let value = receptor.site_kernel(|mut k| {
-            let value = k.site_parameter(&held);
-            k.finish(value, receptor.every_mode(), class)
-        });
-        receptor.define_at(&output, value);
+        let (output, _) = receptor.site_field::<Junction, U>(local, Admissible::finite());
+        set_from_parameter(&mut receptor, &output, RECEPTOR_KEY)?;
         body.add(receptor.finish());
         body.compile()
     })
 }
 
-#[test]
-fn a_pressure_field_under_an_effects_name_is_admitted_past_one() -> Result<(), InitializationFailure> {
-    let body = pressure_field("effect norepinephrine")?;
+fn blood_chemistry_field(local: &'static str) -> Result<CompiledBody, AdmissionError> {
+    let (schema, _) = one_junction()?;
+    assemble(schema, |mut body| {
+        let held = HeldDeclaration::<BloodChemistry>::new(Vec::new(), Vec::new(), NOTE);
+        let (mut chemistry, _) = body.hold(held)?.parts();
+        let (output, _) = chemistry.site_field::<Junction, Dimensionless>(local, Admissible::finite());
+        set_from_parameter(&mut chemistry, &output, CHEMISTRY_KEY)?;
+        body.add(chemistry.finish());
+        body.compile()
+    })
+}
+
+/// Acetylcholine's effect at the junction, declared through the contract's own port, which takes any law for it.
+fn declared_effect() -> Result<CompiledBody, AdmissionError> {
+    let (mut schema, junction) = one_junction()?;
+    for space in [Space::Plasma, Space::Cells, Space::Interstitium, Space::Lumen] {
+        schema.leave_out(space, "the receptor card alone");
+    }
+    for space in [Space::Cleft, Space::Bound] {
+        schema.pool::<Acetylcholine>(junction, space)?;
+    }
+    assemble(schema, |mut body| {
+        let class = slow()?;
+        let (mut receptor, ports) = body.receptor()?.parts();
+        let route = ports.binding::<Junction, Acetylcholine>(&mut receptor);
+        let still = receptor.site_kernel(|mut k| {
+            let zero = k.zero::<Rate<Acetylcholine>>();
+            k.finish(zero, receptor.every_mode(), class)
+        });
+        receptor.transfer_at(&route, still);
+        let output = ports.effect::<Junction, Acetylcholine>(&mut receptor);
+        set_from_parameter(&mut receptor, &output, RECEPTOR_KEY)?;
+        body.add(receptor.finish());
+        body.compile()
+    })
+}
+
+fn held_packet<U: Dimension>(
+    body: &CompiledBody,
+    key: &'static str,
+    held: f64,
+) -> Result<ParameterPacket<SyntheticFixture>, AdmissionError> {
     let mut packet = ParameterPacket::new();
     packet.within(ErrorScales::uniform(
         Measure::new(ABSOLUTE)?,
         Measure::new(RELATIVE)?,
     )?);
-    let held = Measure::<Pressure>::new(5.0)?;
+    let held = Measure::<U>::new(held)?;
     packet.synthetic(
-        ParameterKey::new("rc.held"),
+        ParameterKey::new(key),
         Binding::Class(Class::Junction),
         held,
         NOTE,
     )?;
-    packet.start_rest(&body, |_| 1.0, NOTE)?;
-    let (values, refused) = admit(&body, packet, |_| {})?;
-    assert_eq!((values, refused), (vec![5.0], None));
+    packet.start_rest(body, |_| 1.0, NOTE)?;
+    Ok(packet)
+}
+
+fn admits_five_at_its_one_row<U: Dimension>(
+    body: &CompiledBody,
+    key: &'static str,
+) -> Result<(), InitializationFailure> {
+    let admitted = admit(body, held_packet::<U>(body, key, 5.0)?, |_| {})?;
+    assert_eq!(admitted, (vec![5.0], None));
+    Ok(())
+}
+
+#[test]
+fn a_pressure_field_under_an_effects_name_is_admitted_past_one() -> Result<(), InitializationFailure> {
+    let body = receptor_field::<Pressure>("effect norepinephrine")?;
+    admits_five_at_its_one_row::<Pressure>(&body, RECEPTOR_KEY)
+}
+
+#[test]
+fn a_receptor_field_under_another_name_is_admitted_past_one() -> Result<(), InitializationFailure> {
+    let body = receptor_field::<Dimensionless>("held share")?;
+    admits_five_at_its_one_row::<Dimensionless>(&body, RECEPTOR_KEY)
+}
+
+#[test]
+fn another_cards_field_under_an_effects_name_is_admitted_past_one() -> Result<(), InitializationFailure> {
+    let body = blood_chemistry_field("effect norepinephrine")?;
+    admits_five_at_its_one_row::<Dimensionless>(&body, CHEMISTRY_KEY)
+}
+
+/// The declared effect's law holds any value, so only the effect's lower line refuses one below zero.
+#[test]
+fn a_declared_effect_below_zero_is_refused_past_its_tolerance() -> Result<(), InitializationFailure> {
+    let body = declared_effect()?;
+    let at = effect(&body, ACETYLCHOLINE);
+    let stated = |share: f64| {
+        let packet = held_packet::<Dimensionless>(&body, RECEPTOR_KEY, share)?;
+        admit(&body, packet, |_| {})
+    };
+    let (values, refused) = stated(-0.99 * ABSOLUTE)?;
+    assert!(
+        values[at] < 0.0 && refused.is_none(),
+        "effect {}: {refused:?}",
+        values[at]
+    );
+    let (values, refused) = stated(-1.01 * ABSOLUTE)?;
+    assert_eq!(refused, refused_at(&body, at), "effect {}", values[at]);
+    Ok(())
+}
+
+/// The tolerance's absolute term is read at the row's own natural size, so a row ten units in size is allowed ten
+/// times the absolute scale past one. The start it admits is past what a row of one is allowed.
+#[test]
+fn an_effect_row_of_another_size_is_held_past_one_at_its_own_tolerance() -> Result<(), InitializationFailure>
+{
+    const SIZE: f64 = 10.0;
+    let body = declared_effect()?;
+    let at = effect(&body, ACETYLCHOLINE);
+    let allowed = SIZE * ABSOLUTE + RELATIVE;
+    let stated = |past: f64| {
+        let mut packet = held_packet::<Dimensionless>(&body, RECEPTOR_KEY, 1.0 + past)?;
+        packet.row_scale(body.rows()[at].kind(), Measure::<Dimensionless>::new(SIZE)?)?;
+        admit(&body, packet, |_| {})
+    };
+    let (values, refused) = stated(0.99 * allowed)?;
+    assert!(
+        values[at] > 1.0 + TOLERANCE && refused.is_none(),
+        "effect {}: {refused:?}",
+        values[at]
+    );
+    let (values, refused) = stated(1.01 * allowed)?;
+    assert_eq!(refused, refused_at(&body, at), "effect {}", values[at]);
     Ok(())
 }
