@@ -12,7 +12,7 @@ Blocked by: none
 
 **Where it comes from.** The independent check of nightingale#164 (body 06, part 4c), its section 10.2 and its defect 7. The admission system's identity seals the model, the packet, the anchor moment and the cycle, and leaves the drive frames out (`admission.rs`, where `initialization` builds `identity`). So `InitializationSystem::check` passes a workspace solved under other frames, and only the packet's tolerance judges it at the recheck. The identity is compared in `check` alone, so sealing more into it would move no pin.
 
-What the check ran on the slice, with one input inside the one-second cycle at the anchor plus 0.5 s, comparing a start from the shared no-input solve (`admit_from`) with `admit_at`'s own solve:
+What the check ran on the slice, with one input inside the one-second cycle at the anchor moment plus 0.5 s, comparing a start from the shared no-input solve (`admit_from`) with `admit_at`'s own solve:
 
 | Input inside the cycle | Shared solve, `admit_from` | `admit_at` |
 |---|---|---|

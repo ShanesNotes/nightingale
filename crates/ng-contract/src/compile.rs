@@ -1391,6 +1391,24 @@ impl Reaches {
                         })
                     });
                 }
+                MissingPool::DropIfNone => {
+                    let holds_any = |end: &Terminal| match end {
+                        Terminal::Pool(pool) => {
+                            (pools.iter()).any(|held| (held.site, held.species) == (pool.site, pool.species))
+                        }
+                        Terminal::Exterior(_) => false,
+                    };
+                    reaches.retain(|reach| reach.ends.iter().any(holds_any));
+                    for reach in &reaches {
+                        for end in reach.ends {
+                            if let Terminal::Pool(pool) = end
+                                && !has(end)
+                            {
+                                return Err(left_out(law, pool));
+                            }
+                        }
+                    }
+                }
                 MissingPool::SelectBy(selector) => {
                     reaches.retain(|reach| has(reach.ends[selector as usize]));
                     refuse_missing(&reaches)?;

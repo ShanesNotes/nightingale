@@ -1,0 +1,6 @@
+[[mutant]]
+name = "nc92-release-and-reuptake-drop-silently"
+path = "crates/ng-contract/src/law.rs"
+old = '''            Family::Release(_) | Family::Reuptake(_) => MissingPool::DropIfNone,'''
+new = '''            Family::Release(_) | Family::Reuptake(_) => MissingPool::DropEither,'''
+test = "-p ng-validate --test pump_junction a_pump_without_a_vesicle_names_the_missing_release_pool"
