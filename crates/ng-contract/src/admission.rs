@@ -7,13 +7,14 @@ use crate::evaluate::{GuardSlopes, Inputs, StageValues, Undefined};
 use crate::identity::{Canonical, Seal};
 use crate::packet::{BoundAnchor, Fit, Owed};
 use crate::problem::Jacobian;
+use crate::quantity::dimension;
 use crate::ring::eliminate_flat;
 use crate::{
     AdmissionError, AnchorId, AnchorStatistic, Book, BoundParameters, BoundaryPort, CLOSURE_RELATIVE,
     Candidate, Compensated, CompiledBody, ConservedRowId, DenseSegment, Digest, Dimensionless, ErrorScales,
     ImageParts, InitializationProvenance, Lasting, LawName, Measure, MethodHistory, ModelHash,
-    ObservationLens, PacketHash, QuantityId, Row, RowId, RowKind, SimTime, Slot, Time, UnknownId, ValueName,
-    ValueProvenance, ValueRecord,
+    ObservationLens, Owner, PacketHash, QuantityId, Receptor, Row, RowId, RowKind, SimTime, Slot, Species,
+    Time, UnknownId, ValueName, ValueProvenance, ValueRecord,
 };
 use core::ops::Range;
 
@@ -301,6 +302,15 @@ fn undefined(undefined: Undefined) -> InitializationFailure {
 
 fn algebraic(kind: RowKind) -> bool {
     matches!(kind, RowKind::Algebraic(_))
+}
+
+/// The effect runs from 0 to 1 only while the bound amount stays within the sites (research 02). The row's set is
+/// sealed in every model hash, so admission holds the interval here. The card may hold a row of another
+/// dimension under an effect's name, so the name alone does not make a row an effect.
+fn receptor_effect(row: &Row) -> bool {
+    matches!(row.kind, RowKind::Algebraic(slot) if slot.law.owner == Receptor::CARD
+        && Species::ALL.iter().any(|species| slot.law.local == species.names()[4]))
+        && row.dimension == dimension::<Dimensionless>()
 }
 
 /// One leg's two stages as a block of a cycle's matrix: end rows then interior rows, over end then interior unknowns.
@@ -1774,6 +1784,13 @@ impl InitializationSystem<'_> {
         let within = defect == 0.0 || (defect.is_finite() && defect <= scale);
         within.then(|| if scale > 0.0 { defect / scale } else { 0.0 })
     }
+    /// Refuses a value below zero or past one by more than the row's tolerance. `past` is how far the value lies
+    /// outside the unit interval, and inside the interval it is below zero, which every tolerance holds. The
+    /// contract's port takes any law for an effect, so a row's own defect stands in for neither line.
+    fn effect_held(&self, value: f64, size: f64) -> bool {
+        let past = if value < 0.0 { -value } else { value - 1.0 };
+        self.held(past, value, size).is_some()
+    }
     fn point_read(&self, workspace: &AdmissionWorkspace, point: usize, row: usize) -> Option<usize> {
         let after =
             (workspace.legs.iter()).position(|leg| leg.interval == (point + 1) % self.frames.len())?;
@@ -1950,9 +1967,12 @@ impl InitializationSystem<'_> {
         }
         let size = rows.len();
         let unknowns = &workspace.unknowns;
+        let effects: Vec<bool> = rows.iter().map(receptor_effect).collect();
         for (slot, &value) in unknowns[..workspace.fitted_slots().start].iter().enumerate() {
-            if !rows[slot % size].admissible().holds(Compensated::exact(value)) {
-                return Err(inconsistent(body_row(slot % size)));
+            let row = slot % size;
+            let outside = effects[row] && !self.effect_held(value, self.parameters.sizes[row]);
+            if outside || !rows[row].admissible().holds(Compensated::exact(value)) {
+                return Err(inconsistent(body_row(row)));
             }
         }
         let owed = &self.parameters.owed;
