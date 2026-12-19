@@ -589,6 +589,7 @@ pub fn body_packet_at_viscosity_exponent(
         [CENTRAL_GAIN, PERIPHERAL_GAIN],
         BODY_RHYTHM.rate,
         EVAPORATION_AMPLITUDE,
+        true,
     )
 }
 
@@ -603,6 +604,7 @@ pub fn body_packet_with_steady_evaporation(
         [CENTRAL_GAIN, PERIPHERAL_GAIN],
         BODY_RHYTHM.rate,
         0.0,
+        true,
     )
 }
 
@@ -613,7 +615,30 @@ pub fn body_packet_with_the_drive_scale_held(
     rate: Measure<Rate<Dimensionless>>,
 ) -> Result<ParameterPacket<SyntheticFixture>, AdmissionError> {
     let rate = f64::from_bits(Compensated::of(&rate).bits()[0]);
-    packet_of(body, Measure::new(-1.0)?, [0.0, 0.0], rate, EVAPORATION_AMPLITUDE)
+    packet_of(
+        body,
+        Measure::new(-1.0)?,
+        [0.0, 0.0],
+        rate,
+        EVAPORATION_AMPLITUDE,
+        true,
+    )
+}
+
+/// The body's packet with the breath held at rest: `ns.breath-start` at zero, so the breath never starts and the
+/// mixing exchange carries the ventilation, and both chemoreflex gains zero, so the drive scale is its rest exactly.
+/// Every other value stays the body's.
+pub fn body_packet_breath_at_rest(
+    body: &CompiledBody,
+) -> Result<ParameterPacket<SyntheticFixture>, AdmissionError> {
+    packet_of(
+        body,
+        Measure::new(-1.0)?,
+        [0.0, 0.0],
+        BODY_RHYTHM.rate,
+        EVAPORATION_AMPLITUDE,
+        false,
+    )
 }
 
 fn packet_of(
@@ -622,6 +647,7 @@ fn packet_of(
     [central, peripheral]: [f64; 2],
     breath_rate: f64,
     evaporation_amplitude: f64,
+    breath_starts: bool,
 ) -> Result<ParameterPacket<SyntheticFixture>, AdmissionError> {
     let rate = AnchorId::new("heart rate");
     let phase = LawName {
@@ -714,7 +740,7 @@ fn packet_of(
     };
     packet.start_mode(breath, "rest", NOTE)?;
 
-    table(&mut packet, exponent, breath_rate)?;
+    table(&mut packet, exponent, breath_rate, breath_starts)?;
     set::<Dimensionless>(&mut packet, "ns.central-gain", Binding::Body, central)?;
     set::<Dimensionless>(&mut packet, "ns.peripheral-gain", Binding::Body, peripheral)?;
     oxygen_per_lactate(&mut packet, body)?;
@@ -746,6 +772,7 @@ fn table(
     packet: &mut ParameterPacket<SyntheticFixture>,
     exponent: Measure<Dimensionless>,
     breath_rate: f64,
+    breath_starts: bool,
 ) -> Result<(), AdmissionError> {
     let blood = Binding::Network(Network::Vascular);
     let (urinary, lymph) = (
@@ -794,7 +821,7 @@ fn table(
     set::<Quotient<Volume, Albumin>>(packet, "cv.albumin-volume", body, 0.05)?;
     set::<Quotient<Volume, Albumin>>(packet, "fl.albumin-volume", body, 0.05)?;
     set::<Pressure>(packet, "gi.abdominal-pressure", body, ABDOMINAL_PRESSURE)?;
-    respiratory(packet, breath_rate)?;
+    respiratory(packet, breath_rate, breath_starts)?;
     set::<Deviation<Dimensionless>>(packet, "ns.sympathetic-width", body, 0.035)?;
     set::<Deviation<Dimensionless>>(packet, "ns.vagal-width", body, 0.05)?;
     set::<Quotient<Pressure, Concentration<Albumin>>>(packet, "fl.oncotic-slope", body, 20.0)?;
@@ -1504,6 +1531,7 @@ pub fn body_certificate(
 fn respiratory(
     packet: &mut ParameterPacket<SyntheticFixture>,
     breath_rate: f64,
+    breath_starts: bool,
 ) -> Result<(), AdmissionError> {
     let body = Binding::Body;
     for (key, value) in [
@@ -1537,6 +1565,11 @@ fn respiratory(
         ("ns.share-fall", 1.0),
         ("ns.breath-start", 1_000.0),
     ] {
+        let value = if key == "ns.breath-start" && !breath_starts {
+            0.0
+        } else {
+            value
+        };
         set::<Rate<Dimensionless>>(packet, key, body, value)?;
     }
     for (key, value) in [
