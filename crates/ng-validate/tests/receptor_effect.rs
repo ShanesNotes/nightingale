@@ -392,7 +392,7 @@ fn blood_chemistry_field(local: &'static str) -> Result<CompiledBody, AdmissionE
     })
 }
 
-/// Acetylcholine's effect at the junction, declared through the contract's own port, which takes any law for it.
+/// The contract's own port takes any law for an effect, so an effect need not follow the receptor crate's law.
 fn declared_effect() -> Result<CompiledBody, AdmissionError> {
     let (mut schema, junction) = one_junction()?;
     for space in [Space::Plasma, Space::Cells, Space::Interstitium, Space::Lumen] {

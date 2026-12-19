@@ -305,7 +305,7 @@ fn algebraic(kind: RowKind) -> bool {
 }
 
 /// The effect runs from 0 to 1 only while the bound amount stays within the sites (research 02). The row's set is
-/// sealed in every model hash, so admission holds the effect to one here. The card may hold a row of another
+/// sealed in every model hash, so admission holds the interval here. The card may hold a row of another
 /// dimension under an effect's name, so the name alone does not make a row an effect.
 fn receptor_effect(row: &Row) -> bool {
     matches!(row.kind, RowKind::Algebraic(slot) if slot.law.owner == Receptor::CARD
@@ -1784,10 +1784,12 @@ impl InitializationSystem<'_> {
         let within = defect == 0.0 || (defect.is_finite() && defect <= scale);
         within.then(|| if scale > 0.0 { defect / scale } else { 0.0 })
     }
-    /// Below zero the effect needs no line here: the law's value is never below zero, so the row's own defect refuses
-    /// a value below it.
+    /// Refuses a value below zero or past one by more than the row's tolerance. `past` is how far the value lies
+    /// outside the unit interval, and inside the interval it is below zero, which every tolerance holds. The
+    /// contract's port takes any law for an effect, so a row's own defect stands in for neither line.
     fn effect_held(&self, value: f64, size: f64) -> bool {
-        value <= 1.0 || self.held(value - 1.0, value, size).is_some()
+        let past = if value < 0.0 { -value } else { value - 1.0 };
+        self.held(past, value, size).is_some()
     }
     fn point_read(&self, workspace: &AdmissionWorkspace, point: usize, row: usize) -> Option<usize> {
         let after =
