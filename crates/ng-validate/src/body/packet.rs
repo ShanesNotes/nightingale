@@ -1481,8 +1481,10 @@ fn carbon_dioxide(packet: &mut ParameterPacket<SyntheticFixture>) -> Result<(), 
 /// work of breathing take a hydrogen bound of their own, since their cells settle as their works do, and each is judged
 /// on its own. So does the liver's: its cells trade their fuels with the blood (body ticket 14), so their hydrogen is
 /// one quantity with the blood's fuels, which with no meal only the held feeds and the held water drain at the liver's
-/// cells move (`holds/mt.rs`). The held glucose feed gives less as the cells' glucose rises, and that is the figure: it
-/// is taken in the run's last windows, where it is still growing, as the salts' excess is. Nitrogen keeps the slice's
+/// cells move (`holds/mt.rs`). The liver's cell membrane joins the glucose outside the cells, which follows the body's
+/// water as evaporation's forcing leaves the mean that admission holds it at, to its cells' glucose, which the held
+/// glucose feed answers. So the figure is taken in the reference run's last windows, where it is still growing, and a
+/// longer run leaves the bound as it leaves the salts' (body tickets 16 and 17). Nitrogen keeps the slice's
 /// bound for an element, since the body's own intake carries no amino acids and the reference run moves none to size
 /// one on. Oxygen and carbon dioxide as species keep only held pools that never move, so the slice's bound for an
 /// unmoved species holds them.
