@@ -200,7 +200,6 @@ fn pool_of(site: SiteId, space: Space) -> Option<Pool> {
     }
 }
 
-/// What the liver bed holds of water, of each fuel in each of its three wet pools, and in its cells alone.
 #[derive(Clone, Copy)]
 struct Point {
     water: [f64; 3],
@@ -1270,7 +1269,6 @@ fn slice_with_urea() -> Result<CompiledBody, AdmissionError> {
     })
 }
 
-/// `overrides` name a key and the segment whose reclaim edge takes the value.
 fn slice_packet(
     body: &CompiledBody,
     overrides: &[(&str, usize, f64)],

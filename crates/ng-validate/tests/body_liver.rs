@@ -18,7 +18,6 @@ const LIVER: &str = "liver bed";
 /// It is small enough to leave the stomach, which the standing intake keeps filling, in the pass's first half.
 const WATER: f64 = 54.0;
 const GLUCOSE_A_WATER: f64 = 24.0;
-/// The share of the meal's glucose under which what the gut's lumens still hold counts as absorbed.
 const LEFT: f64 = 0.01;
 
 const fn law(owner: &'static str, local: &'static str) -> LawName {
@@ -57,7 +56,6 @@ fn meal() -> BoundaryEvent {
     )
 }
 
-/// Every amount, and every column's gross extents since admission, at one moment of a pass.
 struct Read {
     time: f64,
     amounts: Vec<f64>,
@@ -135,7 +133,6 @@ impl Start {
         }
     }
 
-    /// A pass's reads: one at its opening, then one at each of `ends`.
     fn pass(&self, events: Vec<BoundaryEvent>, ends: &[u64]) -> Vec<Read> {
         let body = &self.body;
         let mut session =
@@ -161,8 +158,6 @@ impl Start {
     }
 }
 
-/// Pools counted as one, each by a whole number, with every column that moves the count and by how much for each unit
-/// of its extent.
 struct Pools {
     rows: Vec<(RowId, i64)>,
     movers: Vec<(ColumnId, i64)>,
@@ -209,7 +204,6 @@ impl Pools {
             .sum()
     }
 
-    /// The count's change from one read to another, as the terms of a sum.
     fn change(&self, [from, to]: [&Read; 2]) -> Vec<f64> {
         (self.rows.iter())
             .flat_map(|&(row, count)| {
@@ -222,7 +216,6 @@ impl Pools {
             .collect()
     }
 
-    /// What the columns of `route` added to the count from one read to another, as the terms of a sum.
     fn added(&self, body: &CompiledBody, route: LawName, [from, to]: [&Read; 2]) -> Vec<f64> {
         (self.movers.iter())
             .filter(|(column, _)| body.columns()[column.index()].origin() == route)
@@ -279,14 +272,11 @@ fn nitrogen_in(species: Species) -> i64 {
     }
 }
 
-/// The nitrogen of the amino acids past the gut's lumens, and the nitrogen of the urea, each counted by its species'
-/// own atoms.
 struct Nitrogen {
     amino_acids: Pools,
     urea: Pools,
 }
 
-/// One balance of each: the box's, with what the urine took, and the urea's own.
 struct Balanced {
     absorbed: f64,
     made: f64,
@@ -372,8 +362,6 @@ impl Balanced {
     }
 }
 
-/// What one pass shows of the liver's glycogen: the glucose that crossed into its cells, the glycogen made, the store
-/// at the pass's two ends, and whether the store's change is what its two reactions made and broke down.
 struct Fed {
     crossed: f64,
     made: f64,
@@ -381,8 +369,8 @@ struct Fed {
     closes: bool,
 }
 
-/// "Run: glycogen rises after a meal" (body ticket 14), ten minutes in. The metabolic card's held feed gives the
-/// liver's cells less glucose as the meal's arrives, so the rise is small beside the store.
+/// The metabolic card's held feed gives the liver's cells less glucose as the meal's arrives, so the rise is small
+/// beside the store.
 #[test]
 fn a_meal_with_more_glucose_than_the_blood_raises_the_livers_glycogen() {
     let start = Start::on(WholeBody::anchored(anchor_moment()));
@@ -447,8 +435,7 @@ fn the_nitrogen_absorbed_is_the_urea_nitrogen_made_and_the_change_in_the_amino_a
     assert!(balanced.holds(), "{}", balanced.report);
 }
 
-/// "Run: glycogen rises after a meal and falls overnight" (body ticket 14), in one pass with the standing intake kept
-/// up. A fast with no meal raises the store by itself as the blood loses water, so only with the intake standing is the
+/// A fast with no meal raises the store by itself as the blood loses water, so only with the intake standing is the
 /// fall the meal's.
 #[test]
 #[ignore = "a four-hour pass of the whole body: a job's evidence, not the merge proof's"]
