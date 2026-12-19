@@ -541,6 +541,7 @@ fn packet(body: &CompiledBody, unit: Case) -> Result<ParameterPacket<SyntheticFi
     set::<Dimensionless>(p, "ns.drive-scale-rest", REST)?;
     set::<Dimensionless>(p, "ns.wake-drive", unit.sleep.wake)?;
     set::<Dimensionless>(p, "ns.sleep-gain-fall", unit.sleep.fall)?;
+    set::<Dimensionless>(p, "ns.unit", 1.0)?;
     set::<Pressure>(p, "rs.room-pressure", ROOM)?;
     set::<Pressure>(p, "rs.water-vapour-pressure", VAPOUR)?;
     set::<Pressure>(p, "rs.head-width", HEAD_WIDTH)?;
@@ -1020,6 +1021,39 @@ fn asleep_with_its_sensors_steady_the_drive_scale_admits_at_its_rest_less_the_wa
         "asleep the drive scale admits at {}, against its rest less the wake drive {}",
         admitted.scale,
         REST - WAKE
+    );
+    Ok(())
+}
+
+/// Item 2: "With the input at one, the rest falls by `W`, and each arm's gain falls by the share `L`.
+/// Each holds on its own: with no deviation at either sensor the scale is `rest - W`, and with `W` at zero
+/// each arm is `(1 - L)` times its awake value."
+#[test]
+fn sleep_keeps_the_stated_share_of_the_central_gain() -> Result<(), InitializationFailure> {
+    let unit = Case {
+        gains: [48.0 / f64::EPSILON, 0.0],
+        steps: Steps {
+            saturation: 0.01,
+            acidity: 0.01,
+            ..STILL
+        },
+        sleep: Sleeping {
+            wake: 0.0,
+            fall: 1.0 - f64::EPSILON,
+            ..ASLEEP
+        },
+        ..SENSED
+    };
+    let core = ng_solver::Core::new(SECOND / 100);
+    let samples = trace(unit, &core)?;
+    let (_, after) = either_side(&samples, unit.opens);
+    let expected = scale_form(unit, &after);
+    let tolerance = core.resolution().scales().at(after.scale, 1.0) + 1e-12;
+    assert!(
+        (after.scale - expected).abs() <= tolerance,
+        "at {} s the drive scale is {}, its form {expected}, tolerance {tolerance}",
+        after.at,
+        after.scale
     );
     Ok(())
 }

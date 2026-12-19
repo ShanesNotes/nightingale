@@ -1,0 +1,8 @@
+[[mutant]]
+name = "sleep-takes-its-fall-from-the-gain"
+path = "crates/ng-nervous/src/chemoreflex.rs"
+old = '''    let gain = k.scale(gain, kept);'''
+new = '''    let share = k.scale(gain, kept);
+    let fallen = k.subtract(gain, share);
+    let gain = k.subtract(gain, fallen);'''
+test = "-p ng-validate --test chemoreflex sleep_keeps_the_stated_share_of_the_central_gain"

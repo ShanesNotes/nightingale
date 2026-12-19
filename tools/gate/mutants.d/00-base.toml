@@ -5176,8 +5176,8 @@ budget = 1000
 [[mutant]]
 name = "sleep-lowers-no-gain"
 path = "crates/ng-nervous/src/chemoreflex.rs"
-old = '''    let gain = k.subtract(gain, lowered);'''
-new = '''    let nothing = k.subtract(lowered, lowered);
+old = '''    let gain = k.scale(gain, kept);'''
+new = '''    let nothing = k.subtract(kept, kept);
     let gain = k.add(gain, nothing);'''
 test = "-p ng-validate --test chemoreflex asleep_each_sensor_moves_the_drive_scale_by_its_form_less_the_wake_drive_and_the_gains_fall"
 

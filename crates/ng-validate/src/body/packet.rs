@@ -1577,6 +1577,7 @@ fn chemoreflex(packet: &mut ParameterPacket<SyntheticFixture>) -> Result<(), Adm
     set::<Rate<Dimensionless>>(packet, "ns.chemo-set-point-speed", body, 1e-6)?;
     set::<Dimensionless>(packet, "ns.wake-drive", body, WAKE_DRIVE)?;
     set::<Dimensionless>(packet, "ns.sleep-gain-fall", body, SLEEP_GAIN_FALL)?;
+    set::<Dimensionless>(packet, "ns.unit", body, 1.0)?;
     set::<Dimensionless>(packet, "ns.drive-scale-rest", body, 1.0)
 }
 
