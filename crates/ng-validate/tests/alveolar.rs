@@ -30,6 +30,7 @@ const PER_AMOUNT: f64 = 0.1;
 const SETTLED: u64 = 240;
 const TOLERANCE: f64 = 1e-6;
 const ADMISSION_ABSOLUTE: f64 = 1e-9;
+const ADMISSION_RELATIVE: f64 = 1e-10;
 const DEAD_SPACE_ELASTANCE: f64 = 1e-2;
 const DEAD_SPACE: f64 = 500.0;
 const WATER_VOLUME: f64 = 10.0;
@@ -514,7 +515,7 @@ fn packet(body: &CompiledBody, unit: Case) -> Result<ParameterPacket<SyntheticFi
     packet.start_rest(body, guess, NOTE)?;
     packet.within(ErrorScales::uniform(
         Measure::new(ADMISSION_ABSOLUTE)?,
-        Measure::new(1e-10)?,
+        Measure::new(ADMISSION_RELATIVE)?,
     )?);
     Ok(packet)
 }
@@ -1596,15 +1597,33 @@ fn the_pump_admits_a_bound_amount_equal_to_its_receptor_capacity_at_full_effect(
     Ok(())
 }
 
+/// What the packet's scales allow the effect's row at an effect of one: the row states no natural size, so it is one.
+const EFFECT_TOLERANCE: f64 = ADMISSION_ABSOLUTE + ADMISSION_RELATIVE;
+
 #[test]
 fn the_pump_admits_an_effect_past_one_by_less_than_its_tolerance() -> Result<(), InitializationFailure> {
-    let past = ADMISSION_ABSOLUTE / 4.0;
+    let past = 0.99 * EFFECT_TOLERANCE;
     let (amount, effect, _) = at_full_sites(past)?;
     assert!(
         effect > 1.0 && close(effect, 1.0 + past, 1e-12),
         "admitted {amount} bound at {JUNCTION} with {SITES} receptor site: effect {effect}"
     );
     Ok(())
+}
+
+#[test]
+fn the_pump_refuses_an_effect_past_one_by_more_than_its_tolerance() -> Result<(), InitializationFailure> {
+    let past = 1.01 * EFFECT_TOLERANCE;
+    let effect_row = algebraic(&compiled()?, "effect acetylcholine");
+    match at_full_sites(past) {
+        Ok((amount, effect, _)) => {
+            panic!("admitted {amount} bound at {JUNCTION} with {SITES} receptor site: effect {effect}")
+        }
+        Err(InitializationFailure::Inconsistent {
+            row: AdmissionRow::Body(row),
+        }) if row == effect_row => Ok(()),
+        Err(other) => Err(other),
+    }
 }
 
 struct Stepped {
