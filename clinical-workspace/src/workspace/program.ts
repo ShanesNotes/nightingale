@@ -1,6 +1,7 @@
 import { Effect, Equal, Schema, Stream } from 'effect'
 import { Command, Subscription, type Update } from 'foldkit'
 import { defineMessageUnion } from 'foldkit/message'
+import { type BeliefSnapshot, isBeliefSnapshot, parseBeliefSnapshots } from '../belief.ts'
 import {
   type EntryView,
   parseReadModel,
@@ -10,15 +11,31 @@ import {
   ROSTER,
   type WriteResult,
 } from '../chart-api.ts'
-import { formatClock, isWallTime, parseClock, wallTime } from '../time.ts'
 import { blankContent, type EntryKind, isEntryKind } from '../entry-kinds.ts'
-import { contentText } from './content.ts'
+import {
+  add,
+  clampTime,
+  formatClock,
+  formatExactClock,
+  isPatientTime,
+  isWallTime,
+  parseAsOfClock,
+  parseClock,
+  type PatientTime,
+  seconds,
+  wallTime,
+} from '../time.ts'
+import { type DebriefStateSnapshot, isDebriefStateSnapshot } from '../tree.ts'
 import * as client from './client.ts'
+import { contentText } from './content.ts'
 
 const ReadModelSchema = Schema.declare((value: unknown): value is ReadModel => parseReadModel(value).ok)
 const WriteResultSchema = Schema.declare((value: unknown): value is WriteResult => parseWriteResult(value).ok)
 const WallTimeSchema = Schema.declare(isWallTime)
+const PatientTimeSchema = Schema.declare(isPatientTime)
 const KindSchema = Schema.declare(isEntryKind)
+const BeliefSnapshotSchema = Schema.declare(isBeliefSnapshot)
+const DebriefStateSchema = Schema.declare(isDebriefStateSnapshot)
 const Fields = Schema.Record(Schema.String, Schema.String)
 const Draft = Schema.Struct({ content: Fields, care: Schema.String })
 
@@ -48,6 +65,16 @@ type Write = typeof Write.Type
 
 export const Model = Schema.Struct({
   screen: Schema.Literals(['open', 'closed']),
+  mode: Schema.Literals(['encounter', 'debrief']),
+  allowLiveBelief: Schema.Boolean,
+  asOf: Schema.NullOr(PatientTimeSchema),
+  asOfInput: Schema.String,
+  asOfNotice: Schema.String,
+  beliefOpen: Schema.Boolean,
+  beliefInput: Schema.String,
+  beliefError: Schema.NullOr(Schema.String),
+  beliefSnapshots: Schema.Array(BeliefSnapshotSchema),
+  debriefState: Schema.NullOr(DebriefStateSchema),
   latest: Schema.NullOr(ReadModelSchema),
   answering: Schema.Boolean,
   heard: Schema.NullOr(WallTimeSchema),
@@ -67,7 +94,20 @@ export type Model = typeof Model.Type
 export const Message = defineMessageUnion({
   Polled: { at: WallTimeSchema },
   GotChart: { chart: ReadModelSchema, at: WallTimeSchema },
+  GotChartAsOf: { chart: ReadModelSchema, asOf: PatientTimeSchema, at: WallTimeSchema },
   ChartUnanswered: { at: WallTimeSchema },
+  EnteredDebrief: {},
+  ReturnedToLive: {},
+  ScrubbedAsOf: { asOf: PatientTimeSchema },
+  ShiftedAsOf: { deltaSeconds: Schema.Number },
+  TypedAsOfClock: { text: Schema.String },
+  SubmittedAsOfClock: {},
+  ToggledBeliefPanel: {},
+  TypedBeliefJson: { text: Schema.String },
+  ClickedLoadBelief: {},
+  LoadedBeliefJson: { raw: Schema.String },
+  ClickedClearBelief: {},
+  SetDebriefState: { state: Schema.NullOr(DebriefStateSchema) },
   ChoseAuthor: { author: Schema.String },
   TypedField: { kind: KindSchema, field: Schema.String, text: Schema.String },
   TypedCare: { kind: KindSchema, text: Schema.String },
@@ -88,6 +128,12 @@ export type Message = typeof Message.Type
 
 type Return = Update.Return<Model, Message>
 
+export type WorkspaceInitOptions = {
+  readonly allowLiveBelief?: boolean
+  readonly initialBeliefJson?: string
+  readonly debriefState?: DebriefStateSnapshot | null
+}
+
 export const FetchChart = Command.define('FetchChart', {
   messages: [Message.GotChart, Message.ChartUnanswered],
   execute: Effect.promise(async () => {
@@ -95,6 +141,17 @@ export const FetchChart = Command.define('FetchChart', {
     const at = wallTime(Date.now())
     return chart === undefined ? Message.ChartUnanswered({ at }) : Message.GotChart({ chart, at })
   }),
+})
+
+export const FetchChartAsOf = Command.define('FetchChartAsOf', {
+  args: { asOf: PatientTimeSchema },
+  messages: [Message.GotChartAsOf, Message.ChartUnanswered],
+  execute: ({ asOf }) =>
+    Effect.promise(async () => {
+      const chart = await client.chart(asOf)
+      const at = wallTime(Date.now())
+      return chart === undefined ? Message.ChartUnanswered({ at }) : Message.GotChartAsOf({ chart, asOf, at })
+    }),
 })
 
 const posting = (post: (writeId: string) => Promise<WriteResult | undefined>, writeId: string | null) =>
@@ -120,7 +177,7 @@ export const subscriptions = Subscription.make<Model, Message>()((entry) => ({
   poll: entry(
     { open: Schema.Boolean },
     {
-      modelToDependencies: (model) => ({ open: model.screen === 'open' }),
+      modelToDependencies: (model) => ({ open: model.screen === 'open' && model.mode === 'encounter' }),
       dependenciesToStream: ({ open }) =>
         open ? Stream.tick('1 second').pipe(Stream.map(() => Message.Polled({ at: wallTime(Date.now()) }))) : Stream.empty,
     },
@@ -159,10 +216,28 @@ const UNANSWERED: Readonly<Record<Write['kind'], string>> = {
 
 const blankDraft = (kind: EntryKind) => ({ content: blankContent(kind), care: '' })
 
-export function init(): Return {
+export function init(options: WorkspaceInitOptions = {}): Return {
+  let beliefSnapshots: readonly BeliefSnapshot[] = []
+  let beliefError: string | null = null
+  const beliefInput = options.initialBeliefJson ?? ''
+  if (beliefInput.trim() !== '') {
+    const parsed = parseBeliefSnapshots(beliefInput)
+    if (parsed.ok) beliefSnapshots = parsed.value
+    else beliefError = parsed.reason
+  }
   return {
     model: {
       screen: 'open',
+      mode: 'encounter',
+      allowLiveBelief: options.allowLiveBelief === true,
+      asOf: null,
+      asOfInput: '',
+      asOfNotice: '',
+      beliefOpen: beliefSnapshots.length > 0 || beliefError !== null,
+      beliefInput,
+      beliefError,
+      beliefSnapshots: [...beliefSnapshots],
+      debriefState: options.debriefState ?? null,
       latest: null,
       answering: false,
       heard: null,
@@ -201,7 +276,10 @@ function send(model: Model, write: Write, notice: string): Return {
   return { model: { ...told(model, write.request.kind, notice), writing: write }, commands: [command] }
 }
 
-const reading = (model: Model): Return => ({ model: { ...model, read: 'in flight' }, commands: [FetchChart()] })
+const reading = (model: Model): Return =>
+  model.mode === 'debrief' && model.asOf !== null
+    ? { model: { ...model, read: 'in flight' }, commands: [FetchChartAsOf({ asOf: model.asOf })] }
+    : { model: { ...model, read: 'in flight' }, commands: [FetchChart()] }
 
 function readChart(model: Model): Return {
   if (model.screen === 'closed') return { model }
@@ -211,6 +289,29 @@ function readChart(model: Model): Return {
 function readAnswered(model: Model): Return {
   const idle: Model = { ...model, read: 'idle' }
   return model.read === 'in flight, another due' ? readChart(idle) : { model: idle }
+}
+
+function scrubTo(model: Model, desired: PatientTime): Return {
+  if (model.latest === null) {
+    return { model: { ...model, asOfNotice: 'Wait for the chart service before scrubbing.' } }
+  }
+  const target = clampTime(desired, model.latest.run.start, model.latest.run.end)
+  return readChart({
+    ...model,
+    mode: 'debrief',
+    asOf: target,
+    asOfInput: formatExactClock(target),
+    asOfNotice: '',
+    editing: null,
+  })
+}
+
+function loadBeliefInto(model: Model, raw: string): Model {
+  if (model.mode === 'encounter' && !model.allowLiveBelief) return model
+  const parsed = parseBeliefSnapshots(raw)
+  return parsed.ok
+    ? { ...model, beliefOpen: true, beliefInput: raw, beliefError: null, beliefSnapshots: [...parsed.value] }
+    : { ...model, beliefOpen: true, beliefInput: raw, beliefError: parsed.reason, beliefSnapshots: [] }
 }
 
 function wrote(model: Model, write: Write, result: WriteResult): Return {
@@ -239,11 +340,73 @@ const DRAFTING: ReadonlySet<Message['_tag']> = new Set([
 const UNREADABLE_CARE = 'The care time is not HH:MM:SS; nothing was charted.'
 
 export function update(model: Model, message: Message): Return {
-  if (model.writing !== null && DRAFTING.has(message._tag)) return { model }
+  if ((model.writing !== null || model.mode === 'debrief') && DRAFTING.has(message._tag)) return { model }
   return Message.match<Return>(message, {
-    Polled: ({ at }) => (model.read === 'idle' ? reading({ ...model, checked: at }) : { model: { ...model, checked: at } }),
-    GotChart: ({ chart, at }) => readAnswered(model.screen === 'closed' ? model : { ...model, latest: chart, answering: true, heard: at, checked: at }),
+    Polled: ({ at }) => {
+      if (model.mode !== 'encounter') return { model }
+      return model.read === 'idle' ? reading({ ...model, checked: at }) : { model: { ...model, checked: at } }
+    },
+    GotChart: ({ chart, at }) => {
+      if (model.screen === 'closed') return readAnswered(model)
+      if (model.mode === 'debrief') return readAnswered({ ...model, read: 'in flight, another due' })
+      return readAnswered({ ...model, latest: chart, answering: true, heard: at, checked: at })
+    },
+    GotChartAsOf: ({ chart, asOf, at }) => {
+      if (model.screen === 'closed') return readAnswered(model)
+      if (model.mode !== 'debrief' || model.asOf !== asOf) return readAnswered({ ...model, read: 'in flight, another due' })
+      return readAnswered({ ...model, latest: chart, answering: true, heard: at, checked: at })
+    },
     ChartUnanswered: ({ at }) => readAnswered({ ...model, answering: false, checked: at }),
+    EnteredDebrief: () => {
+      if (model.latest === null) return { model }
+      return scrubTo(model, model.latest.now)
+    },
+    ReturnedToLive: () =>
+      readChart({
+        ...model,
+        mode: 'encounter',
+        asOf: null,
+        asOfInput: '',
+        asOfNotice: '',
+        beliefOpen: model.allowLiveBelief ? model.beliefOpen : false,
+      }),
+    ScrubbedAsOf: ({ asOf }) => scrubTo(model, asOf),
+    ShiftedAsOf: ({ deltaSeconds }) => {
+      if (model.latest === null) return { model }
+      const base = model.asOf ?? model.latest.now
+      const raw = base + deltaSeconds * 1_000_000_000
+      const target = raw < 0 ? model.latest.run.start : isPatientTime(raw) ? raw : model.latest.run.end
+      return scrubTo(model, target)
+    },
+    TypedAsOfClock: ({ text }) => ({ model: { ...model, asOfInput: text } }),
+    SubmittedAsOfClock: () => {
+      if (model.latest === null) return { model }
+      const parsed = parseAsOfClock(model.asOfInput)
+      if (parsed === undefined) {
+        return { model: { ...model, asOfNotice: 'The as_of time must be HH:MM:SS(.ns) or integer nanoseconds.' } }
+      }
+      if (parsed < model.latest.run.start || parsed > model.latest.run.end) {
+        return {
+          model: {
+            ...model,
+            asOfNotice: `The as_of time must lie between ${formatClock(model.latest.run.start)} and ${formatClock(model.latest.run.end)}.`,
+          },
+        }
+      }
+      return scrubTo(model, parsed)
+    },
+    ToggledBeliefPanel: () => {
+      if (model.mode === 'encounter' && !model.allowLiveBelief) return { model }
+      return { model: { ...model, beliefOpen: !model.beliefOpen } }
+    },
+    TypedBeliefJson: ({ text }) => {
+      if (model.mode === 'encounter' && !model.allowLiveBelief) return { model }
+      return { model: { ...model, beliefInput: text } }
+    },
+    ClickedLoadBelief: () => ({ model: loadBeliefInto(model, model.beliefInput) }),
+    LoadedBeliefJson: ({ raw }) => ({ model: loadBeliefInto(model, raw) }),
+    ClickedClearBelief: () => ({ model: { ...model, beliefInput: '', beliefError: null, beliefSnapshots: [] } }),
+    SetDebriefState: ({ state }) => ({ model: { ...model, debriefState: state } }),
     ChoseAuthor: ({ author }) => ({ model: { ...model, author } }),
     TypedField: ({ kind, field, text }) => ({ model: redrafted(model, kind, { content: { ...model.drafts[kind].content, [field]: text } }) }),
     TypedCare: ({ kind, text }) => ({ model: redrafted(model, kind, { care: text }) }),
@@ -277,9 +440,23 @@ export function update(model: Model, message: Message): Return {
       return send(model, { kind: 'amendment', request: { patient: model.latest.run.patient, author: model.author, entry, replaces, kind, content, care: when.care } }, 'Amending.')
     },
     ClickedCancelEdit: () => ({ model: { ...model, editing: null } }),
-    ClickedClose: () => ({ model: { ...told(model, model.notice.about, ''), screen: 'closed', latest: null, selected: null, showingVersions: null, editing: null } }),
+    ClickedClose: () => ({
+      model: {
+        ...told(model, model.notice.about, ''),
+        screen: 'closed',
+        mode: 'encounter',
+        asOf: null,
+        asOfInput: '',
+        asOfNotice: '',
+        latest: null,
+        selected: null,
+        showingVersions: null,
+        editing: null,
+      },
+    }),
     ClickedReopen: () => readChart({ ...model, screen: 'open' }),
   })
 }
 
 export const selectedEntry = (model: Model) => (model.selected === null ? undefined : entryOf(model, model.selected))
+export { add, seconds }

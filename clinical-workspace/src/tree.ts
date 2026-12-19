@@ -1,11 +1,66 @@
+import { causalBeliefSnapshots, type BeliefGain, type BeliefSnapshot } from './belief.ts'
 import { type EntryVersion, type EntryView, type MissingSpan, type ReadModel, type ReadingView, type StatementView } from './chart-api.ts'
 import { ENTRY_KINDS } from './entry-kinds.ts'
-import { add, floorTo, formatClock, formatDuration, later, MINUTE, type PatientTime, SECOND, seconds, since } from './time.ts'
+import { add, floorTo, formatClock, formatDuration, isPatientTime, later, MINUTE, type PatientTime, SECOND, seconds, since } from './time.ts'
 import { VITALS, type Vital } from './vitals.ts'
 
 const NS_PER_S = 1_000_000_000
 const KINDS = Object.values(ENTRY_KINDS)
 const VITAL_INDEX = new Map<string, number>(VITALS.map((r, i) => [r.vital, i]))
+
+export type Projection = 'full' | 'encounter'
+
+export type DebriefStateFact = {
+  readonly channel: string
+  readonly value: number
+  readonly unit: string
+}
+
+export type DebriefStateSnapshot = {
+  readonly __brand: 'DebriefStateSnapshot'
+  readonly asOf: PatientTime
+  readonly seal?: string
+  readonly quantities: readonly DebriefStateFact[]
+}
+
+export function debriefStateSnapshot(input: {
+  readonly asOf: PatientTime
+  readonly seal?: string
+  readonly quantities: readonly DebriefStateFact[]
+}): DebriefStateSnapshot {
+  for (const item of input.quantities) {
+    if (item.channel.trim() === '') throw new Error('debrief state quantity channel cannot be blank')
+    if (!Number.isFinite(item.value)) throw new Error(`debrief state quantity ${item.channel} is not finite`)
+    if (item.unit.trim() === '') throw new Error(`debrief state quantity ${item.channel} lacks a unit`)
+  }
+  return {
+    __brand: 'DebriefStateSnapshot',
+    asOf: input.asOf,
+    ...(input.seal !== undefined ? { seal: input.seal } : {}),
+    quantities: [...input.quantities],
+  }
+}
+
+export function isDebriefStateSnapshot(value: unknown): value is DebriefStateSnapshot {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    '__brand' in value &&
+    value.__brand === 'DebriefStateSnapshot' &&
+    'asOf' in value &&
+    isPatientTime(value.asOf) &&
+    'quantities' in value &&
+    Array.isArray(value.quantities)
+  )
+}
+
+export type TreeOptions = {
+  readonly projection?: Projection
+  readonly encounter?: boolean
+  readonly beliefs?: readonly BeliefSnapshot[]
+  readonly debriefState?: DebriefStateSnapshot | null
+  readonly allowLiveBelief?: boolean
+}
 
 export const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`
 export const vitalSlug = (v: Vital): string => v.replaceAll(' ', '-')
@@ -57,6 +112,7 @@ function safeSeg(id: string): string {
 }
 
 export const entryPath = (e: { readonly kind: string; readonly entry: string }): string => `entries/${e.kind}/${safeSeg(e.entry)}.txt`
+export const beliefPath = (snapshot: { readonly askId: string }): string => `belief/${safeSeg(snapshot.askId)}.txt`
 export const cmpEntries = (a: EntryView, b: EntryView): number => a.care - b.care || a.charted - b.charted || compareUtf8(a.entry, b.entry)
 export const cmpReadings = (a: ReadingView, b: ReadingView): number =>
   a.collected - b.collected || a.arrived - b.arrived || compareUtf8(a.device, b.device) || compareUtf8(a.boot, b.boot) || a.sequence - b.sequence
@@ -142,7 +198,70 @@ function formatMinuteFile(row: (typeof VITALS)[number], minute: PatientTime, vit
   ].join('\n')}\n`
 }
 
-type Projection = 'full' | 'encounter'
+function formatGainSection(heading: string, items: readonly BeliefGain[]): readonly string[] {
+  if (items.length === 0) return [heading, 'None.']
+  return [
+    heading,
+    'id | bits | se_bits | delay | utility',
+    ...items.map((g) => `${encodeField(g.id)} | ${fmtNum(g.bits)} | ${fmtNum(g.se_bits)} | ${formatDuration(g.delay)} | ${fmtNum(g.utility)}`),
+  ]
+}
+
+function formatBeliefFile(snapshot: BeliefSnapshot): string {
+  const b = snapshot.binding
+  const bindingLine = `Binding: commit ${b.engine_commit} | model ${b.model_hash} | packet ${b.packet_hashes_digest} | artifact ${b.artifact_digest} | frozen ${b.frozen_digest ?? 'none'} | snapshot ${b.snapshot_digest}`
+  if (snapshot.kind === 'refusal') {
+    return `${[
+      `Belief: ${encodeField(snapshot.askId)} | Kind: refusal | As of: ${fmtTime(snapshot.asOf)}`,
+      'Fact kind: belief (read-only inference; never state, observation, or chart entry)',
+      `Refusal: ${snapshot.refusal.reason_code} | Detail: ${encodeField(snapshot.refusal.detail)}`,
+      bindingLine,
+      `Notice: ${encodeField(b.non_clinical_notice)}`,
+    ].join('\n')}\n`
+  }
+
+  const variant = snapshot.belief !== null && snapshot.readout !== null ? 'belief+readout' : snapshot.belief !== null ? 'belief' : 'readout'
+  const cones = snapshot.belief?.headroom_quantiles ?? []
+  const attributions = snapshot.readout?.attributions ?? []
+  const lines: string[] = [
+    `Belief: ${encodeField(snapshot.askId)} | Kind: ${variant} | As of: ${fmtTime(snapshot.asOf)}`,
+    'Fact kind: belief (read-only inference; never state, observation, or chart entry)',
+    `Provenance: ${snapshot.provenance} | Claim mode: ${snapshot.claimMode}`,
+    `Support: ${snapshot.support.status} | Distance: ${fmtNum(snapshot.support.distance)} | Excursions: ${snapshot.support.excursion_count} | Clamped: false`,
+    bindingLine,
+    `Notice: ${encodeField(b.non_clinical_notice)}`,
+    '',
+    'Headroom cones (C):',
+    ...(cones.length === 0
+      ? ['None.']
+      : ['target | q05 | median | q95 | two_step_cap_floor', ...cones.map((c) => `${encodeField(c.target)} | ${fmtNum(c.q05)} | ${fmtNum(c.median)} | ${fmtNum(c.q95)} | ${fmtNum(c.two_step_cap_floor)}`)]),
+    '',
+    'Controller-margin attribution (S, unscored):',
+    ...(attributions.length === 0
+      ? ['None.']
+      : ['channel | value | unit', ...attributions.map((a) => `${encodeField(a.channel)} | ${fmtNum(a.value)} | ${encodeField(a.unit)}`)]),
+    '',
+    ...formatGainSection('Ranked next checks (passive_observation):', snapshot.passiveObservations),
+    '',
+    ...formatGainSection('Ranked next checks (diagnostic_maneuver):', snapshot.diagnosticManeuvers),
+  ]
+  return `${lines.join('\n')}\n`
+}
+
+function formatDebriefStateFile(state: DebriefStateSnapshot): string {
+  const quantities = [...state.quantities].sort((a, b) => compareUtf8(a.channel, b.channel))
+  const head = `Debrief state | As of: ${fmtTime(state.asOf)}${state.seal !== undefined ? ` | Seal: ${encodeField(state.seal)}` : ''}`
+  const lines = [
+    head,
+    'Fact kind: state (debrief-only engine state; never observation, chart entry, or belief)',
+    '',
+    `Quantities (${quantities.length}):`,
+    ...(quantities.length === 0
+      ? ['None.']
+      : ['channel | value | unit', ...quantities.map((q) => `${encodeField(q.channel)} | ${fmtNum(q.value)} | ${encodeField(q.unit)}`)]),
+  ]
+  return `${lines.join('\n')}\n`
+}
 
 const RUN_HEADER: { readonly [P in Projection]: (model: ReadModel) => readonly string[] } = {
   full: (model) => [
@@ -161,6 +280,8 @@ function formatIndexFile(
   ranks: ReadonlyMap<string, number>,
   ranked: readonly string[],
   latest: ReadonlyMap<string, StatementView>,
+  beliefs: readonly BeliefSnapshot[],
+  hasDebriefState: boolean,
 ): string {
   const lateEntries: string[] = []
   const amended: string[] = []
@@ -189,6 +310,13 @@ function formatIndexFile(
       lateReadings.push(`- ${row.vital} | ${encodeField(d)} | ${plural(g.length, 'late reading')} (${fmtTime(g[0]!.collected)} through ${fmtTime(g.at(-1)!.collected)})`)
     }
   }
+  const extraFolders: string[] = []
+  if (beliefs.length > 0) {
+    extraFolders.push(`- belief/: ${plural(beliefs.length, 'belief artifact')} (read-only inference, separate from state, observations, and chart entries)`)
+  }
+  if (hasDebriefState) {
+    extraFolders.push('- debrief/: debrief/state.txt (debrief-only engine state, omitted from encounter reads)')
+  }
   return `${[
     'Chart index',
     `Patient: ${encodeField(model.run.patient)}`,
@@ -198,6 +326,7 @@ function formatIndexFile(
     `Folders & entries (${plural(entries.length, 'entry', 'entries')})`,
     ...KINDS.map((k) => `- entries/${k.kind}/: ${k.label} (${plural(entries.filter((e) => e.kind === k.kind).length, 'entry', 'entries')})`),
     '- monitor/: monitor/statements.txt and active vital minute files (separate from chart entries)',
+    ...extraFolders,
     '',
     'Late chart entries',
     ...(lateEntries.length > 0 ? lateEntries : ['None.']),
@@ -222,7 +351,18 @@ function formatIndexFile(
   ].join('\n')}\n`
 }
 
-export function tree(model: ReadModel, options: { readonly projection: Projection } = { projection: 'full' }): ReadonlyMap<string, string> {
+function resolveProjection(options: TreeOptions): Projection {
+  if (options.projection !== undefined && options.encounter !== undefined) {
+    if ((options.projection === 'encounter') !== options.encounter) {
+      throw new Error('conflicting tree projection and encounter options')
+    }
+  }
+  if (options.projection !== undefined) return options.projection
+  return options.encounter === true ? 'encounter' : 'full'
+}
+
+export function tree(model: ReadModel, options: TreeOptions = { projection: 'full' }): ReadonlyMap<string, string> {
+  const projection = resolveProjection(options)
   const entries = [...model.entries].sort(cmpEntries)
   const readings = [...model.readings].sort(cmpReadings)
   const statements = [...model.statements].sort(
@@ -237,12 +377,26 @@ export function tree(model: ReadModel, options: { readonly projection: Projectio
   const missing = [...model.missing].sort(
     (a, b) => cmpDev(a.device, b.device, ranks) || (VITAL_INDEX.get(a.vital) ?? VITALS.length) - (VITAL_INDEX.get(b.vital) ?? VITALS.length) || a.from - b.from || a.through - b.through,
   )
+
+  const includeBeliefs = projection === 'full' || options.allowLiveBelief === true
+  const visibleBeliefs =
+    includeBeliefs && options.beliefs !== undefined
+      ? [...causalBeliefSnapshots(options.beliefs, model.now)].sort((a, b) => a.asOf - b.asOf || compareUtf8(a.askId, b.askId))
+      : []
+  const visibleState =
+    projection === 'full' && options.debriefState !== undefined && options.debriefState !== null && options.debriefState.asOf <= model.now
+      ? options.debriefState
+      : null
+
   const raw = new Map<string, string>()
   const put = (path: string, body: string) => {
     if (raw.has(path)) throw new Error(`duplicate path: ${path}`)
     raw.set(path, body)
   }
-  put('index.txt', formatIndexFile(model, options.projection, entries, readings, missing, ranks, [...ranks.keys()], latest))
+  put(
+    'index.txt',
+    formatIndexFile(model, projection, entries, readings, missing, ranks, [...ranks.keys()], latest, visibleBeliefs, visibleState !== null),
+  )
   for (const e of entries) put(entryPath(e), formatEntryFile(e))
   put('monitor/statements.txt', formatStatementsFile(statements))
   for (const row of VITALS) {
@@ -261,5 +415,7 @@ export function tree(model: ReadModel, options: { readonly projection: Projectio
       put(`monitor/${vitalSlug(row.vital)}/${minParts(m).join('-')}.txt`, formatMinuteFile(row, m, vMissing, vReadings.filter((r) => floorTo(r.collected, MINUTE) === m)))
     }
   }
+  for (const snapshot of visibleBeliefs) put(beliefPath(snapshot), formatBeliefFile(snapshot))
+  if (visibleState !== null) put('debrief/state.txt', formatDebriefStateFile(visibleState))
   return new Map([...raw.entries()].sort(([a], [b]) => compareUtf8(a, b)))
 }

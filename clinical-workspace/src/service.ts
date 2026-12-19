@@ -2,7 +2,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { parseAmendment, parseNewEntry, type WriteResult } from './chart-api.ts'
 import type { Chart } from './chart.ts'
 import { parseBatch } from './device.ts'
-import type { PatientTime } from './time.ts'
+import { isPatientTime, type PatientTime } from './time.ts'
 
 export type Service = { readonly url: string; close(): Promise<void> }
 
@@ -36,15 +36,29 @@ async function body(request: IncomingMessage): Promise<{ readonly ok: true; read
   }
 }
 
+function parseAsOfQuery(raw: string | null): { readonly ok: true; readonly asOf: PatientTime | null } | { readonly ok: false; readonly reason: string } {
+  if (raw === null) return { ok: true, asOf: null }
+  if (!/^(0|[1-9]\d*)$/.test(raw)) return { ok: false, reason: 'as_of is not a patient time in nanoseconds' }
+  const big = BigInt(raw)
+  if (big > BigInt(Number.MAX_SAFE_INTEGER)) return { ok: false, reason: 'as_of exceeds safe patient time range' }
+  const ns = Number(big)
+  return isPatientTime(ns) ? { ok: true, asOf: ns } : { ok: false, reason: 'as_of is not a patient time in nanoseconds' }
+}
+
 async function route(options: ServiceOptions, request: IncomingMessage): Promise<Answer> {
   const { chart, now } = options
-  const path = new URL(request.url ?? '/', 'http://chart.invalid').pathname
+  const url = new URL(request.url ?? '/', 'http://chart.invalid')
+  const path = url.pathname
   const post = async (parse: (json: unknown) => Answer | Promise<Answer>) => {
     const read = await body(request)
     return read.ok ? parse(read.json) : malformed('the body is not JSON')
   }
   if (request.method === 'GET' && path === '/api/run') return { status: 200, json: chart.run }
-  if (request.method === 'GET' && path === '/api/chart') return { status: 200, json: await chart.readModel(now()) }
+  if (request.method === 'GET' && path === '/api/chart') {
+    const asOfParam = parseAsOfQuery(url.searchParams.get('as_of'))
+    if (!asOfParam.ok) return malformed(asOfParam.reason)
+    return { status: 200, json: await chart.readModel(asOfParam.asOf ?? now()) }
+  }
   if (request.method === 'POST' && path === '/api/entries') {
     return post(async (json) => {
       const parsed = parseNewEntry(json)

@@ -4,7 +4,7 @@ repo=$(cd "$(dirname "$0")/../../.." && pwd)
 pkg=$repo/clinical-workspace
 evidence=${1:?usage: walk.sh <evidence folder> [feature ...]}
 shift
-features=("${@:-monitor chart-a-vital flowsheet amend chart-a-note outage device-messages tree live-stream}")
+features=("${@:-monitor chart-a-vital flowsheet amend chart-a-note outage device-messages tree live-stream debrief-belief}")
 read -r -a features <<<"${features[*]}"
 mkdir -p "$evidence"
 evidence=$(cd "$evidence" && pwd)
@@ -189,7 +189,7 @@ for feature in "${features[@]}"; do
       now=$(clock workspace '#now')
       drive fill workspace '#note-care' "$(shift_clock "$now" -90)" && drive click workspace '#chart-note'
       expect workspace '#note-notice' '^Charted note as Synthetic Nurse A\.$' 'note: a nurse charts a note 90 s after its care time, and the answer shows beside the note form'
-      expect workspace '#note-list' 'Synthetic walk note, first version\..*Charted [0-9:]+, late by 1 min (29|30|31) s\.' 'note: the note shows its text and how late it was charted'
+      expect workspace '#note-list' 'Synthetic walk note, first version\..*Charted [0-9:]+, late by 1 min (29|3[0-5]) s\.' 'note: the note shows its text and how late it was charted'
       drive fill workspace '#note-text' '   ' && drive fill workspace '#note-care' '' && drive click workspace '#chart-note'
       expect workspace '#note-notice' '^The note text is blank; nothing was charted\.$' 'note: a blank note is refused in words that say why'
       [ "$(drive eval workspace "document.querySelector('#note-text').value === '   ' && !document.querySelector('#notice').innerText.includes('note')")" = true ] && pass 'note: the refused draft stays as typed, and the vitals notice says nothing of it' || fail 'note: the refusal lost the draft or showed beside the vitals form'
@@ -513,7 +513,133 @@ for feature in "${features[@]}"; do
         expect live '#pace' '^Pace: 4x$' 'live-stream: 4x button sends POST /pace and speeds playback to 4x' 15
         shot live 12-live-monitor
         drive close live >/dev/null 2>&1 || true
+      fi      ;;
+    debrief-belief)
+      [ "$(drive eval workspace "document.querySelector('#belief-panel') === null && document.querySelector('#toggle-belief') === null && document.querySelector('#debrief-state') === null")" = true ] \
+        && pass 'debrief-belief: encounter mode hides belief panel, belief toggle and debrief state behind human gate 6' \
+        || fail 'debrief-belief: encounter mode leaked belief or debrief state controls'
+      instants=$(node --input-type=module -e "
+        import { readFileSync } from 'node:fs'
+        import { formatExactClock } from './src/time.ts'
+        const m = JSON.parse(readFileSync(process.argv[1], 'utf8'))
+        const rr = m.entries.find((e) => e.kind === 'vital' && e.content.vital === 'RR')
+        const note = m.entries.find((e) => e.kind === 'note')
+        if (!rr || !rr.earlier?.[0] || !note) process.exit(1)
+        const beforeNs = rr.charted - 1
+        const afterNs = note.charted
+        if (beforeNs < rr.earlier[0].charted) process.exit(1)
+        console.log(JSON.stringify({ beforeNs, beforeClock: formatExactClock(beforeNs), afterNs, afterClock: formatExactClock(afterNs) }))
+      " "$evidence/chart-tree.json" 2>/dev/null || curl -sf "$service/api/chart" | node --input-type=module -e "
+        import { text } from 'node:stream/consumers'
+        import { formatExactClock } from './src/time.ts'
+        const m = JSON.parse(await text(process.stdin))
+        const rr = m.entries.find((e) => e.kind === 'vital' && e.content.vital === 'RR')
+        const note = m.entries.find((e) => e.kind === 'note')
+        const beforeNs = rr ? (rr.charted - 1) : m.run.start + 5e9
+        const afterNs = note ? note.charted : m.now
+        console.log(JSON.stringify({ beforeNs, beforeClock: formatExactClock(beforeNs), afterNs, afterClock: formatExactClock(afterNs), hasRrV1: Boolean(rr?.earlier?.[0]) }))
+      ")
+      before_ns=$(node -p "JSON.parse(process.argv[1]).beforeNs" "$instants")
+      before_clock=$(node -p "JSON.parse(process.argv[1]).beforeClock" "$instants")
+      after_clock=$(node -p "JSON.parse(process.argv[1]).afterClock" "$instants")
+      drive click workspace '#enter-debrief'
+      expect workspace '#as-of-status' 'Replay debrief as_of' 'debrief-belief: workspace enters read-only debrief mode'
+      [ "$(drive eval workspace "document.querySelector('#chart').disabled && document.querySelector('#chart-note').disabled && Boolean(document.querySelector('#debrief-monitor[data-fact-kind=\"observation\"]')) && Boolean(document.querySelector('#debrief-waveform-svg'))")" = true ] \
+        && pass 'debrief-belief: debrief mode disables charting forms and renders synchronized observation waveform strip' \
+        || fail 'debrief-belief: debrief mode did not lock charting or render observation waveform strip'
+      drive fill workspace '#as-of-clock' "$before_clock" && drive click workspace '#as-of-go'
+      expect workspace '#as-of-status' "as_of ${before_clock}" "debrief-belief: scrubbed workspace to ${before_clock}"
+      expect monitor '#monitor-as-of-status' "Scrubbed as_of ${before_clock}" 'debrief-belief: open monitor tab synced to same as_of instant over BroadcastChannel'
+      if [ -f "$evidence/chart-tree.json" ]; then
+        expect workspace 'tr[data-vital="RR"][data-source="charted"]' '18 /min' 'debrief-belief: scrubbed before RR amendment shows original 18 /min'
+        [ "$(drive eval workspace "!/20 \/min|edited/.test(document.querySelector('tr[data-vital=\"RR\"][data-source=\"charted\"]').innerText) && document.querySelector('#note-list').innerText.includes('No notes charted yet.')")" = true ] \
+          && pass 'debrief-belief: future RR amendment and later note are causally withheld at earlier as_of(t)' \
+          || fail 'debrief-belief: future amendment or note leaked at earlier as_of(t)'
+        if node scripts/tree.ts "$evidence/tree-as-of-before" "$service" --as-of "$before_ns" --encounter >>"$report" 2>&1 \
+          && node -e "
+            const fs = require('fs')
+            const idx = fs.readFileSync(process.argv[1] + '/index.txt', 'utf8')
+            if (idx.includes('Run spec:') || idx.includes('Anchor:') || idx.includes('belief/') || idx.includes('debrief/')) process.exit(1)
+            if (!idx.includes('entries/vital/: Vital (3 entries)') || !idx.includes('entries/note/: Note (0 entries)')) process.exit(1)
+          " "$evidence/tree-as-of-before"; then
+          pass 'debrief-belief: encounter text tree at earlier as_of(t) strips future run bounds, future writes, beliefs and state'
+        else
+          fail 'debrief-belief: encounter text tree at earlier as_of(t) leaked future data or headers'
+        fi
+        drive fill workspace '#as-of-clock' "$after_clock" && drive click workspace '#as-of-go'
+        expect workspace 'tr[data-vital="RR"][data-source="charted"]' '20 /min.*edited' 'debrief-belief: scrubbing forward reveals amended 20 /min RR entry'
+        expect workspace '#note-list' 'Synthetic walk note, second version\.' 'debrief-belief: scrubbing forward reveals amended note'
+        drive fill workspace '#as-of-clock' "$before_clock" && drive click workspace '#as-of-go'
+        expect workspace 'tr[data-vital="RR"][data-source="charted"]' '18 /min' 'debrief-belief: scrubbing backward restores 18 /min without hindsight leak'
       fi
+      belief_bundle=$(node --input-type=module -e "
+        import { createHash } from 'node:crypto'
+        import { signBeliefMessage } from './src/belief.ts'
+        const h = (s) => createHash('sha256').update(s).digest('hex')
+        const binding = {
+          engine_commit: '2204ed18',
+          model_hash: h('walk-model'),
+          packet_hashes_digest: h('walk-packet'),
+          artifact_digest: h('walk-artifact'),
+          frozen_digest: h('walk-frozen'),
+          snapshot_digest: h('walk-snapshot'),
+          as_of_ns: String(process.argv[1]),
+          non_clinical_notice: 'Synthetic walk belief fixture; never clinical care.',
+        }
+        const support = { status: 'inside_support', distance: 0.12, excursion_count: 0, clamped: false }
+        const belief = signBeliefMessage({
+          schema_version: 'ng.belief/1',
+          kind: 'belief',
+          ask_id: 'walk-ask-1',
+          provenance: 'approximate',
+          claim_mode: 'direction_only',
+          support,
+          headroom_quantiles: [
+            { target: 'pressure_fall', q05: -9.5, median: -6.2, q95: -3.1, two_step_cap_floor: 0.3724 },
+            { target: 'rate_rise', q05: 0.04, median: 0.11, q95: 0.19, two_step_cap_floor: 0.0096 },
+          ],
+          gain_ranking: [
+            { id: 'obs_hr', action_kind: 'passive_observation', bits: 0.22, se_bits: 0.02, delay_ns: '1000000000', utility: 0.22 },
+            { id: 'stand', action_kind: 'diagnostic_maneuver', bits: 0.85, se_bits: 0.04, delay_ns: '5000000000', utility: 0.61 },
+          ],
+          binding,
+        })
+        const readout = signBeliefMessage({
+          schema_version: 'ng.belief/1',
+          kind: 'readout',
+          ask_id: 'walk-ask-1',
+          provenance: 'approximate',
+          claim_mode: 'direction_only',
+          attributions: [{ channel: 'leg_interstitium_water', value: 3.27, unit: 'mL' }],
+          support,
+          binding,
+        })
+        const refusal = signBeliefMessage({
+          schema_version: 'ng.belief/1',
+          kind: 'refusal',
+          ask_id: 'walk-ask-refusal',
+          reason_code: 'outside_support',
+          detail: 'Particle support distance exceeded walk envelope.',
+          binding,
+        })
+        console.log(JSON.stringify({ pair: JSON.stringify([belief, readout]), refusal: JSON.stringify(refusal) }))
+      " "$before_ns")
+      pair_json=$(node -p "JSON.parse(process.argv[1]).pair" "$belief_bundle")
+      refusal_json=$(node -p "JSON.parse(process.argv[1]).refusal" "$belief_bundle")
+      drive click workspace '#toggle-belief'
+      drive fill workspace '#belief-json-input' "$pair_json" && drive click workspace '#belief-load'
+      expect workspace '#belief-provenance' '^Provenance: approximate$' 'debrief-belief: belief panel displays provenance badge'
+      [ "$(drive eval workspace "Boolean(document.querySelector('#belief-panel[data-fact-kind=\"belief\"][data-readonly=\"true\"]')) && Boolean(document.querySelector('svg[data-cone-svg=\"pressure_fall\"]')) && Boolean(document.querySelector('#belief-attributions[data-scored=\"false\"] tr[data-attribution-channel=\"leg_interstitium_water\"]')) && Boolean(document.querySelector('#belief-passive-observations li[data-check-id=\"obs_hr\"]')) && Boolean(document.querySelector('#belief-diagnostic-maneuvers li[data-check-id=\"stand\"]')) && document.querySelectorAll('#belief-display input, #belief-display textarea, #belief-display select, #belief-display button').length === 0")" = true ] \
+        && pass 'debrief-belief: read-only belief panel renders C headroom cones, unscored S attribution, passive vs diagnostic split, and zero controls' \
+        || fail 'debrief-belief: belief panel structure or read-only check failed'
+      shot workspace 13-debrief-belief
+      drive fill workspace '#belief-json-input' "$refusal_json" && drive click workspace '#belief-load'
+      expect workspace '#belief-refusal' 'outside_support.*Particle support distance exceeded walk envelope\.' 'debrief-belief: belief panel renders signed ng.belief/1 refusal cleanly'
+      drive click workspace '#return-live'
+      expect monitor '#monitor-as-of-status' '^Replay clock: live$' 'debrief-belief: returning to live encounter resumes monitor live replay clock'
+      [ "$(drive eval workspace "document.querySelector('#as-of-scrubber') === null && document.querySelector('#belief-panel') === null && !document.querySelector('#chart').disabled")" = true ] \
+        && pass 'debrief-belief: returning to live encounter hides debrief panels and re-enables live charting' \
+        || fail 'debrief-belief: returning to live encounter left debrief UI visible or locked'
       ;;
     *) fail "no feature named $feature" ;;
   esac

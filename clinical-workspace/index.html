@@ -6,12 +6,35 @@
     <style>
       table { border-collapse: collapse; }
       th, td { border: 1px solid #888; padding: 2px 6px; text-align: left; vertical-align: top; }
-      #note-text, #edit-text { display: block; width: 40em; max-width: 100%; }
+      #note-text, #edit-text, #belief-json-input { display: block; width: 44em; max-width: 100%; }
       #note-list { list-style: none; padding: 0; max-width: 48em; }
       .note { border: 1px solid #888; padding: 2px 8px; margin: 6px 0; }
       .note p { margin: 4px 0; }
       .note-text { white-space: pre-wrap; overflow-wrap: anywhere; }
       .note-head, .note-charted { color: #444; }
+      #replay-controls, .scrubber-row, .belief-loader-actions, .belief-badges { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 8px 0; }
+      #as-of-scrubber { border: 1px solid #475569; background: #f8fafc; padding: 6px 10px; margin: 10px 0; }
+      #as-of-range { width: 16rem; }
+      #as-of-clock { width: 11em; }
+      .fact-panel { padding: 8px 12px; margin: 12px 0; }
+      .fact-header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 6px; }
+      .fact-header h2 { margin: 0; font-size: 1.05rem; }
+      .fact-badge { font-size: 0.82rem; font-weight: 600; padding: 1px 6px; border-radius: 3px; }
+      .fact-observation { border: 2px solid #0f172a; background: #f1f5f9; }
+      .fact-observation .fact-badge { background: #e2e8f0; color: #0f172a; }
+      .fact-belief { border: 2px dashed #4338ca; background: #eef2ff; }
+      .fact-belief .fact-badge { background: #e0e7ff; color: #312e81; }
+      .fact-state { border: 2px dotted #92400e; background: #fffbeb; }
+      .fact-state .fact-badge { background: #fef3c7; color: #78350f; }
+      .provenance-badge { font-weight: 700; padding: 2px 8px; border-radius: 3px; }
+      .provenance-untested { background: #fef3c7; color: #92400e; border: 1px dashed #b45309; }
+      .provenance-approximate { background: #e0e7ff; color: #3730a3; border: 1px solid #4f46e5; }
+      .provenance-validated { background: #dcfce7; color: #166534; border: 1px solid #15803d; }
+      .belief-checks-split { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+      .belief-check-group { border: 1px solid #a5b4fc; background: #ffffff; padding: 6px 10px; }
+      .belief-check-group h4 { margin: 0 0 2px; }
+      .belief-subnote { margin: 0 0 6px; font-size: 0.85rem; color: #475569; }
+      #debrief-waveform-svg { display: block; max-width: 100%; height: auto; border: 1px solid #334155; margin-top: 4px; }
     </style>
   </head>
   <body>

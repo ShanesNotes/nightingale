@@ -8,7 +8,6 @@ import {
   type DeviceMessage,
   type DeviceValue,
   isDeviceId,
-  isPatientId,
   isSequence,
   type MessageAnswer,
   OUTBOX_CAP,
@@ -20,11 +19,14 @@ import {
 import type { Observation } from '../observation.ts'
 import {
   add,
+  clampTime,
   floorTo,
   formatClock,
+  formatExactClock,
   isPatientTime,
   later,
   msUntilNextSecond,
+  parseAsOfClock,
   type PatientClock,
   type PatientTime,
   patientTimeAt,
@@ -34,17 +36,29 @@ import {
   type WallTime,
   wallTime,
 } from '../time.ts'
-import { isVital, perVital, VITALS, type Vital, type VitalRow } from '../vitals.ts'
+import { perVital, VITALS, type Vital, type VitalRow } from '../vitals.ts'
 import {
   type ArterialState,
   type ArterialStatus,
   arterialStatusAt,
   initialArterialState,
   isArterialState,
-  maxStepFor,
   stepArterial,
 } from './arterial.ts'
 import type { Link, LinkResult } from './link.ts'
+import {
+  AS_OF_BROADCAST_CHANNEL,
+  convertDirect,
+  type Feed,
+  type FeedChannel,
+  formatTileValue,
+  formatWaveformStatus,
+  layoutSourced,
+  parseAsOfBroadcast,
+  recordedMonitorSnapshotAt,
+  type ResolvedLayout,
+  resolveLayout,
+} from './snapshot.ts'
 import {
   formatPace,
   httpStreamControl,
@@ -69,21 +83,7 @@ import {
   type WaveformState,
 } from './waveform.ts'
 
-export type FeedChannel = {
-  readonly row: string
-  readonly windowNs: number
-  readonly statistic: 'sample' | 'sample_mean' | 'time_mean'
-  readonly unit: string | null
-}
-
-export type Feed = {
-  readonly start: PatientTime
-  readonly end: PatientTime
-  readonly channels: readonly string[]
-  readonly lens?: readonly FeedChannel[]
-  readonly periodNs?: number
-  readonly between: (after: PatientTime | undefined, through: PatientTime) => readonly Observation[]
-}
+export type { Feed, FeedChannel }
 
 export type LiveStreamOptions = {
   readonly url: string
@@ -107,24 +107,9 @@ function branded<T>(value: unknown, is: (v: unknown) => v is T, what: string): T
 }
 
 const DEVICE = branded('synthetic-bedside-monitor', isDeviceId, 'a device id')
-const HR_ROW = 'algebraic/CV/rate/body'
-const ABP_ROW = 'algebraic/CV/blood pressure/systemic arteries'
 const ABP_VITALS: readonly ('ABP sys' | 'ABP dia' | 'ABP mean')[] = ['ABP sys', 'ABP dia', 'ABP mean']
 
 type DirectTiles = Readonly<Record<string, DeviceValue>>
-
-type ResolvedLayout = {
-  readonly hrChannel: number
-  readonly hrConvert: ((value: number) => number) | null
-  readonly hrSourced: boolean
-  readonly abpChannel: number
-  readonly abpWaveform: boolean
-  readonly abpMeanDirect: boolean
-  readonly assumedPressureUnit: boolean
-  readonly periodNs: number
-  readonly highRate: boolean
-  readonly maxStepNs: number
-}
 
 export type LiveState =
   | { readonly kind: 'recorded' }
@@ -227,12 +212,19 @@ export const Model = Schema.Struct({
   direct: DirectTilesSchema,
   waveform: WaveformStateSchema,
   live: LiveStateSchema,
+  scrubbedAsOf: Schema.NullOr(PatientTimeSchema),
+  scrubInput: Schema.String,
+  scrubNotice: Schema.String,
 })
 export type Model = typeof Model.Type
 
 export const Message = defineMessageUnion({
   SecondPassed: { now: PatientTimeSchema },
   WaveformAdvanced: { at: PatientTimeSchema },
+  Scrubbed: { asOf: PatientTimeSchema },
+  TypedScrubClock: { text: Schema.String },
+  SubmittedScrubClock: {},
+  LiveResumed: {},
   BatchAnswered: { answers: AnswersSchema },
   BatchUnanswered: {},
   RetryLink: {},
@@ -251,7 +243,6 @@ export type Message = typeof Message.Type
 
 type Return = Update.Return<Model, Message>
 
-const whole = (value: number) => String(Math.round(value))
 const counted = (n: number, what: string) => `${n} ${what}${n === 1 ? '' : 's'}`
 const releaseTime = (obs: Observation): PatientTime => (obs.value.kind === 'pending' ? obs.collected : obs.available)
 
@@ -266,53 +257,6 @@ function linkWords(model: Model): string {
   const refused = model.refused > 0 ? ` The chart refused ${counted(model.refused, 'message')}.` : ''
   const dropped = model.dropped > 0 ? ` The outbox dropped ${counted(model.dropped, 'message')} when it was full.` : ''
   return `${held}${refused}${dropped}`
-}
-
-function hrConverter(unit: string | null): ((value: number) => number) | null {
-  if (unit === null || unit === '1/s') return (perSecond) => perSecond * 60
-  if (unit === '/min') return (perMinute) => perMinute
-  return null
-}
-
-function resolveLayout(channels: readonly string[], lens: readonly FeedChannel[] | undefined, periodHint: number | undefined): ResolvedLayout {
-  const hrChannel = channels.indexOf(HR_ROW)
-  const hrMeta = hrChannel >= 0 ? lens?.[hrChannel] : undefined
-  const hrConvert = hrChannel >= 0 ? hrConverter(hrMeta?.unit ?? null) : null
-  const hrSourced = hrConvert !== null
-
-  const abpChannel = channels.indexOf(ABP_ROW)
-  const abpMeta = abpChannel >= 0 ? lens?.[abpChannel] : undefined
-  const abpUnit = abpMeta?.unit ?? null
-  const abpUnitKnown = abpUnit === 'mmHg'
-  const abpUnitAllowed = abpUnitKnown || abpUnit === null
-  const abpWaveform =
-    abpChannel >= 0 && abpUnitAllowed && abpMeta !== undefined && abpMeta.statistic === 'sample' && abpMeta.windowNs < SECOND
-  const abpMeanDirect = abpChannel >= 0 && abpUnitAllowed && !abpWaveform
-  const assumedPressureUnit = (abpWaveform || abpMeanDirect) && !abpUnitKnown
-
-  const periodNs = periodHint ?? abpMeta?.windowNs ?? hrMeta?.windowNs ?? SECOND
-  const highRate = abpWaveform || periodNs < SECOND
-  const maxStepNs = maxStepFor(abpMeta?.windowNs ?? periodNs)
-  return {
-    hrChannel,
-    hrConvert,
-    hrSourced,
-    abpChannel,
-    abpWaveform,
-    abpMeanDirect,
-    assumedPressureUnit,
-    periodNs,
-    highRate,
-    maxStepNs,
-  }
-}
-
-function layoutSourced(layout: ResolvedLayout | null, vital: string): boolean {
-  if (layout === null) return false
-  if (vital === 'HR') return layout.hrSourced
-  if (vital === 'ABP sys' || vital === 'ABP dia') return layout.abpWaveform
-  if (vital === 'ABP mean') return layout.abpWaveform || layout.abpMeanDirect
-  return false
 }
 
 function stepTimes(taken: PatientTime | null, now: PatientTime): readonly PatientTime[] {
@@ -390,13 +334,6 @@ export function monitor(options: MonitorOptions) {
     channels: perVital((vital) => (layoutSourced(layout, vital) ? 'sourced' : 'no source')),
   })
 
-  const convertDirect = (layout: ResolvedLayout, vital: 'HR' | 'ABP mean', observation: Observation): DeviceValue => {
-    const { value } = observation
-    if (value.kind !== 'present') return { kind: 'absent', reason: value.kind }
-    const converted = vital === 'HR' && layout.hrConvert !== null ? layout.hrConvert(value.value) : value.value
-    return { kind: 'present', value: converted }
-  }
-
   const enqueueAndSend = (model: Model, nextModel: Omit<Model, 'outbox' | 'inFlight' | 'dropped'>, messages: readonly DeviceMessage[]): Return => {
     const held = [...model.outbox, ...messages]
     const drop = Math.max(0, held.length - cap)
@@ -410,6 +347,24 @@ export function monitor(options: MonitorOptions) {
         dropped: model.dropped + drop,
       },
       commands: send ? [SendBatch({ batch: outbox })] : [],
+    }
+  }
+
+  const applyRecordedScrub = (model: Model, target: PatientTime): Model => {
+    if (recordedFeed === undefined || recordedLayout === null) return model
+    const clamped = clampTime(target, recordedFeed.start, recordedFeed.end)
+    const snap = recordedMonitorSnapshotAt(recordedFeed, clamped, recordedLayout)
+    return {
+      ...model,
+      now: clamped,
+      startedAt: model.startedAt ?? clamped,
+      arterial: snap.arterial,
+      abpStatus: snap.abpStatus,
+      direct: snap.direct,
+      waveform: snap.waveform,
+      scrubbedAsOf: clamped,
+      scrubInput: formatExactClock(clamped),
+      scrubNotice: '',
     }
   }
 
@@ -429,6 +384,9 @@ export function monitor(options: MonitorOptions) {
       direct: {},
       waveform: initialWaveformState(),
       live: liveStream !== undefined ? { kind: 'connecting', url: liveStream.url } : { kind: 'recorded' },
+      scrubbedAsOf: null,
+      scrubInput: '',
+      scrubNotice: '',
     },
   })
 
@@ -564,7 +522,9 @@ export function monitor(options: MonitorOptions) {
   const update = (model: Model, message: Message): Return =>
     Message.match<Return>(message, {
       SecondPassed: ({ now }) => {
-        if (recordedFeed === undefined || recordedLayout === null || options.patient === undefined) return { model }
+        if (recordedFeed === undefined || recordedLayout === null || options.patient === undefined || model.scrubbedAsOf !== null) {
+          return { model }
+        }
         const feed = recordedFeed
         const layout = recordedLayout
         const patient = options.patient
@@ -673,13 +633,69 @@ export function monitor(options: MonitorOptions) {
         )
       },
       WaveformAdvanced: ({ at }) => {
-        if (recordedFeed === undefined || recordedLayout === null || !recordedLayout.abpWaveform || model.now === null) {
+        if (
+          recordedFeed === undefined ||
+          recordedLayout === null ||
+          !recordedLayout.abpWaveform ||
+          model.now === null ||
+          model.scrubbedAsOf !== null
+        ) {
           return { model }
         }
         const after = model.waveform.cursor ?? (at > WAVEFORM_WINDOW_NS ? add(at, seconds(-WAVEFORM_WINDOW_S)) : undefined)
         const fresh = recordedFeed.between(after, at).filter((obs) => obs.channel === recordedLayout.abpChannel)
         const waveform = appendWaveform(model.waveform, fresh, at, recordedLayout.maxStepNs)
         return waveform === model.waveform ? { model } : { model: { ...model, waveform } }
+      },
+      Scrubbed: ({ asOf }) => ({ model: applyRecordedScrub(model, asOf) }),
+      TypedScrubClock: ({ text }) => ({ model: { ...model, scrubInput: text } }),
+      SubmittedScrubClock: () => {
+        if (recordedFeed === undefined) return { model }
+        const parsed = parseAsOfClock(model.scrubInput)
+        if (parsed === undefined) {
+          return { model: { ...model, scrubNotice: 'The as_of time must be HH:MM:SS(.ns) or integer nanoseconds.' } }
+        }
+        if (parsed < recordedFeed.start || parsed > recordedFeed.end) {
+          return {
+            model: {
+              ...model,
+              scrubNotice: `The as_of time must lie between ${formatClock(recordedFeed.start)} and ${formatClock(recordedFeed.end)}.`,
+            },
+          }
+        }
+        return { model: applyRecordedScrub(model, parsed) }
+      },
+      LiveResumed: () => {
+        if (recordedFeed === undefined || recordedLayout === null || model.scrubbedAsOf === null) return { model }
+        if (model.taken === null) {
+          return {
+            model: {
+              ...model,
+              now: null,
+              arterial: initialArterialState(),
+              abpStatus: null,
+              direct: {},
+              waveform: initialWaveformState(),
+              scrubbedAsOf: null,
+              scrubInput: '',
+              scrubNotice: '',
+            },
+          }
+        }
+        const snap = recordedMonitorSnapshotAt(recordedFeed, model.taken, recordedLayout)
+        return {
+          model: {
+            ...model,
+            now: model.taken,
+            arterial: snap.arterial,
+            abpStatus: snap.abpStatus,
+            direct: snap.direct,
+            waveform: snap.waveform,
+            scrubbedAsOf: null,
+            scrubInput: '',
+            scrubNotice: '',
+          },
+        }
       },
       StreamHeader: ({ header }) => {
         if (liveStream === undefined) return { model }
@@ -943,27 +959,17 @@ export function monitor(options: MonitorOptions) {
       },
     })
 
-  const tileText = (model: Model, row: VitalRow): string => {
-    const { vital } = row
-    const layout = activeLayout(model)
-    if (model.now === null || layout === null) return ''
-    if (!isVital(vital) || !layoutSourced(layout, vital)) return 'no source'
-    if (layout.abpWaveform && (vital === 'ABP sys' || vital === 'ABP dia' || vital === 'ABP mean')) {
-      const status = model.abpStatus ?? arterialStatusAt(model.arterial, model.now, layout.maxStepNs)
-      if (status.kind === 'absent') return status.words
-      const number = vital === 'ABP sys' ? status.beat.systolic : vital === 'ABP dia' ? status.beat.diastolic : status.beat.mean
-      return `${whole(number)} ${row.unit}`
-    }
-    const latest = model.direct[vital]
-    if (latest === undefined) return 'no reading yet'
-    return latest.kind === 'present' ? `${whole(latest.value)} ${row.unit}` : latest.reason
-  }
+  const tileText = (model: Model, row: VitalRow): string =>
+    formatTileValue(activeLayout(model), model.now, model.arterial, model.abpStatus, model.direct, row)
 
   const feedText = (model: Model): string => {
     const layout = activeLayout(model)
     const assumed = layout?.assumedPressureUnit ? ' Pressure unit assumed mmHg.' : ''
     if (recordedFeed !== undefined && options.patient !== undefined) {
-      const ended = model.now !== null && model.now >= recordedFeed.end ? ` The recorded feed ended at ${formatClock(recordedFeed.end)}.` : ''
+      const ended =
+        model.scrubbedAsOf === null && model.now !== null && model.now >= recordedFeed.end
+          ? ` The recorded feed ended at ${formatClock(recordedFeed.end)}.`
+          : ''
       return `Fed a recorded synthetic run, patient ${options.patient}.${assumed}${ended}`
     }
     const patient = activePatient(model)
@@ -982,6 +988,42 @@ export function monitor(options: MonitorOptions) {
       return `Live synthetic stream${patient !== null ? `, patient ${patient}` : ''} at ${live.url}: ${live.reason}.`
     }
     return ''
+  }
+
+  const scrubberView = (model: Model, h: HtmlBuilder<Message>): Html[] => {
+    if (recordedFeed === undefined) return []
+    const totalSeconds = Math.max(0, Math.floor((recordedFeed.end - recordedFeed.start) / SECOND))
+    const current = model.scrubbedAsOf ?? model.now ?? recordedFeed.start
+    const offsetSeconds = Math.max(0, Math.min(totalSeconds, Math.floor((current - recordedFeed.start) / SECOND)))
+    return [
+      h.div([h.Id('monitor-scrubber'), h.DataAttribute('mode', model.scrubbedAsOf === null ? 'live' : 'scrubbed')], [
+        h.span(
+          [h.Id('monitor-as-of-status')],
+          [model.scrubbedAsOf === null ? 'Replay clock: live' : `Scrubbed as_of ${formatExactClock(model.scrubbedAsOf)}`],
+        ),
+        h.label([h.For('monitor-as-of-range')], ['Scrub ']),
+        h.input([
+          h.Id('monitor-as-of-range'),
+          h.Type('range'),
+          h.Min('0'),
+          h.Max(String(totalSeconds)),
+          h.Step('1'),
+          h.Value(String(offsetSeconds)),
+          h.OnInput((raw) => Message.Scrubbed({ asOf: add(recordedFeed.start, seconds(Number(raw))) })),
+        ]),
+        h.input([
+          h.Id('monitor-as-of-clock'),
+          h.Value(model.scrubInput),
+          h.Placeholder(formatClock(current)),
+          h.OnInput((text) => Message.TypedScrubClock({ text })),
+        ]),
+        h.button([h.Id('monitor-as-of-go'), h.Type('button'), h.OnClick(Message.SubmittedScrubClock())], ['Scrub as_of']),
+        ...(model.scrubbedAsOf !== null
+          ? [h.button([h.Id('monitor-as-of-live'), h.Type('button'), h.OnClick(Message.LiveResumed())], ['Live replay'])]
+          : []),
+        ...(model.scrubNotice !== '' ? [h.span([h.Id('monitor-as-of-notice')], [model.scrubNotice])] : []),
+      ]),
+    ]
   }
 
   const paceView = (model: Model, h: HtmlBuilder<Message>): Html[] => {
@@ -1032,16 +1074,7 @@ export function monitor(options: MonitorOptions) {
 
     const geom = waveformGeometry(model.waveform, layout.maxStepNs)
     const unitLabel = layout.assumedPressureUnit ? 'assumed mmHg' : 'mmHg'
-    let statusWords: string
-    if (geom.span === null || geom.presentCount === 0) {
-      statusWords = geom.latest !== null && geom.latest.kind === 'absent' ? geom.latest.reason : 'waiting for samples'
-    } else if (geom.latest !== null && geom.latest.kind === 'absent') {
-      statusWords = `${geom.scale.min}–${geom.scale.max} ${unitLabel} · ${WAVEFORM_WINDOW_S} s window · ${geom.latest.reason}`
-    } else if (geom.latest !== null && geom.span.to - geom.latest.t > layout.maxStepNs) {
-      statusWords = `${geom.scale.min}–${geom.scale.max} ${unitLabel} · ${WAVEFORM_WINDOW_S} s window · signal interrupted`
-    } else {
-      statusWords = `${geom.scale.min}–${geom.scale.max} ${unitLabel} · ${WAVEFORM_WINDOW_S} s window · ${formatClock(geom.span.from)} to ${formatClock(geom.span.to)}`
-    }
+    const statusWords = formatWaveformStatus(geom, layout)
 
     const svgChildren: Html[] = [
       h.rect([h.X('0'), h.Y('0'), h.Width(String(geom.width)), h.Height(String(geom.height)), h.Fill('#0f172a')], []),
@@ -1131,6 +1164,7 @@ export function monitor(options: MonitorOptions) {
       h.h1([], ['Bedside monitor']),
       h.p([h.Id('clock')], [model.now === null ? 'Starting.' : `Patient time ${formatClock(model.now)}`]),
       h.p([h.Id('feed')], [feedText(model)]),
+      ...scrubberView(model, h),
       ...paceView(model, h),
       h.p([h.Id('link')], [linkWords(model)]),
       h.table([h.Id('tiles')], [
@@ -1170,6 +1204,61 @@ export function messageForStreamItem(item: StreamFeedItem): Message {
 const TICK_MARGIN_MS = 30
 const WAVEFORM_FRAME_MS = 50
 
+async function* subscribeAsOfBroadcast(signal: AbortSignal): AsyncGenerator<Message> {
+  if (typeof BroadcastChannel === 'undefined') return
+  const channel = new BroadcastChannel(AS_OF_BROADCAST_CHANNEL)
+  const queue: Message[] = []
+  let wake: (() => void) | null = null
+  const push = (msg: Message) => {
+    queue.push(msg)
+    if (wake !== null) {
+      const fn = wake
+      wake = null
+      fn()
+    }
+  }
+  const onAbort = () => {
+    if (wake !== null) {
+      const fn = wake
+      wake = null
+      fn()
+    }
+  }
+  channel.onmessage = (event: MessageEvent<unknown>) => {
+    const parsed = parseAsOfBroadcast(event.data)
+    if (parsed !== null) {
+      push(parsed.kind === 'scrub' ? Message.Scrubbed({ asOf: parsed.asOf }) : Message.LiveResumed())
+    }
+  }
+  signal.addEventListener('abort', onAbort, { once: true })
+  try {
+    while (!signal.aborted) {
+      if (queue.length === 0) {
+        await new Promise<void>((resolve) => {
+          wake = resolve
+        })
+      }
+      while (queue.length > 0) yield queue.shift()!
+    }
+  } finally {
+    signal.removeEventListener('abort', onAbort)
+    channel.close()
+  }
+}
+
+function asOfBroadcastStream(): Stream.Stream<Message> {
+  if (typeof BroadcastChannel === 'undefined') return Stream.empty
+  return Stream.unwrap(
+    Effect.sync(() => {
+      const controller = new AbortController()
+      return Stream.fromAsyncIterable(subscribeAsOfBroadcast(controller.signal), (err) => String(err)).pipe(
+        Stream.catch(() => Stream.empty),
+        Stream.ensuring(Effect.sync(() => controller.abort())),
+      )
+    }),
+  )
+}
+
 export function start(container: HTMLElement, options: MonitorOptions & { readonly anchor?: WallTime }): void {
   const program = monitor(options)
   if (options.feed !== undefined) {
@@ -1182,6 +1271,7 @@ export function start(container: HTMLElement, options: MonitorOptions & { readon
     const subscriptions = Subscription.make<Model, Message>()(() => ({
       clock: Subscription.persistentEntry(Stream.concat(Stream.fromEffect(tick), Stream.fromEffectRepeat(next))),
       waveform: Subscription.persistentEntry(waveformTick),
+      scrubSync: Subscription.persistentEntry(asOfBroadcastStream()),
     }))
     Runtime.run(Runtime.makeElement({ Model, init: program.init, update: program.update, view: program.view, subscriptions, container }))
     return
