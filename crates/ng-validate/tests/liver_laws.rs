@@ -605,8 +605,10 @@ fn each_fuel_crosses_the_liver_cell_membrane_on_its_own_conductance() -> Result<
 
 #[test]
 fn glycogen_is_made_at_research_13s_form_with_the_held_insulin_effect() -> Result<(), InitializationFailure> {
+    let mut lower = None;
     for insulin in [INSULIN, 0.75] {
-        liver(&[("hp.insulin-effect-held", insulin)], |bed| {
+        let first = liver(&[("hp.insulin-effect-held", insulin)], |bed| {
+            let mut first = None;
             for glycogen in [300.0, 796.0, 880.0] {
                 let mut point = Point::base();
                 point.glycogen = glycogen;
@@ -616,6 +618,7 @@ fn glycogen_is_made_at_research_13s_form_with_the_held_insulin_effect() -> Resul
                 let read = bed.at(&point);
                 let (stored, released) = (made(&point, insulin), broken(&point, insulin, GLUCAGON));
                 assert!(stored > 0.0, "a store of {glycogen} takes none");
+                first.get_or_insert((stored, released));
                 let what = |species: &str| format!("{species} at a store of {glycogen}, insulin {insulin}");
                 close(
                     &what("carbon dioxide"),
@@ -650,7 +653,15 @@ fn glycogen_is_made_at_research_13s_form_with_the_held_insulin_effect() -> Resul
                     MADE_HEAT * size,
                 );
             }
+            first
         })?;
+        if let (Some((low_stored, low_released)), Some((stored, released))) = (lower, first) {
+            assert!(
+                stored > low_stored && released < low_released,
+                "at the first store, insulin {insulin} makes {stored} against {low_stored} and breaks down {released} against {low_released}"
+            );
+        }
+        lower = first;
     }
     Ok(())
 }
