@@ -11,8 +11,10 @@ mod reclaim_potassium;
 mod reclaim_sodium;
 mod reclaim_urea;
 mod reclaim_water;
+mod renin;
 mod shared;
 mod tubular_flow;
+mod volume_answer;
 
 use feedback::feedback;
 use lumen_pressure::lumen_pressure;
@@ -49,4 +51,17 @@ fn declare_with<'b>(scope: RenalScope<'b>, whole_body: bool) -> Result<Fragment<
 
     feedback(&mut rn, &ports, class)?;
     Ok(rn.finish())
+}
+
+/// The kidney's answer to pressure, the volume hormones and the clock alone: filtration on the clock, arrow 98's renin
+/// secretion, and the reclaim of sodium, potassium and chloride with potassium's secretion. For a body whose blood
+/// holds the hormones, from the read of each lumen's pressure.
+pub fn volume_answer<'b>(
+    rn: &mut FragmentBuilder<'b, Renal>,
+    ports: &RenalPorts<'b>,
+    lumen: &ReadPort<'b, Renal, PerSite<Urinary, Pressure>>,
+) -> Result<(), AdmissionError> {
+    let class = RateClass::new(RateBand::Reflex, TUBULE_NS)?;
+    volume_answer::declare(rn, ports, lumen, class);
+    Ok(())
 }
