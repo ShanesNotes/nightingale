@@ -359,6 +359,10 @@ reason = "two passes of the whole body through a day take hours, far past a gate
 test = "a_meal_empties_and_is_absorbed_over_four_hours"
 reason = "a four-hour pass of the whole body is a job's evidence; it pins no value"
 
+[[crate.full_skip]]
+test = "the_livers_glycogen_rises_as_a_meal_is_absorbed_and_falls_once_it_has_been"
+reason = "a four-hour pass of the whole body is a job's evidence; it pins no value"
+
 [[crate.host_allow]]
 file = "tests/at_once/mod.rs"
 sha256 = "798c831ccd789a26807e9bbfdb761b46f1d70815a1f7bd80fcfeadfd787461fe"
