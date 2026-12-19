@@ -162,7 +162,7 @@ fn the_census_refuses_an_empty_reason() {
 }
 
 #[test]
-fn the_whole_body_wires_eighteen_fields_holds_thirty_two_and_mixes_six_arrows() {
+fn the_whole_body_wires_nineteen_fields_holds_thirty_two_and_mixes_six_arrows() {
     let fields = |arrow: &Arrow| (arrow.carries.wired().len(), arrow.carries.held().len());
     let wired: usize = ARROWS.iter().map(|arrow| fields(arrow).0).sum();
     let held: usize = ARROWS.iter().map(|arrow| fields(arrow).1).sum();
@@ -170,7 +170,7 @@ fn the_whole_body_wires_eighteen_fields_holds_thirty_two_and_mixes_six_arrows() 
         .filter(|arrow| fields(arrow).0 > 0 && fields(arrow).1 > 0)
         .map(|arrow| arrow.line)
         .collect();
-    assert_eq!((ARROWS.len(), wired, held), (38, 18, 32));
+    assert_eq!((ARROWS.len(), wired, held), (38, 19, 32));
     assert_eq!(mixed, [78, 79, 87, 89, 95, 114]);
     let whole = Census::WholeBody.count();
     assert_eq!((whole.live, whole.relation, whole.held), (14, 6, 18));

@@ -339,6 +339,8 @@ fn start_guess(row: RowKind) -> f64 {
         RowKind::Memory(slot) if slot.law.local == "central set point" => blood("brain bed").acidity,
         RowKind::Memory(slot) if slot.law.local == "peripheral set point" => peripheral_guess(),
         RowKind::Memory(slot) if slot.law.local == "mixing share" => 1.0,
+        RowKind::Memory(slot) if slot.law.local == "latched drive scale" => 1.0,
+        RowKind::Memory(slot) if slot.law.local == "ventilation scale" => 1.0,
         RowKind::Memory(slot) if slot.law.local == "pump drive" => BODY_RHYTHM.mean_drive(),
         RowKind::Memory(slot) if slot.law.local == "breath work memory" => BODY_RHYTHM.work(),
         RowKind::Memory(slot) if slot.law.local == "thermostat set point" => CORE_REFERENCE,

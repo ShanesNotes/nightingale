@@ -11,24 +11,38 @@ type Memory<'b> = StateSlot<'b, Nervous, Dimensionless>;
 /// at the rest share, and a hazard starts the first breath.
 /// The mixing share rides line 86: the respiratory card's mixing exchange carries the breath's mean ventilation while
 /// the breath rests, and only the breath's modes say when it starts.
+/// The ventilation scale rides line 86 beside it, for the lining's feed. A field that carried the drive scale itself
+/// would close a loop from the lung's gas through the drive scale back to the lining, and the loop's rows would join
+/// the solver's largest block, so a latch takes the drive scale at the breath's start and at each breath edge. No
+/// algebraic row may read a latch a firing writes, so the ventilation scale is a memory that follows the latch.
 pub(crate) fn breathe<'b>(
     laws: &mut FragmentBuilder<'b, Nervous>,
     scale: &AlgebraicSlot<'b, Nervous, Dimensionless>,
 ) -> Result<Memory<'b>, AdmissionError> {
     let class = RateClass::new(RateBand::Beat, 1_000_000_000)?;
-    let Breath { drive, share } = Breath::declare(laws, scale, class)?;
+    let Breath {
+        drive,
+        share,
+        ventilation,
+    } = Breath::declare(laws, scale, class)?;
     let line: RespiratoryDrive<Defines<'b, Nervous>> = laws.emit();
-    let mixing = laws.kernel(|mut k| {
-        let value = k.state(&share);
-        k.finish(value, laws.every_mode(), class)
-    });
-    laws.define(&line.mixing_share, mixing);
+    for (field, memory) in [
+        (&line.mixing_share, &share),
+        (&line.ventilation_scale, &ventilation),
+    ] {
+        let carried = laws.kernel(|mut k| {
+            let value = k.state(memory);
+            k.finish(value, laws.every_mode(), class)
+        });
+        laws.define(field, carried);
+    }
     Ok(drive)
 }
 
 struct Breath<'b> {
     drive: Memory<'b>,
     share: Memory<'b>,
+    ventilation: Memory<'b>,
 }
 
 impl<'b> Breath<'b> {
@@ -43,6 +57,8 @@ impl<'b> Breath<'b> {
         let drive = laws.state::<Dimensionless>("pump drive", Admissible::nonnegative());
         let share = laws.state::<Dimensionless>("mixing share", Admissible::unit_interval());
         let hazard = laws.state::<Dimensionless>("breath start", Admissible::nonnegative());
+        let sampled = laws.latched::<Dimensionless>("latched drive scale", Admissible::positive());
+        let ventilation = laws.state::<Dimensionless>("ventilation scale", Admissible::positive());
         let speed = |laws: &mut FragmentBuilder<'b, Nervous>, name| -> Bound<'b, Rate<Dimensionless>> {
             laws.parameter(key(name), Admissible::positive())
         };
@@ -84,6 +100,13 @@ impl<'b> Breath<'b> {
             k.finish(value, rest.only(), class)
         });
         laws.memory_rate(&hazard, accrue);
+        let follow = laws.kernel(|mut k| {
+            let target = k.latched(&sampled);
+            // The follower's speed is the rest speed, a model default with no source.
+            let value = toward(&mut k, target, &ventilation, &settle);
+            k.finish(value, laws.every_mode(), class)
+        });
+        laws.memory_rate(&ventilation, follow);
 
         let rising = laws.kernel(|mut k| {
             let (target, now, speed) = (k.parameter(&peak), k.state(&drive), k.parameter(&rise));
@@ -137,10 +160,24 @@ impl<'b> Breath<'b> {
             let gap = k.subtract(now, end);
             k.finish(gap, expiration.only(), class)
         });
-        laws.event(Guard::new(past_breath, Crossing::Rising, expiration.to(&inspiration)?).resetting(&phase));
+        let [at_edge, at_start] = [&expiration, &rest].map(|leaving| {
+            laws.kernel(|mut k| {
+                let value = k.algebraic(scale);
+                k.finish(value, leaving.only(), class)
+            })
+        });
+        laws.event(
+            Guard::new(past_breath, Crossing::Rising, expiration.to(&inspiration)?)
+                .resetting(&phase)
+                .latching(&sampled, at_edge),
+        );
         laws.rhythm(&phase);
-        laws.hazard(HazardGuard::new(&hazard, &dice, rest.to(&inspiration)?));
-        Ok(Self { drive, share })
+        laws.hazard(HazardGuard::new(&hazard, &dice, rest.to(&inspiration)?).latching(&sampled, at_start));
+        Ok(Self {
+            drive,
+            share,
+            ventilation,
+        })
     }
 }
 
