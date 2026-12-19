@@ -2992,7 +2992,7 @@ new = '''let fence = SimTime::from_ns(origin.nanoseconds() + 1_000_000_000);'''
 test = "-p ng-validate --test assembly_fence an_assembly_case_places_its_inputs_at_the_fence_its_packets_admission_cycle_sets"
 
 [[mutant]]
-name = "admission-fence-reads-the-anchor"
+name = "admission-fence-reads-the-anchor-moment"
 path = "crates/ng-contract/src/admission.rs"
 old = '''self.pending.earliest_stamp(self.anchor_moment)'''
 new = '''self.anchor_moment'''

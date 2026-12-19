@@ -1,0 +1,134 @@
+[[mutant]]
+name = "case-refusal-reads-the-first-input-alone"
+path = "crates/ng-validate/src/initialize.rs"
+old = '''if let Some(early) = events.iter().find(|event| event.at() < *fence) {'''
+new = '''if let Some(early) = events.first().filter(|event| event.at() < *fence) {'''
+test = "-p ng-validate --lib a_start_from_the_shared_solve_refuses_an_input_a_nanosecond_before_its_fence_and_takes_one_at_it"
+
+[[mutant]]
+name = "case-refusal-at-its-edge-alone"
+path = "crates/ng-validate/src/initialize.rs"
+old = '''if let Some(early) = events.iter().find(|event| event.at() < *fence) {'''
+new = '''if let Some(early) = events.iter().find(|event| event.at().nanoseconds() + 1 == fence.nanoseconds()) {'''
+test = "-p ng-validate --lib a_start_from_the_shared_solve_refuses_an_input_a_nanosecond_before_its_fence_and_takes_one_at_it"
+
+[[mutant]]
+name = "case-refusal-names-the-first-input"
+path = "crates/ng-validate/src/initialize.rs"
+old = '''let (id, fence) = (early.id(), *fence);'''
+new = '''let (id, fence) = (events[0].id(), *fence);'''
+test = "-p ng-validate --lib a_start_from_the_shared_solve_refuses_an_input_a_nanosecond_before_its_fence_and_takes_one_at_it"
+
+[[mutant]]
+name = "slice-bolus-lasts-two-seconds"
+path = "crates/ng-validate/src/slice.rs"
+old = '''ends: SimTime::from_ns(at.nanoseconds() + SECOND),'''
+new = '''ends: SimTime::from_ns(at.nanoseconds() + 2 * SECOND),'''
+test = "-p ng-validate --test assembly_fence an_assembly_case_places_its_inputs_at_the_fence_its_packets_admission_cycle_sets"
+
+[[mutant]]
+name = "case-ends-at-its-fence"
+path = "crates/ng-validate/src/slice.rs"
+old = '''SimTime::from_ns(self.solved.fence().nanoseconds() + PAST_THE_FENCE_NS)'''
+new = '''SimTime::from_ns(self.solved.fence().nanoseconds() + 0 * PAST_THE_FENCE_NS)'''
+test = "-p ng-validate --test assembly_fence an_assembly_case_places_its_inputs_at_the_fence_its_packets_admission_cycle_sets"
+
+[[mutant]]
+name = "drive-scale-takes-the-central-arm-first"
+path = "crates/ng-nervous/src/chemoreflex.rs"
+old = '''        let raised = k.add(rest, rising);
+        let value = k.subtract(raised, falling);'''
+new = '''        let lowered = k.subtract(rest, falling);
+        let value = k.add(lowered, rising);'''
+test = "-p ng-validate --test chemoreflex awake_the_drive_scale_adds_the_peripheral_arm_to_its_rest_before_it_takes_the_central_arm_away"
+
+[[mutant]]
+name = "work-memory-held-in-diastole"
+path = "crates/ng-cardiovascular/src/walls/stroke_work.rs"
+old = '''let (none, now, pace) = (k.zero(), k.state(&memory), k.parameter(&speed));
+            let value = k.relax(none, now, pace);'''
+new = '''let (now, pace) = (k.state(&memory), k.parameter(&speed));
+            let value = k.relax(now, now, pace);'''
+test = "-p ng-validate --test viscosity the_work_memory_falls_toward_zero_in_diastole_at_the_speed_it_follows_the_store_in_systole"
+
+[[mutant]]
+name = "work-speed-doubled-in-both-modes"
+path = "crates/ng-cardiovascular/src/walls/stroke_work.rs"
+old = '''            let (now, pace) = (k.state(&memory), k.parameter(&speed));
+            let value = k.relax(work, now, pace);
+            k.finish(value, heart.systole.only(), wave)
+        });
+        cv.memory_rate(&memory, rising);
+        let falling = cv.kernel(|mut k| {
+            let (none, now, pace) = (k.zero(), k.state(&memory), k.parameter(&speed));
+            let value = k.relax(none, now, pace);'''
+new = '''            let (now, pace) = (k.state(&memory), k.parameter(&speed));
+            let pace = k.add(pace, pace);
+            let value = k.relax(work, now, pace);
+            k.finish(value, heart.systole.only(), wave)
+        });
+        cv.memory_rate(&memory, rising);
+        let falling = cv.kernel(|mut k| {
+            let (none, now, pace) = (k.zero(), k.state(&memory), k.parameter(&speed));
+            let pace = k.add(pace, pace);
+            let value = k.relax(none, now, pace);'''
+test = "-p ng-validate --test viscosity the_work_"
+
+[[mutant]]
+name = "payer-oxygen-per-energy-doubled"
+path = "crates/ng-validate/src/body/packet.rs"
+old = '''"mt.oxygen-per-energy", body, 1.0 / ENERGY_PER_OXYGEN)?;'''
+new = '''"mt.oxygen-per-energy", body, 2.0 / ENERGY_PER_OXYGEN)?;'''
+test = "-p ng-validate --test viscosity a_unit_of_the_hearts_work_adds_a_unit_to_the_coronary_beds_heat"
+
+[[mutant]]
+name = "payer-basal-at-its-design"
+path = "crates/ng-validate/src/body/packet.rs"
+old = '''        used - STROKE_WORK_OXYGEN'''
+new = '''        used + 0.0 * STROKE_WORK_OXYGEN'''
+test = "-p ng-validate --test viscosity the_coronary_bed_burns_its_design_8_at_the_resting_work_and_its_basal_with_none"
+
+[[mutant]]
+name = "body-cells-hold-lactate-at-rest"
+path = "crates/ng-validate/src/body/packet.rs"
+old = '''const CELL_LACTATE_AT_REST: f64 = 0.0;'''
+new = '''const CELL_LACTATE_AT_REST: f64 = 1e-6;'''
+test = "-p ng-validate --test viscosity every_beds_inflow_keeps_its_resistance_at_rest_and_the_lung_and_the_peritubular_bed_at_a_debt"
+
+[[mutant]]
+name = "debt-share-at-the-silent-beds"
+path = "crates/ng-validate/src/body/packet.rs"
+old = '''let share = if silent { 0.0 } else { DEBT_SHARE };'''
+new = '''let share = if silent { DEBT_SHARE } else { DEBT_SHARE };'''
+test = "-p ng-validate --test viscosity every_beds_inflow_keeps_its_resistance_at_rest_and_the_lung_and_the_peritubular_bed_at_a_debt"
+
+[[mutant]]
+name = "gut-chloride-row-alone-ungated"
+path = "crates/ng-gastrointestinal/src/lib.rs"
+old = '''    let value = k.add(paired, linear);
+    let gate = salt_gate(k, at, p);
+    k.scale(value, gate)'''
+new = '''    let _ = salt_gate(k, at, p);
+    k.add(paired, linear)'''
+test = "-p ng-validate --test gut_laws chloride_never_leaves_a_lumen_that_holds_none"
+
+[[mutant]]
+name = "gut-chloride-half-may-be-zero"
+path = "crates/ng-gastrointestinal/src/lib.rs"
+old = '''chloride_half: laws.parameter(key("gi.chloride-half"), Admissible::positive()),'''
+new = '''chloride_half: laws.parameter(key("gi.chloride-half"), Admissible::nonnegative()),'''
+test = "-p ng-validate --test gut_laws a_zero_half_or_width_is_refused"
+
+[[mutant]]
+name = "gut-drag-width-may-be-zero"
+path = "crates/ng-gastrointestinal/src/lib.rs"
+old = '''drag_width: laws.parameter(key("gi.drag-width"), Admissible::positive()),'''
+new = '''drag_width: laws.parameter(key("gi.drag-width"), Admissible::nonnegative()),'''
+test = "-p ng-validate --test gut_laws a_zero_half_or_width_is_refused"
+
+[[mutant]]
+name = "gut-glucose-carrier-sodium-half-may-be-zero"
+path = "crates/ng-gastrointestinal/src/lib.rs"
+old = '''glucose_sodium_half: laws.parameter(key("gi.glucose-carrier-sodium-half"), Admissible::positive()),'''
+new = '''glucose_sodium_half: laws.parameter(key("gi.glucose-carrier-sodium-half"), Admissible::nonnegative()),'''
+test = "-p ng-validate --test gut_laws a_zero_half_or_width_is_refused"

@@ -1345,29 +1345,27 @@ mod tests {
         let case = SliceCase::new().expect("solved");
         let fence = case.solved.fence();
         let core = crate::ReferenceIntegrator::new(3_000_000);
-        let start = |at: SimTime| -> Result<SimTime, InitializationFailure> {
+        let start = |events: Vec<BoundaryEvent>| -> Result<SimTime, InitializationFailure> {
             let (packet, lens) = (arena_packet(&case.body)?, arena_lens(&case.body)?);
             let links = MemoryStore::default();
-            let session = admit_from(
-                &case.body,
-                &case.solved,
-                packet,
-                inputs(at)?,
-                &core,
-                &lens,
-                &links,
-            )?;
+            let session = admit_from(&case.body, &case.solved, packet, events, &core, &lens, &links)?;
             Ok(session.record().earliest_stamp())
         };
-        let refused = start(SimTime::from_ns(fence.nanoseconds() - 1)).err();
-        assert!(
-            matches!(
-                refused,
-                Some(InitializationFailure::Admission(AdmissionError::EventBeforeFence { fence: at, .. }))
-                    if at == fence
-            ),
-            "{refused:?}"
-        );
-        assert_eq!(start(fence).expect("taken at the fence"), fence);
+        let at = |stamp: SimTime| inputs(stamp).expect("the inputs");
+        let early = at(SimTime::from_ns(fence.nanoseconds() - 1));
+        let (stand, bolus) = (at(fence).remove(0), at(anchor_moment()).remove(1));
+        let cases = [(early[0].id(), early), (bolus.id(), vec![stand, bolus])];
+        for (named, events) in cases {
+            let refused = start(events).err();
+            assert!(
+                matches!(
+                    refused,
+                    Some(InitializationFailure::Admission(AdmissionError::EventBeforeFence { id, fence: at }))
+                        if id == named && at == fence
+                ),
+                "{refused:?}"
+            );
+        }
+        assert_eq!(start(at(fence)).expect("taken at the fence"), fence);
     }
 }
