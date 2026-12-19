@@ -1,8 +1,100 @@
 use core::num::{NonZeroU32, NonZeroU64};
 use ng_contract::*;
 
+const SECOND: u64 = 1_000_000_000;
+const HOUR: u64 = 3_600 * SECOND;
+
 fn measure<U>(value: f64) -> Measure<U> {
     Measure::new(value).expect("finite")
+}
+
+#[derive(Clone, Copy)]
+enum Stated {
+    Clock(u64),
+    Sleep(Sleep),
+    Room,
+    Void,
+}
+impl Stated {
+    fn input(self) -> BoundaryInput {
+        match self {
+            Stated::Clock(since_midnight_ns) => BoundaryInput::Clock(Clock { since_midnight_ns }),
+            Stated::Sleep(sleep) => BoundaryInput::Sleep(sleep),
+            Stated::Room => BoundaryInput::Room(Room {
+                air: measure(301.0),
+                radiant: measure(302.0),
+                humidity: measure(0.3),
+                air_speed: measure(4.0),
+                pressure: measure(750.0),
+                oxygen: measure(0.2),
+                carbon_dioxide: measure(0.05),
+                clothing: measure(0.7),
+            }),
+            Stated::Void => BoundaryInput::Void(Gate::Open),
+        }
+    }
+}
+
+fn over_itself<'b, 'k, O, U>(
+    k: &mut Kernel<'b, 'k, O>,
+    read: fn(&mut Kernel<'b, 'k, O>) -> Expr<'b, 'k, O, U>,
+) -> Expr<'b, 'k, O, Dimensionless>
+where
+    Quotient<U, U>: SameDimension<Dimensionless>,
+{
+    let value = read(k);
+    let ratio = k.divide(value, value);
+    k.as_dimension(ratio)
+}
+
+/// Each match names every input, so a new `Lasting` does not compile until it has a row here. Each row states its
+/// input above zero, so a threshold it scales leaves a guard armed at rest uncrossed.
+macro_rules! lasting_inputs {
+    ($k:ident; $($input:ident: $read:expr, $stated:expr;)*) => {
+        const EVERY: &[Lasting] = &[$(Lasting::$input),*];
+        fn read<'b, 'k, O>($k: &mut Kernel<'b, 'k, O>, input: Lasting) -> Expr<'b, 'k, O, Dimensionless> {
+            match input {
+                $(Lasting::$input => $read,)*
+            }
+        }
+        fn stating(input: Lasting) -> Stated {
+            match input {
+                $(Lasting::$input => $stated,)*
+            }
+        }
+    };
+}
+lasting_inputs! { k;
+    ClockCosine: k.clock().0, Stated::Clock(5 * HOUR);
+    ClockSine: k.clock().1, Stated::Clock(5 * HOUR);
+    Sleep: k.asleep(), Stated::Sleep(Sleep::Nrem);
+    AirTemperature: over_itself(k, Kernel::room_air), Stated::Room;
+    RadiantTemperature: over_itself(k, Kernel::room_radiant), Stated::Room;
+    Humidity: k.room_humidity(), Stated::Room;
+    AirSpeed: k.room_air_speed(), Stated::Room;
+    Pressure: over_itself(k, Kernel::room_pressure), Stated::Room;
+    InspiredOxygen: k.inspired_oxygen(), Stated::Room;
+    InspiredCarbonDioxide: k.inspired_carbon_dioxide(), Stated::Room;
+    Clothing: k.clothing(), Stated::Room;
+    Void: k.voiding(), Stated::Void;
+}
+
+fn scaled<'b, 'k, O>(
+    k: &mut Kernel<'b, 'k, O>,
+    threshold: Expr<'b, 'k, O, Dimensionless>,
+    by: Option<Lasting>,
+) -> Expr<'b, 'k, O, Dimensionless> {
+    let Some(input) = by else {
+        return threshold;
+    };
+    let value = read(k, input);
+    k.scale(threshold, value)
+}
+
+#[derive(Clone, Copy)]
+struct Reads {
+    entering: Option<Lasting>,
+    leaving: Option<Lasting>,
 }
 
 fn reading() -> RowKind {
@@ -20,6 +112,13 @@ fn body() -> Result<CompiledBody, AdmissionError> {
 }
 
 fn switching_body(sleep_scales_return_threshold: bool) -> Result<CompiledBody, AdmissionError> {
+    body_reading(Reads {
+        entering: None,
+        leaving: sleep_scales_return_threshold.then_some(Lasting::Sleep),
+    })
+}
+
+fn body_reading(reads: Reads) -> Result<CompiledBody, AdmissionError> {
     let mut map = AnatomyBuilder::new();
     let origin = Position::new(measure(0.0), measure(0.0), measure(0.0));
     let site = map.site::<TissueSite>("body", origin).id();
@@ -44,18 +143,14 @@ fn switching_body(sleep_scales_return_threshold: bool) -> Result<CompiledBody, A
         }
         let entering = ns.kernel(|mut k| {
             let (value, threshold) = (k.state(&x), k.parameter(&threshold));
+            let threshold = scaled(&mut k, threshold, reads.entering);
             let gap = k.subtract(value, threshold);
             k.finish(gap, a.only(), class)
         });
         ns.event(Guard::new(entering, Crossing::Rising, a.to(&b)?));
         let leaving = ns.kernel(|mut k| {
             let (zero, value, threshold) = (k.zero(), k.state(&x), k.parameter(&threshold));
-            let threshold = if sleep_scales_return_threshold {
-                let asleep = k.asleep();
-                k.scale(threshold, asleep)
-            } else {
-                threshold
-            };
+            let threshold = scaled(&mut k, threshold, reads.leaving);
             let negative = k.subtract(zero, value);
             let gap = k.subtract(negative, threshold);
             k.finish(gap, b.only(), class)
@@ -96,7 +191,10 @@ struct Start {
     start_up: bool,
     fit_up: bool,
     history: &'static [u8],
-    sleep: Option<Sleep>,
+    stated: Option<Stated>,
+    instant: bool,
+    mode: &'static str,
+    x: f64,
 }
 const BASE: Start = Start {
     moment_ns: 0,
@@ -104,13 +202,24 @@ const BASE: Start = Start {
     start_up: false,
     fit_up: false,
     history: b"one history",
-    sleep: None,
+    stated: None,
+    instant: false,
+    mode: "a",
+    x: 0.0,
 };
+
+fn stated_id() -> InputId {
+    InputId::new(Digest::of_canonical(b"stated"))
+}
 
 fn system(body: &CompiledBody, start: Start) -> Result<InitializationSystem<'_>, InitializationFailure> {
     let period = NonZeroU64::new(2_000_000_000).expect("not zero");
     let cycle = Cycle::new(period, NonZeroU32::new(2).expect("not zero"))?;
-    let mut packet = ParameterPacket::periodic(cycle);
+    let mut packet = if start.instant {
+        ParameterPacket::new()
+    } else {
+        ParameterPacket::periodic(cycle)
+    };
     packet.within(ErrorScales::uniform(measure(1e-12), measure(1e-9))?);
     let threshold = measure::<Dimensionless>(1.0);
     packet.synthetic(
@@ -128,19 +237,24 @@ fn system(body: &CompiledBody, start: Start) -> Result<InitializationSystem<'_>,
         heat_speed,
         "synthetic",
     )?;
-    let anchor = AnchorId::new("fixture.heat");
-    let read = Snapshot::new(
-        reading(),
-        "gauge",
-        AnchorStatistic::CycleMean,
-        measure::<Energy>(0.5),
-    );
-    packet.anchor(Synthetic::new(anchor, read, "synthetic"))?;
+    let level = ParameterKey::new("level");
     let guess = measure::<Energy>(0.5);
-    packet.calibrated(ParameterKey::new("level"), Binding::Body, guess, anchor)?;
+    if start.instant {
+        packet.synthetic(level, Binding::Body, guess, "synthetic")?;
+    } else {
+        let anchor = AnchorId::new("fixture.heat");
+        let read = Snapshot::new(
+            reading(),
+            "gauge",
+            AnchorStatistic::CycleMean,
+            measure::<Energy>(0.5),
+        );
+        packet.anchor(Synthetic::new(anchor, read, "synthetic"))?;
+        packet.calibrated(level, Binding::Body, guess, anchor)?;
+    }
     let rest = |kind| {
         if matches!(kind, RowKind::Memory(_)) {
-            0.0
+            start.x
         } else {
             0.5
         }
@@ -150,18 +264,21 @@ fn system(body: &CompiledBody, start: Start) -> Result<InitializationSystem<'_>,
         owner: "NS",
         local: "switch",
     };
-    packet.start_mode(law, "a", "synthetic")?;
+    packet.start_mode(law, start.mode, "synthetic")?;
     let lens = body.lens(
         vec![ChannelSpec::new("gauge", reading()).averaged(NonZeroU64::new(2).expect("not zero"))],
         NonZeroU64::new(1_000_000_000).expect("not zero"),
     )?;
     let moment = SimTime::from_ns(start.moment_ns);
-    let sleep = (start.sleep.into_iter()).map(|sleep| {
-        let id = InputId::new(Digest::of_canonical(b"sleep"));
-        BoundaryEvent::new(id, moment, BoundaryInput::Sleep(sleep))
-    });
-    let port = BoundaryPort::new(sleep.collect())?;
-    let request = InitializationRequest::at(moment).reading(&lens);
+    let stated =
+        (start.stated.into_iter()).map(|stated| BoundaryEvent::new(stated_id(), moment, stated.input()));
+    let port = BoundaryPort::new(stated.collect())?;
+    let request = InitializationRequest::at(moment);
+    let request = if start.instant {
+        request
+    } else {
+        request.reading(&lens)
+    };
     Ok(body.initialization(body.bind(packet)?, port, request)?)
 }
 
@@ -314,11 +431,122 @@ fn a_guard_reads_the_sleep_the_port_states() -> Result<(), InitializationFailure
         for through_b in [false, true] {
             let start = Start {
                 through_b,
-                sleep: Some(Sleep::Nrem),
+                stated: Some(Stated::Sleep(Sleep::Nrem)),
                 ..BASE
             };
             admitted(&body, start)?;
         }
     }
+    Ok(())
+}
+
+#[test]
+fn admission_refuses_each_unstated_lasting_input_only_a_guard_reads() -> Result<(), InitializationFailure> {
+    for armed in [false, true] {
+        for &input in EVERY {
+            let (entering, leaving) = if armed {
+                (Some(input), None)
+            } else {
+                (None, Some(input))
+            };
+            let body = body_reading(Reads { entering, leaving })?;
+            for instant in [true, false] {
+                let unstated = Start { instant, ..BASE };
+                let stated = Start {
+                    stated: Some(stating(input)),
+                    ..unstated
+                };
+                let owed = AdmissionError::InputUnstated { input };
+                let case = format!("{input:?}, armed: {armed}, instant: {instant}");
+                assert_eq!(admitted(&body, unstated).err(), Some(owed.into()), "{case}");
+                assert_eq!(admitted(&body, stated).err(), None, "{case}");
+            }
+        }
+    }
+    Ok(())
+}
+
+fn resolution() -> Result<DeclaredResolution, AdmissionError> {
+    let scales = ErrorScales::uniform(measure(1.0), measure(0.0))?;
+    Ok(DeclaredResolution::new(
+        Digest::of_canonical(BASE.history),
+        NonZeroU64::MIN,
+        4,
+        ArithmeticProfile::contract_v1(),
+        StageScheme::forward_euler(),
+        scales,
+    ))
+}
+
+fn step_end_ns(body: &CompiledBody, start: Start) -> Result<u64, InitializationFailure> {
+    let revision = admitted(body, start)?;
+    let seed = Seed::new([1, 2, 3, 4]);
+    let identity = RunIdentity::new(body.model_hash(), revision.packet_hash(), seed, resolution()?);
+    let parts = revision.into_parts();
+    let accepted = AcceptedStateView::new(parts.time, &parts.state, &parts.continuation, &parts.dense);
+    let base = Digest::of_canonical(b"base");
+    let problem = CoupledProblem::new(body, parts.parameters(), &identity, accepted, base);
+    let euler = |ticket: &StepTicket| -> Result<(VerifiedStep, ()), TrialFailure> {
+        let mut workspace = problem.workspace();
+        let time = ticket.at(0)?;
+        let rates: Vec<f64> = (problem.evaluate(&workspace.point(time))?.residuals().iter())
+            .map(|residual| -residual)
+            .collect();
+        workspace.derivative_mut().copy_from_slice(&rates);
+        let stage = problem.evaluate(&workspace.point(time))?;
+        let mut quadrature = problem.quadrature(ticket);
+        quadrature.add(&stage, Ratio::ONE)?;
+        let history = parts.continuation.clone();
+        let proposal = problem.propose(ticket, quadrature.finish()?, &workspace, history);
+        Ok((proposal.verify(&problem)?, ()))
+    };
+    let attempt = Attempt::First { span_ns: SECOND };
+    let (step, ()) = (parts.pending.attempt(&problem, attempt, euler)).expect("a step");
+    Ok(step.ticket().interval().end().nanoseconds())
+}
+
+#[test]
+fn a_step_lands_a_guard_where_the_stated_sleep_puts_its_threshold() -> Result<(), InitializationFailure> {
+    let body = switching_body(true)?;
+    // In `b` one Euler stage from x = 3 gives x = 3 - 6 t, and the return guard's gap, -x less the threshold of one
+    // times sleep, reaches zero at t = (3 + asleep) / 6.
+    for (sleep, lands_ns) in [(Sleep::Awake, SECOND / 2), (Sleep::Nrem, 2 * SECOND / 3)] {
+        let start = Start {
+            stated: Some(Stated::Sleep(sleep)),
+            instant: true,
+            mode: "b",
+            x: 3.0,
+            ..BASE
+        };
+        let landed_ns = step_end_ns(&body, start)?;
+        assert!(
+            landed_ns.abs_diff(lands_ns) <= 1,
+            "{sleep:?} landed at {landed_ns} ns"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_clock_only_a_disarmed_guard_reads_ends_a_step_at_its_minute_and_holds_a_cycle_to_its_grid()
+-> Result<(), InitializationFailure> {
+    let body = body_reading(Reads {
+        entering: None,
+        leaving: Some(Lasting::ClockCosine),
+    })?;
+    let half_a_second_before_the_minute = Start {
+        stated: Some(Stated::Clock(5 * HOUR - SECOND / 2)),
+        ..BASE
+    };
+    let off_grid = AdmissionError::ClockOffGrid { id: stated_id() };
+    assert_eq!(
+        admitted(&body, half_a_second_before_the_minute).err(),
+        Some(off_grid.into())
+    );
+    let instant = Start {
+        instant: true,
+        ..half_a_second_before_the_minute
+    };
+    assert_eq!(step_end_ns(&body, instant)?, SECOND / 2);
     Ok(())
 }

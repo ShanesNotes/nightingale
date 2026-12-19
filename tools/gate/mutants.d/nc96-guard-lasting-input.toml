@@ -10,3 +10,40 @@ new = '''
             .flat_map(|instance| &instance.inputs)
 '''
 test = "-p ng-contract --test solved_modes admission_refuses_unstated_sleep_read_only_by_a_guard"
+
+[[mutant]]
+name = "nc96-guards-leaving-the-first-mode-owe-nothing"
+path = "crates/ng-contract/src/body.rs"
+old = '''            .chain(layout.guards.iter().flat_map(|guard| &guard.inputs))'''
+new = '''            .chain(layout.guards.iter().filter(|guard| guard.leaves != 0).flat_map(|guard| &guard.inputs))'''
+test = "-p ng-contract --test solved_modes admission_refuses_each_unstated_lasting_input_only_a_guard_reads"
+
+[[mutant]]
+name = "nc96-step-frame-from-the-laws-reads-alone"
+path = "crates/ng-contract/src/boundary.rs"
+old = '''
+        let plan = self.plan(
+            start,
+            problem.accepted.state().fired,
+            problem.body.lasting_reads(),
+        );
+'''
+new = '''
+        let laws: Vec<Lasting> = (problem.body.layout.instances.iter())
+            .flat_map(|instance| &instance.inputs)
+            .chain(problem.body.layout.setters.iter().flat_map(|setter| &setter.inputs))
+            .filter_map(|input| match *input {
+                crate::body::Bound::Lasting(input) => Some(input),
+                _ => None,
+            })
+            .collect();
+        let plan = self.plan(start, problem.accepted.state().fired, &laws);
+'''
+test = "-p ng-contract --test solved_modes a_step_lands_a_guard_where_the_stated_sleep_puts_its_threshold"
+
+[[mutant]]
+name = "nc96-guards-owe-sleep-alone"
+path = "crates/ng-contract/src/body.rs"
+old = '''            .chain(layout.guards.iter().flat_map(|guard| &guard.inputs))'''
+new = '''            .chain(layout.guards.iter().flat_map(|guard| &guard.inputs).filter(|input| matches!(input, Bound::Lasting(Lasting::Sleep))))'''
+test = "-p ng-contract --test solved_modes admission_refuses_each_unstated_lasting_input_only_a_guard_reads"
