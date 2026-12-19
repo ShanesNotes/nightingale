@@ -510,35 +510,80 @@ fn a_window_that_belongs_to_two_changes_blocks_at_the_first_after_its_first_valu
 
 #[test]
 fn two_ranged_changes_block_while_a_window_from_the_first_ones_shift_reaches_the_second() {
-    let changes = [sitting_up_for(2 * SECOND), change("seated", "standing", SECOND)];
-    let set = every_and_brief_changes(&changes);
-    let standing_up_after = |apart: u64| {
-        let day = day(&[
-            (0, "supine"),
-            (10 * SECOND, "seated"),
-            ((10 + apart) * SECOND, "standing"),
-        ]);
-        each_second(&set, &day, &[10.0; 20])
-    };
-    let report = standing_up_after(4);
-    let named = RangeGap::NoChangeRange {
-        row: reading(),
-        method: METHOD,
-        from: Activity::new("seated"),
-        to: Activity::new("standing"),
-        at: at(14 * SECOND),
-    };
-    assert_eq!(
-        (report.verdict(), report.gaps()),
-        (CheckVerdict::Blocked, [named].as_slice()),
-        "the 4 s window from 11 s, the last value in sitting up's 2 s, reaches standing up at 14 s"
-    );
-    let report = standing_up_after(5);
-    assert_eq!(
-        (report.verdict(), report.gaps()),
-        (CheckVerdict::Pass, [].as_slice()),
-        "5 s apart is further than the 4 s window and the 2 s shift less two 1 s grid periods"
-    );
+    let half = SECOND / 2;
+    let table = [
+        (SECOND, 4 * SECOND, 2 * SECOND, Some(4 * SECOND), 5 * SECOND),
+        (SECOND, 4 * SECOND, half, Some(3 * SECOND), 4 * SECOND),
+        (SECOND, 4 * SECOND, 3 * half, Some(4 * SECOND), 5 * SECOND),
+        (SECOND, 8 * SECOND, 5 * half, Some(9 * SECOND), 10 * SECOND),
+        (SECOND, 2 * SECOND, 5 * SECOND, Some(5 * SECOND), 6 * SECOND),
+        (2 * SECOND, 4 * SECOND, SECOND, Some(2 * SECOND), 4 * SECOND),
+        (2 * SECOND, 4 * SECOND, 3 * SECOND, Some(4 * SECOND), 6 * SECOND),
+        (2 * SECOND, 8 * SECOND, 6 * SECOND, Some(10 * SECOND), 12 * SECOND),
+        (SECOND, SECOND, 2 * SECOND, None, SECOND),
+        (2 * SECOND, 2 * SECOND, 4 * SECOND, None, 2 * SECOND),
+    ];
+    for row in table {
+        let (grid, window, shift, largest_blocking, smallest_passing) = row;
+        let ranges = set(
+            vec![
+                range("xx.every", Scope::Every, sliding(window), 0.0, 20.0),
+                range(
+                    "xx.sitting-up",
+                    sitting_up_for(shift),
+                    sliding(window),
+                    0.0,
+                    100.0,
+                ),
+                range(
+                    "xx.standing-up",
+                    change("seated", "standing", grid),
+                    sliding(window),
+                    0.0,
+                    100.0,
+                ),
+            ],
+            Vec::new(),
+        );
+        let sitting_up = 2 * window;
+        let standing_up_after = |apart: u64| {
+            let day = day(&[
+                (0, "supine"),
+                (sitting_up, "seated"),
+                (sitting_up + apart, "standing"),
+            ]);
+            let values = vec![10.0; ((sitting_up + apart + 2 * window) / grid) as usize];
+            ranged(
+                &[sampled(reading())],
+                grid,
+                &ranges,
+                &day,
+                0,
+                &each_period(0, grid, &values),
+            )
+        };
+        if let Some(apart) = largest_blocking {
+            let named = RangeGap::NoChangeRange {
+                row: reading(),
+                method: METHOD,
+                from: Activity::new("seated"),
+                to: Activity::new("standing"),
+                at: at(sitting_up + apart),
+            };
+            let report = standing_up_after(apart);
+            assert_eq!(
+                (report.verdict(), report.gaps()),
+                (CheckVerdict::Blocked, [named].as_slice()),
+                "{row:?}: a window from the shift's last grid instant before standing up reaches it"
+            );
+        }
+        let report = standing_up_after(smallest_passing);
+        assert_eq!(
+            (report.verdict(), report.gaps()),
+            (CheckVerdict::Pass, [].as_slice()),
+            "{row:?}: further apart than the window and the shift rounded up to the grid, less two grid periods"
+        );
+    }
 }
 
 #[test]
@@ -770,6 +815,68 @@ fn a_stretch_in_an_activity_with_its_own_range_is_counted_on_that_range() {
         result(&report, "xx.every").stretched(),
     );
     assert_eq!(counted, (3, 0));
+}
+
+#[test]
+fn stretches_in_three_activities_are_each_counted_on_their_own_activitys_range() {
+    let own = |id, activity| {
+        let during = Scope::During(Activity::new(activity));
+        range(id, during, sliding(4 * SECOND), 0.0, 20.0)
+    };
+    let brief = |id, scope| range(id, scope, sliding(2 * SECOND), 0.0, 100.0);
+    let set = set(
+        vec![
+            own("xx.supine", "supine"),
+            own("xx.seated", "seated"),
+            own("xx.standing", "standing"),
+            brief("xx.sitting-up", sitting_up_for(SECOND)),
+            brief("xx.standing-up", change("seated", "standing", SECOND)),
+        ],
+        Vec::new(),
+    );
+    let day = day(&[(0, "supine"), (3 * SECOND, "seated"), (7 * SECOND, "standing")]);
+    let report = each_second(&set, &day, &[10.0; 11]);
+    assert_eq!(
+        stretches(&report),
+        [
+            ("xx.seated", at(4 * SECOND), at(6 * SECOND), 3),
+            ("xx.standing", at(8 * SECOND), at(10 * SECOND), 3),
+            ("xx.supine", at(0), at(2 * SECOND), 3),
+        ],
+        "no 4 s window lies in one activity outside a change's 1 s, so each activity's values are a stretch on its range"
+    );
+    let counted = (
+        result(&report, "xx.supine").stretched(),
+        result(&report, "xx.seated").stretched(),
+        result(&report, "xx.standing").stretched(),
+    );
+    assert_eq!(counted, (3, 3, 3));
+}
+
+#[test]
+fn two_touching_stretches_on_two_ranges_are_named_apart() {
+    let supine = Scope::During(Activity::new("supine"));
+    let set = set(
+        vec![
+            range("xx.supine", supine, sliding(4 * SECOND), 0.0, 20.0),
+            range("xx.every", Scope::Every, sliding(4 * SECOND), 0.0, 20.0),
+        ],
+        Vec::new(),
+    );
+    let report = each_second(&set, &day(&[(0, "supine"), (3 * SECOND, "seated")]), &[10.0; 6]);
+    assert_eq!(
+        stretches(&report),
+        [
+            ("xx.every", at(3 * SECOND), at(5 * SECOND), 3),
+            ("xx.supine", at(0), at(2 * SECOND), 3),
+        ],
+        "each window crosses a change with no range of its own, so none holds a value, and 2 s and 3 s touch across it"
+    );
+    let counted = (
+        result(&report, "xx.supine").stretched(),
+        result(&report, "xx.every").stretched(),
+    );
+    assert_eq!(counted, (3, 3));
 }
 
 fn nights(night: [f64; 4]) -> RangeReport {

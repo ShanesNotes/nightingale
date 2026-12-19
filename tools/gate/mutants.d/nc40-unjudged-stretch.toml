@@ -53,3 +53,24 @@ path = "crates/ng-validate/src/healthy/range.rs"
 old = '''let Some(range) = self.within[value.span].filter(|_| index > self.judged_through && !owned) else {'''
 new = '''let Some(range) = self.every.filter(|_| index > self.judged_through && !owned) else {'''
 test = "-p ng-validate --lib healthy::tests::a_stretch_in_an_activity_with_its_own_range_is_counted_on_that_range"
+
+[[mutant]]
+name = "healthy-range-touching-stretches-on-two-ranges-merged"
+path = "crates/ng-validate/src/healthy/range.rs"
+old = '''Some(open) if (open.range, open.through + 1) == (range, index) => {'''
+new = '''Some(open) if open.through + 1 == index => {'''
+test = "-p ng-validate --lib healthy::tests::two_touching_stretches_on_two_ranges_are_named_apart"
+
+[[mutant]]
+name = "healthy-range-stretch-on-the-previous-activitys-range"
+path = "crates/ng-validate/src/healthy/range.rs"
+old = '''let Some(range) = self.within[value.span].filter(|_| index > self.judged_through && !owned) else {'''
+new = '''let Some(range) = self.within[value.span.saturating_sub(1)].filter(|_| index > self.judged_through && !owned) else {'''
+test = "-p ng-validate --lib healthy::tests::stretches_in_three_activities_are_each_counted_on_their_own_activitys_range"
+
+[[mutant]]
+name = "healthy-range-stretch-on-the-first-activitys-range"
+path = "crates/ng-validate/src/healthy/range.rs"
+old = '''let Some(range) = self.within[value.span].filter(|_| index > self.judged_through && !owned) else {'''
+new = '''let Some(range) = self.within[0].filter(|_| index > self.judged_through && !owned) else {'''
+test = "-p ng-validate --lib healthy::tests::stretches_in_three_activities_are_each_counted_on_their_own_activitys_range"
