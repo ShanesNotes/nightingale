@@ -1152,7 +1152,7 @@ fn awake_the_wake_drive_and_the_gains_fall_leave_every_bit_of_the_drive_scale()
     Ok(())
 }
 
-/// The drive scale at 3.002 s, just past an acidity step at three seconds, on the reference integrator.
+/// The drive scale at 3.003 s, just past an acidity step at three seconds, on the reference integrator.
 fn pinned(sleep: Sleeping) -> Result<f64, InitializationFailure> {
     let unit = Case {
         steps: Steps {
@@ -1166,21 +1166,21 @@ fn pinned(sleep: Sleeping) -> Result<f64, InitializationFailure> {
     let reference = ReferenceIntegrator::new(SECOND / 1_000).with_floor(floor);
     let samples = trace(unit, &reference)?;
     let pinned = (samples.iter())
-        .find(|sample| sample.at.to_bits() == 3.002_f64.to_bits())
-        .expect("an accepted state at 3.002 s");
+        .find(|sample| sample.at.to_bits() == 3.003_f64.to_bits())
+        .expect("an accepted state at 3.003 s");
     Ok(pinned.scale)
 }
 
 /// The test above compares two runs of one law, so it cannot see either other order of the arms: added to each other
-/// first, or the central arm taken first. Each moves a rounding of the state at 3.002 s, so its bits are pinned. The
+/// first, or the central arm taken first. Each moves a rounding of the state at 3.003 s, so its bits are pinned. The
 /// breath's depth follows the drive scale on this packet, so the bits are this law's with this breath.
 #[test]
 fn awake_the_drive_scale_adds_the_peripheral_arm_to_its_rest_before_it_takes_the_central_arm_away()
 -> Result<(), InitializationFailure> {
     let scale = pinned(AWAKE)?;
     assert!(
-        scale.to_bits() == 0x3ff0_2b1b_cddf_aa94,
-        "at 3.002 s the drive scale is {scale} ({:016x})",
+        scale.to_bits() == 0x3ff0_2b27_4e8e_7dba,
+        "at 3.003 s the drive scale is {scale} ({:016x})",
         scale.to_bits()
     );
     Ok(())
@@ -1191,8 +1191,8 @@ fn awake_the_drive_scale_adds_the_peripheral_arm_to_its_rest_before_it_takes_the
 fn asleep_the_same_packets_drive_scale_is_pinned() -> Result<(), InitializationFailure> {
     let scale = pinned(ASLEEP)?;
     assert!(
-        scale.to_bits() == 0x3feb_9e0b_60f2_1160,
-        "at 3.002 s the drive scale is {scale} ({:016x})",
+        scale.to_bits() == 0x3feb_9e19_2146_977f,
+        "at 3.003 s the drive scale is {scale} ({:016x})",
         scale.to_bits()
     );
     Ok(())
@@ -1295,10 +1295,11 @@ struct Shift {
 /// breaths' pressure solves `F(P) = (1 + x) (P_0 - e - h) V_0`, the right side read at the first breaths' pressure
 /// `P_0`. Linear about `P_0` that is `dP = Q (r - 1) / (1 + K)`: `Q = P_0 - (1 + x)(e + h)`, `r` what is asked of a
 /// breath over what one clears at `P_0`, and `K = Q V' / V` the loop's gain, with `V'` the alveolar ventilation's
-/// slope in the pressure through both factors. `on_states` is the same relation read on the states alone, with each
-/// stretch's own swing, latched peak and breath length. `rate` is how far the breath's length is off the rate
-/// factor's ratio, and `rate_only` is the root of ticket 11b's relation, `(P - (1 + x) h) C(P)`, whose loop moved the
-/// rate alone.
+/// slope in the pressure through both factors. The linear form holds the set points where the first breaths left
+/// them, as a loop's gain does, so set points that follow the sensors in seconds fail it. `on_states` is the same
+/// relation read on the states alone, with each stretch's own swing, latched peak and breath length. `rate` is how
+/// far the breath's length is off the rate factor's ratio, and `rate_only` is the root of ticket 11b's relation,
+/// `(P - (1 + x) h) C(P)`, whose loop moved the rate alone.
 fn shift(unit: Case, samples: &[Sample], asleep: f64) -> Shift {
     let [first, last] = [SETTLED, unit.seconds].map(|by| last_breaths(samples, by as f64));
     let [before, after] = [first, last].map(breaths);
@@ -1319,9 +1320,11 @@ fn shift(unit: Case, samples: &[Sample], asleep: f64) -> Shift {
     };
     let under = before.lag + head;
     let asked = grown * (before.mean - under) * breathes(first, before.mean, before.lead, 0.0);
-    let [whole, linear, second, slope] = about(before.mean, asked, |pressure| {
-        (pressure - grown * under) * breathes(last, pressure, grown * before.lead, asleep)
-    });
+    let clears = |states: &[Sample], pressure: f64| {
+        (pressure - grown * under) * breathes(states, pressure, grown * before.lead, asleep)
+    };
+    let [whole, ..] = about(before.mean, asked, |pressure| clears(last, pressure));
+    let [_, linear, second, slope] = about(before.mean, asked, |pressure| clears(first, pressure));
     let rested = grown * (before.mean - head) * scale(first, before.mean, 0.0);
     let [rate_only, ..] = about(before.mean, rested, |pressure| {
         (pressure - grown * head) * scale(last, pressure, asleep)
