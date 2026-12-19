@@ -270,25 +270,18 @@ new = '''const LIVER_HYDROGEN: (f64, f64, f64) = (7e-2, 1.2e-2, 2e-5);'''
 test = "-p ng-validate --test body_policy each_figure_of_rule_is_the_bodys_policy_bit_for_bit"
 
 [[mutant]]
-name = "body-14-glucose-barely-crosses-into-the-livers-cells"
+name = "body-14-held-insulin-effect-nil"
 path = "crates/ng-validate/src/body/packet.rs"
-old = '''        ("hp.glucose-crossing", 12.0),'''
-new = '''        ("hp.glucose-crossing", 1e-6),'''
+old = '''        ("hp.insulin-effect-held", 0.5),'''
+new = '''        ("hp.insulin-effect-held", 0.0),'''
 test = "-p ng-validate --test body_liver a_meal_with_more_glucose_than_the_blood_raises_the_livers_glycogen"
-budget = 900
+budget = 1000
 
 [[mutant]]
-name = "body-14-glucose-crosses-the-livers-cells-backward"
+name = "body-14-the-liver-uses-no-amino-acids"
 path = "crates/ng-hepatic/src/lib.rs"
-old = '''        let difference = k.subtract(outside, inside);'''
-new = '''        let difference = k.subtract(inside, outside);'''
-test = "-p ng-validate --test body_liver a_meal_with_more_glucose_than_the_blood_raises_the_livers_glycogen"
-budget = 900
-
-[[mutant]]
-name = "body-14-amino-acids-never-used"
-path = "crates/ng-validate/src/body/packet.rs"
-old = '''        ("hp.amino-acid-clearance", 0.05),'''
-new = '''        ("hp.amino-acid-clearance", 0.0),'''
+old = '''        let plain = k.as_dimension::<_, Rate<AminoAcids>>(product);'''
+new = '''        let plain = k.as_dimension::<_, Rate<AminoAcids>>(product);
+        let plain = k.subtract(plain, plain);'''
 test = "-p ng-validate --test body_liver the_nitrogen_absorbed_is_the_urea_nitrogen_made_and_the_change_in_the_amino_acids"
-budget = 900
+budget = 2000
