@@ -341,6 +341,7 @@ fn start_guess(row: RowKind) -> f64 {
         RowKind::Memory(slot) if slot.law.local == "mixing share" => 1.0,
         RowKind::Memory(slot) if slot.law.local == "latched drive scale" => 1.0,
         RowKind::Memory(slot) if slot.law.local == "ventilation scale" => 1.0,
+        RowKind::Memory(slot) if slot.law.local == "latched drive peak" => BODY_RHYTHM.peak,
         RowKind::Memory(slot) if slot.law.local == "pump drive" => BODY_RHYTHM.mean_drive(),
         RowKind::Memory(slot) if slot.law.local == "breath work memory" => BODY_RHYTHM.work(),
         RowKind::Memory(slot) if slot.law.local == "thermostat set point" => CORE_REFERENCE,
@@ -1544,6 +1545,9 @@ fn respiratory(
         ("ns.drive-peak", BODY_RHYTHM.peak),
         ("ns.rest-drive", BODY_RHYTHM.mean_drive()),
         ("ns.rest-share", 1.0),
+        ("ns.breath-split-bend", BREATH_SPLIT_BEND),
+        ("ns.breath-split-intercept", BREATH_SPLIT_INTERCEPT),
+        ("ns.breath-split-width", BREATH_SPLIT_WIDTH),
     ] {
         set::<Dimensionless>(packet, key, body, value)?;
     }
@@ -1562,6 +1566,16 @@ const CENTRAL_GAIN: f64 = 2.0 / 0.778;
 const PERIPHERAL_GAIN: f64 = 1.0 / 0.778;
 const PERIPHERAL_OFFSET: f64 = 20.0;
 const PERIPHERAL_SMOOTHING: f64 = 0.5;
+/// Research 23's ranges form splits the drive scale into a rate factor and a depth factor. Its bend is the depth
+/// factor at which the rate starts to rise, a model default: Clark and von Euler 1972 report a tidal volume of
+/// typically 1.5 to 2 times its resting value there (p. 267).
+const BREATH_SPLIT_BEND: f64 = 1.5;
+/// The ranges form's intercept over the resting tidal volume, a model default: Clark and von Euler 1972 report 0 to
+/// 0.5 L (p. 280). At zero each factor rises as a square root above the bend.
+const BREATH_SPLIT_INTERCEPT: f64 = 0.0;
+/// The width of the rate factor's smooth maximum, a model default with no source. Research 23 gives about 6.7e-9 as
+/// the widest at which both factors are exactly one at a drive scale of one.
+const BREATH_SPLIT_WIDTH: f64 = 6.7e-9;
 /// Sleep takes the wake drive from the scale's rest and lowers each gain by the gain's fall. Research 22.
 const WAKE_DRIVE: f64 = 0.15;
 const SLEEP_GAIN_FALL: f64 = 0.4;

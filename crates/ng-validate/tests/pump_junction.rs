@@ -21,21 +21,61 @@ const PIMAX: f64 = 60.0;
 const VAGAL: f64 = 0.3;
 const REST_DRIVE: f64 = 0.4;
 const PEAK: f64 = 1.0;
+const RATE: f64 = 0.2;
+
+#[derive(Clone, Copy)]
+struct Split {
+    bend: f64,
+    intercept: f64,
+    width: f64,
+}
+
+/// The bend, intercept and width the body's packet states.
+const SPLIT: Split = Split {
+    bend: 1.5,
+    intercept: 0.0,
+    width: 6.7e-9,
+};
+
+impl Split {
+    /// Research 23's ranges form: above the bend depth is `D_2(C) = (a + sqrt(a^2 + 4 (b - a) C)) / 2`, and the rate
+    /// factor is `R(C) = smooth_max(1, C / D_2(C), w)`.
+    fn rate(self, scale: f64) -> f64 {
+        let Split {
+            bend,
+            intercept,
+            width,
+        } = self;
+        let above = (intercept + (intercept * intercept + 4.0 * (bend - intercept) * scale).sqrt()) / 2.0;
+        let ratio = scale / above;
+        0.5 * (1.0 + ratio + ((1.0 - ratio) * (1.0 - ratio) + width * width).sqrt())
+    }
+
+    /// The depth factor, `D(C) = C / R(C)`.
+    fn depth(self, scale: f64) -> f64 {
+        scale / self.rate(scale)
+    }
+}
 
 #[derive(Clone, Copy)]
 struct Case {
     breath_start: f64,
     rise: f64,
+    scale: f64,
+    split: Split,
 }
 
 const HELD: Case = Case {
     breath_start: 0.0,
     rise: 1.5,
+    scale: 1.0,
+    split: SPLIT,
 };
 /// The breath starts within a millisecond of admission and the drive meets its peak within 25 ms.
 const STEPPED: Case = Case {
     breath_start: 1e4,
     rise: 1e3,
+    ..HELD
 };
 
 /// Vesicle, cleft and bound at a held release drive `d`: `C = rho V` with `rho = q d / r`,
@@ -118,9 +158,9 @@ fn packet(body: &CompiledBody, case: Case) -> Result<ParameterPacket<SyntheticFi
     let p = &mut packet;
     let (all, junctions) = (Binding::Body, Binding::Class(Class::Junction));
     set::<Dimensionless>(p, "fixture.vagal", all, VAGAL)?;
-    set::<Dimensionless>(p, "fixture.drive-scale", all, 1.0)?;
+    set::<Dimensionless>(p, "fixture.drive-scale", all, case.scale)?;
     for (key, value) in [
-        ("ns.breath-rate", 0.2),
+        ("ns.breath-rate", RATE),
         ("ns.drive-rise", case.rise),
         ("ns.drive-fall", 2.0),
         ("ns.rest-speed", 1.0),
@@ -135,6 +175,10 @@ fn packet(body: &CompiledBody, case: Case) -> Result<ParameterPacket<SyntheticFi
         ("ns.drive-peak", PEAK),
         ("ns.rest-drive", REST_DRIVE),
         ("ns.rest-share", 1.0),
+        ("ns.unit", 1.0),
+        ("ns.breath-split-bend", case.split.bend),
+        ("ns.breath-split-intercept", case.split.intercept),
+        ("ns.breath-split-width", case.split.width),
     ] {
         set::<Dimensionless>(p, key, all, value)?;
     }
@@ -161,12 +205,13 @@ fn packet(body: &CompiledBody, case: Case) -> Result<ParameterPacket<SyntheticFi
         RowKind::Memory(slot) if slot.law.local == "mixing share" => 1.0,
         RowKind::Memory(slot) if slot.law.local == "latched drive scale" => 1.0,
         RowKind::Memory(slot) if slot.law.local == "ventilation scale" => 1.0,
+        RowKind::Memory(slot) if slot.law.local == "latched drive peak" => PEAK,
         RowKind::Algebraic(slot) if slot.law.local == "vagal traffic" => VAGAL,
         RowKind::Algebraic(slot) if slot.law.local == "pump_force" => PIMAX * effect(REST_DRIVE),
         RowKind::Algebraic(slot) if slot.law.local == "mixing_share" => 1.0,
         RowKind::Algebraic(slot) if slot.law.local == "ventilation_scale" => 1.0,
         RowKind::Algebraic(slot) if slot.law.owner == Receptor::CARD => effect(REST_DRIVE),
-        RowKind::Algebraic(slot) if slot.law.local == "drive scale" => 1.0,
+        RowKind::Algebraic(slot) if slot.law.local == "drive scale" => case.scale,
         RowKind::Memory(_) | RowKind::Algebraic(_) => 0.0,
     };
     let breath = LawName {
@@ -199,6 +244,13 @@ fn algebraic(body: &CompiledBody, owner: &str, local: Option<&str>) -> RowId {
                 if slot.law.owner == owner && local.is_none_or(|local| slot.law.local == local))
         })
         .unwrap_or_else(|| panic!("no algebraic row of {owner}"))
+        .id()
+}
+
+fn memory(body: &CompiledBody, local: &str) -> RowId {
+    (body.rows().iter())
+        .find(|row| matches!(row.kind(), RowKind::Memory(slot) if slot.law.local == local))
+        .unwrap_or_else(|| panic!("no memory {local}"))
         .id()
 }
 
@@ -266,6 +318,98 @@ fn the_pumps_effect_follows_a_step_in_the_drive_within_a_tenth_of_a_second()
     assert!(
         close(late, high, 1e-9),
         "late in inspiration the effect is {late}, the closed form at the peak {high}"
+    );
+    Ok(())
+}
+
+/// Stated points of the drive scale below the bend, at it and above it, one with an intercept and one at a width wide
+/// enough to move both factors at a drive scale of one. The breath's start latches the peak at `ns.drive-peak` times
+/// the depth factor, to four units in the last place, since the law takes its root as `exp(ln(x) / 2)`. The phase's
+/// speed is `ns.breath-rate` times the rate factor, read over one second of inspiration.
+#[test]
+fn the_drive_scale_splits_into_the_ranges_forms_rate_factor_and_depth_factor_at_stated_points()
+-> Result<(), InitializationFailure> {
+    let with_an_intercept = Split {
+        intercept: 0.5,
+        ..SPLIT
+    };
+    let wide = Split { width: 0.2, ..SPLIT };
+    let points = [
+        (0.75, SPLIT),
+        (1.5, SPLIT),
+        (2.0, SPLIT),
+        (3.0, SPLIT),
+        (2.0, with_an_intercept),
+        (1.0, wide),
+    ];
+    for (scale, split) in points {
+        let case = Case {
+            scale,
+            split,
+            ..STEPPED
+        };
+        let (latched, advanced) = run(case, |body, session| {
+            let (phase, peak) = (memory(body, "breath phase"), memory(body, "latched drive peak"));
+            let session = until(session, 0.25);
+            let (from, latched) = (now(&session, phase), now(&session, peak));
+            let session = until(session, 1.25);
+            (latched, now(&session, phase) - from)
+        })?;
+        let Split {
+            bend,
+            intercept,
+            width,
+        } = split;
+        let (rate, depth) = (split.rate(scale), split.depth(scale));
+        assert!(
+            close(latched, PEAK * depth, 4.0 * f64::EPSILON),
+            "at a drive scale of {scale}, with a bend of {bend}, an intercept of {intercept} and a width of {width}, \
+             the latched peak is {latched}, the peak times the depth factor {}",
+            PEAK * depth
+        );
+        assert!(
+            close(advanced, RATE * rate, 1e-9),
+            "at a drive scale of {scale}, with a bend of {bend}, an intercept of {intercept} and a width of {width}, \
+             the phase advanced {advanced} in a second, the breath's rate times the rate factor {}",
+            RATE * rate
+        );
+    }
+    Ok(())
+}
+
+/// The peak is one here, so the latched peak is the depth factor, and `C / R` is one only if `R` is one: at a drive
+/// scale of one both factors are exactly one, and the breath keeps the bits of a breath with no split.
+#[test]
+fn at_a_drive_scale_of_one_the_latched_peak_is_the_packets_peak_to_the_bit()
+-> Result<(), InitializationFailure> {
+    let latched = run(STEPPED, |body, session| {
+        now(&until(session, 0.25), memory(body, "latched drive peak"))
+    })?;
+    assert!(
+        latched.to_bits() == PEAK.to_bits(),
+        "the latched peak is {latched} ({:016x})",
+        latched.to_bits()
+    );
+    Ok(())
+}
+
+/// The pump drive rises toward the latched peak, not the packet's: late in inspiration at a drive scale of two the
+/// effect meets the junction's closed form at `ns.drive-peak` times the depth factor.
+#[test]
+fn late_in_inspiration_the_pumps_effect_meets_the_closed_form_at_the_latched_peak()
+-> Result<(), InitializationFailure> {
+    let case = Case {
+        scale: 2.0,
+        ..STEPPED
+    };
+    let late = run(case, |body, session| {
+        now(&until(session, 1.5), algebraic(body, Receptor::CARD, None))
+    })?;
+    let (high, unscaled) = (effect(PEAK * SPLIT.depth(case.scale)), effect(PEAK));
+    assert!(
+        close(late, high, 1e-9),
+        "late in inspiration the effect is {late}, the closed form at the latched peak {high}, and at the packet's \
+         peak {unscaled}"
     );
     Ok(())
 }

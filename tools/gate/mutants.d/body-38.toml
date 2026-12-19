@@ -6,3 +6,94 @@ new = '''    let share = k.scale(gain, kept);
     let fallen = k.subtract(gain, share);
     let gain = k.subtract(gain, fallen);'''
 test = "-p ng-validate --test chemoreflex sleep_keeps_the_stated_share_of_the_central_gain"
+
+[[mutant]]
+name = "breath-rate-takes-the-whole-drive-scale"
+path = "crates/ng-nervous/src/breath.rs"
+old = '''                let factor = split.rate(&mut k, scale);'''
+new = '''                let factor = scale;'''
+test = "-p ng-validate --test pump_junction the_drive_scale_splits_into_the_ranges_forms_rate_factor_and_depth_factor_at_stated_points"
+
+[[mutant]]
+name = "depth-takes-the-whole-drive-scale"
+path = "crates/ng-nervous/src/breath.rs"
+old = '''                    let depth = split.depth(&mut k, scale);'''
+new = '''                    let depth = scale;'''
+test = "-p ng-validate --test pump_junction the_drive_scale_splits_into_the_ranges_forms_rate_factor_and_depth_factor_at_stated_points"
+
+[[mutant]]
+name = "breath-split-reads-no-bend"
+path = "crates/ng-nervous/src/breath.rs"
+old = '''            k.parameter(&self.bend),'''
+new = '''            k.parameter(&self.unit),'''
+test = "-p ng-validate --test pump_junction the_drive_scale_splits_into_the_ranges_forms_rate_factor_and_depth_factor_at_stated_points"
+
+[[mutant]]
+name = "breath-split-reads-no-intercept"
+path = "crates/ng-nervous/src/breath.rs"
+old = '''            k.parameter(&self.intercept),'''
+new = '''            k.zero(),'''
+test = "-p ng-validate --test pump_junction the_drive_scale_splits_into_the_ranges_forms_rate_factor_and_depth_factor_at_stated_points"
+
+[[mutant]]
+name = "breath-split-reads-no-width"
+path = "crates/ng-nervous/src/breath.rs"
+old = '''        k.smooth_max(one, ratio, width)'''
+new = '''        let none = k.subtract(width, width);
+        k.smooth_max(one, ratio, none)'''
+test = "-p ng-validate --test pump_junction the_drive_scale_splits_into_the_ranges_forms_rate_factor_and_depth_factor_at_stated_points"
+
+[[mutant]]
+name = "pump-drive-rises-to-the-packets-peak"
+path = "crates/ng-nervous/src/breath.rs"
+old = '''            let (target, now, speed) = (k.latched(&latched_peak), k.state(&drive), k.parameter(&rise));'''
+new = '''            let (target, now, speed) = (k.parameter(&peak), k.state(&drive), k.parameter(&rise));'''
+test = "-p ng-validate --test pump_junction late_in_inspiration_the_pumps_effect_meets_the_closed_form_at_the_latched_peak"
+
+[[mutant]]
+name = "breath-start-latches-no-peak"
+path = "crates/ng-nervous/src/breath.rs"
+old = '''                .latching(&sampled, scale_at_start)
+                .latching(&latched_peak, peak_at_start),'''
+new = '''                .latching(&sampled, scale_at_start),'''
+test = "-p ng-validate --test pump_junction the_drive_scale_splits_into_the_ranges_forms_rate_factor_and_depth_factor_at_stated_points"
+
+[[mutant]]
+name = "breath-edge-latches-no-peak"
+path = "crates/ng-nervous/src/breath.rs"
+old = '''                .latching(&sampled, scale_at_edge)
+                .latching(&latched_peak, peak_at_edge),'''
+new = '''                .latching(&sampled, scale_at_edge),'''
+test = "-p ng-validate --test chemoreflex each_breath_edge_latches_the_drive_scale_and_the_peak_at_its_depth_factor"
+
+[[mutant]]
+name = "breath-start-latches-no-drive-scale"
+path = "crates/ng-nervous/src/breath.rs"
+old = '''            HazardGuard::new(&hazard, &dice, rest.to(&inspiration)?)
+                .latching(&sampled, scale_at_start)'''
+new = '''            HazardGuard::new(&hazard, &dice, rest.to(&inspiration)?)'''
+test = "-p ng-validate --test chemoreflex at_a_drive_scale_of_two_the_breath_is_shorter_by_the_rate_factor_and_deeper_by_the_depth_factor"
+
+[[mutant]]
+name = "breath-edge-latches-no-drive-scale"
+path = "crates/ng-nervous/src/breath.rs"
+old = '''                .resetting(&phase)
+                .latching(&sampled, scale_at_edge)'''
+new = '''                .resetting(&phase)'''
+test = "-p ng-validate --test chemoreflex each_breath_edge_latches_the_drive_scale_and_the_peak_at_its_depth_factor"
+
+[[mutant]]
+name = "ventilation-scale-follows-no-latch"
+path = "crates/ng-nervous/src/breath.rs"
+old = '''            let target = k.latched(&sampled);'''
+new = '''            let (target, _) = (k.state(&ventilation), k.latched(&sampled));'''
+test = "-p ng-validate --test chemoreflex between_breath_edges_the_ventilation_scale_follows_the_latched_drive_scale_at_the_rest_speed"
+
+[[mutant]]
+name = "lining-feed-ignores-the-ventilation-scale"
+path = "crates/ng-respiratory/src/airway.rs"
+old = '''            let (resting, scale) = (k.parameter(&ventilated), k.read(&self.drive.ventilation_scale));
+            let ventilation = k.scale(resting, scale);'''
+new = '''            let (resting, scale) = (k.parameter(&ventilated), k.read(&self.drive.ventilation_scale));
+            let (ventilation, _) = (resting, scale);'''
+test = "-p ng-validate --test alveolar the_lining_feeds_the_resting_feed_times_the_ventilation_scale"

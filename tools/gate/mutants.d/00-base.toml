@@ -5215,9 +5215,9 @@ test = "-p ng-validate --test chemoreflex each_sensor_moves_the_drive_scale_by_i
 [[mutant]]
 name = "breath-rate-ignores-the-drive-scale"
 path = "crates/ng-nervous/src/breath.rs"
-old = '''                let value = k.scale(rate, scale);'''
-new = '''                let (value, _) = (rate, scale);'''
-test = "-p ng-validate --test chemoreflex a_tenth_more_carbon_dioxide_made_raises_its_pressure_by_a_tenth_over_one_and_the_loops_gain"
+old = '''                let value = k.scale(rate, factor);'''
+new = '''                let (value, _) = (rate, factor);'''
+test = "-p ng-validate --test pump_junction the_drive_scale_splits_into_the_ranges_forms_rate_factor_and_depth_factor_at_stated_points"
 
 [[mutant]]
 name = "set-point-follows-in-seconds"

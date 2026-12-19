@@ -407,6 +407,10 @@ fn packet(body: &CompiledBody, unit: Case) -> Result<ParameterPacket<SyntheticFi
         ("ns.drive-peak", DRIVE[2]),
         ("ns.rest-drive", unit.rest_drive),
         ("ns.rest-share", 1.0),
+        ("ns.unit", 1.0),
+        ("ns.breath-split-bend", 1.5),
+        ("ns.breath-split-intercept", 0.0),
+        ("ns.breath-split-width", 6.7e-9),
     ] {
         set::<Dimensionless>(p, key, value)?;
     }
@@ -497,6 +501,7 @@ fn packet(body: &CompiledBody, unit: Case) -> Result<ParameterPacket<SyntheticFi
         RowKind::Memory(slot) if slot.law.local == "mixing share" => unit.initial_mixing_share,
         RowKind::Memory(slot) if slot.law.local == "latched drive scale" => unit.ventilation_scale,
         RowKind::Memory(slot) if slot.law.local == "ventilation scale" => unit.ventilation_scale,
+        RowKind::Memory(slot) if slot.law.local == "latched drive peak" => DRIVE[2],
         RowKind::Memory(slot) if slot.law.local == "pump drive" => unit.rest_drive,
         RowKind::Memory(slot) if slot.law.local == "breath work memory" => stated_work(unit),
         RowKind::Algebraic(slot) if slot.law.local == "chest wall rest volume" => unit.rests[1],

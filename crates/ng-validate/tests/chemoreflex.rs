@@ -1,7 +1,8 @@
 //! One alveolar unit breathes under the chemoreflex. Blood chemistry is staged at the lung bed and a brain bed, a held
 //! production feeds the plasma and the void gate stands for the fixture's switch, so each sensor's response awake and
-//! asleep, the loop's gain on a step in production, sleep's steady shift, a held breath's return and the exact hold of
-//! the drive scale at one are checked against closed forms with no body admission.
+//! asleep, the loop's gain on a step in production, sleep's steady shift, a held breath's return, the breath's rate
+//! and depth at the split's factors and the exact hold of the drive scale at one are checked against closed forms
+//! with no body admission.
 
 use core::f64::consts::LOG10_E;
 use core::num::NonZeroU64;
@@ -68,6 +69,8 @@ const SET_POINT_SPEED: f64 = 1e-6;
 const REST: f64 = 1.0;
 const WAKE: f64 = 0.15;
 const FALL: f64 = 0.4;
+/// The ranges form's bend, intercept and width, as the body's packet states them.
+const SPLIT: [f64; 3] = [1.5, 0.0, 6.7e-9];
 
 #[derive(Clone, Copy)]
 struct Sleeping {
@@ -113,6 +116,7 @@ const STILL: Steps = Steps {
 #[derive(Clone, Copy)]
 struct Case {
     offset: f64,
+    rest: f64,
     gains: [f64; 2],
     steps: Steps,
     opens: u64,
@@ -125,6 +129,7 @@ const SWITCH: u64 = 3;
 
 const SENSED: Case = Case {
     offset: OFFSET,
+    rest: REST,
     gains: GAINS,
     steps: STILL,
     opens: SWITCH,
@@ -133,19 +138,37 @@ const SENSED: Case = Case {
     sleep: AWAKE,
 };
 
-/// The breath's alveolar ventilation at a drive scale of one: a breath of `V_T` through a mixed dead space `V_D`
-/// returns `V_D tanh(V_T / 2 V_D)` of it, and `V_T` is the pump's swing over the elastances at the junction's steady
-/// effect at the drive's peak.
-fn ventilation() -> f64 {
-    let tidal = PUMP * effect(DRIVE[2]) / (ELASTANCES[0] + ELASTANCES[1]);
-    let x = tidal / DEAD_SPACE;
-    RATE * (tidal - DEAD_SPACE * (1.0 - exp(-x)) / (1.0 + exp(-x)))
+/// Research 23's ranges form: above the bend depth is `D_2(C) = (a + sqrt(a^2 + 4 (b - a) C)) / 2`, and the rate
+/// factor is `R(C) = smooth_max(1, C / D_2(C), w)`.
+fn rate_factor(scale: f64) -> f64 {
+    let [bend, intercept, width] = SPLIT;
+    let above = (intercept + (intercept * intercept + 4.0 * (bend - intercept) * scale).sqrt()) / 2.0;
+    smooth_max(1.0, scale / above, width)
 }
 
-/// The mixing exchange at rest carries the breath's alveolar ventilation: `f_A = F_I - 2U / M` where the heads are
-/// zero, so `M` is twice it, and the rest the fixture admits at is the breathing one.
+/// The depth factor, `D(C) = C / R(C)`.
+fn depth_factor(scale: f64) -> f64 {
+    scale / rate_factor(scale)
+}
+
+/// The tidal volume at a depth factor: the pump's swing over the elastances at the junction's steady effect at the
+/// latched peak, the drive's peak times the depth factor.
+fn tidal(depth: f64) -> f64 {
+    PUMP * effect(DRIVE[2] * depth) / (ELASTANCES[0] + ELASTANCES[1])
+}
+
+/// The breath's alveolar ventilation at a rate factor and a depth factor: a breath of `V_T` through a mixed dead space
+/// `V_D` returns `V_D tanh(V_T / 2 V_D)` of it, at the breath's rate times the rate factor.
+fn ventilation(rate: f64, depth: f64) -> f64 {
+    let tidal = tidal(depth);
+    let x = tidal / DEAD_SPACE;
+    RATE * rate * (tidal - DEAD_SPACE * (1.0 - exp(-x)) / (1.0 + exp(-x)))
+}
+
+/// The mixing exchange at rest carries the breath's alveolar ventilation at a drive scale of one: `f_A = F_I - 2U / M`
+/// where the heads are zero, so `M` is twice it, and the rest the fixture admits at is the breathing one.
 fn mixing() -> f64 {
-    2.0 * ventilation()
+    2.0 * ventilation(1.0, 1.0)
 }
 
 /// The rest's gas shares in the dead space and the alveolar unit, `f_D = (A F_I - U) / B` and `f_A = (A f_D - U) / B`,
@@ -538,7 +561,7 @@ fn packet(body: &CompiledBody, unit: Case) -> Result<ParameterPacket<SyntheticFi
     set::<Pressure>(p, "ns.peripheral-offset", unit.offset)?;
     set::<Pressure>(p, "ns.peripheral-smoothing", SMOOTHING)?;
     set::<Rate<Dimensionless>>(p, "ns.chemo-set-point-speed", SET_POINT_SPEED)?;
-    set::<Dimensionless>(p, "ns.drive-scale-rest", REST)?;
+    set::<Dimensionless>(p, "ns.drive-scale-rest", unit.rest)?;
     set::<Dimensionless>(p, "ns.wake-drive", unit.sleep.wake)?;
     set::<Dimensionless>(p, "ns.sleep-gain-fall", unit.sleep.fall)?;
     set::<Dimensionless>(p, "ns.unit", 1.0)?;
@@ -573,6 +596,9 @@ fn packet(body: &CompiledBody, unit: Case) -> Result<ParameterPacket<SyntheticFi
         ("ns.drive-peak", DRIVE[2]),
         ("ns.rest-drive", 0.0),
         ("ns.rest-share", 1.0),
+        ("ns.breath-split-bend", SPLIT[0]),
+        ("ns.breath-split-intercept", SPLIT[1]),
+        ("ns.breath-split-width", SPLIT[2]),
     ] {
         set::<Dimensionless>(p, key, value)?;
     }
@@ -670,6 +696,7 @@ fn packet(body: &CompiledBody, unit: Case) -> Result<ParameterPacket<SyntheticFi
         RowKind::Memory(slot) if slot.law.local == "mixing share" => 1.0,
         RowKind::Memory(slot) if slot.law.local == "latched drive scale" => 1.0,
         RowKind::Memory(slot) if slot.law.local == "ventilation scale" => 1.0,
+        RowKind::Memory(slot) if slot.law.local == "latched drive peak" => DRIVE[2],
         RowKind::Memory(slot) if slot.law.local == "breath work memory" => WORK_MEAN,
         RowKind::Algebraic(slot) if slot.law.local == "chest wall rest volume" => RESTS[1],
         RowKind::Algebraic(slot) if slot.law.local == "mixing_share" => 1.0,
@@ -764,6 +791,11 @@ struct Sample {
     saturation: f64,
     acidity: f64,
     set_points: [f64; 2],
+    /// The latched drive scale and the latched drive peak.
+    latched: [f64; 2],
+    ventilation: f64,
+    /// The alveolar unit's dry gas volume.
+    volume: f64,
 }
 
 struct Rows {
@@ -773,6 +805,9 @@ struct Rows {
     saturation: RowId,
     acidity: RowId,
     set_points: [RowId; 2],
+    latched: [RowId; 2],
+    ventilation: RowId,
+    gases: [RowId; 3],
 }
 
 impl Rows {
@@ -803,6 +838,22 @@ impl Rows {
                 memory(body, "central set point"),
                 memory(body, "peripheral set point"),
             ],
+            latched: [
+                memory(body, "latched drive scale"),
+                memory(body, "latched drive peak"),
+            ],
+            ventilation: memory(body, "ventilation scale"),
+            gases: [Species::Oxygen, Species::CarbonDioxide, Species::NitrogenGas].map(|species| {
+                let space = Space::Gas;
+                row(
+                    body,
+                    RowKind::Amount {
+                        site: lung,
+                        species,
+                        space,
+                    },
+                )
+            }),
         })
     }
 
@@ -816,6 +867,9 @@ impl Rows {
             saturation: now(session, self.saturation),
             acidity: now(session, self.acidity),
             set_points: self.set_points.map(|row| now(session, row)),
+            latched: self.latched.map(|row| now(session, row)),
+            ventilation: now(session, self.ventilation),
+            volume: self.gases.iter().map(|&row| now(session, row)).sum(),
         }
     }
 }
@@ -851,7 +905,7 @@ fn form(unit: Case, sample: &Sample, asleep: f64) -> f64 {
     let rising = peripheral_gain * (peripheral(unit, sample) - peripheral_set) / peripheral_width();
     let falling = central * (sample.acidity - central_set) / CENTRAL_WIDTH;
     let Sleeping { wake, fall, .. } = unit.sleep;
-    REST - wake * asleep + (1.0 - fall * asleep) * (rising - falling)
+    unit.rest - wake * asleep + (1.0 - fall * asleep) * (rising - falling)
 }
 
 fn edges(samples: &[Sample]) -> Vec<usize> {
@@ -1098,18 +1152,14 @@ fn awake_the_wake_drive_and_the_gains_fall_leave_every_bit_of_the_drive_scale()
     Ok(())
 }
 
-/// The test above compares two runs of one law, so it cannot see either other order of the arms: added to each other
-/// first, which moves a rounding at 456 of this packet's accepted states, or the central arm taken first, which moves
-/// 901. Both move the state at 3.002 s, so it is pinned to the bits 11b's law gives on the same packet, with no wake
-/// drive and no gain's fall stated, since 11b's law reads neither.
-#[test]
-fn awake_the_drive_scale_adds_the_peripheral_arm_to_its_rest_before_it_takes_the_central_arm_away()
--> Result<(), InitializationFailure> {
+/// The drive scale at 3.002 s, just past an acidity step at three seconds, on the reference integrator.
+fn pinned(sleep: Sleeping) -> Result<f64, InitializationFailure> {
     let unit = Case {
         steps: Steps {
             acidity: 0.01,
             ..STILL
         },
+        sleep,
         ..SENSED
     };
     let floor = NonZeroU64::MIN.saturating_add(SECOND / 100_000 - 1);
@@ -1118,17 +1168,38 @@ fn awake_the_drive_scale_adds_the_peripheral_arm_to_its_rest_before_it_takes_the
     let pinned = (samples.iter())
         .find(|sample| sample.at.to_bits() == 3.002_f64.to_bits())
         .expect("an accepted state at 3.002 s");
+    Ok(pinned.scale)
+}
+
+/// The test above compares two runs of one law, so it cannot see either other order of the arms: added to each other
+/// first, or the central arm taken first. Each moves a rounding of the state at 3.002 s, so its bits are pinned. The
+/// breath's depth follows the drive scale on this packet, so the bits are this law's with this breath.
+#[test]
+fn awake_the_drive_scale_adds_the_peripheral_arm_to_its_rest_before_it_takes_the_central_arm_away()
+-> Result<(), InitializationFailure> {
+    let scale = pinned(AWAKE)?;
     assert!(
-        pinned.scale.to_bits() == 0x3ff0_2a0e_1d33_0da6,
-        "at 3.002 s the drive scale is {} ({:016x})",
-        pinned.scale,
-        pinned.scale.to_bits()
+        scale.to_bits() == 0x3ff0_2b1b_cddf_aa94,
+        "at 3.002 s the drive scale is {scale} ({:016x})",
+        scale.to_bits()
     );
     Ok(())
 }
 
-/// The step's time and half the run: the closed loop's slowest mode is near fifty seconds (inferred from the drift of
-/// the breath means), so 900 s leaves under 1e-7 of a start or a step.
+/// Asleep on the same packet the same state is pinned, so a change to the sleeping law's arithmetic shows.
+#[test]
+fn asleep_the_same_packets_drive_scale_is_pinned() -> Result<(), InitializationFailure> {
+    let scale = pinned(ASLEEP)?;
+    assert!(
+        scale.to_bits() == 0x3feb_9e0b_60f2_1160,
+        "at 3.002 s the drive scale is {scale} ({:016x})",
+        scale.to_bits()
+    );
+    Ok(())
+}
+
+/// The step's time and half the run. By 900 s what a start or a step leaves is under the set points' own drift, which
+/// moves the pressure at a breath edge by under 5e-6 a breath.
 const SETTLED: u64 = 900;
 const MEANS: usize = 10;
 
@@ -1142,69 +1213,167 @@ const STEPPED: Case = Case {
     ..SENSED
 };
 
-/// The steady carbon dioxide pressure is `P = P_A + U / D`, with `P_A = a U / C` by the alveolar ventilation equation,
-/// since the breath's rate is the scale's and its tidal volume is not, and `C` the scale's form at `P` with the central
-/// arm at its set point. Linear about the measured `P`, a step `x` in `U` moves `P` by `x / (1 + L)` of itself, with
-/// `L = P_A C' / C` and `C' = G_p (1 - S) smooth_max'(P - B_p) / w_p`. A tenth is not small: the relation's
-/// second-order term, `L x^2 / (1 + L)^3`, is 2.5% of the change at this `L`, so the linear form is held to 3%, and the
-/// relation solved whole, with each window's set points, to 2e-3. What that leaves is the plant's: the drive, the
-/// junction and the membrane keep their own speeds while the breath shortens 5%, which moves the steady alveolar
-/// pressure 1e-4 off `U T`, a thousandth of the change through the loop. Use steps with production, since the 2 a
-/// second of net gas that production alone sends out by the airway ventilates beyond the forms, 5% of the change. The
-/// breath's rate is the scale's to where each breath edge lands inside the core's 0.1 ms floor.
-#[test]
-fn a_tenth_more_carbon_dioxide_made_raises_its_pressure_by_a_tenth_over_one_and_the_loops_gain()
--> Result<(), InitializationFailure> {
-    let unit = STEPPED;
-    let samples = trace(unit, &ng_solver::Core::new(SECOND / 100))?;
-    let [first, last] = [SETTLED, unit.seconds].map(|by| last_breaths(&samples, by as f64));
-    let [before, after] = [first, last].map(|breaths| mean(breaths, |sample| sample.pressure));
-    let [long, short] = [first, last].map(length);
-    let scale = |breaths: &[Sample], pressure: f64| {
-        let at = Sample {
-            pressure,
-            saturation: SATURATION,
-            acidity: ACIDITY,
-            ..breaths[breaths.len() - 1]
-        };
-        scale_form(unit, &at)
-    };
-    let head = MADE / DIFFUSING[1];
-    let above = before - unit.offset;
-    let slope = 0.5 * (1.0 + above / (above * above + SMOOTHING * SMOOTHING).sqrt());
-    let rising = unit.gains[1] * (1.0 - SATURATION) * slope / peripheral_width();
-    let gain = (before - head) * rising / scale(first, before);
-    let step = unit.steps.production;
-    let linear = step / (1.0 + gain);
-    let (mut low, mut high) = (before, (1.0 + step) * before);
+/// The carbon dioxide pressure over whole breaths, each from a breath edge to the next. It swings with the breath:
+/// inspiration dilutes the unit once, and from there to the next inspiration the pressure climbs at what is made over
+/// the unit's capacity. So the pressure at a breath edge, which the latches read, leads the mean by `lead`, and the
+/// mean leads the pressure where expiration starts, which is the gas the breath carries out, by `lag`. `depth` is the
+/// latched peak over the drive's peak.
+#[derive(Clone, Copy)]
+struct Breaths {
+    mean: f64,
+    lead: f64,
+    lag: f64,
+    length: f64,
+    depth: f64,
+}
+
+fn breaths(states: &[Sample]) -> Breaths {
+    let pressure = mean(states, |sample| sample.pressure);
+    let ends: Vec<usize> = [0].into_iter().chain(edges(states)).collect();
+    let (mut edge, mut exhaled, mut peak) = (0.0, 0.0, 0.0);
+    for pair in ends.windows(2) {
+        let breath = &states[pair[0]..=pair[1]];
+        let exhales = (breath.iter()).find(|sample| sample.phase >= PHASES[0]);
+        edge += breath[breath.len() - 1].pressure;
+        exhaled += exhales.expect("an expiration in each breath").pressure;
+        peak += breath[0].latched[1];
+    }
+    let count = (ends.len() - 1) as f64;
+    Breaths {
+        mean: pressure,
+        lead: edge / count - pressure,
+        lag: pressure - exhaled / count,
+        length: length(states),
+        depth: peak / (count * DRIVE[2]),
+    }
+}
+
+/// A steady relation `F(P) = asked` about the pressure `from`: how far its root is from there, the linear form
+/// `(asked - F) / F'`, the second-order term `F'' dP^2 / 2 F'` that form leaves out, and `F' / F`.
+fn about(from: f64, asked: f64, clears: impl Fn(f64) -> f64) -> [f64; 4] {
+    let h = 1e-2;
+    let [under, at, over] = [-h, 0.0, h].map(|by| clears(from + by));
+    let (slope, bend) = ((over - under) / (2.0 * h), (over - 2.0 * at + under) / (h * h));
+    let linear = (asked - at) / slope;
+    let (mut low, mut high) = (from, 1.5 * from);
     for _ in 0..200 {
         let middle = 0.5 * (low + high);
-        let steady = (1.0 + step) * ((before - head) * scale(first, before) / scale(last, middle) + head);
-        if middle < steady {
+        if clears(middle) < asked {
             low = middle;
         } else {
             high = middle;
         }
     }
-    let nonlinear = 0.5 * (low + high) / before - 1.0;
-    let measured = after / before - 1.0;
-    assert!(
-        (measured - linear).abs() <= 3e-2 * linear,
-        "a tenth more carbon dioxide made moved its pressure by {measured}, the loop's {linear} at L = {gain}"
+    [
+        0.5 * (low + high) - from,
+        linear,
+        0.5 * bend * linear * linear / slope,
+        slope / at,
+    ]
+}
+
+/// A run's last breaths against the forms' account of them from the breaths before its switch.
+struct Shift {
+    before: f64,
+    measured: f64,
+    whole: f64,
+    linear: f64,
+    second: f64,
+    gain: f64,
+    on_states: f64,
+    rate: f64,
+    rate_only: f64,
+}
+
+/// A breath carries out what is made in it, so from one steady stretch of breaths to another the pressure keeps
+/// `(P - e - h) V / U`. `V` is the alveolar ventilation at the rate factor and the depth factor, `h` is what is made
+/// over the membrane's diffusing capacity, and `P - e` is the pressure where expiration starts. The rate factor reads
+/// the drive scale through the breath, at `C(P)`. The depth factor is latched at the breath edge, where the pressure
+/// leads its mean by `l`, at `C(P + l)`. `l`, `e` and `h` each grow with what is made: `l` and `e` are read on the
+/// breaths before the switch, and after it they are those times `1 + x` for a step `x` in what is made. So with
+/// `F(P) = (P - (1 + x)(e + h)) V(C(P), C(P + (1 + x) l))` at the last breaths' set points and sleep, the last
+/// breaths' pressure solves `F(P) = (1 + x) (P_0 - e - h) V_0`, the right side read at the first breaths' pressure
+/// `P_0`. Linear about `P_0` that is `dP = Q (r - 1) / (1 + K)`: `Q = P_0 - (1 + x)(e + h)`, `r` what is asked of a
+/// breath over what one clears at `P_0`, and `K = Q V' / V` the loop's gain, with `V'` the alveolar ventilation's
+/// slope in the pressure through both factors. `on_states` is the same relation read on the states alone, with each
+/// stretch's own swing, latched peak and breath length. `rate` is how far the breath's length is off the rate
+/// factor's ratio, and `rate_only` is the root of ticket 11b's relation, `(P - (1 + x) h) C(P)`, whose loop moved the
+/// rate alone.
+fn shift(unit: Case, samples: &[Sample], asleep: f64) -> Shift {
+    let [first, last] = [SETTLED, unit.seconds].map(|by| last_breaths(samples, by as f64));
+    let [before, after] = [first, last].map(breaths);
+    let (grown, head) = (1.0 + unit.steps.production, MADE / DIFFUSING[1]);
+    let scale = |states: &[Sample], pressure: f64, slept: f64| {
+        let at = Sample {
+            pressure,
+            saturation: SATURATION,
+            acidity: ACIDITY,
+            ..states[states.len() - 1]
+        };
+        form(unit, &at, slept)
+    };
+    let breathes = |states: &[Sample], pressure: f64, lead: f64, slept: f64| {
+        let through = scale(states, pressure, slept);
+        let edge = scale(states, pressure + lead, slept);
+        ventilation(rate_factor(through), depth_factor(edge))
+    };
+    let under = before.lag + head;
+    let asked = grown * (before.mean - under) * breathes(first, before.mean, before.lead, 0.0);
+    let [whole, linear, second, slope] = about(before.mean, asked, |pressure| {
+        (pressure - grown * under) * breathes(last, pressure, grown * before.lead, asleep)
+    });
+    let rested = grown * (before.mean - head) * scale(first, before.mean, 0.0);
+    let [rate_only, ..] = about(before.mean, rested, |pressure| {
+        (pressure - grown * head) * scale(last, pressure, asleep)
+    });
+    let period = (PHASES[0] + PHASES[1]) / RATE;
+    let cleared = |stretch: Breaths, made: f64| {
+        (stretch.mean - stretch.lag - made * head) * ventilation(period / stretch.length, stretch.depth)
+    };
+    let rates = [scale(first, before.mean, 0.0), scale(last, after.mean, asleep)].map(rate_factor);
+    Shift {
+        before: before.mean,
+        measured: after.mean - before.mean,
+        whole,
+        linear,
+        second,
+        gain: slope * (before.mean - grown * under) - 1.0,
+        on_states: cleared(after, grown) / (grown * cleared(before, 1.0)) - 1.0,
+        rate: (before.length / after.length) / (rates[1] / rates[0]) - 1.0,
+        rate_only,
+    }
+}
+
+/// A step `x` in what is made moves the steady pressure by close to `x (P - K l) / (1 + K)`, the linear form of
+/// `shift`'s relation. A tenth is not small: the second-order term is 3% of the change at this `K`, so the linear
+/// form is held to 1.25 times it, and the relation solved whole to 2e-3. Read on the states alone the relation holds
+/// to 1e-4. Both stretches sit under the split's bend, where the rate factor is flat by the form, so depth carries
+/// this loop and the breath keeps its length, to where each breath edge lands inside the core's 0.1 ms floor. Use
+/// steps with production, since the 2 a second of net gas that production alone sends out by the airway ventilates
+/// beyond the forms.
+#[test]
+fn a_tenth_more_carbon_dioxide_made_raises_its_pressure_by_a_tenth_over_one_and_the_loops_gain()
+-> Result<(), InitializationFailure> {
+    let unit = STEPPED;
+    let run = shift(unit, &trace(unit, &ng_solver::Core::new(SECOND / 100))?, 0.0);
+    let report = format!(
+        "a tenth more carbon dioxide made moved its pressure from {} by {}: the relation solved whole {}, linear {} \
+         at K = {} with a second-order term of {}; on the states the relation misses by {:e}, and the breath's \
+         length is {:e} off the rate factor's ratio; ticket 11b's rate-only relation gives {}",
+        run.before,
+        run.measured,
+        run.whole,
+        run.linear,
+        run.gain,
+        run.second,
+        run.on_states,
+        run.rate,
+        run.rate_only
     );
-    assert!(
-        (measured - nonlinear).abs() <= 2e-3 * nonlinear,
-        "a tenth more carbon dioxide made moved its pressure by {measured}, the steady forms' {nonlinear}; the \
-         alveolar ventilation equation on the breath's length misses by {:e}",
-        (after - (1.0 + step) * head) / ((before - head) * (1.0 + step) * short / long) - 1.0
-    );
-    let rate = (long / short) / (scale(last, after) / scale(first, before)) - 1.0;
-    assert!(
-        rate.abs() <= 1e-5,
-        "breaths of {long} s and {short} s, against the scale's {} and {}",
-        scale(first, before),
-        scale(last, after)
-    );
+    assert!(run.on_states.abs() <= 1e-4, "{report}");
+    assert!((run.measured - run.whole).abs() <= 2e-3 * run.whole, "{report}");
+    assert!((run.measured - run.linear).abs() <= 1.25 * run.second, "{report}");
+    assert!(run.rate.abs() <= 1e-5, "{report}");
     Ok(())
 }
 
@@ -1217,55 +1386,28 @@ const SLEEPS: Case = Case {
     ..SENSED
 };
 
-/// With `Q = P - U / D`, the alveolar ventilation equation above holds `Q C` at `a U` on both sides of sleep, so
-/// `Q_1 C_s(P_1) = Q_0 C(P_0)`, with `C_s = rest - W + g (arms)`, `g = 1 - L`, the set points held and the central arm
-/// at its set point. At `C(P_0) = rest = 1` and linear in `dP = P_1 - P_0`, `dP = Q_0 W / (1 - W + g K)`, with
-/// `K = Q_0 C' / C` the step test's loop gain. The ticket's `W / (g C')` is the sensor's shift that restores the awake
-/// drive, the threshold's: the pressure meets it only as `g K` grows. The second-order term, `g C' dP^2 / (1 - W + g K)`,
-/// is 4% of the shift at this `K`, so the linear form is held to 1.25 times it, and the relation solved whole, with each
-/// window's set points, to 2e-3, as the step test holds its own for the plant's speeds.
+/// `shift`'s relation holds on both sides of sleep with what is made unchanged, so `l`, `e` and `h` stay and
+/// `(P_1 - e - h) V_s(P_1) = Q V(P_0)`, with `Q = P_0 - e - h`: `V_s` is the alveolar ventilation at the sleeping
+/// scale `C_s = rest - W + g (arms)`, `g = 1 - L`, the set points held and the central arm at its set point. Linear
+/// in `dP = P_1 - P_0`, `dP = Q (r - 1) / (1 + K_s)`, with `r = V(P_0) / V_s(P_0)` and `K_s = Q V_s' / V_s` the
+/// sleeping loop's gain. The ticket's `W / (g C')` is the sensor's shift that restores the awake drive, the
+/// threshold's: the pressure meets it only as `K_s` grows. The second-order term is 6.5% of the shift at this `K_s`, so
+/// the linear form is held to 1.25 times it. Asleep the breath is 8% shallower, and read on the states alone the
+/// relation then leaves 3.5e-4 of what a breath clears, held to 5e-4. The loop makes that 2e-3 of the shift, so the
+/// relation solved whole is held to 3e-3.
 #[test]
 fn sleep_raises_the_steady_carbon_dioxide_pressure_by_the_wake_drive_over_one_less_it_and_the_lowered_loops_gain()
 -> Result<(), InitializationFailure> {
     let unit = SLEEPS;
-    let samples = trace(unit, &ng_solver::Core::new(SECOND / 100))?;
-    let [first, last] = [SETTLED, unit.seconds].map(|by| last_breaths(&samples, by as f64));
-    let [before, after] = [first, last].map(|breaths| mean(breaths, |sample| sample.pressure));
-    let scale = |breaths: &[Sample], pressure: f64, asleep: f64| {
-        let at = Sample {
-            pressure,
-            saturation: SATURATION,
-            acidity: ACIDITY,
-            ..breaths[breaths.len() - 1]
-        };
-        form(unit, &at, asleep)
-    };
-    let (head, awake, fall) = (MADE / DIFFUSING[1], scale(first, before, 0.0), 1.0 - FALL);
-    let above = before - unit.offset;
-    let slope = 0.5 * (1.0 + above / (above * above + SMOOTHING * SMOOTHING).sqrt());
-    let rising = unit.gains[1] * (1.0 - SATURATION) * slope / peripheral_width();
-    let gain = (before - head) * rising / awake;
-    let lowered = REST - WAKE + fall * gain;
-    let linear = (before - head) * WAKE / lowered;
-    let second = fall * rising * linear * linear / lowered;
-    let steady = |pressure: f64| head + (before - head) * awake / scale(last, pressure, 1.0);
-    let (mut low, mut high) = (before, steady(before));
-    for _ in 0..200 {
-        let middle = 0.5 * (low + high);
-        if middle < steady(middle) {
-            low = middle;
-        } else {
-            high = middle;
-        }
-    }
-    let (whole, measured) = (0.5 * (low + high) - before, after - before);
+    let run = shift(unit, &trace(unit, &ng_solver::Core::new(SECOND / 100))?, 1.0);
     let report = format!(
-        "sleep moved the pressure from {before} by {measured}: the relation solved whole {whole}, linear {linear} at \
-         K = {gain} with a second-order term of {second}, the threshold's shift {}",
-        WAKE / (fall * rising)
+        "sleep moved the pressure from {} by {}: the relation solved whole {}, linear {} at K = {} with a \
+         second-order term of {}; on the states the relation misses by {:e}; ticket 11b's rate-only relation gives {}",
+        run.before, run.measured, run.whole, run.linear, run.gain, run.second, run.on_states, run.rate_only
     );
-    assert!((measured - whole).abs() <= 2e-3 * whole, "{report}");
-    assert!((measured - linear).abs() <= 1.25 * second, "{report}");
+    assert!(run.on_states.abs() <= 5e-4, "{report}");
+    assert!((run.measured - run.whole).abs() <= 3e-3 * run.whole, "{report}");
+    assert!((run.measured - run.linear).abs() <= 1.25 * run.second, "{report}");
     Ok(())
 }
 
@@ -1277,10 +1419,13 @@ const HELD: Case = Case {
     ..SENSED
 };
 
-/// While the pump is held the alveolar unit sits at its relaxed volume and nothing ventilates it, so what is made over
-/// the hold raises the pressure by `U t / (V_A / P_dry + 1 / k)`, over the gas's and the plasma's capacities, to 1%
-/// for the hold's edges. The set points follow at 1e-6 a second, so they keep about a millionth of the hold, and the
-/// breath means return to 1e-5.
+/// While the pump is held the alveolar unit sits at its relaxed volume and nothing ventilates it, so what is made
+/// raises the pressure by `U t / (V_A / P_dry + 1 / k)`, over the gas's and the plasma's capacities. The hold follows
+/// its switch at `fixture.hold-speed`, twenty a second, and at these drive scales the breath keeps the packet's
+/// period, so the hold opens a hundredth of a second before a breath edge. That edge starts a breath the hold cuts
+/// off at a tenth of its depth, and it carries out 2% of what the hold makes. So the rise is read from one second
+/// into the hold, with the unit back at its relaxed volume, to 1e-3. The set points follow at 1e-6 a second, so they
+/// keep about a millionth of the hold, and the breath means return to 1e-5.
 #[test]
 fn after_a_held_breath_the_breaths_carbon_dioxide_returns_to_where_it_was()
 -> Result<(), InitializationFailure> {
@@ -1290,12 +1435,20 @@ fn after_a_held_breath_the_breaths_carbon_dioxide_returns_to_where_it_was()
     let [before, after] = [first, last].map(|breaths| mean(breaths, |sample| sample.pressure));
     let lung = (ELASTANCES[0] * RESTS[0] + ELASTANCES[1] * RESTS[1]) / (ELASTANCES[0] + ELASTANCES[1]);
     let shuts = unit.shuts.expect("the hold ends");
-    let closed = MADE * (shuts - unit.opens) as f64 / (lung / DRY + 1.0 / PER_AMOUNT);
-    let [(start, _), (end, _)] = [unit.opens, shuts].map(|at| either_side(&samples, at));
+    let [(_, start), (end, _)] = [unit.opens + 1, shuts].map(|at| either_side(&samples, at));
+    assert!(
+        (start.volume - lung).abs() <= 1e-6 * lung,
+        "at {} s of the held breath the alveolar unit holds {}, its relaxed volume {lung}",
+        start.at,
+        start.volume
+    );
+    let closed = MADE * (end.at - start.at) / (lung / DRY + 1.0 / PER_AMOUNT);
     let rise = end.pressure - start.pressure;
     assert!(
-        (rise - closed).abs() <= 1e-2 * closed,
-        "over the held breath the pressure rose {rise}, the closed form {closed}"
+        (rise - closed).abs() <= 1e-3 * closed,
+        "from {} s to {} s of the held breath the pressure rose {rise}, the closed form {closed}",
+        start.at,
+        end.at
     );
     assert!(
         (after - before).abs() <= 1e-5 * before,
@@ -1304,8 +1457,9 @@ fn after_a_held_breath_the_breaths_carbon_dioxide_returns_to_where_it_was()
     Ok(())
 }
 
-/// Each breath edge lands past its crossing inside the core's 0.1 ms floor. The last state's carbon dioxide pressure is
-/// pinned, so a change to what a drive scale of one does to the breath shows.
+/// Each breath edge lands past its crossing inside the core's 0.1 ms floor. At a drive scale of one the rate factor
+/// and the depth factor are exactly one, so the latches keep one and the drive's peak at every state. The last
+/// state's carbon dioxide pressure is pinned, so a change to what a drive scale of one does to the breath shows.
 #[test]
 fn gains_of_zero_hold_the_drive_scale_at_exactly_one_and_the_breath_at_the_packets_period()
 -> Result<(), InitializationFailure> {
@@ -1328,6 +1482,13 @@ fn gains_of_zero_hold_the_drive_scale_at_exactly_one_and_the_breath_at_the_packe
         .map(|sample| sample.at)
         .collect();
     assert!(off.is_empty(), "the scale is off one at {off:?} s");
+    let unlatched = (samples.iter())
+        .filter(|sample| sample.latched.map(f64::to_bits) != [1.0, DRIVE[2]].map(f64::to_bits))
+        .count();
+    assert!(
+        unlatched == 0,
+        "the latches are off one and the drive's peak at {unlatched} states"
+    );
     let last = samples[samples.len() - 1];
     let [central_set, peripheral_set] = last.set_points;
     let moved = [
@@ -1354,5 +1515,181 @@ fn gains_of_zero_hold_the_drive_scale_at_exactly_one_and_the_breath_at_the_packe
         last.pressure,
         last.pressure.to_bits()
     );
+    Ok(())
+}
+
+/// How far a breath's swing in the alveolar unit's volume may sit from the pump's volume at the latched peak, as a
+/// share of it.
+const TIDAL: f64 = 1e-5;
+/// How far the ventilation scale may sit from its closed form between breath edges.
+const FOLLOWS: f64 = 2e-4;
+
+/// The alveolar unit's largest dry gas volume over the states less its smallest.
+fn swing(breath: &[Sample]) -> f64 {
+    let (least, most) = (breath.iter()).fold((f64::INFINITY, f64::NEG_INFINITY), |(least, most), sample| {
+        let volume = sample.volume;
+        (
+            if volume < least { volume } else { least },
+            if volume > most { volume } else { most },
+        )
+    });
+    most - least
+}
+
+/// Gains of zero hold the drive scale at its rest, two here, above the bend. The breath's start latches it, and latches
+/// the peak at `ns.drive-peak` times the depth factor, to four units in the last place since the law takes its root as
+/// `exp(ln(x) / 2)`. Each breath lasts the packet's period over the rate factor, and the alveolar unit's volume swings
+/// by the tidal volume the pump gives at the latched peak: its most pressure times the junction's steady effect there,
+/// over the two elastances. The junction is not linear in the drive, so that volume is under the depth factor times
+/// the volume at a drive scale of one, and the last assert says the test tells the two apart.
+#[test]
+fn at_a_drive_scale_of_two_the_breath_is_shorter_by_the_rate_factor_and_deeper_by_the_depth_factor()
+-> Result<(), InitializationFailure> {
+    let unit = Case {
+        gains: [0.0, 0.0],
+        rest: 2.0,
+        seconds: 30,
+        ..SENSED
+    };
+    let samples = trace(unit, &ng_solver::Core::new(SECOND / 100))?;
+    let (rate, depth) = (rate_factor(unit.rest), depth_factor(unit.rest));
+    let admitted = samples[0].latched;
+    assert!(
+        admitted.map(f64::to_bits) == [1.0, DRIVE[2]].map(f64::to_bits),
+        "the latches admit at {admitted:?}, not the packet's starts"
+    );
+    let started = (samples.iter())
+        .position(|sample| sample.phase > 0.0)
+        .expect("a started breath");
+    let peak = DRIVE[2] * depth;
+    let off: Vec<f64> = (samples[started..].iter())
+        .filter(|sample| {
+            let [scale, latched] = sample.latched;
+            scale.to_bits() != unit.rest.to_bits() || (latched - peak).abs() > 4.0 * f64::EPSILON * peak
+        })
+        .map(|sample| sample.at)
+        .collect();
+    let ends = edges(&samples);
+    assert!(
+        off.is_empty() && started < ends[0],
+        "from the breath's start at {} s the latches are off the drive scale {} and the peak {peak} at {off:?} s",
+        samples[started].at,
+        unit.rest
+    );
+    let period = (PHASES[0] + PHASES[1]) / (RATE * rate);
+    let (deep, linear) = (tidal(depth), depth * tidal(1.0));
+    assert!(
+        ends.len() >= 6,
+        "{} breath edges in {} s",
+        ends.len(),
+        unit.seconds
+    );
+    for pair in ends.windows(2) {
+        let breath = &samples[pair[0]..=pair[1]];
+        let length = breath[breath.len() - 1].at - breath[0].at;
+        assert!(
+            (length - period).abs() <= 1e-4,
+            "the breath from {} s lasts {length} s, the period over the rate factor {period}",
+            breath[0].at
+        );
+        let swing = swing(breath);
+        assert!(
+            (swing - deep).abs() <= TIDAL * deep,
+            "the breath from {} s swings the alveolar unit by {swing}, the pump's volume at the latched peak {deep}; \
+             the depth factor times the volume at a drive scale of one is {linear}",
+            breath[0].at
+        );
+    }
+    assert!(
+        linear - deep > 4.0 * TIDAL * deep,
+        "the volume at the latched peak {deep} against the depth factor times the volume at one {linear}"
+    );
+    Ok(())
+}
+
+/// An acidity step at twelve seconds moves the drive scale, and the alveolar unit's gases move it from then on, so
+/// it differs from one breath edge to the next.
+fn moved() -> Result<(Vec<Sample>, Vec<usize>), InitializationFailure> {
+    let unit = Case {
+        steps: Steps {
+            acidity: 0.01,
+            ..STILL
+        },
+        opens: 12,
+        seconds: 40,
+        ..SENSED
+    };
+    let samples = trace(unit, &ng_solver::Core::new(SECOND / 100))?;
+    let ends = edges(&samples);
+    Ok((samples, ends))
+}
+
+/// A breath edge's firing samples the drive scale at the step's end: the state at each edge holds the scale's bits in
+/// the latched drive scale, and `ns.drive-peak` times the depth factor there in the latched peak, to four units in the
+/// last place. Neither latch moves between edges. The step moves the drive scale by over a hundredth between two
+/// edges, so a latch that no edge writes stays where the breath's start left it and fails here.
+#[test]
+fn each_breath_edge_latches_the_drive_scale_and_the_peak_at_its_depth_factor()
+-> Result<(), InitializationFailure> {
+    let (samples, ends) = moved()?;
+    let mut latched = Vec::new();
+    for (index, &at) in ends.iter().enumerate() {
+        let edge = samples[at];
+        let [scale, peak] = edge.latched;
+        let formed = DRIVE[2] * depth_factor(scale);
+        assert!(
+            scale.to_bits() == edge.scale.to_bits() && (peak - formed).abs() <= 4.0 * f64::EPSILON * formed,
+            "at the breath edge at {} s the drive scale is {}, the latched drive scale {scale}, the latched peak \
+             {peak} and the peak times the depth factor {formed}",
+            edge.at,
+            edge.scale
+        );
+        let next = ends.get(index + 1).copied().unwrap_or(samples.len());
+        let moved = (samples[at..next].iter())
+            .filter(|sample| sample.latched.map(f64::to_bits) != edge.latched.map(f64::to_bits))
+            .count();
+        assert!(
+            moved == 0,
+            "a latch moved at {moved} states between the breath edge at {} s and the next",
+            edge.at
+        );
+        latched.push(scale);
+    }
+    let most = (latched.windows(2))
+        .map(|pair| (pair[1] - pair[0]).abs())
+        .fold(0.0, |most, x| if x > most { x } else { most });
+    assert!(
+        latched.len() >= 6 && most > 1e-2,
+        "the latched drive scales at the breath edges are {latched:?}"
+    );
+    Ok(())
+}
+
+/// The ventilation scale is a memory that relaxes toward the latched drive scale at `ns.rest-speed`, one a second
+/// here, and the latch holds between edges. So from each breath edge to the next it is
+/// `L + (m_0 - L) e^(-(t - t_0))`, with `m_0` its value at the edge at `t_0` and `L` the latch. It ends the run over a
+/// hundredth off the one it started at, so a memory that follows nothing fails here.
+#[test]
+fn between_breath_edges_the_ventilation_scale_follows_the_latched_drive_scale_at_the_rest_speed()
+-> Result<(), InitializationFailure> {
+    let (samples, ends) = moved()?;
+    for (index, &at) in ends.iter().enumerate() {
+        let edge = samples[at];
+        let latch = edge.latched[0];
+        let next = ends.get(index + 1).copied().unwrap_or(samples.len());
+        for sample in &samples[at..next] {
+            let follows = latch + (edge.ventilation - latch) * exp(-(sample.at - edge.at));
+            assert!(
+                (sample.ventilation - follows).abs() <= FOLLOWS,
+                "at {} s the ventilation scale is {}, and from the breath edge at {} s toward the latch {latch} it \
+                 follows to {follows}",
+                sample.at,
+                sample.ventilation,
+                edge.at
+            );
+        }
+    }
+    let last = samples[samples.len() - 1].ventilation;
+    assert!((last - 1.0).abs() > 1e-2, "the ventilation scale ends at {last}");
     Ok(())
 }
