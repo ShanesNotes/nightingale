@@ -21,6 +21,7 @@ Blocked by: none
 - [ ] The tests stage all four marked veins
 - [ ] A test holds which width smooths the read, or the Answer says why none is needed
 - [ ] A fixture with a marked vein that contracts holds the stroke-work term's value: an active elastance above zero, staged below `V_u` in systole. The slice binds each site's active elastance once, so it needs a fixture of its own, a small body in the cardiovascular crate's tests or a slice case with one more vein
+- [ ] On that fixture, at an activation above zero, the vein collapse store holds the whole elastance `E_passive + a E_active (1 + S E_b1)`, as `at_an_activation_above_zero_a_marked_beds_store_holds_its_whole_elastance` holds a bed's. In the check of nightingale#308 the veins' store test passed a vein store that reads the passive elastance alone, and no vein of the slice has an active elastance
 - [ ] The law's doc says the wall holds the work of its pressure up to the soft floor, as the pressure test's doc does
 - [ ] Each new check has a mutant row that is caught on a value
 

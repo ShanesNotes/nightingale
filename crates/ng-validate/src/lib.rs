@@ -476,7 +476,7 @@ pub use day::{
 pub use fixture::{ChanceCase, Delivery, TwoReservoirs, admit_fixture, admit_seeded};
 pub use healthy::{
     AnchorReturn, BareLens, CheckVerdict, DayActivities, RangeFailure, RangeGap, RangeReport, RangeResult,
-    ReadingCheckError, ReadingChecks, ReturnGap, ReturnReport,
+    RangeStretch, ReadingCheckError, ReadingChecks, ReturnGap, ReturnReport,
 };
 pub use initialize::{Admitted, admission_tolerance, admit_at, admit_solved, solve_fixture};
 pub use oscillation::Oscillation;

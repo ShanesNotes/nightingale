@@ -1391,6 +1391,24 @@ impl Reaches {
                         })
                     });
                 }
+                MissingPool::DropIfNone => {
+                    let holds_any = |end: &Terminal| match end {
+                        Terminal::Pool(pool) => {
+                            (pools.iter()).any(|held| (held.site, held.species) == (pool.site, pool.species))
+                        }
+                        Terminal::Exterior(_) => false,
+                    };
+                    reaches.retain(|reach| reach.ends.iter().any(holds_any));
+                    for reach in &reaches {
+                        for end in reach.ends {
+                            if let Terminal::Pool(pool) = end
+                                && !has(end)
+                            {
+                                return Err(left_out(law, pool));
+                            }
+                        }
+                    }
+                }
                 MissingPool::SelectBy(selector) => {
                     reaches.retain(|reach| has(reach.ends[selector as usize]));
                     refuse_missing(&reaches)?;
@@ -1521,20 +1539,20 @@ fn reaches_of(law: LawName, family: Family, schema: &Schema) -> Result<Vec<Reach
             })
             .collect(),
         Family::Binding(set, species) => (anatomy.in_set(set).into_iter())
-            .filter(|site| matches!(site.class(), Class::Junction | Class::CapillaryBed))
-            .map(|site| {
-                let free = if site.class() == Class::Junction {
-                    Space::Cleft
-                } else {
-                    Space::Plasma
+            .filter_map(|site| {
+                let free = match site.class() {
+                    Class::Junction => Space::Cleft,
+                    Class::CapillaryBed => Space::Plasma,
+                    Class::VesselSegment => Space::Lumen,
+                    Class::EnclosedSpace | Class::TissueSite | Class::NerveSegment => return None,
                 };
-                at(
+                Some(at(
                     site,
                     [
                         species_at(site, free, species),
                         species_at(site, Space::Bound, species),
                     ],
-                )
+                ))
             })
             .collect(),
         Family::Exchange(species) => (anatomy.in_set(Sites::Class(Class::CapillaryBed)).into_iter())
