@@ -16,11 +16,28 @@ const RELATIVE: f64 = 1e-10;
 /// What the packet's scales allow a row at a value of one: no row states a natural size, so each is one.
 const TOLERANCE: f64 = ABSOLUTE + RELATIVE;
 
-/// Each ligand, its effect's row and the site that binds it.
-const LIGANDS: [(Species, &str, &str); 3] = [
-    (Species::Norepinephrine, "effect norepinephrine", JUNCTION),
-    (Species::Acetylcholine, "effect acetylcholine", JUNCTION),
-    (Species::Vasopressin, "effect vasopressin", BED),
+struct Ligand {
+    species: Species,
+    effect: &'static str,
+    site: &'static str,
+}
+
+const LIGANDS: [Ligand; 3] = [
+    Ligand {
+        species: Species::Norepinephrine,
+        effect: "effect norepinephrine",
+        site: JUNCTION,
+    },
+    Ligand {
+        species: Species::Acetylcholine,
+        effect: "effect acetylcholine",
+        site: JUNCTION,
+    },
+    Ligand {
+        species: Species::Vasopressin,
+        effect: "effect vasopressin",
+        site: BED,
+    },
 ];
 const NOREPINEPHRINE: usize = 0;
 const ACETYLCHOLINE: usize = 1;
@@ -71,7 +88,6 @@ fn compiled() -> Result<CompiledBody, AdmissionError> {
 #[derive(Clone, Copy)]
 struct Case {
     cycle: bool,
-    /// One value for each of `LIGANDS`, in its order, as in `efficacy` and `off`.
     bound: [f64; 3],
     efficacy: [f64; 3],
     off: [f64; 3],
@@ -142,7 +158,7 @@ fn packet(body: &CompiledBody, unit: Case) -> Result<ParameterPacket<SyntheticFi
             space: Space::Bound,
             ..
         } => {
-            let ligand = LIGANDS.iter().position(|(held, ..)| *held == species);
+            let ligand = LIGANDS.iter().position(|ligand| ligand.species == species);
             unit.bound[ligand.expect("a ligand")]
         }
         RowKind::Amount { .. } => 1.0,
@@ -159,21 +175,20 @@ fn row(body: &CompiledBody, wanted: impl Fn(RowKind) -> bool) -> usize {
 }
 
 fn bound(body: &CompiledBody, ligand: usize) -> usize {
+    let held = LIGANDS[ligand].species;
     row(
         body,
-        |kind| matches!(kind, RowKind::Amount { species, space: Space::Bound, .. } if species == LIGANDS[ligand].0),
+        |kind| matches!(kind, RowKind::Amount { species, space: Space::Bound, .. } if species == held),
     )
 }
 
 fn effect(body: &CompiledBody, ligand: usize) -> usize {
     row(body, |kind| {
         matches!(kind, RowKind::Algebraic(slot)
-            if slot.law.owner == Receptor::CARD && slot.law.local == LIGANDS[ligand].1)
+            if slot.law.owner == Receptor::CARD && slot.law.local == LIGANDS[ligand].effect)
     })
 }
 
-/// Solves the start, lets `set` write stage values by hand, and asks admission. The values are the stage values
-/// admission read, leg by leg.
 fn admit(
     body: &CompiledBody,
     packet: ParameterPacket<SyntheticFixture>,
@@ -204,11 +219,13 @@ fn each_ligand_within_its_sites_is_admitted_at_its_laws_effect() -> Result<(), I
     let body = compiled()?;
     let (values, refused) = admit(&body, packet(&body, WITHIN)?, |_| {})?;
     assert_eq!(refused, None);
-    for (ligand, (_, name, place)) in LIGANDS.into_iter().enumerate() {
-        let value = values[effect(&body, ligand)];
+    for (at, ligand) in LIGANDS.iter().enumerate() {
+        let value = values[effect(&body, at)];
         assert!(
             (value - 0.5).abs() <= ABSOLUTE,
-            "half the sites bound at the {place}: {name} {value}"
+            "half the sites bound at the {}: {} {value}",
+            ligand.site,
+            ligand.effect
         );
     }
     Ok(())
@@ -220,13 +237,14 @@ fn refuses_twice_its_sites(ligand: usize) -> Result<(), InitializationFailure> {
     let mut unit = WITHIN;
     unit.bound[ligand] = 2.0 * SITES;
     let (values, refused) = admit(&body, packet(&body, unit)?, |_| {})?;
-    let (_, name, place) = LIGANDS[ligand];
     let at = effect(&body, ligand);
     assert_eq!(
         refused,
         refused_at(&body, at),
-        "{} bound at the {place} with {SITES} receptor site: {name} {}",
+        "{} bound at the {} with {SITES} receptor site: {} {}",
         values[bound(&body, ligand)],
+        LIGANDS[ligand].site,
+        LIGANDS[ligand].effect,
         values[at]
     );
     Ok(())
@@ -340,7 +358,6 @@ fn pressure_field(local: &'static str) -> Result<CompiledBody, AdmissionError> {
     })
 }
 
-/// A field of the receptor card in another dimension is no effect, whatever its name.
 #[test]
 fn a_pressure_field_under_an_effects_name_is_admitted_past_one() -> Result<(), InitializationFailure> {
     let body = pressure_field("effect norepinephrine")?;
