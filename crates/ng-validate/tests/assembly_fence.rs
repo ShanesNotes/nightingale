@@ -56,6 +56,28 @@ fn an_assembly_case_places_its_inputs_at_the_fence_its_packets_admission_cycle_s
     assert_eq!(events.len(), 2);
     let stamps: Vec<SimTime> = events.iter().map(|event| event.at()).collect();
     assert_eq!(stamps, [fence, fence]);
+    assert!(
+        case.end() > fence,
+        "the case ends at {:?}, not past its fence",
+        case.end()
+    );
+    let id = |name: &[u8]| InputId::new(Digest::of_canonical(name));
+    let stand = Posture::new(Measure::new(1.0).expect("a share"), Legs::Standing).expect("a posture");
+    let bolus = WaterDelivery {
+        boundary: "gut water",
+        amount: Measure::new(400.0).expect("an amount"),
+        ends: SimTime::from_ns(fence.nanoseconds() + SECOND),
+    };
+    let stated = vec![
+        BoundaryEvent::new(id(b"slice stand"), fence, BoundaryInput::Posture(stand)),
+        BoundaryEvent::new(id(b"slice bolus"), fence, BoundaryInput::Water(bolus)),
+    ];
+    let digest = |events: Vec<BoundaryEvent>| BoundaryPort::new(events).expect("a port").digest();
+    assert_eq!(
+        digest(events.clone()),
+        digest(stated),
+        "the inputs are not a stand and a one-second bolus of 400 at the fence"
+    );
 
     let core = ReferenceIntegrator::new(SECOND / 10);
     let shared_links = MemoryStore::default();
