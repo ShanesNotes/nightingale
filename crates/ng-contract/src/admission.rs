@@ -7,13 +7,14 @@ use crate::evaluate::{GuardSlopes, Inputs, StageValues, Undefined};
 use crate::identity::{Canonical, Seal};
 use crate::packet::{BoundAnchor, Fit, Owed};
 use crate::problem::Jacobian;
+use crate::quantity::dimension;
 use crate::ring::eliminate_flat;
 use crate::{
-    AdmissibleSet, AdmissionError, AnchorId, AnchorStatistic, Book, BoundParameters, BoundaryPort,
-    CLOSURE_RELATIVE, Candidate, Compensated, CompiledBody, ConservedRowId, DenseSegment, Digest,
-    Dimensionless, ErrorScales, ImageParts, InitializationProvenance, Lasting, LawName, Measure,
-    MethodHistory, ModelHash, ObservationLens, Owner, PacketHash, QuantityId, Receptor, Row, RowId, RowKind,
-    SimTime, Slot, Species, Time, UnknownId, ValueName, ValueProvenance, ValueRecord,
+    AdmissionError, AnchorId, AnchorStatistic, Book, BoundParameters, BoundaryPort, CLOSURE_RELATIVE,
+    Candidate, Compensated, CompiledBody, ConservedRowId, DenseSegment, Digest, Dimensionless, ErrorScales,
+    ImageParts, InitializationProvenance, Lasting, LawName, Measure, MethodHistory, ModelHash,
+    ObservationLens, Owner, PacketHash, QuantityId, Receptor, Row, RowId, RowKind, SimTime, Slot, Species,
+    Time, UnknownId, ValueName, ValueProvenance, ValueRecord,
 };
 use core::ops::Range;
 
@@ -304,10 +305,12 @@ fn algebraic(kind: RowKind) -> bool {
 }
 
 /// The effect runs from 0 to 1 only while the bound amount stays within the sites (research 02). The row's set is
-/// sealed in every model hash, so admission holds the interval here.
-fn receptor_effect(kind: RowKind) -> bool {
-    matches!(kind, RowKind::Algebraic(slot) if slot.law.owner == Receptor::CARD
+/// sealed in every model hash, so admission holds the effect to one here. The card may hold a row of another
+/// dimension under an effect's name, so the name alone does not make a row an effect.
+fn receptor_effect(row: &Row) -> bool {
+    matches!(row.kind, RowKind::Algebraic(slot) if slot.law.owner == Receptor::CARD
         && Species::ALL.iter().any(|species| slot.law.local == species.names()[4]))
+        && row.dimension == dimension::<Dimensionless>()
 }
 
 /// One leg's two stages as a block of a cycle's matrix: end rows then interior rows, over end then interior unknowns.
@@ -1781,9 +1784,10 @@ impl InitializationSystem<'_> {
         let within = defect == 0.0 || (defect.is_finite() && defect <= scale);
         within.then(|| if scale > 0.0 { defect / scale } else { 0.0 })
     }
+    /// Below zero the effect needs no line here: the law's value is never below zero, so the row's own defect refuses
+    /// a value below it.
     fn effect_held(&self, value: f64, size: f64) -> bool {
-        let past = if value < 0.0 { -value } else { value - 1.0 };
-        AdmissibleSet::UnitInterval.holds(Compensated::exact(value)) || self.held(past, value, size).is_some()
+        value <= 1.0 || self.held(value - 1.0, value, size).is_some()
     }
     fn point_read(&self, workspace: &AdmissionWorkspace, point: usize, row: usize) -> Option<usize> {
         let after =
@@ -1961,7 +1965,7 @@ impl InitializationSystem<'_> {
         }
         let size = rows.len();
         let unknowns = &workspace.unknowns;
-        let effects: Vec<bool> = rows.iter().map(|row| receptor_effect(row.kind())).collect();
+        let effects: Vec<bool> = rows.iter().map(receptor_effect).collect();
         for (slot, &value) in unknowns[..workspace.fitted_slots().start].iter().enumerate() {
             let row = slot % size;
             let outside = effects[row] && !self.effect_held(value, self.parameters.sizes[row]);

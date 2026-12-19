@@ -10,18 +10,53 @@ name = "nc93-sinoatrial-effect-unchecked"
 path = "crates/ng-contract/src/admission.rs"
 old = '''            let outside = effects[row] && !self.effect_held(value, self.parameters.sizes[row]);'''
 new = '''            let outside = false;'''
-test = "-p ng-validate --test slice the_sinoatrial_junction_refuses_a_bound_amount_above_its_receptor_capacity"
+test = "-p ng-validate --test receptor_effect the_sinoatrial_junction_refuses_acetylcholine_bound_above_its_sites"
 
 [[mutant]]
 name = "nc93-effect-held-exactly"
 path = "crates/ng-contract/src/admission.rs"
-old = '''        AdmissibleSet::UnitInterval.holds(Compensated::exact(value)) || self.held(past, value, size).is_some()'''
-new = '''        AdmissibleSet::UnitInterval.holds(Compensated::exact(value))'''
+old = '''        value <= 1.0 || self.held(value - 1.0, value, size).is_some()'''
+new = '''        value <= 1.0'''
 test = "-p ng-validate --test alveolar the_pump_admits_an_effect_past_one_by_less_than_its_tolerance"
 
 [[mutant]]
-name = "nc93-effect-below-zero-unchecked"
+name = "nc93-effect-line-at-1.25"
 path = "crates/ng-contract/src/admission.rs"
-old = '''        let past = if value < 0.0 { -value } else { value - 1.0 };'''
-new = '''        let past = value - 1.0;'''
-test = "-p ng-validate --test slice the_sinoatrial_junction_refuses_an_effect_below_zero"
+old = '''        value <= 1.0 || self.held(value - 1.0, value, size).is_some()'''
+new = '''        value <= 1.0 || self.held(value - 1.25, value, size).is_some()'''
+test = "-p ng-validate --test alveolar the_pump_refuses_an_effect_past_one_by_more_than_its_tolerance"
+
+[[mutant]]
+name = "nc93-effect-line-out-by-2e-9"
+path = "crates/ng-contract/src/admission.rs"
+old = '''        value <= 1.0 || self.held(value - 1.0, value, size).is_some()'''
+new = '''        value <= 1.0 || self.held(value - 1.0 - 2e-9, value, size).is_some()'''
+test = "-p ng-validate --test alveolar the_pump_refuses_an_effect_past_one_by_more_than_its_tolerance"
+
+[[mutant]]
+name = "nc93-norepinephrine-effect-unchecked"
+path = "crates/ng-contract/src/admission.rs"
+old = '''        && Species::ALL.iter().any(|species| slot.law.local == species.names()[4]))'''
+new = '''        && Species::ALL.iter().filter(|species| **species != Species::Norepinephrine).any(|species| slot.law.local == species.names()[4]))'''
+test = "-p ng-validate --test receptor_effect the_sinoatrial_junction_refuses_norepinephrine_bound_above_its_sites"
+
+[[mutant]]
+name = "nc93-vasopressin-effect-unchecked"
+path = "crates/ng-contract/src/admission.rs"
+old = '''        && Species::ALL.iter().any(|species| slot.law.local == species.names()[4]))'''
+new = '''        && Species::ALL.iter().filter(|species| **species != Species::Vasopressin).any(|species| slot.law.local == species.names()[4]))'''
+test = "-p ng-validate --test receptor_effect the_peritubular_bed_refuses_vasopressin_bound_above_its_sites"
+
+[[mutant]]
+name = "nc93-effect-first-stage-only"
+path = "crates/ng-contract/src/admission.rs"
+old = '''            let outside = effects[row] && !self.effect_held(value, self.parameters.sizes[row]);'''
+new = '''            let outside = slot < size && effects[row] && !self.effect_held(value, self.parameters.sizes[row]);'''
+test = "-p ng-validate --test receptor_effect a_cycle_refuses_an_effect_past_one_at_any_one_stage"
+
+[[mutant]]
+name = "nc93-effect-by-name-alone"
+path = "crates/ng-contract/src/admission.rs"
+old = '''        && row.dimension == dimension::<Dimensionless>()'''
+new = '''        && (true || row.dimension == dimension::<Dimensionless>())'''
+test = "-p ng-validate --test receptor_effect a_pressure_field_under_an_effects_name_is_admitted_past_one"
