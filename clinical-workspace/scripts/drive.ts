@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 
 const PACKAGE = fileURLToPath(new URL('..', import.meta.url))
 const SESSION = `${PACKAGE}.dev/drive.json`
-const CHROMIUM = process.env['CHROMIUM'] ?? '/usr/local/bin/chromium'
+const CHROMIUM = process.env['CHROMIUM'] ?? (['/usr/local/bin/chromium', '/usr/lib/chromium/chromium', '/usr/bin/chromium'].find((c) => existsSync(c)) ?? '/usr/local/bin/chromium')
 const USAGE = `usage: node scripts/drive.ts <command>
   start                         launch headless Chromium and record its pid and port
   open <tab> <url>              open a named tab at the url
@@ -99,12 +99,14 @@ async function connect(tab: string) {
   const list = await devtools(port, '/json/list')
   const target = (Array.isArray(list) ? list : []).filter(isTarget).find((t) => t.id === id) ?? fail(`tab ${tab} is gone`)
   const page = await socket(target.webSocketDebuggerUrl)
+  await page.send('Page.bringToFront')
   const evaluate = async (expression: string): Promise<unknown> => {
     const answer = await page.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true })
     const thrown = read(answer, 'result', 'exceptionDetails')
     if (thrown !== undefined) return fail(`the page threw: ${JSON.stringify(thrown)}`)
     return read(answer, 'result', 'result', 'value')
   }
+  await evaluate('new Promise((r) => { requestAnimationFrame(() => r(true)); setTimeout(() => r(false), 60) })')
   return { ...page, evaluate }
 }
 
@@ -123,6 +125,9 @@ async function command(args: readonly string[]): Promise<void> {
         CHROMIUM,
         [
           '--headless=new',
+          '--ozone-platform=headless',
+          '--disable-gpu',
+          '--disable-extensions',
           `--remote-debugging-port=${port}`,
           `--user-data-dir=${profile}`,
           '--no-first-run',
