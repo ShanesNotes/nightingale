@@ -21,12 +21,12 @@ A run at main `446e29f9` shows it. A start with two bound on one receptor site a
 **The slice's pins.** The receptor card is a law of the slice, so a changed declaration moves the slice's model hash. The fix either holds the slice's model hash, packet, seals and pins as they are, and says how, such as a check at admission that is no part of the declaration, or moves them once in this PR with the reason for each.
 
 - [x] The test below is red before the change and green after it, in `crates/ng-validate/tests/alveolar.rs`
-- [x] The same refusal at the sinoatrial junction, on a fixture of the slice
+- [x] The same refusal at the sinoatrial junction, on a fixture of the receptor card alone at the slice's two receptor sites, for each ligand at the site that binds it. The slice's workspace set above its sites by hand is refused without this check too, for a fit left unread, so the slice cannot show this refusal alone
 - [x] A bound amount equal to the sites admits, with effect 1
 - [x] A mutant row that removes the refusal, CAUGHT by the test
 - [x] The slice's pins stay, or move once with the reason, as said above
 
-The refusal reads the effect as admission holds it, so an effect past one by less than the tolerance admission holds every row to is the admitted state.
+The refusal reads the effect as admission holds it, so an effect past one by less than the tolerance admission holds every row to is the admitted state. It reads every stage of a cycle, as it reads an instant, and it takes a row of the receptor card only when the row has an effect's name and is dimensionless. Below zero it adds no line: the law's value is never below zero, so the effect's own row refuses a value set below it, and past the pole the law is undefined.
 
 Resolved in nightingale#313.
 
