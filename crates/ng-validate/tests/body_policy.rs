@@ -3,8 +3,8 @@ extern crate alloc;
 mod body_common;
 
 use body_common::{
-    CEILINGS, Counted, Counts, MILLISECOND, QUARTER, RULE, SECOND, WIDEST, burned, burns, count, error_scale,
-    every_column, finite, holds, lead, over_ceilings, pays_work, structural_counts,
+    CEILINGS, Counted, Counts, MILLISECOND, QUARTER, RULE, SECOND, Sits, WIDEST, burned, burns, count,
+    error_scale, every_column, finite, holds, lead, over_ceilings, pays_work, structural_counts,
 };
 use core::f64::consts::FRAC_1_SQRT_2;
 use core::fmt::Write;
@@ -204,8 +204,8 @@ fn assert_body_rule(body: &CompiledBody, policy: &CertificatePolicy) {
     let mut held = [0; RULE.len()];
     for quantity in body.conserved_basis().ids() {
         let rate = rates.iter().find(|rate| rate.quantity() == quantity);
-        let row = (RULE.iter().enumerate())
-            .find(|(_, (book, at_payer, _))| holds(body, (*book, *at_payer), quantity));
+        let row =
+            (RULE.iter().enumerate()).find(|(_, (book, sits, _))| holds(body, (*book, *sits), quantity));
         let Some((index, &(book, _, [(_, drift), (_, settled), (_, settling)]))) = row else {
             assert!(
                 rate.is_none(),
@@ -225,21 +225,24 @@ fn assert_body_rule(body: &CompiledBody, policy: &CertificatePolicy) {
             "{quantity:?} of {book:?}"
         );
     }
-    let payers = RULE
-        .iter()
-        .position(|&(_, at_payer, _)| at_payer)
-        .expect("the payers' row");
-    assert_eq!(
-        held[payers], 2,
-        "the coronary bed's hydrogen and the muscle bed's"
-    );
+    for (sits, count, whose) in [
+        (
+            Sits::AtAPayer,
+            2,
+            "the coronary bed's hydrogen and the muscle bed's",
+        ),
+        (Sits::AtTheLiver, 1, "the liver's hydrogen"),
+    ] {
+        let row = (RULE.iter().position(|&(_, at, _)| at == sits)).expect("its row");
+        assert_eq!(held[row], count, "{whose}");
+    }
     assert!(held.iter().all(|&count| count > 0), "{held:?}");
 }
 
 fn the_bodys_policy_with_its_times_moved(late_ns: u64, longer_ns: u64) -> (CompiledBody, CertificatePolicy) {
     struct Fixed;
-    fn bound(book: Book, payer: bool) -> Option<f64> {
-        let (_, _, [(_, fixed), ..]) = RULE.iter().find(|(of, at, _)| (*of, *at) == (book, payer))?;
+    fn bound(book: Book, sits: Sits) -> Option<f64> {
+        let (_, _, [(_, fixed), ..]) = RULE.iter().find(|(of, at, _)| (*of, *at) == (book, sits))?;
         Some(*fixed)
     }
     fn species_book(species: Species) -> Book {
@@ -251,21 +254,22 @@ fn the_bodys_policy_with_its_times_moved(late_ns: u64, longer_ns: u64) -> (Compi
     }
     impl DriftTable for Fixed {
         fn names(&self, species: Species) -> bool {
-            bound(species_book(species), false).is_some()
+            bound(species_book(species), Sits::Anywhere).is_some()
         }
         fn drift<Q: Substance>(&self) -> Result<Measure<Q>, AdmissionError> {
-            Measure::new(bound(species_book(Q::SPECIES), false).expect("a named row"))
+            Measure::new(bound(species_book(Q::SPECIES), Sits::Anywhere).expect("a named row"))
         }
         fn element(
             &self,
             element: Element,
             sites: &[SiteId],
         ) -> Result<Option<Measure<Atoms>>, AdmissionError> {
-            let payer = element == Element::Hydrogen
-                && sites
-                    .iter()
-                    .all(|site| matches!(site.key(), "coronary bed" | "muscle bed"));
-            bound(Book::Element(element), payer).map(Measure::new).transpose()
+            let sits = if element == Element::Hydrogen {
+                Sits::of(sites)
+            } else {
+                Sits::Anywhere
+            };
+            bound(Book::Element(element), sits).map(Measure::new).transpose()
         }
     }
 

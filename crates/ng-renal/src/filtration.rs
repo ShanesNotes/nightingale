@@ -20,7 +20,6 @@ pub(crate) fn declare<'b>(
     filtration.keeps_back::<AminoAcids>(rn);
     filtration.keeps_back::<Lactate>(rn);
     filtration.keeps_back::<Ketones>(rn);
-    filtration.keeps_back::<Urea>(rn);
     filtration.keeps_back::<Ammonium>(rn);
     filtration.keeps_back::<Creatinine>(rn);
     filtration.keeps_back::<FixedAcid>(rn);
