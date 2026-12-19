@@ -298,6 +298,60 @@ fn a_vessel_segment_takes_a_bound_pool_and_a_tissue_site_refuses_one() -> Result
     Ok(())
 }
 
+/// Every space. The match leaves none out, so a new space fails to compile here until the chain names it.
+fn spaces() -> impl Iterator<Item = Space> {
+    core::iter::successors(Some(Space::Plasma), |space| match space {
+        Space::Plasma => Some(Space::Interstitium),
+        Space::Interstitium => Some(Space::Cells),
+        Space::Cells => Some(Space::Lumen),
+        Space::Lumen => Some(Space::Fluid),
+        Space::Fluid => Some(Space::Vesicle),
+        Space::Vesicle => Some(Space::Cleft),
+        Space::Cleft => Some(Space::Bound),
+        Space::Bound => Some(Space::Elastic),
+        Space::Elastic => Some(Space::Thermal),
+        Space::Thermal => Some(Space::Gas),
+        Space::Gas => None,
+    })
+}
+
+#[test]
+fn a_bed_a_vessel_segment_and_a_junction_take_a_bound_pool_and_no_enclosed_space_or_nerve_segment_takes_one()
+-> Result<(), AdmissionError> {
+    let mut map = AnatomyBuilder::new();
+    let tissue = map.site::<TissueSite>("body", at()?);
+    let vessel = map.site::<VesselSegment>("vessel", at()?);
+    let bed = map.site::<CapillaryBed>("bed", at()?);
+    let junction = map.site::<Junction>("junction", at()?);
+    let enclosure = map.site::<EnclosedSpace>("enclosure", at()?);
+    let nerve = map.site::<NerveSegment>("nerve", at()?);
+    for site in [vessel.id(), bed.id(), junction.id(), enclosure.id(), nerve.id()] {
+        map.contain(tissue.id(), site);
+    }
+    map.connect(Network::Vascular, vessel.id(), bed.id());
+    map.connect(Network::Vascular, bed.id(), vessel.id());
+    map.enclose(&enclosure, &[bed.id()], Compliance::Rigid);
+    let mut schema = Schema::new(map.finish()?)?;
+    let mut table = vec![
+        (bed.id(), Space::Bound, true),
+        (vessel.id(), Space::Bound, true),
+        (junction.id(), Space::Bound, true),
+        (tissue.id(), Space::Bound, false),
+        (enclosure.id(), Space::Bound, false),
+        (nerve.id(), Space::Bound, false),
+    ];
+    for space in spaces() {
+        table.push((enclosure.id(), space, space == Space::Fluid));
+        table.push((nerve.id(), space, false));
+    }
+    for (site, space, admitted) in table {
+        let refused = AdmissionError::SpaceOfAnotherClass { site, space };
+        let expected = if admitted { Ok(()) } else { Err(refused) };
+        assert_eq!(schema.pool::<AngiotensinII>(site, space), expected);
+    }
+    Ok(())
+}
+
 #[test]
 fn the_endocrine_card_reads_a_blood_pools_amount_at_a_landmark_on_blood_and_none_off_it()
 -> Result<(), InitializationFailure> {

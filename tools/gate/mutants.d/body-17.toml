@@ -1,0 +1,13 @@
+[[mutant]]
+name = "body-17-enclosed-space-holds-a-bound-pool"
+path = "crates/ng-contract/src/scope.rs"
+old = '''Class::EnclosedSpace => &[Space::Fluid],'''
+new = '''Class::EnclosedSpace => &[Space::Fluid, Space::Bound],'''
+test = "-p ng-contract --test hormone_reads a_bed_a_vessel_segment_and_a_junction_take_a_bound_pool_and_no_enclosed_space_or_nerve_segment_takes_one"
+
+[[mutant]]
+name = "body-17-nerve-segment-holds-a-bound-pool"
+path = "crates/ng-contract/src/scope.rs"
+old = '''Class::NerveSegment => &[],'''
+new = '''Class::NerveSegment => &[Space::Bound],'''
+test = "-p ng-contract --test hormone_reads a_bed_a_vessel_segment_and_a_junction_take_a_bound_pool_and_no_enclosed_space_or_nerve_segment_takes_one"
