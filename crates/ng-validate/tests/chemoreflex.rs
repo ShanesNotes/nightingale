@@ -1270,7 +1270,8 @@ fn after_a_held_breath_the_breaths_carbon_dioxide_returns_to_where_it_was()
     Ok(())
 }
 
-/// Each breath edge lands past its crossing inside the core's 0.1 ms floor.
+/// Each breath edge lands past its crossing inside the core's 0.1 ms floor. The last state's carbon dioxide pressure is
+/// pinned, so a change to what a drive scale of one does to the breath shows.
 #[test]
 fn gains_of_zero_hold_the_drive_scale_at_exactly_one_and_the_breath_at_the_packets_period()
 -> Result<(), InitializationFailure> {
@@ -1311,6 +1312,13 @@ fn gains_of_zero_hold_the_drive_scale_at_exactly_one_and_the_breath_at_the_packe
     assert!(
         ends.len() >= 10 && miss <= 1e-4,
         "breaths of {period} s end at {ends:?}"
+    );
+    assert!(
+        last.pressure.to_bits() == 0x4050_5722_91f8_6903,
+        "at {} s the carbon dioxide pressure is {} ({:016x})",
+        last.at,
+        last.pressure,
+        last.pressure.to_bits()
     );
     Ok(())
 }
