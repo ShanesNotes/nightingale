@@ -181,3 +181,90 @@ old = '''        key("rn.urea-passed-most"),
 new = '''        key("rn.urea-passed-most"),
         Admissible::positive(),'''
 test = "-p ng-validate --test liver_laws a_share_of_urea_passed_above_one_or_of_none_is_refused"
+
+[[mutant]]
+name = "body-14-held-pool-put-back"
+path = "crates/ng-validate/src/body/holds/hp.rs"
+old = '''        .pool::<Ketones, Beds<Liver>>(Space::Cells)'''
+new = '''        .pool::<Glycogen, Beds<Liver>>(Space::Cells)
+        .pool::<Ketones, Beds<Liver>>(Space::Cells)'''
+test = "-p ng-validate --test body the_hold_table_is_the_compiled_bodys_coverage_manifest_row_for_row"
+
+[[mutant]]
+name = "body-14-urea-kept-back-at-the-filter"
+path = "crates/ng-renal/src/filtration.rs"
+old = '''    filtration.keeps_back::<Ketones>(rn);'''
+new = '''    filtration.keeps_back::<Ketones>(rn);
+    filtration.keeps_back::<Urea>(rn);'''
+test = "-p ng-validate --test body five_solutes_cross_every_wall_and_urea_alone_passes_the_filter_and_crosses_the_livers_cells_by_fl"
+
+[[mutant]]
+name = "body-14-glucose-passes-the-filter"
+path = "crates/ng-renal/src/filtration.rs"
+old = '''    filtration.keeps_back::<Glucose>(rn);
+'''
+new = ''''''
+test = "-p ng-validate --test body five_solutes_cross_every_wall_and_urea_alone_passes_the_filter_and_crosses_the_livers_cells_by_fl"
+
+[[mutant]]
+name = "body-14-urea-exchange-dropped"
+path = "crates/ng-fluids/src/whole_body.rs"
+old = '''    across_the_wall::<Urea>(fl, ports, water, wall, class);
+'''
+new = ''''''
+test = "-p ng-validate --test body five_solutes_cross_every_wall_and_urea_alone_passes_the_filter_and_crosses_the_livers_cells_by_fl"
+
+[[mutant]]
+name = "body-14-urea-reclaim-dropped"
+path = "crates/ng-renal/src/lib.rs"
+old = '''    if whole_body {
+        reclaim_urea::declare(&mut rn, &ports, &water_share, class);
+    }
+'''
+new = ''''''
+test = "-p ng-validate --test body five_solutes_cross_every_wall_and_urea_alone_passes_the_filter_and_crosses_the_livers_cells_by_fl"
+
+[[mutant]]
+name = "body-14-glycogen-made-takes-less-water"
+path = "crates/ng-hepatic/src/lib.rs"
+old = '''                    .makes::<Water, 25>(at)'''
+new = '''                    .makes::<Water, 24>(at)'''
+test = "-p ng-validate --test body the_liver_bed_takes_heat_from_the_four_burns_and_the_livers_five_reactions_each_once"
+
+[[mutant]]
+name = "body-14-glucose-from-glycerol-dropped"
+path = "crates/ng-hepatic/src/lib.rs"
+old = '''    glucose_from::<Glycerol>(
+        laws,
+        &reactions.from_glycerol,
+        &held,
+        "hp.glucose-from-glycerol",
+        "hp.glycerol-glucagon-gain",
+    );
+'''
+new = ''''''
+test = "-p ng-validate --test body the_liver_bed_takes_heat_from_the_four_burns_and_the_livers_five_reactions_each_once"
+
+[[mutant]]
+name = "body-14-liver-hydrogen-bound-loosened"
+path = "crates/ng-validate/src/body/packet.rs"
+old = '''const LIVER_HYDROGEN: (f64, f64, f64) = (7e-2, 6e-3, 2e-5);'''
+new = '''const LIVER_HYDROGEN: (f64, f64, f64) = (1.4e-1, 6e-3, 2e-5);'''
+test = "-p ng-validate --test body the_bodys_own_drift_bounds_are_its_stated_ones"
+
+[[mutant]]
+name = "body-14-liver-hydrogen-takes-the-beds-bound"
+path = "crates/ng-validate/src/body/packet.rs"
+old = '''        if element == Element::Hydrogen && at.iter().any(|site| site.key() == LIVER) {
+            return Some(LIVER_HYDROGEN);
+        }
+'''
+new = ''''''
+test = "-p ng-validate --test body the_bodys_own_drift_bounds_are_its_stated_ones"
+
+[[mutant]]
+name = "body-14-liver-hydrogen-edge-rate-loosened"
+path = "crates/ng-validate/src/body/packet.rs"
+old = '''const LIVER_HYDROGEN: (f64, f64, f64) = (7e-2, 6e-3, 2e-5);'''
+new = '''const LIVER_HYDROGEN: (f64, f64, f64) = (7e-2, 1.2e-2, 2e-5);'''
+test = "-p ng-validate --test body_policy each_figure_of_rule_is_the_bodys_policy_bit_for_bit"
