@@ -11,6 +11,7 @@ export type PatientClock = {
 const NANOSECONDS_PER_SECOND = 1_000_000_000
 const MILLISECONDS_PER_SECOND = 1_000
 const CLOCK = /^([01]\d|2[0-3]):([0-5]\d):([0-5]\d)$/
+const AS_OF_CLOCK = /^(\d{2,}):([0-5]\d):([0-5]\d)(?:\.(\d{1,9}))?$/
 
 export const isPatientTime = (value: unknown): value is PatientTime =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
@@ -44,6 +45,8 @@ export const floorTo = (time: PatientTime, unit: Duration): PatientTime => patie
 export const ceilTo = (time: PatientTime, unit: Duration): PatientTime => patientTime(Math.ceil(time / unit) * unit)
 export const earlier = (a: PatientTime, b: PatientTime): PatientTime => (a <= b ? a : b)
 export const later = (a: PatientTime, b: PatientTime): PatientTime => (a >= b ? a : b)
+export const clampTime = (time: PatientTime, min: PatientTime, max: PatientTime): PatientTime =>
+  earlier(max, later(min, time))
 
 const twoDigits = (n: number) => String(n).padStart(2, '0')
 
@@ -54,9 +57,34 @@ export function parseClock(text: string): PatientTime | undefined {
   return patientTime(((hours! * 60 + minutes!) * 60 + seconds!) * NANOSECONDS_PER_SECOND)
 }
 
+export function parseAsOfClock(text: string): PatientTime | undefined {
+  const trimmed = text.trim()
+  if (/^(0|[1-9]\d*)$/.test(trimmed)) {
+    const big = BigInt(trimmed)
+    if (big > BigInt(Number.MAX_SAFE_INTEGER)) return undefined
+    const ns = Number(big)
+    return isPatientTime(ns) ? ns : undefined
+  }
+  const match = AS_OF_CLOCK.exec(trimmed)
+  if (match === null) return undefined
+  const hours = BigInt(match[1]!)
+  const minutes = BigInt(match[2]!)
+  const secs = BigInt(match[3]!)
+  const frac = BigInt((match[4] ?? '').padEnd(9, '0'))
+  const total = ((hours * 60n + minutes) * 60n + secs) * 1_000_000_000n + frac
+  if (total > BigInt(Number.MAX_SAFE_INTEGER)) return undefined
+  const ns = Number(total)
+  return isPatientTime(ns) ? ns : undefined
+}
+
 export function formatClock(time: PatientTime): string {
   const seconds = Math.floor(time / NANOSECONDS_PER_SECOND)
   return `${twoDigits(Math.floor(seconds / 3600))}:${twoDigits(Math.floor(seconds / 60) % 60)}:${twoDigits(seconds % 60)}`
+}
+
+export function formatExactClock(time: PatientTime): string {
+  const rem = time % NANOSECONDS_PER_SECOND
+  return rem === 0 ? formatClock(time) : `${formatClock(time)}.${String(rem).padStart(9, '0')}`
 }
 
 export function formatDuration(span: Duration): string {

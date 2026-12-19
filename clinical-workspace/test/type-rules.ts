@@ -1,6 +1,9 @@
-import { entriesOfKind, type ClinicianId, type EntryId, type NewEntry, type ReadModel, type WriteId } from '../src/chart-api.ts'
-import type { PatientId, Reading } from '../src/device.ts'
+import type { BeliefPosteriorMessage, BeliefSnapshot, BeliefSupport } from '../src/belief.ts'
+import { entriesOfKind, type ClinicianId, type EntryId, type EntryWrite, type NewEntry, type ReadModel, type WriteId } from '../src/chart-api.ts'
+import type { DeviceMessage, PatientId, Reading } from '../src/device.ts'
+import type { Observation } from '../src/observation.ts'
 import type { PatientTime } from '../src/time.ts'
+import type { DebriefStateSnapshot } from '../src/tree.ts'
 
 // Each rule pairs a legal line with an illegal one that differs from it in one way, so each @ts-expect-error can
 // be met only by the rule it names.
@@ -10,6 +13,9 @@ declare const author: ClinicianId
 declare const time: PatientTime
 declare const reading: Reading
 declare const writeId: WriteId
+declare const beliefMessage: BeliefPosteriorMessage
+declare const beliefSnapshot: BeliefSnapshot
+declare const debriefState: DebriefStateSnapshot
 
 export const timeFromAClock: PatientTime = time
 // @ts-expect-error a bare number is not a PatientTime
@@ -41,3 +47,19 @@ export const noteText: string | undefined = entriesOfKind(chart, 'note')[0]?.con
 export const noteValue = entriesOfKind(chart, 'note')[0]?.content.value
 // @ts-expect-error an earlier version of a typed note read has no numeric vital value
 export const earlierNoteValue = entriesOfKind(chart, 'note')[0]?.earlier[0]?.content.value
+
+export const unclampedSupport: BeliefSupport = { status: 'inside_support', distance: 0.1, excursion_count: 0, clamped: false }
+// @ts-expect-error L11 refuses clamped belief support
+export const clampedSupport: BeliefSupport = { status: 'inside_support', distance: 0.1, excursion_count: 0, clamped: true }
+
+export const keptBelief: BeliefPosteriorMessage = beliefMessage
+// @ts-expect-error a belief is never a chart write (SRS rule 1)
+export const beliefAsChartWrite: EntryWrite = beliefMessage
+// @ts-expect-error a belief is never a device message (SRS rule 1)
+export const beliefAsDeviceMessage: DeviceMessage = beliefMessage
+// @ts-expect-error a belief is never an observation (SRS rule 1)
+export const beliefAsObservation: Observation = beliefMessage
+// @ts-expect-error a belief snapshot is never debrief engine state (SRS rule 1)
+export const beliefAsState: DebriefStateSnapshot = beliefSnapshot
+// @ts-expect-error debrief engine state is never a belief snapshot (SRS rule 1)
+export const stateAsBelief: BeliefSnapshot = debriefState
