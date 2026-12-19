@@ -573,14 +573,14 @@ fn in_a_warm_room_the_skins_vessels_open_then_the_sudomotor_command_passes_its_t
     }
     expect![[r#"
         the warm room from 1.000 s: air and radiant 309.15 K, the rest as the body's room
-        the base pass: 17 whole breaths from 5.006 s to 88.581 s; the warm pass: 537 from 5.006 s to 2534.568 s
-        the base pass's resistance: mean 5.306167e1, band 5.288492e1 to 5.323878e1 widened by its spread 4.431e-2
-        the base pass's flow: mean 1.665938e0, band 1.620055e0 to 1.699851e0 widened by its spread 2.606e-2
-        the base pass's highest sweat rate: 1.110241e-3 a second
-        breath 1: 5.006 s to 10.038 s; resistance x0.987281, flow x1.007879 of the base pass's mean; sudomotor command 3.344906e-3, its weighted sum 0.255938, sweat rate 1.127891e-3 a second
-        breath 537: 2529.930 s to 2534.568 s; resistance x0.252339, flow x3.138045 of the base pass's mean; sudomotor command 5.004655e-2, its weighted sum 1.000093, sweat rate 2.519369e-2 a second
+        the base pass: 17 whole breaths from 5.006 s to 88.580 s; the warm pass: 537 from 5.006 s to 2534.536 s
+        the base pass's resistance: mean 5.304904e1, band 5.287231e1 to 5.322610e1 widened by its spread 4.431e-2
+        the base pass's flow: mean 1.666301e0, band 1.620332e0 to 1.700300e0 widened by its spread 2.614e-2
+        the base pass's highest sweat rate: 1.111474e-3 a second
+        breath 1: 5.006 s to 10.038 s; resistance x0.987279, flow x1.007879 of the base pass's mean; sudomotor command 3.348266e-3, its weighted sum 0.256691, sweat rate 1.129151e-3 a second
+        breath 537: 2529.898 s to 2534.536 s; resistance x0.251961, flow x3.140943 of the base pass's mean; sudomotor command 5.023398e-2, its weighted sum 1.000467, sweat rate 2.526942e-2 a second
         the sudomotor command passes 0.050, where its weighted sum meets its threshold 1.000, at breath 537; to that breath the resistance stands below its band from breath 1 and the flow above its band from breath 3
-        the base pass's resistance against its closed form at 18 breath edges: worst 5.377e-9 of the form, at 30.037 s
-        the warm pass's resistance against its closed form at 538 breath edges: worst 1.823e-8 of the form, at 2372.110 s
+        the base pass's resistance against its closed form at 18 breath edges: worst 5.354e-9 of the form, at 30.037 s
+        the warm pass's resistance against its closed form at 538 breath edges: worst 1.106e-8 of the form, at 391.331 s
     "#]].assert_eq(&report);
 }
