@@ -295,11 +295,13 @@ fn packet(
     set::<Quotient<Sodium, Water>>(p, s, "gi.sodium-carrier-half", SODIUM_CARRIER[1])?;
     set::<Quotient<Sodium, Glucose>>(p, s, "gi.sodium-per-glucose", PER_GLUCOSE)?;
     set::<Rate<Water>>(p, s, "gi.chloride-clearance", CHLORIDE_CLEARANCE)?;
-    set::<Quotient<Chloride, Water>>(p, s, "gi.chloride-half", CHLORIDE_HALF)?;
-    set::<Rate<Water>>(p, s, "gi.drag-width", DRAG_WIDTH)?;
+    let half = value("gi.chloride-half", CHLORIDE_HALF);
+    set::<Quotient<Chloride, Water>>(p, s, "gi.chloride-half", half)?;
+    set::<Rate<Water>>(p, s, "gi.drag-width", value("gi.drag-width", DRAG_WIDTH))?;
     set::<Rate<Glucose>>(p, s, "gi.glucose-carrier-most", GLUCOSE_CARRIER[0])?;
     set::<Quotient<Glucose, Water>>(p, s, "gi.glucose-carrier-half", GLUCOSE_CARRIER[1])?;
-    set::<Quotient<Sodium, Water>>(p, s, "gi.glucose-carrier-sodium-half", SODIUM_GATE_HALF)?;
+    let half = value("gi.glucose-carrier-sodium-half", SODIUM_GATE_HALF);
+    set::<Quotient<Sodium, Water>>(p, s, "gi.glucose-carrier-sodium-half", half)?;
     set::<Rate<AminoAcids>>(p, s, "gi.amino-acid-carrier-most", AMINO_CARRIER[0])?;
     set::<Quotient<AminoAcids, Water>>(p, s, "gi.amino-acid-carrier-half", AMINO_CARRIER[1])?;
     set::<Rate<Dimensionless>>(p, s, "gi.chyle-rate", CHYLE)?;
@@ -886,20 +888,13 @@ fn absorption_carries_no_charge_but_the_gated_linear_term_and_no_salt_out_of_a_l
     })
 }
 
-#[test]
-fn a_fecal_or_drag_share_above_one_is_refused() -> Result<(), InitializationFailure> {
+fn each_refused(keys: &[&'static str], value: f64) -> Result<(), InitializationFailure> {
     let body = compiled()?;
     let lens = body.lens(Vec::new(), NonZeroU64::MIN.saturating_add(SECOND - 1))?;
     let core = ReferenceIntegrator::new(SECOND);
-    for key in [
-        "gi.unabsorbed-water",
-        "gi.unabsorbed-sodium",
-        "gi.unabsorbed-potassium",
-        "gi.drag-sodium",
-        "gi.drag-potassium",
-    ] {
+    for &key in keys {
         let store = MemoryStore::default();
-        let (port, packet) = (BoundaryPort::new(Vec::new())?, packet(&body, &[(key, 1.0625)])?);
+        let (port, packet) = (BoundaryPort::new(Vec::new())?, packet(&body, &[(key, value)])?);
         let admitted = admit_solved(&body, packet, port, &core, &lens, &store);
         assert!(
             matches!(
@@ -907,10 +902,32 @@ fn a_fecal_or_drag_share_above_one_is_refused() -> Result<(), InitializationFail
                 Err(InitializationFailure::Admission(AdmissionError::ParameterOutsideSet { key: refused, .. }))
                     if refused == ParameterKey::new(key)
             ),
-            "{key} at 1.0625 is not refused"
+            "{key} at {value} is not refused"
         );
     }
     Ok(())
+}
+
+#[test]
+fn a_fecal_or_drag_share_above_one_is_refused() -> Result<(), InitializationFailure> {
+    let shares = [
+        "gi.unabsorbed-water",
+        "gi.unabsorbed-sodium",
+        "gi.unabsorbed-potassium",
+        "gi.drag-sodium",
+        "gi.drag-potassium",
+    ];
+    each_refused(&shares, 1.0625)
+}
+
+#[test]
+fn a_zero_half_or_width_is_refused() -> Result<(), InitializationFailure> {
+    let halves = [
+        "gi.chloride-half",
+        "gi.drag-width",
+        "gi.glucose-carrier-sodium-half",
+    ];
+    each_refused(&halves, 0.0)
 }
 
 #[test]
