@@ -570,18 +570,25 @@ fn a_meal_leaves_the_lumens_only_by_absorption_chyle_and_the_fecal_exit() {
     };
     let (gut_residual, gut_bound) = closes(gut, &[absorbed, gut_in, gut_out, exchanged, filtered]);
     let (portal_residual, portal_bound) = closes(portal, &[gut_out, portal_out]);
+    let portal_row = (body.rows().iter())
+        .find(|row| row.kind() == portal)
+        .expect("a row")
+        .id()
+        .index();
+    let portal_stored = (fed.closed[portal_row] - fed.opened[portal_row])
+        - (steady.closed[portal_row] - steady.opened[portal_row]);
     let (from_portal, from_arteries) = (into(portal_out, liver), into(liver_in, liver));
     let taken = into(gut_in, gut);
     writeln!(
         report,
         "arrow 104, meal less steady at {PASS} s: absorbed {:+.9}, arteries into the gut bed {taken:+.9}, gut bed into \
-         the portal vein {:+.9}, portal vein into the liver bed {from_portal:+.9}, arteries into the liver bed \
-         {from_arteries:+.9}; the gut bed's plasma closes to {gut_residual:e} of {gut_bound:e}, the portal vein to \
-         {portal_residual:e} of {portal_bound:e}; the portal's excess into the liver bed less the gut bed's from the \
-         arteries {:+.9}",
+         the portal vein {:+.9}, portal vein stored {portal_stored:+.9}, portal vein into the liver bed \
+         {from_portal:+.9}, arteries into the liver bed {from_arteries:+.9}; the gut bed's plasma closes to \
+         {gut_residual:e} of {gut_bound:e}, the portal vein to {portal_residual:e} of {portal_bound:e}; the portal's \
+         excess (delivered plus stored) less the gut bed's from the arteries {:+.9}",
         into(absorbed, gut),
         -into(gut_out, gut),
-        from_portal - taken
+        from_portal + portal_stored - taken
     )
     .expect("a string takes it");
     assert!(steady.broke.is_none() && fed.broke.is_none(), "{report}");
@@ -599,7 +606,7 @@ fn a_meal_leaves_the_lumens_only_by_absorption_chyle_and_the_fecal_exit() {
         "{report}"
     );
     assert!(from_portal > from_arteries, "{report}");
-    assert!(from_portal - taken > 0.0, "{report}");
+    assert!(from_portal + portal_stored - taken > 0.0, "{report}");
 }
 
 #[test]
