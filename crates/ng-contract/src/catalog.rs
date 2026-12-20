@@ -521,7 +521,7 @@ coupling_map! {
     85 Respiratory => Musculoskeletal, "pump load", outside "neither end in the arena slice",
         held [pump_load: Pressure => Respiratory "no law reads the pump's load at rung 0: the pump's fatigue is held"];
     86 Nervous => Respiratory, "respiratory drive", sink,
-        wired (RespiratoryDrive { mixing_share: Dimensionless => 11 });
+        wired (RespiratoryDrive { mixing_share: Dimensionless => 11, ventilation_scale: Dimensionless => 11 });
     87 Nervous => Metabolism, "thermostat, shiver and sweat", sink,
         wired (ShiverDrive { shiver_drive: Dimensionless => 12 })
         held [thermostat_set_point: Temperature => Nervous "the set point is NS memory and no MT law reads it",
@@ -768,7 +768,7 @@ const _: () = assert!(SLICE.mapped() == 27 && SLICE.unmapped() == 11);
 const _: () = assert!(SLICE.incident_mapped == 27 && SLICE.incident_unmapped == 1);
 const _: () = assert!(WHOLE_BODY.live == 14 && WHOLE_BODY.relation == 6 && WHOLE_BODY.held == 18);
 const FIELDS: FieldCount = field_count();
-const _: () = assert!(FIELDS.wired == 18 && FIELDS.held == 32 && FIELDS.wire_and_hold == 6);
+const _: () = assert!(FIELDS.wired == 19 && FIELDS.held == 32 && FIELDS.wire_and_hold == 6);
 const _: () = {
     let mut i = 0;
     while i < MAP_EDGES {
@@ -907,7 +907,7 @@ const _: () = {
     assert!(n == plan.len());
 };
 const _: () = {
-    let plan: [(usize, &str, u8); 18] = [
+    let plan: [(usize, &str, u8); 19] = [
         (77, "carotid_sinus_stretch", 6),
         (77, "aortic_arch_stretch", 6),
         (78, "myocardial_work", 9),
@@ -916,6 +916,7 @@ const _: () = {
         (80, "venous_pressure", 6),
         (84, "work_of_breathing", 10),
         (86, "mixing_share", 11),
+        (86, "ventilation_scale", 11),
         (87, "shiver_drive", 12),
         (89, "vasopressin_drive", 17),
         (90, "oxygen_debt_per_bed", 9),

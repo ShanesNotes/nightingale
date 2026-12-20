@@ -35,7 +35,7 @@ SLICE_REASONED = {"relation", "outside", "unresolved"}
 BODY_TICKETS = range(6, 26)
 SLICE_COUNTS = {"rows": 38, "mapped": 27, "listed unmapped": 11, "incident mapped": 27, "incident unmapped": 1}
 BODY_COUNTS = {"rows": 38, "wire a field": 14, "relations": 6, "hold every field": 18, "wire and hold": 6,
-               "wired fields": 18, "held fields": 32}
+               "wired fields": 19, "held fields": 32}
 SLICE_LINES = {
     "live": [77, 80, 97],
     "input": [83, 90, 91, 99, 100, 102, 105, 106, 108, 114],
@@ -92,6 +92,7 @@ WIRED_BY = [
     (80, "venous_pressure", 6),
     (84, "work_of_breathing", 10),
     (86, "mixing_share", 11),
+    (86, "ventilation_scale", 11),
     (87, "shiver_drive", 12),
     (89, "vasopressin_drive", 17),
     (90, "oxygen_debt_per_bed", 9),

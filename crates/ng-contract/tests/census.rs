@@ -264,7 +264,7 @@ fn catalog_counts_projections_and_reader_rows_hold() {
         .filter(|a| counts(a).0 > 0 && counts(a).1 > 0)
         .map(|a| a.line)
         .collect();
-    assert_eq!((ARROWS.len(), wired_n, held_n), (38, 18, 32));
+    assert_eq!((ARROWS.len(), wired_n, held_n), (38, 19, 32));
     assert_eq!(mixed, [78, 79, 87, 89, 95, 114]);
     let (whole, slice) = (Census::WholeBody.count(), Census::Slice.count());
     assert_eq!(

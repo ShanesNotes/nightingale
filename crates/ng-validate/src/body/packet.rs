@@ -354,6 +354,9 @@ fn start_guess(row: RowKind) -> f64 {
         RowKind::Memory(slot) if slot.law.local == "central set point" => blood("brain bed").acidity,
         RowKind::Memory(slot) if slot.law.local == "peripheral set point" => peripheral_guess(),
         RowKind::Memory(slot) if slot.law.local == "mixing share" => 1.0,
+        RowKind::Memory(slot) if slot.law.local == "latched drive scale" => 1.0,
+        RowKind::Memory(slot) if slot.law.local == "ventilation scale" => 1.0,
+        RowKind::Memory(slot) if slot.law.local == "latched drive peak" => BODY_RHYTHM.peak,
         RowKind::Memory(slot) if slot.law.local == "pump drive" => BODY_RHYTHM.mean_drive(),
         RowKind::Memory(slot) if slot.law.local == "breath work memory" => BODY_RHYTHM.work(),
         RowKind::Memory(slot) if slot.law.local == "thermostat set point" => CORE_REFERENCE,
@@ -601,6 +604,7 @@ pub fn body_packet_at_viscosity_exponent(
         [CENTRAL_GAIN, PERIPHERAL_GAIN],
         BODY_RHYTHM.rate,
         EVAPORATION_AMPLITUDE,
+        true,
     )
 }
 
@@ -615,6 +619,7 @@ pub fn body_packet_with_steady_evaporation(
         [CENTRAL_GAIN, PERIPHERAL_GAIN],
         BODY_RHYTHM.rate,
         0.0,
+        true,
     )
 }
 
@@ -625,7 +630,30 @@ pub fn body_packet_with_the_drive_scale_held(
     rate: Measure<Rate<Dimensionless>>,
 ) -> Result<ParameterPacket<SyntheticFixture>, AdmissionError> {
     let rate = f64::from_bits(Compensated::of(&rate).bits()[0]);
-    packet_of(body, Measure::new(-1.0)?, [0.0, 0.0], rate, EVAPORATION_AMPLITUDE)
+    packet_of(
+        body,
+        Measure::new(-1.0)?,
+        [0.0, 0.0],
+        rate,
+        EVAPORATION_AMPLITUDE,
+        true,
+    )
+}
+
+/// The body's packet with the breath held at rest: `ns.breath-start` at zero, so the breath never starts and the
+/// mixing exchange carries the ventilation, and both chemoreflex gains zero, so the drive scale is its rest exactly.
+/// Every other value stays the body's.
+pub fn body_packet_breath_at_rest(
+    body: &CompiledBody,
+) -> Result<ParameterPacket<SyntheticFixture>, AdmissionError> {
+    packet_of(
+        body,
+        Measure::new(-1.0)?,
+        [0.0, 0.0],
+        BODY_RHYTHM.rate,
+        EVAPORATION_AMPLITUDE,
+        false,
+    )
 }
 
 fn packet_of(
@@ -634,6 +662,7 @@ fn packet_of(
     [central, peripheral]: [f64; 2],
     breath_rate: f64,
     evaporation_amplitude: f64,
+    breath_starts: bool,
 ) -> Result<ParameterPacket<SyntheticFixture>, AdmissionError> {
     let rate = AnchorId::new("heart rate");
     let phase = LawName {
@@ -726,7 +755,7 @@ fn packet_of(
     };
     packet.start_mode(breath, "rest", NOTE)?;
 
-    table(&mut packet, exponent, breath_rate)?;
+    table(&mut packet, exponent, breath_rate, breath_starts)?;
     set::<Dimensionless>(&mut packet, "ns.central-gain", Binding::Body, central)?;
     set::<Dimensionless>(&mut packet, "ns.peripheral-gain", Binding::Body, peripheral)?;
     oxygen_per_lactate(&mut packet, body)?;
@@ -759,6 +788,7 @@ fn table(
     packet: &mut ParameterPacket<SyntheticFixture>,
     exponent: Measure<Dimensionless>,
     breath_rate: f64,
+    breath_starts: bool,
 ) -> Result<(), AdmissionError> {
     let blood = Binding::Network(Network::Vascular);
     let (urinary, lymph) = (
@@ -807,7 +837,7 @@ fn table(
     set::<Quotient<Volume, Albumin>>(packet, "cv.albumin-volume", body, 0.05)?;
     set::<Quotient<Volume, Albumin>>(packet, "fl.albumin-volume", body, 0.05)?;
     set::<Pressure>(packet, "gi.abdominal-pressure", body, ABDOMINAL_PRESSURE)?;
-    respiratory(packet, breath_rate)?;
+    respiratory(packet, breath_rate, breath_starts)?;
     set::<Deviation<Dimensionless>>(packet, "ns.sympathetic-width", body, 0.035)?;
     set::<Deviation<Dimensionless>>(packet, "ns.vagal-width", body, 0.05)?;
     set::<Quotient<Pressure, Concentration<Albumin>>>(packet, "fl.oncotic-slope", body, 20.0)?;
@@ -1489,22 +1519,22 @@ fn carbon_dioxide(packet: &mut ParameterPacket<SyntheticFixture>) -> Result<(), 
 /// one on. Oxygen and carbon dioxide as species keep only held pools that never move, so the slice's bound for an
 /// unmoved species holds them.
 const ELEMENT_BOUNDS: [(Element, f64, f64, f64); 3] = [
-    (Element::Carbon, 7e2, 3e1, 1e1),
-    (Element::Hydrogen, 2e-4, 2e-5, 2e-6),
-    (Element::Oxygen, 1e4, 4e1, 7.0),
+    (Element::Carbon, 6e2, 3e1, 8.0),
+    (Element::Hydrogen, 2e-4, 2e-5, 3e-6),
+    (Element::Oxygen, 2e4, 4e1, 7.0),
 ];
-const PAYER_HYDROGEN: (f64, f64, f64) = (0.4, 4e-2, 2e-2);
+const PAYER_HYDROGEN: (f64, f64, f64) = (2.0, 2e-1, 2e-2);
 const PAYERS: [&str; 2] = [STROKE_PAYER, BREATH_PAYER];
-const LIVER_HYDROGEN: (f64, f64, f64) = (7e-2, 6e-3, 2e-5);
+const LIVER_HYDROGEN: (f64, f64, f64) = (7e-2, 7e-3, 2e-5);
 const LIVER: &str = "liver bed";
 const SPECIES_BOUNDS: [(Species, f64, f64, f64); 7] = [
-    (Species::Energy, 2e6, 2e5, 8e4),
-    (Species::Water, 1e-1, 6e-3, 4e-3),
-    (Species::Sodium, 2e-2, 2e-3, 5e-5),
-    (Species::Chloride, 2e-2, 2e-3, 5e-5),
-    (Species::Potassium, 4e-4, 4e-5, 7e-7),
-    (Species::Vasopressin, 7e-2, 5e-3, 2e-4),
-    (Species::NitrogenGas, 2e4, 2e1, 8.0),
+    (Species::Energy, 2e6, 2e5, 9e4),
+    (Species::Water, 8e-2, 7e-3, 5e-3),
+    (Species::Sodium, 1e-2, 1e-3, 5e-5),
+    (Species::Chloride, 1e-2, 1e-3, 5e-5),
+    (Species::Potassium, 3e-4, 3e-5, 7e-7),
+    (Species::Vasopressin, 6e-2, 4e-3, 2e-4),
+    (Species::NitrogenGas, 2e4, 2e1, 5.0),
 ];
 const SETTLING_TIME: u64 = 20 * SECOND;
 const EDGE_WINDOW: NonZeroU64 = NonZeroU64::MIN.saturating_add(10 * SECOND - 1);
@@ -1578,6 +1608,7 @@ pub fn body_certificate(
 fn respiratory(
     packet: &mut ParameterPacket<SyntheticFixture>,
     breath_rate: f64,
+    breath_starts: bool,
 ) -> Result<(), AdmissionError> {
     let body = Binding::Body;
     for (key, value) in [
@@ -1588,7 +1619,7 @@ fn respiratory(
     }
     set::<Pressure>(packet, "rs.room-pressure", body, 700.0)?;
     set::<Pressure>(packet, "rs.water-vapour-pressure", body, 50.0)?;
-    set::<Pressure>(packet, "rs.head-width", body, 0.01)?;
+    set::<Pressure>(packet, "rs.head-width", body, HEAD_WIDTH)?;
     set::<Elastance>(packet, "rs.lung-elastance", body, LUNG_ELASTANCE)?;
     set::<Elastance>(packet, "rs.wall-elastance", body, WALL_ELASTANCE)?;
     set::<Volume>(packet, "rs.lung-rest-volume", body, 38_250.0)?;
@@ -1611,6 +1642,11 @@ fn respiratory(
         ("ns.share-fall", 1.0),
         ("ns.breath-start", 1_000.0),
     ] {
+        let value = if key == "ns.breath-start" && !breath_starts {
+            0.0
+        } else {
+            value
+        };
         set::<Rate<Dimensionless>>(packet, key, body, value)?;
     }
     for (key, value) in [
@@ -1619,6 +1655,9 @@ fn respiratory(
         ("ns.drive-peak", BODY_RHYTHM.peak),
         ("ns.rest-drive", BODY_RHYTHM.mean_drive()),
         ("ns.rest-share", 1.0),
+        ("ns.breath-split-bend", BREATH_SPLIT_BEND),
+        ("ns.breath-split-intercept", BREATH_SPLIT_INTERCEPT),
+        ("ns.breath-split-width", BREATH_SPLIT_WIDTH),
     ] {
         set::<Dimensionless>(packet, key, body, value)?;
     }
@@ -1637,6 +1676,16 @@ const CENTRAL_GAIN: f64 = 2.0 / 0.778;
 const PERIPHERAL_GAIN: f64 = 1.0 / 0.778;
 const PERIPHERAL_OFFSET: f64 = 20.0;
 const PERIPHERAL_SMOOTHING: f64 = 0.5;
+/// Research 23's ranges form splits the drive scale into a rate factor and a depth factor. Its bend is the depth
+/// factor at which the rate starts to rise, a model default: Clark and von Euler 1972 report a tidal volume of
+/// typically 1.5 to 2 times its resting value there (p. 267).
+const BREATH_SPLIT_BEND: f64 = 1.5;
+/// The ranges form's intercept over the resting tidal volume, a model default: Clark and von Euler 1972 report 0 to
+/// 0.5 L (p. 280). At zero each factor rises as a square root above the bend.
+const BREATH_SPLIT_INTERCEPT: f64 = 0.0;
+/// The width of the rate factor's smooth maximum, a model default with no source. Research 23 gives about 6.7e-9 as
+/// the widest at which both factors are exactly one at a drive scale of one.
+const BREATH_SPLIT_WIDTH: f64 = 6.7e-9;
 /// Sleep takes the wake drive from the scale's rest and lowers each gain by the gain's fall. Research 22.
 const WAKE_DRIVE: f64 = 0.15;
 const SLEEP_GAIN_FALL: f64 = 0.4;
@@ -1652,6 +1701,7 @@ fn chemoreflex(packet: &mut ParameterPacket<SyntheticFixture>) -> Result<(), Adm
     set::<Rate<Dimensionless>>(packet, "ns.chemo-set-point-speed", body, 1e-6)?;
     set::<Dimensionless>(packet, "ns.wake-drive", body, WAKE_DRIVE)?;
     set::<Dimensionless>(packet, "ns.sleep-gain-fall", body, SLEEP_GAIN_FALL)?;
+    set::<Dimensionless>(packet, "ns.unit", body, 1.0)?;
     set::<Dimensionless>(packet, "ns.drive-scale-rest", body, 1.0)
 }
 
@@ -1685,6 +1735,7 @@ const LINING_SPEED: f64 = 10.0;
 const DEAD_SPACE: f64 = 3_400.0;
 const DEAD_SPACE_ELASTANCE: f64 = 6.4e-4;
 const AIRWAY_CONDUCTANCE: f64 = 15_600.0;
+const HEAD_WIDTH: f64 = 0.01;
 const CAROTID_ABOVE_ARTERIES: f64 = 0.2;
 
 struct BreathRhythm {
@@ -1734,8 +1785,8 @@ pub fn body_breath() -> Result<BodyBreath, AdmissionError> {
     })
 }
 
-/// The breath's alveolar ventilation, which the pump is fitted to give: two mixed exchanges in series ventilate the
-/// alveolar unit at half the mixing exchange.
+/// The breath's alveolar ventilation, which the lining reads: two mixed exchanges in series ventilate the alveolar
+/// unit at half the mixing exchange.
 fn alveolar_ventilation() -> f64 {
     MIXING / 2.0
 }
@@ -1765,12 +1816,13 @@ impl BreathRhythm {
         let falling = end * (1.0 - exp(-self.fall * expiring)) / self.fall;
         (rising + falling) * self.rate
     }
-    /// The breath's swing at the mechanics' static solution that ventilates the alveolar unit as the mixing exchange
-    /// does. Two mixed exchanges in series put the alveolar unit at `2 P / M`, and a breath of volume `V_T` through a
-    /// mixed dead space `V_D` at `P T / (V_T - V_D tanh(V_T / 2 V_D))` while the alveolar gas holds through the breath,
-    /// so `V_T` solves `V_T - V_D tanh(V_T / 2 V_D) = M T / 2` by Newton's method.
+    /// The breath's tidal volume that ventilates the alveolar unit as the breath at rest does, where each exchange is
+    /// the mixing exchange `M` plus `G w / 2`, the bulk flow the smoothed head carries each way at zero head. Two such
+    /// exchanges in series put the alveolar unit at `2 P / X` for `X = M + G w / 2`, and a breath of volume `V_T`
+    /// through a mixed dead space `V_D` at `P T / (V_T - V_D tanh(V_T / 2 V_D))` while the alveolar gas holds through
+    /// the breath, so `V_T` solves `V_T - V_D tanh(V_T / 2 V_D) = X T / 2` by Newton's method.
     fn tidal(&self) -> f64 {
-        let goal = MIXING / (2.0 * self.rate);
+        let goal = (MIXING + AIRWAY_CONDUCTANCE * HEAD_WIDTH / 2.0) / (2.0 * self.rate);
         let mut tidal = goal + DEAD_SPACE;
         for _ in 0..50 {
             let decay = exp(-tidal / DEAD_SPACE);
@@ -1780,11 +1832,11 @@ impl BreathRhythm {
         }
         tidal
     }
-    /// `PImax`, so that the pump junction's effect swings the static solution by the tidal volume: `P_mus = PImax E`
-    /// swings by `PImax (E_1 - E_0)` for the effect's least and most over a breath once breaths repeat.
+    /// `PImax`, so that the alveolar unit's volume swings by the tidal volume over a breath once breaths repeat. The
+    /// mechanics are linear in the pump's pressure, so that swing is `PImax` times the swing at a pressure of one.
     fn pump(&self) -> f64 {
-        let Stepped { least, most, .. } = self.stepped();
-        self.tidal() * (LUNG_ELASTANCE + WALL_ELASTANCE) / (most - least)
+        let Stepped { x_least, x_most, .. } = self.stepped();
+        self.tidal() / (x_most - x_least)
     }
     fn rest_force(&self) -> f64 {
         self.pump() * PUMP.effect(self.mean_drive())
@@ -1818,8 +1870,8 @@ impl BreathRhythm {
         let mut junction = PUMP.steady(drive);
         let (mut x, mut y) = (0.0, 0.0);
         let mut last = Stepped {
-            least: f64::INFINITY,
-            most: f64::NEG_INFINITY,
+            x_least: f64::INFINITY,
+            x_most: f64::NEG_INFINITY,
             work: 0.0,
         };
         for breath in 1..=BREATHS {
@@ -1838,11 +1890,11 @@ impl BreathRhythm {
                     y = (y + STEP * filling) / (1.0 + STEP * AIRWAY_CONDUCTANCE * DEAD_SPACE_ELASTANCE);
                     let inflow = AIRWAY_CONDUCTANCE * DEAD_SPACE_ELASTANCE * y;
                     if breath == BREATHS {
-                        if pressure < last.least {
-                            last.least = pressure;
+                        if x < last.x_least {
+                            last.x_least = x;
                         }
-                        if pressure > last.most {
-                            last.most = pressure;
+                        if x > last.x_most {
+                            last.x_most = x;
                         }
                         if inflow > 0.0 {
                             last.work += pressure * inflow * STEP;
@@ -1862,8 +1914,8 @@ impl BreathRhythm {
 }
 
 struct Stepped {
-    least: f64,
-    most: f64,
+    x_least: f64,
+    x_most: f64,
     work: f64,
 }
 

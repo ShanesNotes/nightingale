@@ -1,8 +1,8 @@
 //! The minimal baroreflex: stretch through a filter, a set point that follows it slowly, traffic out by a logistic, and
 //! transmitter released and taken back at every junction that holds it. No law writes a heart rate, a resistance or the
 //! pump's force. In the whole body the card also owns the breath, whose drive is released at the respiratory pump's
-//! junction and whose rate the chemoreflex's drive scale sets, and the thermostat, whose sudomotor and constrictor
-//! commands are released at the skin junction and whose shiver command becomes arrow 87's shiver drive.
+//! junction and whose rate and depth the chemoreflex's drive scale sets, and the thermostat, whose sudomotor and
+//! constrictor commands are released at the skin junction and whose shiver command becomes arrow 87's shiver drive.
 
 use ng_contract::*;
 
@@ -63,9 +63,9 @@ fn declare_with<'b>(
     Ok(ns.finish())
 }
 
-/// The breath at the drive scale's rate, and acetylcholine released at every junction that holds it by the vagal
-/// traffic and the pump drive in that junction's shares, and taken back. A fixture with no baroreflex states its own
-/// vagal traffic, and one with no sensors its own drive scale.
+/// The breath at the drive scale's rate and depth, and acetylcholine released at every junction that holds it by the
+/// vagal traffic and the pump drive in that junction's shares, and taken back. A fixture with no baroreflex states its
+/// own vagal traffic, and one with no sensors its own drive scale.
 pub fn breathing<'b>(
     ns: &mut FragmentBuilder<'b, Nervous>,
     ports: &NervousPorts<'b>,

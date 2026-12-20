@@ -522,7 +522,7 @@ The water share a gas holds where its water vapour pressure is its limit at body
 _Avoid_: saturation, for water vapour
 
 **Lining**:
-The transfer of water from a lung bed's interstitium into its gas. At rung 0 it is a feed and a draw. The feed reads only parameters and the room's humidity and air temperature: the alveolar ventilation the breath is fitted to, times the saturated vapour share less the room's water share, over the vapour volume. The draw reads the gas: the lining's speed times the dry gas's volume at the saturated vapour share less its water's vapour volume, over the vapour volume. It pulls the gas's water share toward the saturated vapour share.
+The transfer of water from a lung bed's interstitium into its gas. At rung 0 it is a feed and a draw. The feed reads the ventilation scale and the room's humidity and air temperature: the alveolar ventilation the breath is fitted to at rest, times the ventilation scale, times the saturated vapour share less the room's water share, over the vapour volume. The draw reads the gas: the lining's speed times the dry gas's volume at the saturated vapour share less its water's vapour volume, over the vapour volume. It pulls the gas's water share toward the saturated vapour share.
 
 **Shunt**:
 A vascular edge from the pulmonary artery to the pulmonary vein beside the pulmonary bed, so a share of the blood reaches the left heart with no alveolar exchange.
@@ -542,7 +542,16 @@ _Avoid_: activation (the heart's)
 At a junction, the share of each traffic or command that releases a transmitter there, each a site parameter. Acetylcholine answers the vagal traffic, the pump drive and the sudomotor command in their shares: the sinoatrial junction takes the vagal traffic alone, the respiratory pump's junction the pump drive alone and the skin junction the sudomotor command alone. Norepinephrine answers the sympathetic traffic, whose share is one at every junction, and the constrictor command, whose share is one at the skin junction and zero at every other.
 
 **Drive scale**:
-The nervous card's factor on the breath's rate: its rest, plus the peripheral sensor's deviation and less the central sensor's, each over its width and times its gain. It is one in the admitted beat's mean, since admission solves each set point to its sensor's mean over the beat. In non-REM sleep the wake drive leaves its rest and each gain falls by the gain's fall. Gains of zero hold it at its rest, less the wake drive asleep, exactly. Only the breath's phase reads it.
+The nervous card's factor on the breath's ventilation: its rest, plus the peripheral sensor's deviation and less the central sensor's, each over its width and times its gain. It is one in the admitted beat's mean, since admission solves each set point to its sensor's mean over the beat. In non-REM sleep the wake drive leaves its rest and each gain is scaled by one less the gain's fall. Gains of zero hold it at its rest, less the wake drive asleep, exactly. It splits into a rate factor and a depth factor whose product it is. The breath's phase reads the rate factor, and the breath's start and each breath edge sample the drive scale twice: for the depth factor that sets the pump drive's peak through the breath, and for the ventilation scale.
+
+**Rate factor**:
+The share of the drive scale that moves the breath's rate: the breath's phase advances at the breath's rate times it. By research 23's ranges form, after Clark and von Euler 1972, it stays at one up to the bend and rises above it: `R(C) = smooth_max(1, C / D_2(C), w)` with `D_2(C) = (a + sqrt(a^2 + 4 (b - a) C)) / 2`. The bend `b`, the intercept `a` and the width `w` are parameters of the nervous card, each a model default. At a drive scale of one it is exactly one.
+
+**Depth factor**:
+The drive scale over its rate factor, `D(C) = C / R(C)`, the share that moves the breath's depth. Up to the bend it carries the whole drive scale. The breath's start and each breath edge latch the pump drive's peak at the packet's peak times it, so one breath rises toward one peak. A peak that read it at the instant would put the path from the gases to the pump's pressure in the solver's largest block. It reaches the tidal volume through the receptor's effect at the respiratory pump's junction, which is not linear in the peak.
+
+**Ventilation scale**:
+The drive scale as NS emits it on arrow 86, beside the mixing share, for the lining's feed. A latch takes the drive scale at the breath's start and at each breath edge, so the lining's read closes no loop through the drive scale and no row joins the solver's largest block. The ventilation scale is a memory that follows the latch, because no algebraic law may read a latch a firing writes. It follows at the speed the resting breath settles at, a model default with no source. The packet starts the latch and the scale at one, so the body admits at the resting feed, and the scale stays one while the drive scale holds at one.
 
 **Central sensor**:
 The acidity blood chemistry states in the brain bed's plasma, read at the central chemoreceptor. Acidity under its set point raises the drive scale.

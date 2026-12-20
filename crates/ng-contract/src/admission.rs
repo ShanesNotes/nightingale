@@ -1950,21 +1950,6 @@ impl InitializationSystem<'_> {
         let inconsistent = |row| InitializationFailure::Inconsistent { row };
         let body_row = |at: usize| AdmissionRow::Body(rows[at].id());
         let values = self.values(workspace);
-        let periodic_setters = self.interval.is_some() && !self.body.layout.setters.is_empty();
-        if periodic_setters {
-            self.settled(workspace)?;
-        }
-        for (leg, _) in workspace.legs.iter().enumerate() {
-            for &row in &self.body.layout.latched {
-                let expected = self.latch_start(workspace, leg, row, &values)?;
-                for &stage in self.stage_list() {
-                    let actual = workspace.unknowns[self.slots(leg, stage).start + row.index()];
-                    if !((actual == 0.0 && expected == 0.0) || actual.to_bits() == expected.to_bits()) {
-                        return Err(inconsistent(AdmissionRow::Body(row)));
-                    }
-                }
-            }
-        }
         let size = rows.len();
         let unknowns = &workspace.unknowns;
         let effects: Vec<bool> = rows.iter().map(receptor_effect).collect();
@@ -1984,6 +1969,21 @@ impl InitializationSystem<'_> {
             {
                 let (key, binding) = (fit.key, fit.binding);
                 return Err(AdmissionError::ParameterOutsideSet { key, binding }.into());
+            }
+        }
+        let periodic_setters = self.interval.is_some() && !self.body.layout.setters.is_empty();
+        if periodic_setters {
+            self.settled(workspace)?;
+        }
+        for (leg, _) in workspace.legs.iter().enumerate() {
+            for &row in &self.body.layout.latched {
+                let expected = self.latch_start(workspace, leg, row, &values)?;
+                for &stage in self.stage_list() {
+                    let actual = workspace.unknowns[self.slots(leg, stage).start + row.index()];
+                    if !((actual == 0.0 && expected == 0.0) || actual.to_bits() == expected.to_bits()) {
+                        return Err(inconsistent(AdmissionRow::Body(row)));
+                    }
+                }
             }
         }
         let mut worst: Option<(AdmissionRow, f64)> = None;

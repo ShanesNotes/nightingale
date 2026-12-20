@@ -79,6 +79,7 @@ struct Case {
     rest_drive: f64,
     share_fall: f64,
     upright: bool,
+    ventilation_scale: f64,
     bound_from_vesicle: f64,
 }
 
@@ -100,6 +101,7 @@ const AT_REST: Case = Case {
     rest_drive: 0.0,
     share_fall: 1.0,
     upright: false,
+    ventilation_scale: 1.0,
     bound_from_vesicle: 0.0,
 };
 
@@ -339,7 +341,7 @@ fn room_share(unit: Case) -> f64 {
 }
 
 fn fed(unit: Case) -> f64 {
-    unit.mixing * unit.ventilation / 2.0 * (VAPOUR / DRY - room_share(unit))
+    unit.mixing * unit.ventilation / 2.0 * unit.ventilation_scale * (VAPOUR / DRY - room_share(unit))
 }
 
 fn lining(unit: Case, volume: f64, water: f64) -> f64 {
@@ -409,6 +411,10 @@ fn packet(body: &CompiledBody, unit: Case) -> Result<ParameterPacket<SyntheticFi
         ("ns.drive-peak", DRIVE[2]),
         ("ns.rest-drive", unit.rest_drive),
         ("ns.rest-share", 1.0),
+        ("ns.unit", 1.0),
+        ("ns.breath-split-bend", 1.5),
+        ("ns.breath-split-intercept", 0.0),
+        ("ns.breath-split-width", 6.7e-9),
     ] {
         set::<Dimensionless>(p, key, value)?;
     }
@@ -497,12 +503,16 @@ fn packet(body: &CompiledBody, unit: Case) -> Result<ParameterPacket<SyntheticFi
             }
         }
         RowKind::Memory(slot) if slot.law.local == "mixing share" => unit.initial_mixing_share,
+        RowKind::Memory(slot) if slot.law.local == "latched drive scale" => unit.ventilation_scale,
+        RowKind::Memory(slot) if slot.law.local == "ventilation scale" => unit.ventilation_scale,
+        RowKind::Memory(slot) if slot.law.local == "latched drive peak" => DRIVE[2],
         RowKind::Memory(slot) if slot.law.local == "pump drive" => unit.rest_drive,
         RowKind::Memory(slot) if slot.law.local == "breath work memory" => stated_work(unit),
         RowKind::Algebraic(slot) if slot.law.local == "chest wall rest volume" => unit.rests[1],
         RowKind::Algebraic(slot) if slot.law.local == "pump_force" => rest_force(unit),
         RowKind::Algebraic(slot) if slot.law.owner == Receptor::CARD => effect(unit.rest_drive),
         RowKind::Algebraic(slot) if slot.law.local == "mixing_share" => unit.initial_mixing_share,
+        RowKind::Algebraic(slot) if slot.law.local == "ventilation_scale" => unit.ventilation_scale,
         RowKind::Algebraic(slot) if slot.law.local == "work_of_breathing" => stated_work(unit),
         RowKind::Algebraic(slot) if slot.law.local == "drive scale" => 1.0,
         RowKind::Memory(_) | RowKind::Algebraic(_) => 0.0,
@@ -1100,6 +1110,59 @@ fn in_a_room_wetter_than_the_lung_the_lining_returns_water_to_the_interstitium()
     assert!(
         form < 0.0 && close(moved, form, INTEGRAL_SLACK),
         "in the wetter room the lining moved {moved} by its first step past one second, its form's integral {form}"
+    );
+    Ok(())
+}
+
+/// At rest the lining feeds the alveolar ventilation the breath is fitted to times the saturated vapour share less
+/// the room's water share. The extent over the first second is pinned bit for bit, so a change to the feed's
+/// arithmetic at rest shows here. The ventilation scale starts at one and stays there, and a product with exactly
+/// one keeps a finite value's bits, so the scale leaves every bit of this extent.
+#[test]
+fn at_rest_the_lining_keeps_every_bit_of_its_first_seconds_extent() -> Result<(), InitializationFailure> {
+    let moved = run(AT_REST, 1, |body, session| {
+        let at = session.record().accepted().time().nanoseconds();
+        extents(&session, &every_column(body), at)[lining_column(body).index()]
+    })?;
+    assert!(
+        moved.to_bits() == 0x402f_059c_dd67_e8cb,
+        "over its first second the lining moved {moved} ({:016x})",
+        moved.to_bits()
+    );
+    Ok(())
+}
+
+/// Arrow 86's ventilation scale multiplies the feed alone. This breath rests, so no firing moves the latch, and with
+/// the latch and the scale both started at 1.5 the scale stays there: the lining feeds `1.5 q` and draws as it does
+/// at a scale of one, so once settled it moves `(1.5 q + k V (σ - s_A)) / v_w` a second, with `s_A` the closed
+/// form's share for that feed.
+#[test]
+fn the_lining_feeds_the_resting_feed_times_the_ventilation_scale() -> Result<(), InitializationFailure> {
+    let unit = Case {
+        ventilation_scale: 1.5,
+        ..AT_REST
+    };
+    let [_, alveolar] = water_closed_form(unit);
+    let volume = alveolar_volume(unit);
+    let form = lining(unit, volume, alveolar * volume / WATER_VOLUME) / WATER_VOLUME;
+    let (scale, moved) = run(unit, SETTLED, |body, session| {
+        let columns = every_column(body);
+        let reached = |session: &Session<'_, Running>| {
+            let at = session.record().accepted().time().nanoseconds();
+            (at, extents(session, &columns, at)[lining_column(body).index()])
+        };
+        let first = reached(&session);
+        let session = run_until(session, SimTime::from_ns(first.0 + SECOND))
+            .unwrap_or_else(|stopped| panic!("{:?}", stopped.fault()));
+        let last = reached(&session);
+        let seconds = (last.0 - first.0) as f64 / SECOND as f64;
+        let scale = now(&session, algebraic(body, "ventilation_scale"));
+        (scale, (last.1 - first.1) / seconds)
+    })?;
+    assert_eq!(scale, unit.ventilation_scale, "arrow 86's ventilation scale");
+    assert!(
+        close(moved, form, TOLERANCE),
+        "at a ventilation scale of 1.5 the lining moves {moved} a second, its form {form}"
     );
     Ok(())
 }
