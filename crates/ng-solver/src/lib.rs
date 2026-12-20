@@ -2,8 +2,8 @@ use core::num::NonZeroU64;
 use ng_contract::{
     AcceptedStateView, ArithmeticProfile, CoupledProblem, CoupledSolver, DeclaredResolution, Digest,
     EngineFaultKind, ErrorScales, EvaluationScratch, Factors, Increment, Measure, MethodHistory,
-    NumericalRefusal, Ratio, RowKind, SolveWorkspace, SparseView, StageEvaluation, StageJacobian,
-    StageScheme, StageSet, StageTime, StepProposal, StepTicket, TrialFailure, eliminate,
+    NumericalRefusal, Ratio, SolveWorkspace, SparseView, StageEvaluation, StageJacobian, StageScheme,
+    StageSet, StageTime, StepProposal, StepTicket, TrialFailure, eliminate,
 };
 
 const ABSOLUTE: f64 = 0.1;
@@ -161,10 +161,14 @@ struct Linear<'b> {
 impl Linear<'_> {
     fn solve_into(&self, residuals: &[f64], out: &mut Vec<f64>) -> bool {
         if let Some(factors) = &self.factors {
-            out.clear();
-            out.extend_from_slice(residuals);
+            if out.len() == residuals.len() {
+                out.copy_from_slice(residuals);
+            } else {
+                out.clear();
+                out.extend_from_slice(residuals);
+            }
             factors.solve(out);
-            if out.iter().all(|change| change.is_finite()) {
+            if out.iter().fold(true, |ok, change| ok & change.is_finite()) {
                 return true;
             }
         }
@@ -375,11 +379,10 @@ struct Stages<'a, 'p> {
 }
 impl<'a, 'p> Stages<'a, 'p> {
     fn new(problem: &'a CoupledProblem<'p>, ticket: &'a StepTicket, tolerance: f64) -> Self {
-        let rows = problem.body().rows();
         Self {
             problem,
             ticket,
-            differential_end: rows.partition_point(|row| !matches!(row.kind(), RowKind::Algebraic(_))),
+            differential_end: problem.differential_rows(),
             tolerance,
         }
     }
@@ -568,21 +571,46 @@ impl<'a, 'p> Stages<'a, 'p> {
         self.problem.evaluate(&workspace.point(time))
     }
 
+    #[cfg(test)]
     fn linearized(
         &self,
         workspace: &SolveWorkspace,
         time: StageTime<'_>,
         span_ns: u64,
     ) -> Result<Linear<'p>, TrialFailure> {
-        let jacobian = self
-            .problem
-            .linearize_stage(&workspace.point(time), self.ticket.shift(span_ns)?)?;
-        let factors = jacobian.factor().ok();
-        Ok(Linear {
-            per_second: NANOSECONDS_PER_SECOND / span_ns as f64,
-            jacobian,
-            factors,
-        })
+        let mut linear = None;
+        let mut eval = self.problem.evaluation_scratch();
+        self.linearized_into(workspace, time, span_ns, &mut linear, &mut eval)?;
+        Ok(linear.expect("built above"))
+    }
+
+    fn linearized_into(
+        &self,
+        workspace: &SolveWorkspace,
+        time: StageTime<'_>,
+        span_ns: u64,
+        linear: &mut Option<Linear<'p>>,
+        eval_scratch: &mut EvaluationScratch,
+    ) -> Result<(), TrialFailure> {
+        let shift = self.ticket.shift(span_ns)?;
+        let point = workspace.point(time);
+        let per_second = NANOSECONDS_PER_SECOND / span_ns as f64;
+        if let Some(held) = linear {
+            held.factors = None;
+            self.problem
+                .relinearize_stage_in(&point, shift, &mut held.jacobian, eval_scratch)?;
+            held.per_second = per_second;
+            held.factors = held.jacobian.factor().ok();
+        } else {
+            let jacobian = self.problem.linearize_stage_in(&point, shift, eval_scratch)?;
+            let factors = jacobian.factor().ok();
+            *linear = Some(Linear {
+                per_second,
+                jacobian,
+                factors,
+            });
+        }
+        Ok(())
     }
 
     /// The correction at a shift the factored Jacobian was not built at, by GMRES with that factorization as the
@@ -721,22 +749,42 @@ impl<'a, 'p> Stages<'a, 'p> {
         scratch.before.copy_from_slice(workspace.unknowns_mut());
         let mut share = 1.0;
         loop {
-            for ((unknown, &was), &change) in workspace
-                .unknowns_mut()
-                .iter_mut()
-                .zip(&scratch.before)
-                .zip(&scratch.correction)
-            {
-                *unknown = was - share * change;
-            }
-            for (((tangent, &was), &change), &then) in workspace
-                .derivative_mut()
-                .iter_mut()
-                .zip(&scratch.before)
-                .zip(&scratch.correction)
-                .zip(from)
-            {
-                *tangent = ((was - share * change) - then) * per_second;
+            if share == 1.0 {
+                for ((unknown, &was), &change) in workspace
+                    .unknowns_mut()
+                    .iter_mut()
+                    .zip(&scratch.before)
+                    .zip(&scratch.correction)
+                {
+                    *unknown = was - change;
+                }
+                for (((tangent, &was), &change), &then) in workspace
+                    .derivative_mut()
+                    .iter_mut()
+                    .zip(&scratch.before)
+                    .zip(&scratch.correction)
+                    .zip(from)
+                {
+                    *tangent = ((was - change) - then) * per_second;
+                }
+            } else {
+                for ((unknown, &was), &change) in workspace
+                    .unknowns_mut()
+                    .iter_mut()
+                    .zip(&scratch.before)
+                    .zip(&scratch.correction)
+                {
+                    *unknown = was - share * change;
+                }
+                for (((tangent, &was), &change), &then) in workspace
+                    .derivative_mut()
+                    .iter_mut()
+                    .zip(&scratch.before)
+                    .zip(&scratch.correction)
+                    .zip(from)
+                {
+                    *tangent = ((was - share * change) - then) * per_second;
+                }
             }
             self.hold_latches(workspace, from);
             match self
@@ -779,7 +827,7 @@ impl<'a, 'p> Stages<'a, 'p> {
                 return Ok(evaluation);
             }
             if linear.is_none() {
-                *linear = Some(self.linearized(workspace, time, span_ns)?);
+                self.linearized_into(workspace, time, span_ns, linear, &mut scratch.eval)?;
                 (rebuilds, built_here) = (rebuilds + 1, true);
             }
             let held = linear.as_ref().expect("built above");
@@ -794,7 +842,7 @@ impl<'a, 'p> Stages<'a, 'p> {
             let rebuild = !built_here && rebuilds < REBUILDS;
             if !solved {
                 if rebuild {
-                    *linear = Some(self.linearized(workspace, time, span_ns)?);
+                    self.linearized_into(workspace, time, span_ns, linear, &mut scratch.eval)?;
                     (rebuilds, built_here) = (rebuilds + 1, true);
                     continue;
                 }
@@ -803,7 +851,7 @@ impl<'a, 'p> Stages<'a, 'p> {
             let size = self.norm(&scratch.correction, workspace.unknowns_mut(), &scratch.sizes);
             let stalled = size >= 0.5 * last;
             if rebuild && stalled {
-                *linear = Some(self.linearized(workspace, time, span_ns)?);
+                self.linearized_into(workspace, time, span_ns, linear, &mut scratch.eval)?;
                 (rebuilds, built_here) = (rebuilds + 1, true);
                 continue;
             }
@@ -1037,6 +1085,144 @@ mod tests {
                 },
             );
         }
+    }
+
+    #[test]
+    fn relinearize_stage_in_replaces_body_across_different_problem_sizes() {
+        let core = Core::new(SPAN);
+        let admit = |body: &CompiledBody, packet: ParameterPacket<SyntheticFixture>| {
+            let resolution = core.resolution();
+            let port = BoundaryPort::new(Vec::new()).expect("a port");
+            let request = InitializationRequest::at(SimTime::from_ns(0));
+            let system = body
+                .initialization(body.bind(packet).expect("bound"), port, request)
+                .expect("a system");
+            let start = MethodHistory::new(resolution.policy(), SimTime::from_ns(0), Vec::new());
+            let guess = system.workspace();
+            let revision = system.admit(guess, start).expect("admitted");
+            let seed = Seed::new([1, 2, 3, 4]);
+            let identity = RunIdentity::new(body.model_hash(), revision.packet_hash(), seed, resolution);
+            (identity, revision.into_parts())
+        };
+        let (chain_body, chain_packet) = chain();
+        let (flat_body, flat_packet) = flat_near_its_root(1.0);
+        let (chain_id, chain_parts) = admit(&chain_body, chain_packet);
+        let (flat_id, flat_parts) = admit(&flat_body, flat_packet);
+        let chain_view = AcceptedStateView::new(
+            chain_parts.time,
+            &chain_parts.state,
+            &chain_parts.continuation,
+            &chain_parts.dense,
+        );
+        let flat_view = AcceptedStateView::new(
+            flat_parts.time,
+            &flat_parts.state,
+            &flat_parts.continuation,
+            &flat_parts.dense,
+        );
+        let chain_problem = CoupledProblem::new(
+            &chain_body,
+            chain_parts.parameters(),
+            &chain_id,
+            chain_view,
+            Digest::of_canonical(b"relinearize cross-problem"),
+        );
+        let flat_problem = CoupledProblem::new(
+            &flat_body,
+            flat_parts.parameters(),
+            &flat_id,
+            flat_view,
+            Digest::of_canonical(b"relinearize single-row"),
+        );
+        chain_parts
+            .pending
+            .attempt(&chain_problem, Attempt::First { span_ns: SPAN }, |chain_ticket| {
+                let mut chain_scratch = chain_problem.evaluation_scratch();
+                let mut stage_jac = chain_problem.linearize_stage_in(
+                    &chain_problem
+                        .workspace()
+                        .point(chain_ticket.at(chain_ticket.length_ns())?),
+                    chain_ticket.shift(chain_ticket.length_ns())?,
+                    &mut chain_scratch,
+                )?;
+                flat_parts
+                    .pending
+                    .attempt(&flat_problem, Attempt::First { span_ns: SPAN }, |flat_ticket| {
+                        let ws = flat_problem.workspace();
+                        let point = ws.point(flat_ticket.at(flat_ticket.length_ns())?);
+                        let shift = flat_ticket.shift(flat_ticket.length_ns())?;
+                        let expected = flat_problem.linearize_stage(&point, shift)?;
+                        let expected_bits = expected
+                            .view()
+                            .values()
+                            .iter()
+                            .map(|v| v.to_bits())
+                            .collect::<Vec<_>>();
+                        let mut flat_scratch = flat_problem.evaluation_scratch();
+                        flat_problem.relinearize_stage_in(
+                            &point,
+                            shift,
+                            &mut stage_jac,
+                            &mut flat_scratch,
+                        )?;
+                        assert_eq!(stage_jac.view().row_offsets(), expected.view().row_offsets());
+                        assert_eq!(stage_jac.view().columns(), expected.view().columns());
+                        let got_bits = stage_jac
+                            .view()
+                            .values()
+                            .iter()
+                            .map(|v| v.to_bits())
+                            .collect::<Vec<_>>();
+                        assert_eq!(got_bits, expected_bits);
+                        Ok((core.solve(&flat_problem, flat_ticket)?.verify(&flat_problem)?, ()))
+                    })
+                    .expect("flat verified");
+                Ok((
+                    core.solve(&chain_problem, chain_ticket)?.verify(&chain_problem)?,
+                    (),
+                ))
+            })
+            .expect("chain verified");
+    }
+
+    #[test]
+    fn relinearize_stage_in_preserves_prior_jacobian_on_error() {
+        attempted(
+            flat_near_its_root(1.0),
+            Digest::of_canonical(b"relinearize error preserves prior"),
+            |problem, ticket| {
+                let mut ws = problem.workspace();
+                let shift = ticket.shift(ticket.length_ns())?;
+                let mut scratch = problem.evaluation_scratch();
+                let mut stage_jac = problem.linearize_stage_in(
+                    &ws.point(ticket.at(ticket.length_ns())?),
+                    shift,
+                    &mut scratch,
+                )?;
+                let before = stage_jac
+                    .view()
+                    .values()
+                    .iter()
+                    .map(|v| v.to_bits())
+                    .collect::<Vec<_>>();
+                ws.unknowns_mut()[0] = f64::MAX;
+                let err = problem.relinearize_stage_in(
+                    &ws.point(ticket.at(ticket.length_ns())?),
+                    shift,
+                    &mut stage_jac,
+                    &mut scratch,
+                );
+                assert!(err.is_err());
+                let after = stage_jac
+                    .view()
+                    .values()
+                    .iter()
+                    .map(|v| v.to_bits())
+                    .collect::<Vec<_>>();
+                assert_eq!(after, before);
+                Ok(())
+            },
+        );
     }
 
     #[test]

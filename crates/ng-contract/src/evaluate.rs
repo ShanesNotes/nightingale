@@ -95,6 +95,16 @@ fn is_finite_fp(value: f64) -> bool {
 }
 
 #[inline(always)]
+fn all_finite_2(v: [f64; 2]) -> bool {
+    is_finite_fp(v[0]) & is_finite_fp(v[1])
+}
+
+#[inline(always)]
+fn all_pos_finite_2(v: [f64; 2]) -> bool {
+    (v[0] > 0.0 && v[0] < f64::INFINITY) & (v[1] > 0.0 && v[1] < f64::INFINITY)
+}
+
+#[inline(always)]
 fn all_finite_4(v: [f64; 4]) -> bool {
     is_finite_fp(v[0]) & is_finite_fp(v[1]) & is_finite_fp(v[2]) & is_finite_fp(v[3])
 }
@@ -259,8 +269,6 @@ struct FastGeneral {
     steps_end: u32,
     raw_steps_start: u32,
     raw_steps_end: u32,
-    bwd_start: u32,
-    bwd_end: u32,
     bwd_fast_start: u32,
     bwd_fast_end: u32,
     param_start: u32,
@@ -336,11 +344,19 @@ struct TransportBatch {
     flow: u16,
     from_water: u16,
     to_water: u16,
+    mode_var: u16,
+    mode_val: u16,
     water_col: u32,
     water_j_from_flow: u32,
     water_j_to_flow: u32,
     solutes_start: u32,
     solutes_end: u32,
+}
+impl TransportBatch {
+    #[inline(always)]
+    fn holds(&self, modes: &[usize]) -> bool {
+        self.mode_var == u16::MAX || modes[usize::from(self.mode_var)] == usize::from(self.mode_val)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -350,10 +366,64 @@ enum FastOp {
 }
 
 #[derive(Clone, Copy)]
+enum StageUnfusedOp {
+    Batch(u32),
+    CopyUnknownToCol(u16, u16),
+    CopyParamToCol(u16, u16),
+    AddUnknownToRow(u16, u16),
+    AddParamToRow(u16, u16),
+    Single(u32),
+}
+
+#[derive(Clone, Copy)]
+enum QuadStore {
+    Columns([u16; 4]),
+    RowsUnrectified([u16; 4]),
+    RowsRectified([u16; 4]),
+    Mixed([FastTarget; 4]),
+}
+
+#[derive(Clone, Copy)]
+enum PairStore {
+    Columns([u16; 2]),
+    RowsUnrectified([u16; 2]),
+    RowsRectified([u16; 2]),
+    Mixed([FastTarget; 2]),
+}
+
+#[derive(Clone, Copy)]
+enum ResidualColOp {
+    NegPos(u16, u16),
+    PosNeg(u16, u16),
+    Neg(u16),
+    Pos(u16),
+    General(u32),
+}
+
+#[derive(Clone, Copy)]
 enum StageFusedOp {
     Batch(u32),
     Single(u32),
-    ColumnResidual(u32),
+    ColNegPos(u32, u16, u16),
+    ColPosNeg(u32, u16, u16),
+    ColumnGeneral(u32),
+}
+
+#[derive(Clone, Copy)]
+enum JacFastOp {
+    Batch(u32),
+    QuadRowPos { off: u32, entry_start: u32, n_unk: u8 },
+    QuadRowNeg { off: u32, entry_start: u32, n_unk: u8 },
+    QuadColNegPos { off: u32, entry_start: u32, n_unk: u8 },
+    QuadColPosNeg { off: u32, entry_start: u32, n_unk: u8 },
+    QuadColNeg { off: u32, entry_start: u32, n_unk: u8 },
+    QuadColPos { off: u32, entry_start: u32, n_unk: u8 },
+    QuadColGeneral(u32),
+    ConstColNegPos(u32, u32),
+    ConstColPosNeg(u32, u32),
+    ConstRowPos(u32),
+    ConstRowNeg(u32),
+    Single(u32),
 }
 
 #[derive(Clone, Copy)]
@@ -374,7 +444,35 @@ struct FastQuad {
     other_slots_end: u32,
     other_bounds_start: u32,
     targets: [FastTarget; 4],
+    store: QuadStore,
     jac_slope_offsets: [u32; 4],
+    output: u8,
+    jac_output: u8,
+    bwd_max_slot: u8,
+    pub_safe: bool,
+    jac_safe: bool,
+}
+
+#[derive(Clone, Copy)]
+struct FastPair {
+    steps_start: u32,
+    steps_end: u32,
+    raw_steps_start: u32,
+    raw_steps_end: u32,
+    bwd_fast_start: u32,
+    bwd_fast_end: u32,
+    param_slots_start: u32,
+    param_slots_end: u32,
+    param_indices_start: u32,
+    unknown_slots_start: u32,
+    unknown_slots_end: u32,
+    unknown_indices_start: u32,
+    other_slots_start: u32,
+    other_slots_end: u32,
+    other_bounds_start: u32,
+    targets: [FastTarget; 2],
+    store: PairStore,
+    jac_slope_offsets: [u32; 2],
     output: u8,
     jac_output: u8,
     bwd_max_slot: u8,
@@ -390,18 +488,24 @@ struct FastTape {
     batch_solutes: Vec<TransportSolute>,
     batch_solutes_jac: Vec<TransportSoluteJac>,
     ops: Vec<FastOp>,
-    fused_prefix_terms: usize,
+    fused_prefix_cols: usize,
     fused_stage: bool,
     stage_quads: Vec<FastQuad>,
+    stage_pairs: Vec<FastPair>,
     quad_param_slots: Vec<u8>,
     quad_param_indices: Vec<[u16; 4]>,
     quad_unknown_slots: Vec<u8>,
     quad_unknown_indices: Vec<[u16; 4]>,
     quad_other_slots: Vec<u8>,
     quad_other_bounds: Vec<[Bound; 4]>,
-    stage_prefix_singles: Vec<u32>,
+    pair_param_indices: Vec<[u16; 2]>,
+    pair_unknown_indices: Vec<[u16; 2]>,
+    pair_other_bounds: Vec<[Bound; 2]>,
+    residual_col_ops: Vec<ResidualColOp>,
+    stage_prefix_ops: Vec<StageUnfusedOp>,
     stage_fused_ops: Vec<StageFusedOp>,
-    stage_unfused_ops: Vec<FastOp>,
+    stage_unfused_ops: Vec<StageUnfusedOp>,
+    jac_ops: Vec<JacFastOp>,
     in_pub_quad: Vec<bool>,
     jac_quad_offset: Vec<u32>,
     jac_quad_slopes_len: usize,
@@ -410,7 +514,6 @@ struct FastTape {
     steps: Vec<(u8, FastInstr)>,
     jac_steps: Vec<(u8, FastInstr)>,
     hoisted_steps: Vec<(u8, HoistedOp)>,
-    bwd_steps: Vec<(u32, Instr)>,
     bwd_fast_steps: Vec<(u8, FastInstr)>,
     parameters: Vec<(u8, u16)>,
     unknowns: Vec<(u8, u16)>,
@@ -972,10 +1075,9 @@ impl Tape {
         let mut generals = Vec::new();
         let mut parameters = Vec::new();
         let mut unknowns = Vec::new();
-        let mut bwd_steps = Vec::new();
         let mut bwd_fast_steps = Vec::new();
         type BwdKey = (usize, Vec<u8>);
-        let mut bwd_cache: BTreeMap<BwdKey, (u32, u32, u32, u32, u8)> = BTreeMap::new();
+        let mut bwd_cache: BTreeMap<BwdKey, (u32, u32, u8)> = BTreeMap::new();
         let mut judged_ops = Vec::with_capacity(self.judged_total);
         let mut judged_ranges = if self.judged_total > 0 {
             Vec::with_capacity(layout.instances.len())
@@ -1070,7 +1172,7 @@ impl Tape {
                     unknowns.push((s, index as u16));
                 }
                 let unknown_end = unknowns.len() as u32;
-                let (bwd_start, bwd_end, bwd_fast_start, bwd_fast_end, bwd_max_slot) =
+                let (bwd_fast_start, bwd_fast_end, bwd_max_slot) =
                     *bwd_cache.entry((pid, u_slots.clone())).or_insert_with(|| {
                         let mut dep = [false; STACK_SLOTS];
                         let mut max_slot = jac_output;
@@ -1089,22 +1191,14 @@ impl Tape {
                             }
                             mark_fast_operands(instr, &mut live);
                         }
-                        let bs = bwd_steps.len() as u32;
                         let bfs = bwd_fast_steps.len() as u32;
                         for &(slot, instr) in j_steps {
                             if live[usize::from(slot)] && dep[usize::from(slot)] {
                                 max_slot = max_slot.max(slot).max(fast_instr_max_operand(instr));
-                                bwd_steps.push((u32::from(slot), fast_to_instr(instr)));
                                 bwd_fast_steps.push((slot, instr));
                             }
                         }
-                        (
-                            bs,
-                            bwd_steps.len() as u32,
-                            bfs,
-                            bwd_fast_steps.len() as u32,
-                            max_slot,
-                        )
+                        (bfs, bwd_fast_steps.len() as u32, max_slot)
                     });
                 let other_range = &self.instances[at].others;
                 let general_at = generals.len() as u32;
@@ -1113,8 +1207,6 @@ impl Tape {
                     steps_end: run_end,
                     raw_steps_start: jac_start,
                     raw_steps_end: jac_end,
-                    bwd_start,
-                    bwd_end,
                     bwd_fast_start,
                     bwd_fast_end,
                     param_start,
@@ -1188,8 +1280,7 @@ impl Tape {
             let inst = instances[at];
             let no_judged =
                 |idx: usize| self.judged_total == 0 || judged_ranges[idx].start == judged_ranges[idx].end;
-            if inst.mode_var == u16::MAX
-                && !layout.instances[at].rectified
+            if !layout.instances[at].rectified
                 && !has_validity[at]
                 && no_judged(at)
                 && let FastKind::ReadUnknown(flow) = inst.kind
@@ -1197,11 +1288,13 @@ impl Tape {
                 && let Some((from_water, to_water, water_swapped)) = unit_pair(water_col.index())
                 && self.entries(at).len() == 2
             {
+                let (b_mvar, b_mval) = (inst.mode_var, inst.mode_val);
                 let solutes_start = batch_solutes.len() as u32;
                 let mut next = at + 1;
                 while next < layout.instances.len() {
                     let s_inst = instances[next];
-                    if s_inst.mode_var == u16::MAX
+                    if s_inst.mode_var == b_mvar
+                        && s_inst.mode_val == b_mval
                         && !layout.instances[next].rectified
                         && !has_validity[next]
                         && no_judged(next)
@@ -1264,6 +1357,8 @@ impl Tape {
                         flow,
                         from_water,
                         to_water,
+                        mode_var: b_mvar,
+                        mode_val: b_mval,
                         water_col: water_col.index() as u32,
                         water_j_from_flow,
                         water_j_to_flow,
@@ -1289,12 +1384,31 @@ impl Tape {
             }
             *range = start..term_at;
         }
+        let mut residual_col_ops = Vec::with_capacity(layout.columns.len());
+        for (col_idx, col) in layout.columns.iter().enumerate() {
+            let op = match *col.terms.as_slice() {
+                [(r0, -1), (r1, 1)]
+                    if u16::try_from(r0.index()).is_ok() && u16::try_from(r1.index()).is_ok() =>
+                {
+                    ResidualColOp::NegPos(r0.index() as u16, r1.index() as u16)
+                }
+                [(r0, 1), (r1, -1)]
+                    if u16::try_from(r0.index()).is_ok() && u16::try_from(r1.index()).is_ok() =>
+                {
+                    ResidualColOp::PosNeg(r0.index() as u16, r1.index() as u16)
+                }
+                [(r0, -1)] if u16::try_from(r0.index()).is_ok() => ResidualColOp::Neg(r0.index() as u16),
+                [(r0, 1)] if u16::try_from(r0.index()).is_ok() => ResidualColOp::Pos(r0.index() as u16),
+                _ => ResidualColOp::General(col_idx as u32),
+            };
+            residual_col_ops.push(op);
+        }
         let fused_start_op = ops
             .iter()
-            .position(|op| matches!(op, FastOp::Batch(_)))
+            .position(|&op| matches!(op, FastOp::Batch(b) if batches[b as usize].mode_var == u16::MAX))
             .unwrap_or(ops.len());
         let mut fused_stage = false;
-        let mut fused_prefix_terms = 0;
+        let mut fused_prefix_cols = 0;
         if self.contiguous_rows && fused_start_op < ops.len() {
             let first_batch = match ops[fused_start_op] {
                 FastOp::Batch(b) => batches[b as usize],
@@ -1307,7 +1421,7 @@ impl Tape {
                 match op {
                     FastOp::Batch(b) => {
                         let batch = batches[b as usize];
-                        if batch.water_col as usize != next_col {
+                        if batch.mode_var != u16::MAX || batch.water_col as usize != next_col {
                             ok = false;
                             break;
                         }
@@ -1347,10 +1461,16 @@ impl Tape {
                         Target::Column(col) => col.index() < first_col,
                         Target::Row(_) => true,
                     },
-                    FastOp::Batch(_) => false,
+                    FastOp::Batch(b) => {
+                        let batch = batches[b as usize];
+                        (batch.water_col as usize) < first_col
+                            && batch_solutes[batch.solutes_start as usize..batch.solutes_end as usize]
+                                .iter()
+                                .all(|s| (s.col as usize) < first_col)
+                    }
                 });
                 if prefix_ok {
-                    fused_prefix_terms = col_term_ranges[first_col].start as usize;
+                    fused_prefix_cols = first_col;
                     fused_stage = true;
                 }
             }
@@ -1406,19 +1526,24 @@ impl Tape {
                 .push(at);
         }
         let mut stage_quads = Vec::new();
+        let mut stage_pairs = Vec::new();
         let mut quad_param_slots = Vec::new();
         let mut quad_param_indices = Vec::new();
         let mut quad_unknown_slots = Vec::new();
         let mut quad_unknown_indices = Vec::new();
         let mut quad_other_slots = Vec::new();
         let mut quad_other_bounds = Vec::new();
+        let mut pair_param_indices = Vec::new();
+        let mut pair_unknown_indices = Vec::new();
+        let mut pair_other_bounds = Vec::new();
         let mut in_stage_quad = vec![false; layout.instances.len()];
         let mut in_pub_quad = vec![false; layout.instances.len()];
         let mut jac_quad_offset = vec![u32::MAX; layout.instances.len()];
         let mut jac_quad_slopes_len = 0_usize;
         for ((_, p_slots, u_slots, o_slots), bucket) in quad_buckets {
-            let (chunks, _) = bucket.as_chunks::<4>();
-            if chunks.is_empty() {
+            let (chunks, rem) = bucket.as_chunks::<4>();
+            let pair = (rem.len() >= 2).then(|| [rem[0], rem[1]]);
+            if chunks.is_empty() && pair.is_none() {
                 continue;
             }
             let param_slots_start = quad_param_slots.len() as u32;
@@ -1467,6 +1592,65 @@ impl Tape {
                         && (self.judged_total == 0 || judged_ranges[at].start == judged_ranges[at].end)
                 });
                 let q_targets = [targets[a0], targets[a1], targets[a2], targets[a3]];
+                let q_store = match q_targets {
+                    [
+                        FastTarget::ColumnUnit(c0),
+                        FastTarget::ColumnUnit(c1),
+                        FastTarget::ColumnUnit(c2),
+                        FastTarget::ColumnUnit(c3),
+                    ] if [c0, c1, c2, c3].into_iter().all(|c| u16::try_from(c).is_ok()) => {
+                        QuadStore::Columns([c0 as u16, c1 as u16, c2 as u16, c3 as u16])
+                    }
+                    [
+                        FastTarget::Row {
+                            index: r0,
+                            rectified: false,
+                            ..
+                        },
+                        FastTarget::Row {
+                            index: r1,
+                            rectified: false,
+                            ..
+                        },
+                        FastTarget::Row {
+                            index: r2,
+                            rectified: false,
+                            ..
+                        },
+                        FastTarget::Row {
+                            index: r3,
+                            rectified: false,
+                            ..
+                        },
+                    ] if [r0, r1, r2, r3].into_iter().all(|r| u16::try_from(r).is_ok()) => {
+                        QuadStore::RowsUnrectified([r0 as u16, r1 as u16, r2 as u16, r3 as u16])
+                    }
+                    [
+                        FastTarget::Row {
+                            index: r0,
+                            rectified: true,
+                            ..
+                        },
+                        FastTarget::Row {
+                            index: r1,
+                            rectified: true,
+                            ..
+                        },
+                        FastTarget::Row {
+                            index: r2,
+                            rectified: true,
+                            ..
+                        },
+                        FastTarget::Row {
+                            index: r3,
+                            rectified: true,
+                            ..
+                        },
+                    ] if [r0, r1, r2, r3].into_iter().all(|r| u16::try_from(r).is_ok()) => {
+                        QuadStore::RowsRectified([r0 as u16, r1 as u16, r2 as u16, r3 as u16])
+                    }
+                    _ => QuadStore::Mixed(q_targets),
+                };
                 let jac_safe = !u_slots.is_empty()
                     && q_targets
                         .iter()
@@ -1503,6 +1687,119 @@ impl Tape {
                     other_slots_end,
                     other_bounds_start,
                     targets: q_targets,
+                    store: q_store,
+                    jac_slope_offsets,
+                    output: gs[0].output,
+                    jac_output: gs[0].jac_output,
+                    bwd_max_slot: gs[0].bwd_max_slot,
+                    pub_safe,
+                    jac_safe,
+                });
+            }
+            if let Some([a0, a1]) = pair {
+                let gs = [a0, a1].map(|at| match instances[at].kind {
+                    FastKind::General(gi) => generals[gi as usize],
+                    _ => unreachable!(),
+                });
+                let param_indices_start = pair_param_indices.len() as u32;
+                for k in 0..p_slots.len() {
+                    pair_param_indices.push([
+                        parameters[gs[0].param_start as usize + k].1,
+                        parameters[gs[1].param_start as usize + k].1,
+                    ]);
+                }
+                let unknown_indices_start = pair_unknown_indices.len() as u32;
+                for k in 0..u_slots.len() {
+                    pair_unknown_indices.push([
+                        unknowns[gs[0].unknown_start as usize + k].1,
+                        unknowns[gs[1].unknown_start as usize + k].1,
+                    ]);
+                }
+                let other_bounds_start = pair_other_bounds.len() as u32;
+                for k in 0..o_slots.len() {
+                    pair_other_bounds.push([
+                        self.others[gs[0].other_start as usize + k].1,
+                        self.others[gs[1].other_start as usize + k].1,
+                    ]);
+                }
+                let pub_safe = [a0, a1].iter().all(|&at| {
+                    !has_validity[at]
+                        && (self.judged_total == 0 || judged_ranges[at].start == judged_ranges[at].end)
+                });
+                let p_targets = [targets[a0], targets[a1]];
+                let p_store = match p_targets {
+                    [FastTarget::ColumnUnit(c0), FastTarget::ColumnUnit(c1)]
+                        if u16::try_from(c0).is_ok() && u16::try_from(c1).is_ok() =>
+                    {
+                        PairStore::Columns([c0 as u16, c1 as u16])
+                    }
+                    [
+                        FastTarget::Row {
+                            index: r0,
+                            rectified: false,
+                            ..
+                        },
+                        FastTarget::Row {
+                            index: r1,
+                            rectified: false,
+                            ..
+                        },
+                    ] if u16::try_from(r0).is_ok() && u16::try_from(r1).is_ok() => {
+                        PairStore::RowsUnrectified([r0 as u16, r1 as u16])
+                    }
+                    [
+                        FastTarget::Row {
+                            index: r0,
+                            rectified: true,
+                            ..
+                        },
+                        FastTarget::Row {
+                            index: r1,
+                            rectified: true,
+                            ..
+                        },
+                    ] if u16::try_from(r0).is_ok() && u16::try_from(r1).is_ok() => {
+                        PairStore::RowsRectified([r0 as u16, r1 as u16])
+                    }
+                    _ => PairStore::Mixed(p_targets),
+                };
+                let jac_safe = !u_slots.is_empty()
+                    && p_targets
+                        .iter()
+                        .all(|t| !matches!(t, FastTarget::ColumnScaled(_)));
+                let mut jac_slope_offsets = [u32::MAX; 2];
+                if jac_safe {
+                    for (lane, &at) in [a0, a1].iter().enumerate() {
+                        let off = jac_quad_slopes_len as u32;
+                        jac_slope_offsets[lane] = off;
+                        jac_quad_offset[at] = off;
+                        jac_quad_slopes_len += u_slots.len();
+                    }
+                }
+                for &at in &[a0, a1] {
+                    in_stage_quad[at] = true;
+                    if pub_safe {
+                        in_pub_quad[at] = true;
+                    }
+                }
+                stage_pairs.push(FastPair {
+                    steps_start: gs[0].steps_start,
+                    steps_end: gs[0].steps_end,
+                    raw_steps_start: gs[0].raw_steps_start,
+                    raw_steps_end: gs[0].raw_steps_end,
+                    bwd_fast_start: gs[0].bwd_fast_start,
+                    bwd_fast_end: gs[0].bwd_fast_end,
+                    param_slots_start,
+                    param_slots_end,
+                    param_indices_start,
+                    unknown_slots_start,
+                    unknown_slots_end,
+                    unknown_indices_start,
+                    other_slots_start,
+                    other_slots_end,
+                    other_bounds_start,
+                    targets: p_targets,
+                    store: p_store,
                     jac_slope_offsets,
                     output: gs[0].output,
                     jac_output: gs[0].jac_output,
@@ -1512,15 +1809,56 @@ impl Tape {
                 });
             }
         }
-        let mut stage_prefix_singles = Vec::new();
+        let lower_unfused_op = |op: FastOp, out: &mut Vec<StageUnfusedOp>| match op {
+            FastOp::Batch(b) => out.push(StageUnfusedOp::Batch(b)),
+            FastOp::Single(at_u32) => {
+                let at = at_u32 as usize;
+                if in_stage_quad[at] {
+                    return;
+                }
+                let inst = instances[at];
+                match inst.kind {
+                    FastKind::Zero => match targets[at] {
+                        FastTarget::ColumnUnit(col) if col_writers[col as usize] == 1 => {}
+                        FastTarget::Row { .. } => {}
+                        _ => out.push(StageUnfusedOp::Single(at_u32)),
+                    },
+                    FastKind::ReadUnknown(u) if inst.mode_var == u16::MAX => match targets[at] {
+                        FastTarget::ColumnUnit(col) if u16::try_from(col).is_ok() => {
+                            out.push(StageUnfusedOp::CopyUnknownToCol(u, col as u16));
+                        }
+                        FastTarget::Row {
+                            index,
+                            rectified: false,
+                            ..
+                        } if u16::try_from(index).is_ok() => {
+                            out.push(StageUnfusedOp::AddUnknownToRow(u, index as u16));
+                        }
+                        _ => out.push(StageUnfusedOp::Single(at_u32)),
+                    },
+                    FastKind::ReadParameter(p) if inst.mode_var == u16::MAX => match targets[at] {
+                        FastTarget::ColumnUnit(col) if u16::try_from(col).is_ok() => {
+                            out.push(StageUnfusedOp::CopyParamToCol(p, col as u16));
+                        }
+                        FastTarget::Row {
+                            index,
+                            rectified: false,
+                            ..
+                        } if u16::try_from(index).is_ok() => {
+                            out.push(StageUnfusedOp::AddParamToRow(p, index as u16));
+                        }
+                        _ => out.push(StageUnfusedOp::Single(at_u32)),
+                    },
+                    _ => out.push(StageUnfusedOp::Single(at_u32)),
+                }
+            }
+        };
+        let mut stage_prefix_ops = Vec::new();
         let mut stage_fused_ops = Vec::new();
         let mut stage_unfused_ops = Vec::new();
         if fused_stage {
             for &op in &ops[..fused_start_op] {
-                let FastOp::Single(at) = op else { unreachable!() };
-                if !in_stage_quad[at as usize] {
-                    stage_prefix_singles.push(at);
-                }
+                lower_unfused_op(op, &mut stage_prefix_ops);
             }
             for &op in &ops[fused_start_op..] {
                 match op {
@@ -1532,7 +1870,12 @@ impl Tape {
                                 FastTarget::ColumnScaled(col) => col.index() as u32,
                                 FastTarget::Row { .. } => unreachable!(),
                             };
-                            stage_fused_ops.push(StageFusedOp::ColumnResidual(col));
+                            let fop = match residual_col_ops[col as usize] {
+                                ResidualColOp::NegPos(a, b) => StageFusedOp::ColNegPos(col, a, b),
+                                ResidualColOp::PosNeg(a, b) => StageFusedOp::ColPosNeg(col, a, b),
+                                _ => StageFusedOp::ColumnGeneral(col),
+                            };
+                            stage_fused_ops.push(fop);
                         } else {
                             stage_fused_ops.push(StageFusedOp::Single(at));
                         }
@@ -1541,9 +1884,101 @@ impl Tape {
             }
         } else {
             for &op in &ops {
-                match op {
-                    FastOp::Single(at) if in_stage_quad[at as usize] => {}
-                    other => stage_unfused_ops.push(other),
+                lower_unfused_op(op, &mut stage_unfused_ops);
+            }
+        }
+        let mut jac_ops = Vec::with_capacity(ops.len());
+        for &op in &ops {
+            match op {
+                FastOp::Batch(b) => jac_ops.push(JacFastOp::Batch(b)),
+                FastOp::Single(at_u32) => {
+                    let at = at_u32 as usize;
+                    let inst = instances[at];
+                    let q_off = jac_quad_offset[at];
+                    if q_off != u32::MAX {
+                        let n_unk_u32 = match inst.kind {
+                            FastKind::General(gi) => {
+                                let g = generals[gi as usize];
+                                g.unknown_end - g.unknown_start
+                            }
+                            _ => unreachable!(),
+                        };
+                        if let Ok(n_unk) = u8::try_from(n_unk_u32) {
+                            let entry_start = self.entry_ranges[at].start;
+                            let jop = match targets[at] {
+                                FastTarget::Row { algebraic: true, .. } => JacFastOp::QuadRowPos {
+                                    off: q_off,
+                                    entry_start,
+                                    n_unk,
+                                },
+                                FastTarget::Row { algebraic: false, .. } => JacFastOp::QuadRowNeg {
+                                    off: q_off,
+                                    entry_start,
+                                    n_unk,
+                                },
+                                FastTarget::ColumnUnit(col) => match residual_col_ops[col as usize] {
+                                    ResidualColOp::NegPos(..) => JacFastOp::QuadColNegPos {
+                                        off: q_off,
+                                        entry_start,
+                                        n_unk,
+                                    },
+                                    ResidualColOp::PosNeg(..) => JacFastOp::QuadColPosNeg {
+                                        off: q_off,
+                                        entry_start,
+                                        n_unk,
+                                    },
+                                    ResidualColOp::Neg(..) => JacFastOp::QuadColNeg {
+                                        off: q_off,
+                                        entry_start,
+                                        n_unk,
+                                    },
+                                    ResidualColOp::Pos(..) => JacFastOp::QuadColPos {
+                                        off: q_off,
+                                        entry_start,
+                                        n_unk,
+                                    },
+                                    ResidualColOp::General(_) => JacFastOp::QuadColGeneral(at_u32),
+                                },
+                                FastTarget::ColumnScaled(_) => unreachable!(),
+                            };
+                            jac_ops.push(jop);
+                        } else {
+                            jac_ops.push(JacFastOp::QuadColGeneral(at_u32));
+                        }
+                        continue;
+                    }
+                    match inst.kind {
+                        FastKind::Zero | FastKind::ReadParameter(_) => {}
+                        FastKind::ReadUnknown(_) if inst.mode_var == u16::MAX => {
+                            let entries = self.entries(at);
+                            match targets[at] {
+                                FastTarget::Row {
+                                    rectified: false,
+                                    algebraic,
+                                    ..
+                                } if entries.len() == 1 => {
+                                    jac_ops.push(if algebraic {
+                                        JacFastOp::ConstRowPos(entries[0])
+                                    } else {
+                                        JacFastOp::ConstRowNeg(entries[0])
+                                    });
+                                }
+                                FastTarget::ColumnUnit(col) if entries.len() == 2 => {
+                                    match residual_col_ops[col as usize] {
+                                        ResidualColOp::NegPos(..) => {
+                                            jac_ops.push(JacFastOp::ConstColNegPos(entries[0], entries[1]));
+                                        }
+                                        ResidualColOp::PosNeg(..) => {
+                                            jac_ops.push(JacFastOp::ConstColPosNeg(entries[0], entries[1]));
+                                        }
+                                        _ => jac_ops.push(JacFastOp::Single(at_u32)),
+                                    }
+                                }
+                                _ => jac_ops.push(JacFastOp::Single(at_u32)),
+                            }
+                        }
+                        _ => jac_ops.push(JacFastOp::Single(at_u32)),
+                    }
                 }
             }
         }
@@ -1555,18 +1990,24 @@ impl Tape {
             batch_solutes,
             batch_solutes_jac,
             ops,
-            fused_prefix_terms,
+            fused_prefix_cols,
             fused_stage,
             stage_quads,
+            stage_pairs,
             quad_param_slots,
             quad_param_indices,
             quad_unknown_slots,
             quad_unknown_indices,
             quad_other_slots,
             quad_other_bounds,
-            stage_prefix_singles,
+            pair_param_indices,
+            pair_unknown_indices,
+            pair_other_bounds,
+            residual_col_ops,
+            stage_prefix_ops,
             stage_fused_ops,
             stage_unfused_ops,
+            jac_ops,
             in_pub_quad,
             jac_quad_offset,
             jac_quad_slopes_len,
@@ -1575,7 +2016,6 @@ impl Tape {
             steps,
             jac_steps,
             hoisted_steps,
-            bwd_steps,
             bwd_fast_steps,
             parameters,
             unknowns,
@@ -2353,6 +2793,229 @@ fn forward_fast_hoisted_4(
 }
 
 #[inline(always)]
+fn forward_fast_hoisted_2(
+    steps: &[(u8, HoistedOp)],
+    partial_volume: f64,
+    values: &mut [[f64; 2]; STACK_SLOTS],
+) -> Result<(), ()> {
+    for &(at, instr) in steps {
+        let value = match instr {
+            HoistedOp::Zero => [0.0; 2],
+            HoistedOp::Add([a, b]) => {
+                let (x, y) = (values[usize::from(a)], values[usize::from(b)]);
+                [x[0] + y[0], x[1] + y[1]]
+            }
+            HoistedOp::Subtract([a, b]) => {
+                let (x, y) = (values[usize::from(a)], values[usize::from(b)]);
+                [x[0] - y[0], x[1] - y[1]]
+            }
+            HoistedOp::Multiply([a, b]) => {
+                let (x, y) = (values[usize::from(a)], values[usize::from(b)]);
+                [x[0] * y[0], x[1] * y[1]]
+            }
+            HoistedOp::Divide([a, b]) => {
+                let (x, d) = (values[usize::from(a)], values[usize::from(b)]);
+                if !all_pos_finite_2(d) {
+                    return Err(());
+                }
+                [x[0] / d[0], x[1] / d[1]]
+            }
+            HoistedOp::SmoothMax([a, b, w]) => {
+                let (x, y, z) = (
+                    values[usize::from(a)],
+                    values[usize::from(b)],
+                    values[usize::from(w)],
+                );
+                [
+                    smooth_value(x[0], y[0], z[0], 1.0),
+                    smooth_value(x[1], y[1], z[1], 1.0),
+                ]
+            }
+            HoistedOp::SmoothMin([a, b, w]) => {
+                let (x, y, z) = (
+                    values[usize::from(a)],
+                    values[usize::from(b)],
+                    values[usize::from(w)],
+                );
+                [
+                    smooth_value(x[0], y[0], z[0], -1.0),
+                    smooth_value(x[1], y[1], z[1], -1.0),
+                ]
+            }
+            HoistedOp::SmoothMaxZero([a, w]) => {
+                let (x, z) = (values[usize::from(a)], values[usize::from(w)]);
+                [
+                    smooth_value(x[0], 0.0, z[0], 1.0),
+                    smooth_value(x[1], 0.0, z[1], 1.0),
+                ]
+            }
+            HoistedOp::Exp([x]) => {
+                let v = values[usize::from(x)];
+                if !all_finite_2(v) {
+                    return Err(());
+                }
+                [pinned::exp(v[0]), pinned::exp(v[1])]
+            }
+            HoistedOp::Expm1([x]) => {
+                let v = values[usize::from(x)];
+                if !all_finite_2(v) {
+                    return Err(());
+                }
+                [pinned::expm1(v[0]), pinned::expm1(v[1])]
+            }
+            HoistedOp::Logistic([x]) => {
+                let v = values[usize::from(x)];
+                if !all_finite_2(v) {
+                    return Err(());
+                }
+                [1.0 / (1.0 + pinned::exp(-v[0])), 1.0 / (1.0 + pinned::exp(-v[1]))]
+            }
+            HoistedOp::Ln([x]) => {
+                let v = values[usize::from(x)];
+                if !all_pos_finite_2(v) {
+                    return Err(());
+                }
+                [pinned::ln_positive_finite(v[0]), pinned::ln_positive_finite(v[1])]
+            }
+            HoistedOp::Relax([target, current, speed]) => {
+                let (t, c, s) = (
+                    values[usize::from(target)],
+                    values[usize::from(current)],
+                    values[usize::from(speed)],
+                );
+                [s[0] * (t[0] - c[0]), s[1] * (t[1] - c[1])]
+            }
+            HoistedOp::Volume([amount]) => {
+                let x = values[usize::from(amount)];
+                [x[0] * partial_volume, x[1] * partial_volume]
+            }
+            HoistedOp::Neg([x]) => {
+                let v = values[usize::from(x)];
+                [0.0 - v[0], 0.0 - v[1]]
+            }
+            HoistedOp::MulAdd([a, b, c]) => {
+                let (x, y, z) = (
+                    values[usize::from(a)],
+                    values[usize::from(b)],
+                    values[usize::from(c)],
+                );
+                [(x[0] * y[0]) + z[0], (x[1] * y[1]) + z[1]]
+            }
+            HoistedOp::MulSubL([a, b, c]) => {
+                let (x, y, z) = (
+                    values[usize::from(a)],
+                    values[usize::from(b)],
+                    values[usize::from(c)],
+                );
+                [(x[0] * y[0]) - z[0], (x[1] * y[1]) - z[1]]
+            }
+            HoistedOp::MulSubR([a, b, c]) => {
+                let (x, y, z) = (
+                    values[usize::from(a)],
+                    values[usize::from(b)],
+                    values[usize::from(c)],
+                );
+                [z[0] - (x[0] * y[0]), z[1] - (x[1] * y[1])]
+            }
+            HoistedOp::SubMul([a, b, c]) => {
+                let (x, y, z) = (
+                    values[usize::from(a)],
+                    values[usize::from(b)],
+                    values[usize::from(c)],
+                );
+                [(x[0] - y[0]) * z[0], (x[1] - y[1]) * z[1]]
+            }
+            HoistedOp::AddMul([a, b, c]) => {
+                let (x, y, z) = (
+                    values[usize::from(a)],
+                    values[usize::from(b)],
+                    values[usize::from(c)],
+                );
+                [(x[0] + y[0]) * z[0], (x[1] + y[1]) * z[1]]
+            }
+            HoistedOp::AddAdd([a, b, c]) => {
+                let (x, y, z) = (
+                    values[usize::from(a)],
+                    values[usize::from(b)],
+                    values[usize::from(c)],
+                );
+                [(x[0] + y[0]) + z[0], (x[1] + y[1]) + z[1]]
+            }
+            HoistedOp::SubSub([a, b, c]) => {
+                let (x, y, z) = (
+                    values[usize::from(a)],
+                    values[usize::from(b)],
+                    values[usize::from(c)],
+                );
+                [(x[0] - y[0]) - z[0], (x[1] - y[1]) - z[1]]
+            }
+            HoistedOp::MulMul([a, b, c]) => {
+                let (x, y, z) = (
+                    values[usize::from(a)],
+                    values[usize::from(b)],
+                    values[usize::from(c)],
+                );
+                [(x[0] * y[0]) * z[0], (x[1] * y[1]) * z[1]]
+            }
+            HoistedOp::VolDiv([a, w]) => {
+                let (x, z) = (values[usize::from(a)], values[usize::from(w)]);
+                let d = [z[0] * partial_volume, z[1] * partial_volume];
+                if !all_pos_finite_2(d) {
+                    return Err(());
+                }
+                [x[0] / d[0], x[1] / d[1]]
+            }
+            HoistedOp::DivMul([a, b, c]) => {
+                let (x, d, z) = (
+                    values[usize::from(a)],
+                    values[usize::from(b)],
+                    values[usize::from(c)],
+                );
+                if !all_pos_finite_2(d) {
+                    return Err(());
+                }
+                [(x[0] / d[0]) * z[0], (x[1] / d[1]) * z[1]]
+            }
+            HoistedOp::SubDiv([a, b, c]) => {
+                let (x, y, d) = (
+                    values[usize::from(a)],
+                    values[usize::from(b)],
+                    values[usize::from(c)],
+                );
+                if !all_pos_finite_2(d) {
+                    return Err(());
+                }
+                [(x[0] - y[0]) / d[0], (x[1] - y[1]) / d[1]]
+            }
+            HoistedOp::DivSubL([a, b, c]) => {
+                let (x, d, z) = (
+                    values[usize::from(a)],
+                    values[usize::from(b)],
+                    values[usize::from(c)],
+                );
+                if !all_pos_finite_2(d) {
+                    return Err(());
+                }
+                [(x[0] / d[0]) - z[0], (x[1] / d[1]) - z[1]]
+            }
+            HoistedOp::DivSubR([a, b, c]) => {
+                let (x, d, z) = (
+                    values[usize::from(a)],
+                    values[usize::from(b)],
+                    values[usize::from(c)],
+                );
+                if !all_pos_finite_2(d) {
+                    return Err(());
+                }
+                [z[0] - (x[0] / d[0]), z[1] - (x[1] / d[1])]
+            }
+        };
+        values[usize::from(at)] = value;
+    }
+    Ok(())
+}
+
+#[inline(always)]
 fn forward_stack_hoisted(
     steps: &[(u32, Instr)],
     partial_volume: f64,
@@ -2486,32 +3149,6 @@ fn fast_instr_max_operand(instr: FastInstr) -> u8 {
         | FastInstr::Ln([x])
         | FastInstr::Volume([x]) => x,
         FastInstr::Upwind([a, b, c, d, e]) => a.max(b).max(c).max(d).max(e),
-    }
-}
-
-fn fast_to_instr(instr: FastInstr) -> Instr {
-    match instr {
-        FastInstr::Zero => Instr::Zero,
-        FastInstr::Add([a, b]) => Instr::Add([u32::from(a), u32::from(b)]),
-        FastInstr::Subtract([a, b]) => Instr::Subtract([u32::from(a), u32::from(b)]),
-        FastInstr::Multiply([a, b]) => Instr::Multiply([u32::from(a), u32::from(b)]),
-        FastInstr::Divide([a, b]) => Instr::Divide([u32::from(a), u32::from(b)]),
-        FastInstr::Copy([x]) => Instr::Copy([u32::from(x)]),
-        FastInstr::SmoothMax([a, b, w]) => Instr::SmoothMax([u32::from(a), u32::from(b), u32::from(w)]),
-        FastInstr::SmoothMin([a, b, w]) => Instr::SmoothMin([u32::from(a), u32::from(b), u32::from(w)]),
-        FastInstr::Exp([x]) => Instr::Exp([u32::from(x)]),
-        FastInstr::Expm1([x]) => Instr::Expm1([u32::from(x)]),
-        FastInstr::Logistic([x]) => Instr::Logistic([u32::from(x)]),
-        FastInstr::Ln([x]) => Instr::Ln([u32::from(x)]),
-        FastInstr::Relax([a, b, c]) => Instr::Relax([u32::from(a), u32::from(b), u32::from(c)]),
-        FastInstr::Volume([x]) => Instr::Volume([u32::from(x)]),
-        FastInstr::Upwind([a, b, c, d, e]) => Instr::Upwind([
-            u32::from(a),
-            u32::from(b),
-            u32::from(c),
-            u32::from(d),
-            u32::from(e),
-        ]),
     }
 }
 
@@ -2719,6 +3356,21 @@ fn forward_fast_unfused_hoisted_4(
 }
 
 #[inline(always)]
+fn skip_zero_slope(slope: f64) -> bool {
+    slope == 0.0
+}
+
+#[inline(always)]
+fn divide_denominator_slope(slope: f64, numerator: f64, _output: f64, divisor: f64) -> f64 {
+    slope * numerator / (divisor * divisor)
+}
+
+#[inline(always)]
+fn expm1_slope(slope: f64, argument: f64, _output: f64) -> f64 {
+    slope * pinned::exp(argument)
+}
+
+#[inline(always)]
 fn backward_4(
     steps: &[(u8, FastInstr)],
     values: &[[f64; 4]; STACK_SLOTS],
@@ -2727,7 +3379,7 @@ fn backward_4(
 ) {
     for &(at, instr) in steps.iter().rev() {
         let s = slopes[usize::from(at)];
-        if (s[0] == 0.0) & (s[1] == 0.0) & (s[2] == 0.0) & (s[3] == 0.0) {
+        if skip_zero_slope(s[0]) & skip_zero_slope(s[1]) & skip_zero_slope(s[2]) & skip_zero_slope(s[3]) {
             continue;
         }
         match instr {
@@ -2771,9 +3423,10 @@ fn backward_4(
                 for k in 0..4 {
                     sa[k] += s[k] / d[k];
                 }
+                let vat = values[usize::from(at)];
                 let sb = &mut slopes[usize::from(b)];
                 for k in 0..4 {
-                    sb[k] -= s[k] * va[k] / (d[k] * d[k]);
+                    sb[k] -= divide_denominator_slope(s[k], va[k], vat[k], d[k]);
                 }
             }
             FastInstr::Copy([x]) => {
@@ -2824,9 +3477,10 @@ fn backward_4(
             }
             FastInstr::Expm1([x]) => {
                 let vx = values[usize::from(x)];
+                let vat = values[usize::from(at)];
                 let sx = &mut slopes[usize::from(x)];
                 for k in 0..4 {
-                    sx[k] += s[k] * pinned::exp(vx[k]);
+                    sx[k] += expm1_slope(s[k], vx[k], vat[k]);
                 }
             }
             FastInstr::Logistic([x]) => {
@@ -2868,6 +3522,341 @@ fn backward_4(
                 for k in 0..4 {
                     sa[k] += s[k] * partial_volume;
                 }
+            }
+        }
+    }
+}
+
+#[inline(always)]
+fn forward_fast_unfused_hoisted_2(
+    steps: &[(u8, FastInstr)],
+    partial_volume: f64,
+    values: &mut [[f64; 2]; STACK_SLOTS],
+) -> Result<(), ()> {
+    for &(slot, instr) in steps {
+        let value = match instr {
+            FastInstr::Zero => [0.0; 2],
+            FastInstr::Add([a, b]) => {
+                let (x, y) = (values[usize::from(a)], values[usize::from(b)]);
+                [x[0] + y[0], x[1] + y[1]]
+            }
+            FastInstr::Subtract([a, b]) => {
+                let (x, y) = (values[usize::from(a)], values[usize::from(b)]);
+                [x[0] - y[0], x[1] - y[1]]
+            }
+            FastInstr::Multiply([a, b]) => {
+                let (x, y) = (values[usize::from(a)], values[usize::from(b)]);
+                [x[0] * y[0], x[1] * y[1]]
+            }
+            FastInstr::Divide([a, b]) => {
+                let (x, d) = (values[usize::from(a)], values[usize::from(b)]);
+                if !all_pos_finite_2(d) {
+                    return Err(());
+                }
+                [x[0] / d[0], x[1] / d[1]]
+            }
+            FastInstr::Copy([x]) => values[usize::from(x)],
+            FastInstr::SmoothMax([a, b, w]) => {
+                let (x, y, z) = (
+                    values[usize::from(a)],
+                    values[usize::from(b)],
+                    values[usize::from(w)],
+                );
+                [
+                    smooth_value(x[0], y[0], z[0], 1.0),
+                    smooth_value(x[1], y[1], z[1], 1.0),
+                ]
+            }
+            FastInstr::SmoothMin([a, b, w]) => {
+                let (x, y, z) = (
+                    values[usize::from(a)],
+                    values[usize::from(b)],
+                    values[usize::from(w)],
+                );
+                [
+                    smooth_value(x[0], y[0], z[0], -1.0),
+                    smooth_value(x[1], y[1], z[1], -1.0),
+                ]
+            }
+            FastInstr::Exp([x]) => {
+                let v = values[usize::from(x)];
+                if !all_finite_2(v) {
+                    return Err(());
+                }
+                [pinned::exp(v[0]), pinned::exp(v[1])]
+            }
+            FastInstr::Expm1([x]) => {
+                let v = values[usize::from(x)];
+                if !all_finite_2(v) {
+                    return Err(());
+                }
+                [pinned::expm1(v[0]), pinned::expm1(v[1])]
+            }
+            FastInstr::Logistic([x]) => {
+                let v = values[usize::from(x)];
+                if !all_finite_2(v) {
+                    return Err(());
+                }
+                [1.0 / (1.0 + pinned::exp(-v[0])), 1.0 / (1.0 + pinned::exp(-v[1]))]
+            }
+            FastInstr::Ln([x]) => {
+                let v = values[usize::from(x)];
+                if !all_pos_finite_2(v) {
+                    return Err(());
+                }
+                [pinned::ln_positive_finite(v[0]), pinned::ln_positive_finite(v[1])]
+            }
+            FastInstr::Relax([target, current, speed]) => {
+                let (t, c, s) = (
+                    values[usize::from(target)],
+                    values[usize::from(current)],
+                    values[usize::from(speed)],
+                );
+                [s[0] * (t[0] - c[0]), s[1] * (t[1] - c[1])]
+            }
+            FastInstr::Volume([amount]) => {
+                let x = values[usize::from(amount)];
+                [x[0] * partial_volume, x[1] * partial_volume]
+            }
+            FastInstr::Upwind(_) => return Err(()),
+        };
+        values[usize::from(slot)] = value;
+    }
+    Ok(())
+}
+
+#[inline(always)]
+fn backward_2(
+    steps: &[(u8, FastInstr)],
+    values: &[[f64; 2]; STACK_SLOTS],
+    partial_volume: f64,
+    slopes: &mut [[f64; 2]; STACK_SLOTS],
+) {
+    for &(at, instr) in steps.iter().rev() {
+        let s = slopes[usize::from(at)];
+        if skip_zero_slope(s[0]) & skip_zero_slope(s[1]) {
+            continue;
+        }
+        match instr {
+            FastInstr::Zero | FastInstr::Upwind(_) => {}
+            FastInstr::Add([a, b]) => {
+                let sa = &mut slopes[usize::from(a)];
+                for k in 0..2 {
+                    sa[k] += s[k];
+                }
+                let sb = &mut slopes[usize::from(b)];
+                for k in 0..2 {
+                    sb[k] += s[k];
+                }
+            }
+            FastInstr::Subtract([a, b]) => {
+                let sa = &mut slopes[usize::from(a)];
+                for k in 0..2 {
+                    sa[k] += s[k];
+                }
+                let sb = &mut slopes[usize::from(b)];
+                for k in 0..2 {
+                    sb[k] -= s[k];
+                }
+            }
+            FastInstr::Multiply([a, b]) => {
+                let va = values[usize::from(a)];
+                let vb = values[usize::from(b)];
+                let sa = &mut slopes[usize::from(a)];
+                for k in 0..2 {
+                    sa[k] += s[k] * vb[k];
+                }
+                let sb = &mut slopes[usize::from(b)];
+                for k in 0..2 {
+                    sb[k] += s[k] * va[k];
+                }
+            }
+            FastInstr::Divide([a, b]) => {
+                let va = values[usize::from(a)];
+                let d = values[usize::from(b)];
+                let sa = &mut slopes[usize::from(a)];
+                for k in 0..2 {
+                    sa[k] += s[k] / d[k];
+                }
+                let vat = values[usize::from(at)];
+                let sb = &mut slopes[usize::from(b)];
+                for k in 0..2 {
+                    sb[k] -= divide_denominator_slope(s[k], va[k], vat[k], d[k]);
+                }
+            }
+            FastInstr::Copy([x]) => {
+                let sx = &mut slopes[usize::from(x)];
+                for k in 0..2 {
+                    sx[k] += s[k];
+                }
+            }
+            FastInstr::SmoothMax([a, b, w]) | FastInstr::SmoothMin([a, b, w]) => {
+                let sign = if matches!(instr, FastInstr::SmoothMax(_)) {
+                    1.0
+                } else {
+                    -1.0
+                };
+                let (va, vb, vw) = (
+                    values[usize::from(a)],
+                    values[usize::from(b)],
+                    values[usize::from(w)],
+                );
+                let mut da = [0.0; 2];
+                let mut db = [0.0; 2];
+                let mut dw = [0.0; 2];
+                for k in 0..2 {
+                    let (_, along, across) = smooth(va[k], vb[k], vw[k], sign);
+                    da[k] = s[k] * 0.5 * (1.0 + sign * along);
+                    db[k] = s[k] * 0.5 * (1.0 - sign * along);
+                    dw[k] = s[k] * 0.5 * sign * across;
+                }
+                let sa = &mut slopes[usize::from(a)];
+                for k in 0..2 {
+                    sa[k] += da[k];
+                }
+                let sb = &mut slopes[usize::from(b)];
+                for k in 0..2 {
+                    sb[k] += db[k];
+                }
+                let sw = &mut slopes[usize::from(w)];
+                for k in 0..2 {
+                    sw[k] += dw[k];
+                }
+            }
+            FastInstr::Exp([x]) => {
+                let vat = values[usize::from(at)];
+                let sx = &mut slopes[usize::from(x)];
+                for k in 0..2 {
+                    sx[k] += s[k] * vat[k];
+                }
+            }
+            FastInstr::Expm1([x]) => {
+                let vx = values[usize::from(x)];
+                let vat = values[usize::from(at)];
+                let sx = &mut slopes[usize::from(x)];
+                for k in 0..2 {
+                    sx[k] += expm1_slope(s[k], vx[k], vat[k]);
+                }
+            }
+            FastInstr::Logistic([x]) => {
+                let vat = values[usize::from(at)];
+                let sx = &mut slopes[usize::from(x)];
+                for k in 0..2 {
+                    sx[k] += s[k] * vat[k] * (1.0 - vat[k]);
+                }
+            }
+            FastInstr::Ln([x]) => {
+                let vx = values[usize::from(x)];
+                let sx = &mut slopes[usize::from(x)];
+                for k in 0..2 {
+                    sx[k] += s[k] / vx[k];
+                }
+            }
+            FastInstr::Relax([target, current, speed]) => {
+                let (vt, vc, vs) = (
+                    values[usize::from(target)],
+                    values[usize::from(current)],
+                    values[usize::from(speed)],
+                );
+                let gap = [vt[0] - vc[0], vt[1] - vc[1]];
+                let st = &mut slopes[usize::from(target)];
+                for k in 0..2 {
+                    st[k] += s[k] * vs[k];
+                }
+                let sc = &mut slopes[usize::from(current)];
+                for k in 0..2 {
+                    sc[k] -= s[k] * vs[k];
+                }
+                let ss = &mut slopes[usize::from(speed)];
+                for k in 0..2 {
+                    ss[k] += s[k] * gap[k];
+                }
+            }
+            FastInstr::Volume([amount]) => {
+                let sa = &mut slopes[usize::from(amount)];
+                for k in 0..2 {
+                    sa[k] += s[k] * partial_volume;
+                }
+            }
+        }
+    }
+}
+
+#[inline(always)]
+fn backward_1(
+    steps: &[(u8, FastInstr)],
+    values: &[f64; STACK_SLOTS],
+    partial_volume: f64,
+    slopes: &mut [f64; STACK_SLOTS],
+) {
+    for &(at, instr) in steps.iter().rev() {
+        let s = slopes[usize::from(at)];
+        if skip_zero_slope(s) {
+            continue;
+        }
+        match instr {
+            FastInstr::Zero | FastInstr::Upwind(_) => {}
+            FastInstr::Add([a, b]) => {
+                slopes[usize::from(a)] += s;
+                slopes[usize::from(b)] += s;
+            }
+            FastInstr::Subtract([a, b]) => {
+                slopes[usize::from(a)] += s;
+                slopes[usize::from(b)] -= s;
+            }
+            FastInstr::Multiply([a, b]) => {
+                let va = values[usize::from(a)];
+                let vb = values[usize::from(b)];
+                slopes[usize::from(a)] += s * vb;
+                slopes[usize::from(b)] += s * va;
+            }
+            FastInstr::Divide([a, b]) => {
+                let va = values[usize::from(a)];
+                let d = values[usize::from(b)];
+                slopes[usize::from(a)] += s / d;
+                slopes[usize::from(b)] -= divide_denominator_slope(s, va, values[usize::from(at)], d);
+            }
+            FastInstr::Copy([x]) => {
+                slopes[usize::from(x)] += s;
+            }
+            FastInstr::SmoothMax([a, b, w]) | FastInstr::SmoothMin([a, b, w]) => {
+                let sign = if matches!(instr, FastInstr::SmoothMax(_)) {
+                    1.0
+                } else {
+                    -1.0
+                };
+                let (_, along, across) = smooth(
+                    values[usize::from(a)],
+                    values[usize::from(b)],
+                    values[usize::from(w)],
+                    sign,
+                );
+                slopes[usize::from(a)] += s * 0.5 * (1.0 + sign * along);
+                slopes[usize::from(b)] += s * 0.5 * (1.0 - sign * along);
+                slopes[usize::from(w)] += s * 0.5 * sign * across;
+            }
+            FastInstr::Exp([x]) => {
+                slopes[usize::from(x)] += s * values[usize::from(at)];
+            }
+            FastInstr::Expm1([x]) => {
+                slopes[usize::from(x)] += expm1_slope(s, values[usize::from(x)], values[usize::from(at)]);
+            }
+            FastInstr::Logistic([x]) => {
+                let vat = values[usize::from(at)];
+                slopes[usize::from(x)] += s * vat * (1.0 - vat);
+            }
+            FastInstr::Ln([x]) => {
+                slopes[usize::from(x)] += s / values[usize::from(x)];
+            }
+            FastInstr::Relax([target, current, speed]) => {
+                let gap = values[usize::from(target)] - values[usize::from(current)];
+                let vs = values[usize::from(speed)];
+                slopes[usize::from(target)] += s * vs;
+                slopes[usize::from(current)] -= s * vs;
+                slopes[usize::from(speed)] += s * gap;
+            }
+            FastInstr::Volume([amount]) => {
+                slopes[usize::from(amount)] += s * partial_volume;
             }
         }
     }
@@ -2984,7 +3973,7 @@ where
 {
     for &(at, instr) in steps.iter().rev() {
         let slope = slopes[at];
-        if slope == 0.0 {
+        if skip_zero_slope(slope) {
             continue;
         }
         match instr {
@@ -3004,7 +3993,7 @@ where
             Instr::Divide([a, b]) => {
                 let divisor = values[b];
                 slopes[a] += slope / divisor;
-                slopes[b] -= slope * values[a] / (divisor * divisor);
+                slopes[b] -= divide_denominator_slope(slope, values[a], values[at], divisor);
             }
             Instr::Copy([x]) => slopes[x] += slope,
             Instr::SmoothMax([a, b, width]) | Instr::SmoothMin([a, b, width]) => {
@@ -3019,7 +4008,7 @@ where
                 slopes[width] += slope * 0.5 * sign * across;
             }
             Instr::Exp([x]) => slopes[x] += slope * values[at],
-            Instr::Expm1([x]) => slopes[x] += slope * pinned::exp(values[x]),
+            Instr::Expm1([x]) => slopes[x] += expm1_slope(slope, values[x], values[at]),
             Instr::Logistic([x]) => slopes[x] += slope * values[at] * (1.0 - values[at]),
             Instr::Ln([x]) => slopes[x] += slope / values[x],
             Instr::Relax([target, current, speed]) => {
@@ -3428,6 +4417,10 @@ impl CompiledBody {
                     let batch = fast.batches[batch_at as usize];
                     let solutes =
                         &fast.batch_solutes[batch.solutes_start as usize..batch.solutes_end as usize];
+                    if !batch.holds(inputs.modes) {
+                        out.resize(out.len() + 1 + solutes.len(), None);
+                        continue;
+                    }
                     let flow = unknowns[usize::from(batch.flow)];
                     out.push(Some(flow));
                     if flow > 0.0 {
@@ -3688,8 +4681,30 @@ impl CompiledBody {
         let mut values = [[0.0; 4]; STACK_SLOTS];
         for quad in &fast.stage_quads {
             let out = Self::eval_quad_values(fast, quad, inputs, partial_volume, &mut values)?;
-            for (target, value) in quad.targets.into_iter().zip(out) {
-                self.store_target(target, value, columns, rows);
+            match quad.store {
+                QuadStore::Columns(c) => {
+                    columns[usize::from(c[0])] = out[0];
+                    columns[usize::from(c[1])] = out[1];
+                    columns[usize::from(c[2])] = out[2];
+                    columns[usize::from(c[3])] = out[3];
+                }
+                QuadStore::RowsUnrectified(r) => {
+                    rows[usize::from(r[0])] = 0.0 + out[0];
+                    rows[usize::from(r[1])] = 0.0 + out[1];
+                    rows[usize::from(r[2])] = 0.0 + out[2];
+                    rows[usize::from(r[3])] = 0.0 + out[3];
+                }
+                QuadStore::RowsRectified(r) => {
+                    rows[usize::from(r[0])] = if out[0] <= 0.0 { 0.0 } else { out[0] };
+                    rows[usize::from(r[1])] = if out[1] <= 0.0 { 0.0 } else { out[1] };
+                    rows[usize::from(r[2])] = if out[2] <= 0.0 { 0.0 } else { out[2] };
+                    rows[usize::from(r[3])] = if out[3] <= 0.0 { 0.0 } else { out[3] };
+                }
+                QuadStore::Mixed(targets) => {
+                    for (target, value) in targets.into_iter().zip(out) {
+                        self.store_target(target, value, columns, rows);
+                    }
+                }
             }
         }
         Ok(())
@@ -3720,6 +4735,341 @@ impl CompiledBody {
             }
         }
         Ok(())
+    }
+    #[inline(always)]
+    fn load_pair_inputs(
+        fast: &FastTape,
+        pair: &FastPair,
+        inputs: &Inputs<'_>,
+        values: &mut [[f64; 2]; STACK_SLOTS],
+    ) -> Result<(), ()> {
+        let parameters = inputs.parameters;
+        let unknowns = inputs.unknowns;
+        let p_slots = &fast.quad_param_slots[pair.param_slots_start as usize..pair.param_slots_end as usize];
+        let p_idx = &fast.pair_param_indices
+            [pair.param_indices_start as usize..pair.param_indices_start as usize + p_slots.len()];
+        for (&slot, &[i0, i1]) in p_slots.iter().zip(p_idx) {
+            values[usize::from(slot)] = [parameters[usize::from(i0)], parameters[usize::from(i1)]];
+        }
+        let u_slots =
+            &fast.quad_unknown_slots[pair.unknown_slots_start as usize..pair.unknown_slots_end as usize];
+        let u_idx = &fast.pair_unknown_indices
+            [pair.unknown_indices_start as usize..pair.unknown_indices_start as usize + u_slots.len()];
+        for (&slot, &[i0, i1]) in u_slots.iter().zip(u_idx) {
+            values[usize::from(slot)] = [unknowns[usize::from(i0)], unknowns[usize::from(i1)]];
+        }
+        if pair.other_slots_start != pair.other_slots_end {
+            let o_slots =
+                &fast.quad_other_slots[pair.other_slots_start as usize..pair.other_slots_end as usize];
+            let o_bounds = &fast.pair_other_bounds
+                [pair.other_bounds_start as usize..pair.other_bounds_start as usize + o_slots.len()];
+            for (&slot, &[b0, b1]) in o_slots.iter().zip(o_bounds) {
+                let (Some(v0), Some(v1)) = (read(&b0, inputs), read(&b1, inputs)) else {
+                    return Err(());
+                };
+                let v = [v0, v1];
+                if !all_finite_2(v) {
+                    return Err(());
+                }
+                values[usize::from(slot)] = v;
+            }
+        }
+        Ok(())
+    }
+    #[inline(always)]
+    fn eval_pair_values(
+        fast: &FastTape,
+        pair: &FastPair,
+        inputs: &Inputs<'_>,
+        partial_volume: f64,
+        values: &mut [[f64; 2]; STACK_SLOTS],
+    ) -> Result<[f64; 2], ()> {
+        Self::load_pair_inputs(fast, pair, inputs, values)?;
+        forward_fast_hoisted_2(
+            &fast.hoisted_steps[pair.steps_start as usize..pair.steps_end as usize],
+            partial_volume,
+            values,
+        )?;
+        let out = values[usize::from(pair.output)];
+        if !all_finite_2(out) {
+            return Err(());
+        }
+        Ok(out)
+    }
+    fn eval_jac_pairs(
+        fast: &FastTape,
+        inputs: &Inputs<'_>,
+        partial_volume: f64,
+        quad_slopes: &mut [f64],
+    ) -> Result<(), ()> {
+        let mut values = [[0.0; 2]; STACK_SLOTS];
+        let mut slopes = [[0.0; 2]; STACK_SLOTS];
+        for pair in &fast.stage_pairs {
+            if !pair.jac_safe {
+                continue;
+            }
+            Self::load_pair_inputs(fast, pair, inputs, &mut values)?;
+            forward_fast_unfused_hoisted_2(
+                &fast.jac_steps[pair.raw_steps_start as usize..pair.raw_steps_end as usize],
+                partial_volume,
+                &mut values,
+            )?;
+            let out = values[usize::from(pair.jac_output)];
+            if !all_finite_2(out) {
+                return Err(());
+            }
+            let flat = [0, 1].map(|k| {
+                matches!(
+                    pair.targets[k],
+                    FastTarget::Row { rectified: true, .. } if out[k] < 0.0
+                )
+            });
+            let u_slots =
+                &fast.quad_unknown_slots[pair.unknown_slots_start as usize..pair.unknown_slots_end as usize];
+            if flat[0] & flat[1] {
+                for off in pair.jac_slope_offsets {
+                    quad_slopes[off as usize..off as usize + u_slots.len()].fill(0.0);
+                }
+                continue;
+            }
+            slopes[..=usize::from(pair.bwd_max_slot)].fill([0.0; 2]);
+            slopes[usize::from(pair.jac_output)] =
+                [if flat[0] { 0.0 } else { 1.0 }, if flat[1] { 0.0 } else { 1.0 }];
+            backward_2(
+                &fast.bwd_fast_steps[pair.bwd_fast_start as usize..pair.bwd_fast_end as usize],
+                &values,
+                partial_volume,
+                &mut slopes,
+            );
+            let mut all_ok = true;
+            for &slot in u_slots {
+                all_ok &= all_finite_2(slopes[usize::from(slot)]);
+            }
+            if !all_ok {
+                return Err(());
+            }
+            for lane in 0..2 {
+                let dst = &mut quad_slopes[pair.jac_slope_offsets[lane] as usize
+                    ..pair.jac_slope_offsets[lane] as usize + u_slots.len()];
+                if flat[lane] {
+                    dst.fill(0.0);
+                } else {
+                    for (out_slot, &slot) in dst.iter_mut().zip(u_slots) {
+                        *out_slot = slopes[usize::from(slot)][lane];
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+    fn eval_stage_pairs(
+        &self,
+        fast: &FastTape,
+        inputs: &Inputs<'_>,
+        partial_volume: f64,
+        columns: &mut [f64],
+        rows: &mut [f64],
+    ) -> Result<(), ()> {
+        let mut values = [[0.0; 2]; STACK_SLOTS];
+        for pair in &fast.stage_pairs {
+            let out = Self::eval_pair_values(fast, pair, inputs, partial_volume, &mut values)?;
+            match pair.store {
+                PairStore::Columns(c) => {
+                    columns[usize::from(c[0])] = out[0];
+                    columns[usize::from(c[1])] = out[1];
+                }
+                PairStore::RowsUnrectified(r) => {
+                    rows[usize::from(r[0])] = 0.0 + out[0];
+                    rows[usize::from(r[1])] = 0.0 + out[1];
+                }
+                PairStore::RowsRectified(r) => {
+                    rows[usize::from(r[0])] = if out[0] <= 0.0 { 0.0 } else { out[0] };
+                    rows[usize::from(r[1])] = if out[1] <= 0.0 { 0.0 } else { out[1] };
+                }
+                PairStore::Mixed(targets) => {
+                    for (target, value) in targets.into_iter().zip(out) {
+                        self.store_target(target, value, columns, rows);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+    fn eval_pub_pairs(
+        fast: &FastTape,
+        inputs: &Inputs<'_>,
+        partial_volume: f64,
+        first_algebraic: usize,
+        algebraic: &mut [f64],
+    ) -> Result<(), ()> {
+        let mut values = [[0.0; 2]; STACK_SLOTS];
+        for pair in &fast.stage_pairs {
+            if !pair.pub_safe {
+                continue;
+            }
+            let out = Self::eval_pair_values(fast, pair, inputs, partial_volume, &mut values)?;
+            for (target, value) in pair.targets.into_iter().zip(out) {
+                if let FastTarget::Row {
+                    index: row,
+                    rectified,
+                    ..
+                } = target
+                    && let Some(slot) = (row as usize).checked_sub(first_algebraic)
+                {
+                    algebraic[slot] += if rectified && value <= 0.0 { 0.0 } else { value };
+                }
+            }
+        }
+        Ok(())
+    }
+    #[inline(always)]
+    fn eval_unfused_ops(
+        &self,
+        ops: &[StageUnfusedOp],
+        inputs: &Inputs<'_>,
+        partial_volume: f64,
+        values: &mut [f64; STACK_SLOTS],
+        columns: &mut [f64],
+        rows: &mut [f64],
+    ) -> Result<(), Undefined> {
+        let Some(fast) = self.tape.fast.as_ref() else {
+            return Ok(());
+        };
+        let parameters = inputs.parameters;
+        let unknowns = inputs.unknowns;
+        for &op in ops {
+            match op {
+                StageUnfusedOp::CopyUnknownToCol(u, col) => {
+                    columns[usize::from(col)] = unknowns[usize::from(u)];
+                }
+                StageUnfusedOp::CopyParamToCol(p, col) => {
+                    columns[usize::from(col)] = parameters[usize::from(p)];
+                }
+                StageUnfusedOp::AddUnknownToRow(u, row) => {
+                    rows[usize::from(row)] += unknowns[usize::from(u)];
+                }
+                StageUnfusedOp::AddParamToRow(p, row) => {
+                    rows[usize::from(row)] += parameters[usize::from(p)];
+                }
+                StageUnfusedOp::Single(at) => {
+                    let at = at as usize;
+                    let inst = fast.instances[at];
+                    if !inst.holds(inputs.modes) {
+                        continue;
+                    }
+                    let value = self.eval_single_fast(fast, at, inst, inputs, partial_volume, values)?;
+                    self.store_target(fast.targets[at], value, columns, rows);
+                }
+                StageUnfusedOp::Batch(batch_at) => {
+                    let batch = fast.batches[batch_at as usize];
+                    if !batch.holds(inputs.modes) {
+                        continue;
+                    }
+                    let solutes =
+                        &fast.batch_solutes[batch.solutes_start as usize..batch.solutes_end as usize];
+                    let flow = unknowns[usize::from(batch.flow)];
+                    columns[batch.water_col as usize] = flow;
+                    if flow > 0.0 {
+                        let water = unknowns[usize::from(batch.from_water)];
+                        if water <= 0.0 {
+                            return Err(self.undefined(
+                                solutes[0].inst as usize,
+                                inputs,
+                                OperatorDomain::Divisor,
+                            ));
+                        }
+                        let mut check = 0.0;
+                        for s in solutes {
+                            let rate = flow * (unknowns[usize::from(s.from_amt)] / water);
+                            check += rate;
+                            columns[s.col as usize] = rate;
+                        }
+                        if !is_finite_fp(check) {
+                            for s in solutes {
+                                if !columns[s.col as usize].is_finite() {
+                                    return Err(self.undefined(
+                                        s.inst as usize,
+                                        inputs,
+                                        OperatorDomain::NonFinite,
+                                    ));
+                                }
+                            }
+                        }
+                    } else if flow < 0.0 {
+                        let water = unknowns[usize::from(batch.to_water)];
+                        if water <= 0.0 {
+                            return Err(self.undefined(
+                                solutes[0].inst as usize,
+                                inputs,
+                                OperatorDomain::Divisor,
+                            ));
+                        }
+                        let mut check = 0.0;
+                        for s in solutes {
+                            let rate = flow * (unknowns[usize::from(s.to_amt)] / water);
+                            check += rate;
+                            columns[s.col as usize] = rate;
+                        }
+                        if !is_finite_fp(check) {
+                            for s in solutes {
+                                if !columns[s.col as usize].is_finite() {
+                                    return Err(self.undefined(
+                                        s.inst as usize,
+                                        inputs,
+                                        OperatorDomain::NonFinite,
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+    #[inline(always)]
+    fn apply_residual_col(&self, fast: &FastTape, op: ResidualColOp, rate: f64, residuals: &mut [f64]) {
+        match op {
+            ResidualColOp::NegPos(a, b) => {
+                residuals[usize::from(a)] -= -rate;
+                residuals[usize::from(b)] -= rate;
+            }
+            ResidualColOp::PosNeg(a, b) => {
+                residuals[usize::from(a)] -= rate;
+                residuals[usize::from(b)] -= -rate;
+            }
+            ResidualColOp::Neg(a) => {
+                residuals[usize::from(a)] -= -rate;
+            }
+            ResidualColOp::Pos(a) => {
+                residuals[usize::from(a)] -= rate;
+            }
+            ResidualColOp::General(col) => {
+                for &ColumnTerm { row, coefficient, .. } in
+                    &self.tape.column_terms[slice_range(&fast.col_term_ranges[col as usize])]
+                {
+                    residuals[row as usize] -= coefficient * rate;
+                }
+            }
+        }
+    }
+    #[inline(always)]
+    fn init_residuals_contiguous(&self, rows: &[f64], derivative: &[f64], out: &mut Vec<f64>) {
+        let len = rows.len();
+        if out.len() != len {
+            out.clear();
+            out.resize(len, 0.0);
+        }
+        let (a_end, m_end) = (self.tape.amounts_end, self.tape.memory_end);
+        out[..a_end].copy_from_slice(&derivative[..a_end]);
+        for ((dst, &value), &tangent) in out[a_end..m_end]
+            .iter_mut()
+            .zip(&rows[a_end..m_end])
+            .zip(&derivative[a_end..m_end])
+        {
+            *dst = tangent - value;
+        }
+        out[m_end..].copy_from_slice(&rows[m_end..]);
     }
     pub(crate) fn evaluate_stage_into(
         &self,
@@ -3762,37 +5112,31 @@ impl CompiledBody {
         {
             return Ok(false);
         }
+        if !fast.stage_pairs.is_empty()
+            && self
+                .eval_stage_pairs(fast, inputs, partial_volume, columns, rows)
+                .is_err()
+        {
+            return Ok(false);
+        }
         let mut values = [0.0; STACK_SLOTS];
         let unknowns = inputs.unknowns;
         if fast.fused_stage {
-            for &at in &fast.stage_prefix_singles {
-                let at = at as usize;
-                let inst = fast.instances[at];
-                if !inst.holds(inputs.modes) {
-                    continue;
-                }
-                let value = self.eval_single_fast(fast, at, inst, inputs, partial_volume, &mut values)?;
-                self.store_target(fast.targets[at], value, columns, rows);
-            }
-            out.residuals.clear();
-            out.residuals.reserve(rows.len());
-            out.residuals
-                .extend_from_slice(&derivative[..self.tape.amounts_end]);
-            for (&value, &tangent) in rows[self.tape.amounts_end..self.tape.memory_end]
-                .iter()
-                .zip(&derivative[self.tape.amounts_end..self.tape.memory_end])
-            {
-                out.residuals.push(tangent - value);
-            }
-            out.residuals.extend_from_slice(&rows[self.tape.memory_end..]);
+            self.eval_unfused_ops(
+                &fast.stage_prefix_ops,
+                inputs,
+                partial_volume,
+                &mut values,
+                columns,
+                rows,
+            )?;
+            self.init_residuals_contiguous(rows, derivative, &mut out.residuals);
             let residuals = out.residuals.as_mut_slice();
-            for &ColumnTerm {
-                column,
-                row,
-                coefficient,
-            } in &self.tape.column_terms[..fast.fused_prefix_terms]
+            for (&rate, &col_op) in columns[..fast.fused_prefix_cols]
+                .iter()
+                .zip(&fast.residual_col_ops[..fast.fused_prefix_cols])
             {
-                residuals[row as usize] -= coefficient * columns[column as usize];
+                self.apply_residual_col(fast, col_op, rate, residuals);
             }
             for &op in &fast.stage_fused_ops {
                 match op {
@@ -3884,14 +5228,19 @@ impl CompiledBody {
                             }
                             FastTarget::Row { .. } => unreachable!(),
                         };
-                        let rate = columns[col];
-                        for &ColumnTerm { row, coefficient, .. } in
-                            &self.tape.column_terms[slice_range(&fast.col_term_ranges[col])]
-                        {
-                            residuals[row as usize] -= coefficient * rate;
-                        }
+                        self.apply_residual_col(fast, fast.residual_col_ops[col], columns[col], residuals);
                     }
-                    StageFusedOp::ColumnResidual(col) => {
+                    StageFusedOp::ColNegPos(col, a, b) => {
+                        let rate = columns[col as usize];
+                        residuals[usize::from(a)] -= -rate;
+                        residuals[usize::from(b)] -= rate;
+                    }
+                    StageFusedOp::ColPosNeg(col, a, b) => {
+                        let rate = columns[col as usize];
+                        residuals[usize::from(a)] -= rate;
+                        residuals[usize::from(b)] -= -rate;
+                    }
+                    StageFusedOp::ColumnGeneral(col) => {
                         let col = col as usize;
                         let rate = columns[col];
                         for &ColumnTerm { row, coefficient, .. } in
@@ -3904,80 +5253,23 @@ impl CompiledBody {
             }
             return Ok(true);
         }
-        for &op in &fast.stage_unfused_ops {
-            match op {
-                FastOp::Single(at) => {
-                    let at = at as usize;
-                    let inst = fast.instances[at];
-                    if !inst.holds(inputs.modes) {
-                        continue;
-                    }
-                    let value = self.eval_single_fast(fast, at, inst, inputs, partial_volume, &mut values)?;
-                    self.store_target(fast.targets[at], value, columns, rows);
-                }
-                FastOp::Batch(batch_at) => {
-                    let batch = fast.batches[batch_at as usize];
-                    let solutes =
-                        &fast.batch_solutes[batch.solutes_start as usize..batch.solutes_end as usize];
-                    let flow = unknowns[usize::from(batch.flow)];
-                    columns[batch.water_col as usize] = flow;
-                    if flow > 0.0 {
-                        let water = unknowns[usize::from(batch.from_water)];
-                        if water <= 0.0 {
-                            return Err(self.undefined(
-                                solutes[0].inst as usize,
-                                inputs,
-                                OperatorDomain::Divisor,
-                            ));
-                        }
-                        let mut check = 0.0;
-                        for s in solutes {
-                            let rate = flow * (unknowns[usize::from(s.from_amt)] / water);
-                            check += rate;
-                            columns[s.col as usize] = rate;
-                        }
-                        if !is_finite_fp(check) {
-                            for s in solutes {
-                                if !columns[s.col as usize].is_finite() {
-                                    return Err(self.undefined(
-                                        s.inst as usize,
-                                        inputs,
-                                        OperatorDomain::NonFinite,
-                                    ));
-                                }
-                            }
-                        }
-                    } else if flow < 0.0 {
-                        let water = unknowns[usize::from(batch.to_water)];
-                        if water <= 0.0 {
-                            return Err(self.undefined(
-                                solutes[0].inst as usize,
-                                inputs,
-                                OperatorDomain::Divisor,
-                            ));
-                        }
-                        let mut check = 0.0;
-                        for s in solutes {
-                            let rate = flow * (unknowns[usize::from(s.to_amt)] / water);
-                            check += rate;
-                            columns[s.col as usize] = rate;
-                        }
-                        if !is_finite_fp(check) {
-                            for s in solutes {
-                                if !columns[s.col as usize].is_finite() {
-                                    return Err(self.undefined(
-                                        s.inst as usize,
-                                        inputs,
-                                        OperatorDomain::NonFinite,
-                                    ));
-                                }
-                            }
-                        }
-                    }
-                }
+        self.eval_unfused_ops(
+            &fast.stage_unfused_ops,
+            inputs,
+            partial_volume,
+            &mut values,
+            columns,
+            rows,
+        )?;
+        if self.tape.contiguous_rows {
+            self.init_residuals_contiguous(rows, derivative, &mut out.residuals);
+            let residuals = out.residuals.as_mut_slice();
+            for (&rate, &col_op) in columns.iter().zip(&fast.residual_col_ops) {
+                self.apply_residual_col(fast, col_op, rate, residuals);
             }
+        } else {
+            self.residuals_into(columns, rows, derivative, &mut out.residuals);
         }
-        self.residuals_into(columns, rows, derivative, &mut out.residuals);
         Ok(true)
     }
     fn slopes(
@@ -4192,6 +5484,9 @@ impl CompiledBody {
         inputs: &Inputs<'_>,
         values: &mut [f64],
     ) -> Result<(), Undefined> {
+        if !batch.holds(inputs.modes) {
+            return Ok(());
+        }
         let unknowns = inputs.unknowns;
         let flow = unknowns[usize::from(batch.flow)];
         values[batch.water_j_from_flow as usize] -= -1.0;
@@ -4371,87 +5666,161 @@ impl CompiledBody {
             }
             Ok(())
         };
-        values.clear();
-        values.resize(self.layout.sparsity.unknowns.len(), 0.0);
+        reset_zeros(values, self.layout.sparsity.unknowns.len());
         let mut fast_done = false;
         if let Some(fast) = &self.tape.fast
             && clean
         {
             let partial_volume = self.partial_volume();
-            quad_slopes.clear();
-            quad_slopes.resize(fast.jac_quad_slopes_len, 0.0);
-            let quads_ok = fast.jac_quad_slopes_len == 0
-                || Self::eval_jac_quads(fast, inputs, partial_volume, quad_slopes).is_ok();
+            if quad_slopes.len() != fast.jac_quad_slopes_len {
+                quad_slopes.clear();
+                quad_slopes.resize(fast.jac_quad_slopes_len, 0.0);
+            }
+            let quads_ok = (fast.stage_quads.is_empty()
+                || Self::eval_jac_quads(fast, inputs, partial_volume, quad_slopes).is_ok())
+                && (fast.stage_pairs.is_empty()
+                    || Self::eval_jac_pairs(fast, inputs, partial_volume, quad_slopes).is_ok());
             if quads_ok {
                 fast_done = true;
                 let mut scratch = SlopeScratch {
                     values: [0.0; STACK_SLOTS],
                     slopes: [0.0; STACK_SLOTS],
                 };
-                for &op in &fast.ops {
+                let all_entries = self.tape.entries.as_slice();
+                for &op in &fast.jac_ops {
                     match op {
-                        FastOp::Batch(batch_at) => {
+                        JacFastOp::Batch(batch_at) => {
                             self.jacobian_batch(fast.batches[batch_at as usize], fast, inputs, values)?;
                         }
-                        FastOp::Single(at) => {
+                        JacFastOp::QuadRowPos {
+                            off,
+                            entry_start,
+                            n_unk,
+                        } => {
+                            let (off, es, n) = (off as usize, entry_start as usize, usize::from(n_unk));
+                            for (&slope, &entry) in
+                                quad_slopes[off..off + n].iter().zip(&all_entries[es..es + n])
+                            {
+                                values[entry as usize] += slope;
+                            }
+                        }
+                        JacFastOp::QuadRowNeg {
+                            off,
+                            entry_start,
+                            n_unk,
+                        } => {
+                            let (off, es, n) = (off as usize, entry_start as usize, usize::from(n_unk));
+                            for (&slope, &entry) in
+                                quad_slopes[off..off + n].iter().zip(&all_entries[es..es + n])
+                            {
+                                values[entry as usize] += -slope;
+                            }
+                        }
+                        JacFastOp::QuadColNegPos {
+                            off,
+                            entry_start,
+                            n_unk,
+                        } => {
+                            let (off, es, n) = (off as usize, entry_start as usize, usize::from(n_unk));
+                            let entries = &all_entries[es..es + 2 * n];
+                            for (&slope, &[e0, e1]) in
+                                quad_slopes[off..off + n].iter().zip(entries.as_chunks::<2>().0)
+                            {
+                                values[e0 as usize] -= -slope;
+                                values[e1 as usize] -= slope;
+                            }
+                        }
+                        JacFastOp::QuadColPosNeg {
+                            off,
+                            entry_start,
+                            n_unk,
+                        } => {
+                            let (off, es, n) = (off as usize, entry_start as usize, usize::from(n_unk));
+                            let entries = &all_entries[es..es + 2 * n];
+                            for (&slope, &[e0, e1]) in
+                                quad_slopes[off..off + n].iter().zip(entries.as_chunks::<2>().0)
+                            {
+                                values[e0 as usize] -= slope;
+                                values[e1 as usize] -= -slope;
+                            }
+                        }
+                        JacFastOp::QuadColNeg {
+                            off,
+                            entry_start,
+                            n_unk,
+                        } => {
+                            let (off, es, n) = (off as usize, entry_start as usize, usize::from(n_unk));
+                            for (&slope, &entry) in
+                                quad_slopes[off..off + n].iter().zip(&all_entries[es..es + n])
+                            {
+                                values[entry as usize] -= -slope;
+                            }
+                        }
+                        JacFastOp::QuadColPos {
+                            off,
+                            entry_start,
+                            n_unk,
+                        } => {
+                            let (off, es, n) = (off as usize, entry_start as usize, usize::from(n_unk));
+                            for (&slope, &entry) in
+                                quad_slopes[off..off + n].iter().zip(&all_entries[es..es + n])
+                            {
+                                values[entry as usize] -= slope;
+                            }
+                        }
+                        JacFastOp::ConstColNegPos(e0, e1) => {
+                            values[e0 as usize] -= -1.0;
+                            values[e1 as usize] -= 1.0;
+                        }
+                        JacFastOp::ConstColPosNeg(e0, e1) => {
+                            values[e0 as usize] -= 1.0;
+                            values[e1 as usize] -= -1.0;
+                        }
+                        JacFastOp::ConstRowPos(e0) => {
+                            values[e0 as usize] += 1.0;
+                        }
+                        JacFastOp::ConstRowNeg(e0) => {
+                            values[e0 as usize] += -1.0;
+                        }
+                        JacFastOp::QuadColGeneral(at) => {
+                            let at = at as usize;
+                            let inst = fast.instances[at];
+                            let off = fast.jac_quad_offset[at] as usize;
+                            let n_unk = match inst.kind {
+                                FastKind::General(gi) => {
+                                    let g = fast.generals[gi as usize];
+                                    (g.unknown_end - g.unknown_start) as usize
+                                }
+                                _ => unreachable!(),
+                            };
+                            let lane_slopes = &quad_slopes[off..off + n_unk];
+                            let entries = self.tape.entries(at);
+                            match fast.targets[at] {
+                                FastTarget::Row { algebraic, .. } => {
+                                    let sign = if algebraic { 1.0 } else { -1.0 };
+                                    for (&slope, &entry) in lane_slopes.iter().zip(entries) {
+                                        values[entry as usize] += sign * slope;
+                                    }
+                                }
+                                FastTarget::ColumnUnit(col) => {
+                                    let terms = &self.tape.column_terms
+                                        [slice_range(&fast.col_term_ranges[col as usize])];
+                                    let mut e = entries.iter();
+                                    for &slope in lane_slopes {
+                                        for &ColumnTerm { coefficient, .. } in terms {
+                                            let entry =
+                                                *e.next().expect("an entry per unknown read and term");
+                                            values[entry as usize] -= coefficient * slope;
+                                        }
+                                    }
+                                }
+                                FastTarget::ColumnScaled(_) => unreachable!(),
+                            }
+                        }
+                        JacFastOp::Single(at) => {
                             let at = at as usize;
                             let inst = fast.instances[at];
                             if !inst.holds(inputs.modes) {
-                                continue;
-                            }
-                            let q_off = fast.jac_quad_offset[at];
-                            if q_off != u32::MAX {
-                                let off = q_off as usize;
-                                let n_unk = match inst.kind {
-                                    FastKind::General(gi) => {
-                                        let g = fast.generals[gi as usize];
-                                        (g.unknown_end - g.unknown_start) as usize
-                                    }
-                                    _ => unreachable!(),
-                                };
-                                let lane_slopes = &quad_slopes[off..off + n_unk];
-                                let entries = self.tape.entries(at);
-                                match fast.targets[at] {
-                                    FastTarget::Row { algebraic, .. } => {
-                                        let sign = if algebraic { 1.0 } else { -1.0 };
-                                        for (&slope, &entry) in lane_slopes.iter().zip(entries) {
-                                            values[entry as usize] += sign * slope;
-                                        }
-                                    }
-                                    FastTarget::ColumnUnit(col) => {
-                                        let terms = &self.tape.column_terms
-                                            [slice_range(&fast.col_term_ranges[col as usize])];
-                                        match terms {
-                                            [a, b] => {
-                                                let (ca, cb) = (a.coefficient, b.coefficient);
-                                                for (&slope, &[e0, e1]) in
-                                                    lane_slopes.iter().zip(entries.as_chunks::<2>().0)
-                                                {
-                                                    values[e0 as usize] -= ca * slope;
-                                                    values[e1 as usize] -= cb * slope;
-                                                }
-                                            }
-                                            [a] => {
-                                                let ca = a.coefficient;
-                                                for (&slope, &entry) in lane_slopes.iter().zip(entries) {
-                                                    values[entry as usize] -= ca * slope;
-                                                }
-                                            }
-                                            _ => {
-                                                let mut e = entries.iter();
-                                                for &slope in lane_slopes {
-                                                    for &ColumnTerm { coefficient, .. } in terms {
-                                                        let entry = *e
-                                                            .next()
-                                                            .expect("an entry per unknown read and term");
-                                                        values[entry as usize] -= coefficient * slope;
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                    FastTarget::ColumnScaled(_) => unreachable!(),
-                                }
                                 continue;
                             }
                             match inst.kind {
@@ -4581,11 +5950,12 @@ impl CompiledBody {
                                         if used_fast_raw {
                                             scratch.slopes[..=usize::from(g.bwd_max_slot)].fill(0.0);
                                             scratch.slopes[usize::from(g.jac_output)] = 1.0;
-                                            backward_in(
-                                                &fast.bwd_steps[g.bwd_start as usize..g.bwd_end as usize],
-                                                StackSlots(&scratch.values),
+                                            backward_1(
+                                                &fast.bwd_fast_steps
+                                                    [g.bwd_fast_start as usize..g.bwd_fast_end as usize],
+                                                &scratch.values,
                                                 partial_volume,
-                                                StackSlotsMut(&mut scratch.slopes),
+                                                &mut scratch.slopes,
                                             );
                                         } else {
                                             backward_stack(
@@ -4639,28 +6009,42 @@ impl CompiledBody {
                                                 finite &= is_finite_fp(scratch.slopes[usize::from(slot)]);
                                             }
                                             if finite {
-                                                let terms = &self.tape.column_terms
-                                                    [slice_range(&fast.col_term_ranges[col as usize])];
                                                 let entries = self.tape.entries(at);
-                                                match terms {
-                                                    [a, b] => {
-                                                        let (ca, cb) = (a.coefficient, b.coefficient);
+                                                match fast.residual_col_ops[col as usize] {
+                                                    ResidualColOp::NegPos(..) => {
                                                         for (&(slot, _), &[e0, e1]) in
                                                             unk.iter().zip(entries.as_chunks::<2>().0)
                                                         {
                                                             let slope = scratch.slopes[usize::from(slot)];
-                                                            values[e0 as usize] -= ca * slope;
-                                                            values[e1 as usize] -= cb * slope;
+                                                            values[e0 as usize] -= -slope;
+                                                            values[e1 as usize] -= slope;
                                                         }
                                                     }
-                                                    [a] => {
-                                                        let ca = a.coefficient;
+                                                    ResidualColOp::PosNeg(..) => {
+                                                        for (&(slot, _), &[e0, e1]) in
+                                                            unk.iter().zip(entries.as_chunks::<2>().0)
+                                                        {
+                                                            let slope = scratch.slopes[usize::from(slot)];
+                                                            values[e0 as usize] -= slope;
+                                                            values[e1 as usize] -= -slope;
+                                                        }
+                                                    }
+                                                    ResidualColOp::Neg(..) => {
                                                         for (&(slot, _), &entry) in unk.iter().zip(entries) {
                                                             values[entry as usize] -=
-                                                                ca * scratch.slopes[usize::from(slot)];
+                                                                -scratch.slopes[usize::from(slot)];
                                                         }
                                                     }
-                                                    _ => {
+                                                    ResidualColOp::Pos(..) => {
+                                                        for (&(slot, _), &entry) in unk.iter().zip(entries) {
+                                                            values[entry as usize] -=
+                                                                scratch.slopes[usize::from(slot)];
+                                                        }
+                                                    }
+                                                    ResidualColOp::General(_) => {
+                                                        let terms = &self.tape.column_terms[slice_range(
+                                                            &fast.col_term_ranges[col as usize],
+                                                        )];
                                                         let mut e = entries.iter();
                                                         for &(slot, _) in unk {
                                                             let slope = scratch.slopes[usize::from(slot)];
@@ -4877,9 +6261,12 @@ impl CompiledBody {
             && clean
         {
             let mut algebraic = vec![0.0; algebraic_rows];
-            let quads_ok = fast.stage_quads.is_empty()
+            let quads_ok = (fast.stage_quads.is_empty()
                 || Self::eval_pub_quads(fast, inputs, partial_volume, first_algebraic, &mut algebraic)
-                    .is_ok();
+                    .is_ok())
+                && (fast.stage_pairs.is_empty()
+                    || Self::eval_pub_pairs(fast, inputs, partial_volume, first_algebraic, &mut algebraic)
+                        .is_ok());
             if quads_ok {
                 let mut excursions = Vec::new();
                 let mut judged_tail = vec![None; self.tape.judged_total];
@@ -4891,6 +6278,9 @@ impl CompiledBody {
                             const SAFE_BOUND: f64 = 1e100;
                             const SAFE_WATER: f64 = 1e-100;
                             let batch = fast.batches[batch_at as usize];
+                            if !batch.holds(inputs.modes) {
+                                continue;
+                            }
                             let solutes =
                                 &fast.batch_solutes[batch.solutes_start as usize..batch.solutes_end as usize];
                             let flow = unknowns[usize::from(batch.flow)];
