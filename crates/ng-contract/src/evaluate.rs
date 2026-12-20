@@ -3356,6 +3356,21 @@ fn forward_fast_unfused_hoisted_4(
 }
 
 #[inline(always)]
+fn skip_zero_slope(slope: f64) -> bool {
+    slope == 0.0
+}
+
+#[inline(always)]
+fn divide_denominator_slope(slope: f64, numerator: f64, _output: f64, divisor: f64) -> f64 {
+    slope * numerator / (divisor * divisor)
+}
+
+#[inline(always)]
+fn expm1_slope(slope: f64, argument: f64, _output: f64) -> f64 {
+    slope * pinned::exp(argument)
+}
+
+#[inline(always)]
 fn backward_4(
     steps: &[(u8, FastInstr)],
     values: &[[f64; 4]; STACK_SLOTS],
@@ -3364,7 +3379,7 @@ fn backward_4(
 ) {
     for &(at, instr) in steps.iter().rev() {
         let s = slopes[usize::from(at)];
-        if (s[0] == 0.0) & (s[1] == 0.0) & (s[2] == 0.0) & (s[3] == 0.0) {
+        if skip_zero_slope(s[0]) & skip_zero_slope(s[1]) & skip_zero_slope(s[2]) & skip_zero_slope(s[3]) {
             continue;
         }
         match instr {
@@ -3408,9 +3423,10 @@ fn backward_4(
                 for k in 0..4 {
                     sa[k] += s[k] / d[k];
                 }
+                let vat = values[usize::from(at)];
                 let sb = &mut slopes[usize::from(b)];
                 for k in 0..4 {
-                    sb[k] -= s[k] * va[k] / (d[k] * d[k]);
+                    sb[k] -= divide_denominator_slope(s[k], va[k], vat[k], d[k]);
                 }
             }
             FastInstr::Copy([x]) => {
@@ -3461,9 +3477,10 @@ fn backward_4(
             }
             FastInstr::Expm1([x]) => {
                 let vx = values[usize::from(x)];
+                let vat = values[usize::from(at)];
                 let sx = &mut slopes[usize::from(x)];
                 for k in 0..4 {
-                    sx[k] += s[k] * pinned::exp(vx[k]);
+                    sx[k] += expm1_slope(s[k], vx[k], vat[k]);
                 }
             }
             FastInstr::Logistic([x]) => {
@@ -3617,7 +3634,7 @@ fn backward_2(
 ) {
     for &(at, instr) in steps.iter().rev() {
         let s = slopes[usize::from(at)];
-        if (s[0] == 0.0) & (s[1] == 0.0) {
+        if skip_zero_slope(s[0]) & skip_zero_slope(s[1]) {
             continue;
         }
         match instr {
@@ -3661,9 +3678,10 @@ fn backward_2(
                 for k in 0..2 {
                     sa[k] += s[k] / d[k];
                 }
+                let vat = values[usize::from(at)];
                 let sb = &mut slopes[usize::from(b)];
                 for k in 0..2 {
-                    sb[k] -= s[k] * va[k] / (d[k] * d[k]);
+                    sb[k] -= divide_denominator_slope(s[k], va[k], vat[k], d[k]);
                 }
             }
             FastInstr::Copy([x]) => {
@@ -3714,9 +3732,10 @@ fn backward_2(
             }
             FastInstr::Expm1([x]) => {
                 let vx = values[usize::from(x)];
+                let vat = values[usize::from(at)];
                 let sx = &mut slopes[usize::from(x)];
                 for k in 0..2 {
-                    sx[k] += s[k] * pinned::exp(vx[k]);
+                    sx[k] += expm1_slope(s[k], vx[k], vat[k]);
                 }
             }
             FastInstr::Logistic([x]) => {
@@ -3772,7 +3791,7 @@ fn backward_1(
 ) {
     for &(at, instr) in steps.iter().rev() {
         let s = slopes[usize::from(at)];
-        if s == 0.0 {
+        if skip_zero_slope(s) {
             continue;
         }
         match instr {
@@ -3795,7 +3814,7 @@ fn backward_1(
                 let va = values[usize::from(a)];
                 let d = values[usize::from(b)];
                 slopes[usize::from(a)] += s / d;
-                slopes[usize::from(b)] -= s * va / (d * d);
+                slopes[usize::from(b)] -= divide_denominator_slope(s, va, values[usize::from(at)], d);
             }
             FastInstr::Copy([x]) => {
                 slopes[usize::from(x)] += s;
@@ -3820,7 +3839,7 @@ fn backward_1(
                 slopes[usize::from(x)] += s * values[usize::from(at)];
             }
             FastInstr::Expm1([x]) => {
-                slopes[usize::from(x)] += s * pinned::exp(values[usize::from(x)]);
+                slopes[usize::from(x)] += expm1_slope(s, values[usize::from(x)], values[usize::from(at)]);
             }
             FastInstr::Logistic([x]) => {
                 let vat = values[usize::from(at)];
@@ -3954,7 +3973,7 @@ where
 {
     for &(at, instr) in steps.iter().rev() {
         let slope = slopes[at];
-        if slope == 0.0 {
+        if skip_zero_slope(slope) {
             continue;
         }
         match instr {
@@ -3974,7 +3993,7 @@ where
             Instr::Divide([a, b]) => {
                 let divisor = values[b];
                 slopes[a] += slope / divisor;
-                slopes[b] -= slope * values[a] / (divisor * divisor);
+                slopes[b] -= divide_denominator_slope(slope, values[a], values[at], divisor);
             }
             Instr::Copy([x]) => slopes[x] += slope,
             Instr::SmoothMax([a, b, width]) | Instr::SmoothMin([a, b, width]) => {
@@ -3989,7 +4008,7 @@ where
                 slopes[width] += slope * 0.5 * sign * across;
             }
             Instr::Exp([x]) => slopes[x] += slope * values[at],
-            Instr::Expm1([x]) => slopes[x] += slope * pinned::exp(values[x]),
+            Instr::Expm1([x]) => slopes[x] += expm1_slope(slope, values[x], values[at]),
             Instr::Logistic([x]) => slopes[x] += slope * values[at] * (1.0 - values[at]),
             Instr::Ln([x]) => slopes[x] += slope / values[x],
             Instr::Relax([target, current, speed]) => {
