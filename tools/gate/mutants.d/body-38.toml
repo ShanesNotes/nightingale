@@ -97,3 +97,48 @@ old = '''            let (resting, scale) = (k.parameter(&ventilated), k.read(&s
 new = '''            let (resting, scale) = (k.parameter(&ventilated), k.read(&self.drive.ventilation_scale));
             let (ventilation, _) = (resting, scale);'''
 test = "-p ng-validate --test alveolar the_lining_feeds_the_resting_feed_times_the_ventilation_scale"
+
+[[mutant]]
+name = "breath-at-rest-starts-breathing"
+path = "crates/ng-validate/src/body/packet.rs"
+old = '''pub fn body_packet_breath_at_rest(
+    body: &CompiledBody,
+) -> Result<ParameterPacket<SyntheticFixture>, AdmissionError> {
+    packet_of(
+        body,
+        Measure::new(-1.0)?,
+        [0.0, 0.0],
+        BODY_RHYTHM.rate,
+        EVAPORATION_AMPLITUDE,
+        false,
+    )
+}'''
+new = '''pub fn body_packet_breath_at_rest(
+    body: &CompiledBody,
+) -> Result<ParameterPacket<SyntheticFixture>, AdmissionError> {
+    packet_of(
+        body,
+        Measure::new(-1.0)?,
+        [0.0, 0.0],
+        BODY_RHYTHM.rate,
+        EVAPORATION_AMPLITUDE,
+        true,
+    )
+}'''
+test = "-p ng-validate --test body_run the_tidal_breath_exchanges_with_the_rest_only_body_within_its_bounds"
+budget = 1000
+
+[[mutant]]
+name = "lining-integral-ignores-ventilation-scale"
+path = "crates/ng-validate/tests/body_run.rs"
+old = '''        let fed = resting * moment.ventilation_scale * gap;'''
+new = '''        let fed = resting * gap;'''
+test = "-p ng-validate --test body_run the_whole_body_admits_runs_its_first_minute_and_holds_its_pins"
+budget = 1000
+
+[[mutant]]
+name = "refit-drops-smoothed-head-exchange"
+path = "crates/ng-validate/src/body/packet.rs"
+old = '''        let goal = (MIXING + AIRWAY_CONDUCTANCE * HEAD_WIDTH / 2.0) / (2.0 * self.rate);'''
+new = '''        let goal = MIXING / (2.0 * self.rate);'''
+test = "-p ng-validate --test body the_whole_body_holds_its_rows_columns_and_digests"

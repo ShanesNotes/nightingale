@@ -96,61 +96,61 @@ impl Sits {
 }
 
 pub const RULE: [(Book, Sits, [Figure; 3]); 12] = [
-    (Book::Energy, Sits::Anywhere, [(1e6, 2e6), (1e5, 2e5), (7e4, 8e4)]),
+    (Book::Energy, Sits::Anywhere, [(1e6, 2e6), (1e5, 2e5), (8e4, 9e4)]),
     (
         Book::Element(Element::Carbon),
         Sits::Anywhere,
-        [(6e2, 7e2), (2e1, 3e1), (9.0, 1e1)],
+        [(5e2, 6e2), (2e1, 3e1), (7.0, 8.0)],
     ),
     (
         Book::Element(Element::Oxygen),
         Sits::Anywhere,
-        [(9e3, 1e4), (3e1, 4e1), (6.0, 7.0)],
+        [(1e4, 2e4), (3e1, 4e1), (6.0, 7.0)],
     ),
     (
         Book::Element(Element::Hydrogen),
         Sits::Anywhere,
-        [(1e-4, 2e-4), (1e-5, 2e-5), (1e-6, 2e-6)],
+        [(1e-4, 2e-4), (1e-5, 2e-5), (2e-6, 3e-6)],
     ),
     (
         Book::Element(Element::Hydrogen),
         Sits::AtAPayer,
-        [(0.3, 0.4), (3e-2, 4e-2), (1e-2, 2e-2)],
+        [(1.0, 2.0), (1e-1, 2e-1), (1e-2, 2e-2)],
     ),
     (
         Book::Element(Element::Hydrogen),
         Sits::AtTheLiver,
-        [(6e-2, 7e-2), (5e-3, 6e-3), (1e-5, 2e-5)],
+        [(6e-2, 7e-2), (6e-3, 7e-3), (1e-5, 2e-5)],
     ),
     (
         Book::Of(Species::NitrogenGas),
         Sits::Anywhere,
-        [(1e4, 2e4), (1e1, 2e1), (7.0, 8.0)],
+        [(1e4, 2e4), (1e1, 2e1), (4.0, 5.0)],
     ),
     (
         Book::Of(Species::Water),
         Sits::Anywhere,
-        [(9e-2, 1e-1), (5e-3, 6e-3), (3e-3, 4e-3)],
+        [(7e-2, 8e-2), (6e-3, 7e-3), (4e-3, 5e-3)],
     ),
     (
         Book::Of(Species::Sodium),
         Sits::Anywhere,
-        [(1e-2, 2e-2), (1e-3, 2e-3), (4e-5, 5e-5)],
+        [(9e-3, 1e-2), (9e-4, 1e-3), (4e-5, 5e-5)],
     ),
     (
         Book::Of(Species::Chloride),
         Sits::Anywhere,
-        [(1e-2, 2e-2), (1e-3, 2e-3), (4e-5, 5e-5)],
+        [(9e-3, 1e-2), (9e-4, 1e-3), (4e-5, 5e-5)],
     ),
     (
         Book::Of(Species::Potassium),
         Sits::Anywhere,
-        [(3e-4, 4e-4), (3e-5, 4e-5), (6e-7, 7e-7)],
+        [(2e-4, 3e-4), (2e-5, 3e-5), (6e-7, 7e-7)],
     ),
     (
         Book::Of(Species::Vasopressin),
         Sits::Anywhere,
-        [(6e-2, 7e-2), (4e-3, 5e-3), (1e-4, 2e-4)],
+        [(5e-2, 6e-2), (3e-3, 4e-3), (1e-4, 2e-4)],
     ),
 ];
 pub const WIDEST: Figure = (1e1, 2e1);

@@ -301,9 +301,9 @@ fn the_whole_body_runs_its_day_to_120_s_with_sleep_at_30_s_certified_and_folds_t
         report.push_str(&rows.line(minute));
     }
     expect![[r#"
-        reached 120.000 s certified: 23344 accepted steps, 1382 refused attempts; at most 1879122272 bytes of complete links at once
-        minute from 0 s: core 310.136210, skin 306.131032, set point 309.783426, sudomotor 3.322543e-3
-        minute from 60 s: core 310.136191, skin 306.114062, set point 309.780816, sudomotor 3.326483e-3
+        reached 120.000 s certified: 23343 accepted steps, 1362 refused attempts; at most 1875086592 bytes of complete links at once
+        minute from 0 s: core 310.136209, skin 306.130984, set point 309.783426, sudomotor 3.322516e-3
+        minute from 60 s: core 310.136192, skin 306.113706, set point 309.780816, sudomotor 3.326330e-3
     "#]].assert_eq(&report);
 }
 
@@ -510,9 +510,9 @@ fn the_leaking_body_stops_at_its_first_failure_and_is_carried_on_to_61_s_with_no
         report.push_str(&rows.line(minute));
     }
     expect![[r#"
-        stopped at 24.001 s on EdgeDrift of Element(Carbon) over 12.000 s to 24.001 s: changed 1.5739e2 against 1.2000e2
-        flight recorder from revision 0 to revision 4699; carried on to 61.001 s: 11916 accepted steps, 702 refused attempts
-        minute from 0 s: core 310.136202, skin 306.131002, set point 309.783801, sudomotor 3.320848e-3
+        stopped at 24.001 s on EdgeDrift of Element(Carbon) over 12.000 s to 24.001 s: changed 1.1476e2 against 9.6001e1
+        flight recorder from revision 0 to revision 4683; carried on to 61.001 s: 11880 accepted steps, 697 refused attempts
+        minute from 0 s: core 310.136198, skin 306.131006, set point 309.783801, sudomotor 3.320833e-3
     "#]].assert_eq(&report);
 }
 

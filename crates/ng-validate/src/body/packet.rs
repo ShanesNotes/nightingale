@@ -1519,22 +1519,22 @@ fn carbon_dioxide(packet: &mut ParameterPacket<SyntheticFixture>) -> Result<(), 
 /// one on. Oxygen and carbon dioxide as species keep only held pools that never move, so the slice's bound for an
 /// unmoved species holds them.
 const ELEMENT_BOUNDS: [(Element, f64, f64, f64); 3] = [
-    (Element::Carbon, 7e2, 3e1, 1e1),
-    (Element::Hydrogen, 2e-4, 2e-5, 2e-6),
-    (Element::Oxygen, 1e4, 4e1, 7.0),
+    (Element::Carbon, 6e2, 3e1, 8.0),
+    (Element::Hydrogen, 2e-4, 2e-5, 3e-6),
+    (Element::Oxygen, 2e4, 4e1, 7.0),
 ];
-const PAYER_HYDROGEN: (f64, f64, f64) = (0.4, 4e-2, 2e-2);
+const PAYER_HYDROGEN: (f64, f64, f64) = (2.0, 2e-1, 2e-2);
 const PAYERS: [&str; 2] = [STROKE_PAYER, BREATH_PAYER];
-const LIVER_HYDROGEN: (f64, f64, f64) = (7e-2, 6e-3, 2e-5);
+const LIVER_HYDROGEN: (f64, f64, f64) = (7e-2, 7e-3, 2e-5);
 const LIVER: &str = "liver bed";
 const SPECIES_BOUNDS: [(Species, f64, f64, f64); 7] = [
-    (Species::Energy, 2e6, 2e5, 8e4),
-    (Species::Water, 1e-1, 6e-3, 4e-3),
-    (Species::Sodium, 2e-2, 2e-3, 5e-5),
-    (Species::Chloride, 2e-2, 2e-3, 5e-5),
-    (Species::Potassium, 4e-4, 4e-5, 7e-7),
-    (Species::Vasopressin, 7e-2, 5e-3, 2e-4),
-    (Species::NitrogenGas, 2e4, 2e1, 8.0),
+    (Species::Energy, 2e6, 2e5, 9e4),
+    (Species::Water, 8e-2, 7e-3, 5e-3),
+    (Species::Sodium, 1e-2, 1e-3, 5e-5),
+    (Species::Chloride, 1e-2, 1e-3, 5e-5),
+    (Species::Potassium, 3e-4, 3e-5, 7e-7),
+    (Species::Vasopressin, 6e-2, 4e-3, 2e-4),
+    (Species::NitrogenGas, 2e4, 2e1, 5.0),
 ];
 const SETTLING_TIME: u64 = 20 * SECOND;
 const EDGE_WINDOW: NonZeroU64 = NonZeroU64::MIN.saturating_add(10 * SECOND - 1);

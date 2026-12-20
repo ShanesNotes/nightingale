@@ -3903,15 +3903,15 @@ test = "-p ng-validate --test body each_beds_glycolysis_and_lactate_burn_carry_t
 [[mutant]]
 name = "water-drift-bound-loosened"
 path = "crates/ng-validate/src/body/packet.rs"
-old = '''(Species::Water, 1e-1, 6e-3, 4e-3),'''
-new = '''(Species::Water, 2e-1, 6e-3, 4e-3),'''
+old = '''(Species::Water, 8e-2, 7e-3, 5e-3),'''
+new = '''(Species::Water, 1.6e-1, 7e-3, 5e-3),'''
 test = "-p ng-validate --test body the_bodys_own_drift_bounds_are_its_stated_ones"
 
 [[mutant]]
 name = "oxygen-element-drift-bound-loosened"
 path = "crates/ng-validate/src/body/packet.rs"
-old = '''(Element::Oxygen, 1e4, 4e1, 7.0),'''
-new = '''(Element::Oxygen, 2e4, 4e1, 7.0),'''
+old = '''(Element::Oxygen, 2e4, 4e1, 7.0),'''
+new = '''(Element::Oxygen, 4e4, 4e1, 7.0),'''
 test = "-p ng-validate --test body the_bodys_own_drift_bounds_are_its_stated_ones"
 
 [[mutant]]
@@ -3945,15 +3945,15 @@ test = "-p ng-validate --test body each_beds_burns_carry_their_fuels_atoms_and_e
 [[mutant]]
 name = "carbon-element-drift-bound-tightened"
 path = "crates/ng-validate/src/body/packet.rs"
-old = '''(Element::Carbon, 7e2, 3e1, 1e1),'''
-new = '''(Element::Carbon, 3.5e2, 3e1, 1e1),'''
+old = '''(Element::Carbon, 6e2, 3e1, 8.0),'''
+new = '''(Element::Carbon, 3e2, 3e1, 8.0),'''
 test = "-p ng-validate --test body the_bodys_own_drift_bounds_are_its_stated_ones"
 
 [[mutant]]
 name = "hydrogen-element-drift-bound-loosened"
 path = "crates/ng-validate/src/body/packet.rs"
-old = '''(Element::Hydrogen, 2e-4, 2e-5, 2e-6),'''
-new = '''(Element::Hydrogen, 4e-4, 2e-5, 2e-6),'''
+old = '''(Element::Hydrogen, 2e-4, 2e-5, 3e-6),'''
+new = '''(Element::Hydrogen, 4e-4, 2e-5, 3e-6),'''
 test = "-p ng-validate --test body the_bodys_own_drift_bounds_are_its_stated_ones"
 
 [[mutant]]
@@ -4804,8 +4804,8 @@ test = "-p ng-validate --test body the_coronary_bed_pays_the_stroke_work_and_the
 [[mutant]]
 name = "payer-hydrogen-bound-loosened"
 path = "crates/ng-validate/src/body/packet.rs"
-old = '''const PAYER_HYDROGEN: (f64, f64, f64) = (0.4, 4e-2, 2e-2);'''
-new = '''const PAYER_HYDROGEN: (f64, f64, f64) = (0.8, 4e-2, 2e-2);'''
+old = '''const PAYER_HYDROGEN: (f64, f64, f64) = (2.0, 2e-1, 2e-2);'''
+new = '''const PAYER_HYDROGEN: (f64, f64, f64) = (4.0, 2e-1, 2e-2);'''
 test = "-p ng-validate --test body the_bodys_own_drift_bounds_are_its_stated_ones"
 
 [[mutant]]
@@ -5110,8 +5110,8 @@ test = "-p ng-validate --test body the_whole_body_holds_its_rows_columns_and_dig
 [[mutant]]
 name = "body-edge-rate-apart-from-rule"
 path = "crates/ng-validate/src/body/packet.rs"
-old = '''    (Species::Energy, 2e6, 2e5, 8e4),'''
-new = '''    (Species::Energy, 2e6, 4e5, 8e4),'''
+old = '''    (Species::Energy, 2e6, 2e5, 9e4),'''
+new = '''    (Species::Energy, 2e6, 4e5, 9e4),'''
 test = "-p ng-validate --test body_policy each_figure_of_rule_is_the_bodys_policy_bit_for_bit"
 
 [[mutant]]

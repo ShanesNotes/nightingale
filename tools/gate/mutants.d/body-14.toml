@@ -252,8 +252,8 @@ test = "-p ng-validate --test body the_liver_bed_takes_heat_from_the_four_burns_
 [[mutant]]
 name = "body-14-liver-hydrogen-bound-loosened"
 path = "crates/ng-validate/src/body/packet.rs"
-old = '''const LIVER_HYDROGEN: (f64, f64, f64) = (7e-2, 6e-3, 2e-5);'''
-new = '''const LIVER_HYDROGEN: (f64, f64, f64) = (1.4e-1, 6e-3, 2e-5);'''
+old = '''const LIVER_HYDROGEN: (f64, f64, f64) = (7e-2, 7e-3, 2e-5);'''
+new = '''const LIVER_HYDROGEN: (f64, f64, f64) = (1.4e-1, 7e-3, 2e-5);'''
 test = "-p ng-validate --test body the_bodys_own_drift_bounds_are_its_stated_ones"
 
 [[mutant]]
@@ -269,8 +269,8 @@ test = "-p ng-validate --test body the_bodys_own_drift_bounds_are_its_stated_one
 [[mutant]]
 name = "body-14-liver-hydrogen-edge-rate-loosened"
 path = "crates/ng-validate/src/body/packet.rs"
-old = '''const LIVER_HYDROGEN: (f64, f64, f64) = (7e-2, 6e-3, 2e-5);'''
-new = '''const LIVER_HYDROGEN: (f64, f64, f64) = (7e-2, 1.2e-2, 2e-5);'''
+old = '''const LIVER_HYDROGEN: (f64, f64, f64) = (7e-2, 7e-3, 2e-5);'''
+new = '''const LIVER_HYDROGEN: (f64, f64, f64) = (7e-2, 1.4e-2, 2e-5);'''
 test = "-p ng-validate --test body_policy each_figure_of_rule_is_the_bodys_policy_bit_for_bit"
 
 [[mutant]]

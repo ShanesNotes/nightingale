@@ -1114,10 +1114,10 @@ fn the_whole_body_holds_its_rows_columns_and_digests() -> Result<(), AdmissionEr
         hex(stated),
     );
     expect![[r#"
-        rows 1489 {"algebraic": 206, "amount": 1264, "memory": 19}, columns 1668, jacobian nonzeros 11356, blocks 352, largest block 822, parameter slots 870, conserved combinations 320, held pools 258, held route columns 64
-        model hash 06e580a1c3bde6c60d39cdcf40230422bb2cbb9bd780f9cfc2a773a0c1f3b76d
+        rows 1493 {"algebraic": 207, "amount": 1264, "memory": 22}, columns 1668, jacobian nonzeros 11365, blocks 356, largest block 822, parameter slots 874, conserved combinations 320, held pools 258, held route columns 64
+        model hash 2940206cab1e7d271c6c11ee5407a568fbb000e49f22860124a9786163ce6321
         conserved basis baa7671b56902608eff98c80a796515eb49e898b65ac3fd15a2ffd9eb2fa62a5
-        stated packet 8a4f37b361e76af5b3925e1705220a98a98309b462e540232729417920fcae43
+        stated packet 3d3de0ed3813ddc55408da608eeb5d9c822e556684686ffec7b9d863e41eb7f7
     "#]].assert_eq(&pin);
     Ok(())
 }
@@ -1402,19 +1402,19 @@ fn the_bodys_own_drift_bounds_are_its_stated_ones() -> Result<(), AdmissionError
     let stated = Stated {
         species: [
             (Species::Energy, 2e6),
-            (Species::Water, 1e-1),
-            (Species::Sodium, 2e-2),
-            (Species::Chloride, 2e-2),
-            (Species::Potassium, 4e-4),
-            (Species::Vasopressin, 7e-2),
+            (Species::Water, 8e-2),
+            (Species::Sodium, 1e-2),
+            (Species::Chloride, 1e-2),
+            (Species::Potassium, 3e-4),
+            (Species::Vasopressin, 6e-2),
             (Species::NitrogenGas, 2e4),
         ],
         elements: [
-            (Element::Carbon, 7e2),
+            (Element::Carbon, 6e2),
             (Element::Hydrogen, 2e-4),
-            (Element::Oxygen, 1e4),
+            (Element::Oxygen, 2e4),
         ],
-        payer_hydrogen: 0.4,
+        payer_hydrogen: 2.0,
         liver_hydrogen: 7e-2,
     };
     // The body's policy also states windows between breath edges, which `body_run`'s RULE holds, so its drift bounds
