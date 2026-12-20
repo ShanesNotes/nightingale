@@ -94,8 +94,8 @@ fn each_keep_back_line_stops_its_species_on_its_route_and_every_other_species_in
     }
     let pin = format!("{tally:?}\n{released:?}\n");
     expect![[r#"
-        {Starling: (27, [Ammonium], {Water, Sodium, Potassium, Chloride, Albumin, AminoAcids}), Lymph: (26, [Ammonium], {Water, Sodium, Potassium, Chloride, Albumin, Triglyceride, AminoAcids}), Filtration: (29, [], {Water, Sodium, Potassium, Chloride})}
-        {Ticket(8, "FL"): 2, Ticket(8, "MT"): 2, Ticket(9, "FL"): 6, Ticket(14, "FL"): 4, Ticket(14, "RN"): 1, Ticket(15, "FL"): 4, Ticket(15, "RN"): 1, Ticket(16, "FL"): 4, Ticket(16, "RN"): 1, Ticket(17, "FL"): 6, Ticket(18, "FL"): 4, Ticket(18, "RN"): 2, Ticket(19, "FL"): 8, Ticket(19, "RN"): 3, Ticket(20, "FL"): 2, Ticket(21, "FL"): 2, Kept: 30}
+        {Starling: (23, [Ammonium], {Water, Sodium, Potassium, Chloride, Albumin, Glucose, Glycerol, AminoAcids, Lactate, Urea}), Lymph: (22, [Ammonium], {Water, Sodium, Potassium, Chloride, Albumin, Glucose, Triglyceride, Glycerol, AminoAcids, Lactate, Urea}), Filtration: (28, [], {Water, Sodium, Potassium, Chloride, Urea})}
+        {Ticket(8, "FL"): 2, Ticket(8, "MT"): 2, Ticket(9, "FL"): 2, Ticket(15, "FL"): 4, Ticket(15, "RN"): 1, Ticket(16, "FL"): 4, Ticket(16, "RN"): 1, Ticket(17, "FL"): 6, Ticket(18, "FL"): 4, Ticket(18, "RN"): 2, Ticket(19, "FL"): 8, Ticket(19, "RN"): 3, Ticket(20, "FL"): 2, Ticket(21, "FL"): 2, Kept: 30}
     "#]].assert_eq(&pin);
     Ok(())
 }
@@ -112,13 +112,9 @@ fn each_keep_back_line_names_the_ticket_that_releases_it() {
         Starling Vasopressin Kept
         Starling Oxygen Ticket(8, "MT")
         Starling CarbonDioxide Ticket(8, "MT")
-        Starling Glucose Ticket(9, "FL")
         Starling Triglyceride Kept
         Starling FattyAcids Ticket(9, "FL")
-        Starling Glycerol Ticket(14, "FL")
-        Starling Lactate Ticket(9, "FL")
         Starling Ketones Ticket(16, "FL")
-        Starling Urea Ticket(14, "FL")
         Starling Ammonium Kept inert
         Starling Creatinine Ticket(16, "FL")
         Starling FixedAcid Ticket(18, "FL")
@@ -139,12 +135,8 @@ fn each_keep_back_line_names_the_ticket_that_releases_it() {
         Lymph Vasopressin Kept
         Lymph Oxygen Ticket(8, "FL")
         Lymph CarbonDioxide Ticket(8, "FL")
-        Lymph Glucose Ticket(9, "FL")
         Lymph FattyAcids Ticket(9, "FL")
-        Lymph Glycerol Ticket(14, "FL")
-        Lymph Lactate Ticket(9, "FL")
         Lymph Ketones Ticket(16, "FL")
-        Lymph Urea Ticket(14, "FL")
         Lymph Ammonium Kept inert
         Lymph Creatinine Ticket(16, "FL")
         Lymph FixedAcid Ticket(18, "FL")
@@ -173,7 +165,6 @@ fn each_keep_back_line_names_the_ticket_that_releases_it() {
         Filtration AminoAcids Kept
         Filtration Lactate Kept
         Filtration Ketones Kept
-        Filtration Urea Ticket(14, "RN")
         Filtration Ammonium Kept
         Filtration Creatinine Ticket(16, "RN")
         Filtration FixedAcid Ticket(18, "RN")

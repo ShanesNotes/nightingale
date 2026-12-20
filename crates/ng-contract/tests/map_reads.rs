@@ -1,7 +1,4 @@
-//! What a wrong map does to a law that names no site: each read resolves at compile or is refused by name, because a
-//! read that came back as nothing would pass every count and lose a feedback loop.
-
-use ng_contract::*;
+use ng_contract::{Space::*, *};
 
 fn at() -> Result<Position, AdmissionError> {
     Ok(Position::new(
@@ -13,6 +10,74 @@ fn at() -> Result<Position, AdmissionError> {
 
 fn fast() -> Result<RateClass, AdmissionError> {
     RateClass::new(RateBand::Wave, 3_600_000_000_000)
+}
+
+fn zero_circ<'b>(
+    cv: &mut FragmentBuilder<'b, Cardiovascular>,
+    ports: &CardiovascularPorts<'b>,
+    class: RateClass,
+) {
+    let route = ports.circulation(cv);
+    zero_edge(cv, &route, class);
+}
+fn zero_site<'b, O: Owner, C: SiteSet, Q: Substance>(
+    laws: &mut FragmentBuilder<'b, O>,
+    route: &SiteRoute<'b, O, C, Q>,
+    class: RateClass,
+) {
+    let still = laws.site_kernel(|mut k| {
+        let z = k.zero::<Rate<Q>>();
+        k.finish(z, laws.every_mode(), class)
+    });
+    laws.transfer_at(route, still);
+}
+fn zero_edge<'b, O: Owner, E: EdgeKind, Q: Substance>(
+    laws: &mut FragmentBuilder<'b, O>,
+    route: &EdgeRoute<'b, O, Q, E>,
+    class: RateClass,
+) {
+    let still = laws.edge_kernel(|mut k| {
+        let z = k.zero::<Rate<Q>>();
+        k.finish(z, laws.every_mode(), class)
+    });
+    laws.transfer_along(route, still);
+}
+fn zero_body<'b, O: Owner, Q: Substance>(
+    laws: &mut FragmentBuilder<'b, O>,
+    route: &Pair<'b, O, Q>,
+    class: RateClass,
+) {
+    let still = laws.kernel(|mut k| {
+        let z = k.zero::<Rate<Q>>();
+        k.finish(z, laws.every_mode(), class)
+    });
+    laws.transfer(Transfer::new(route, still));
+}
+fn law(owner: &'static str, local: &'static str) -> LawName {
+    LawName { owner, local }
+}
+fn site<C: SiteClass>(key: &'static str) -> SiteId {
+    AnatomyBuilder::new().site::<C>(key, at().unwrap()).id()
+}
+fn no_read(owner: &'static str, local: &'static str) -> Option<AdmissionError> {
+    Some(AdmissionError::Compile(CompileDefect::NoSuchRead {
+        law: law(owner, local),
+    }))
+}
+fn unsupplied(owner: &'static str, local: &'static str, site: SiteId) -> Option<AdmissionError> {
+    Some(AdmissionError::Compile(CompileDefect::UnsuppliedRead {
+        law: law(owner, local),
+        site,
+    }))
+}
+fn no_supply(owner: &'static str, local: &'static str, site: SiteId) -> Option<AdmissionError> {
+    Some(AdmissionError::Compile(CompileDefect::NoSupply {
+        law: law(owner, local),
+        site,
+    }))
+}
+fn wrong_net(site: &'static str) -> Option<AdmissionError> {
+    Some(AdmissionError::Anatomy(AnatomyDefect::WrongNetwork { site }))
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -53,18 +118,16 @@ fn felt<'b, 'k, S>(
     }
 }
 
-fn wall_law(nerve: Nerve, spelling: Spelling) -> Result<CompiledBody, AdmissionError> {
-    read_in(Reader::Site, nerve, spelling)
-}
-
 fn read_in(reader: Reader, nerve: Nerve, spelling: Spelling) -> Result<CompiledBody, AdmissionError> {
     let mut map = AnatomyBuilder::new();
     let root = map.site::<TissueSite>("body", at()?);
-    let a = map.site::<VesselSegment>("a", at()?);
-    let b = map.site::<VesselSegment>("b", at()?);
+    let (a, b) = (
+        map.site::<VesselSegment>("a", at()?),
+        map.site::<VesselSegment>("b", at()?),
+    );
     let junction = map.site::<Junction>("junction", at()?);
-    for site in [a.id(), b.id(), junction.id()] {
-        map.contain(root.id(), site);
+    for s in [a.id(), b.id(), junction.id()] {
+        map.contain(root.id(), s);
     }
     map.connect(Network::Vascular, a.id(), b.id());
     map.connect(Network::Vascular, b.id(), a.id());
@@ -77,22 +140,21 @@ fn read_in(reader: Reader, nerve: Nerve, spelling: Spelling) -> Result<CompiledB
         Nerve::Supplied => map.supply(&junction, &[a.id(), b.id()]),
         Nerve::Bare => map.unsupplied(&[a.id(), b.id()]),
     }
-    let mut schema = Schema::new(map.finish()?)?;
-    schema.partial_volume(Measure::new(1.0)?)?;
+    let mut sc = Schema::new(map.finish()?)?;
+    sc.partial_volume(Measure::new(1.0)?)?;
     if nerve != Nerve::NoReceptor {
-        schema.carry::<Norepinephrine, Junction>(Space::Cleft);
-        schema.carry::<Norepinephrine, Junction>(Space::Bound);
+        sc.carry::<Norepinephrine, Junction>(Space::Cleft);
+        sc.carry::<Norepinephrine, Junction>(Space::Bound);
     }
-    assemble(schema, |mut body| {
+    assemble(sc, |mut body| {
         let class = fast()?;
         let (mut cv, ports) = body.cardiovascular()?.parts();
         let route = ports.circulation(&mut cv);
         let alpha = ports.effect::<Norepinephrine>();
         let flow = cv.edge_kernel(|mut k| {
             let rate = if reader == Reader::Edge {
-                let effect = felt(&mut k, &alpha, spelling);
-                let zero = k.zero::<Rate<Water>>();
-                k.scale(zero, effect)
+                let (ef, z) = (felt(&mut k, &alpha, spelling), k.zero::<Rate<Water>>());
+                k.scale(z, ef)
             } else {
                 k.zero()
             };
@@ -102,67 +164,66 @@ fn read_in(reader: Reader, nerve: Nerve, spelling: Spelling) -> Result<CompiledB
         match reader {
             Reader::Site => {
                 let (row, _) = cv.site_field::<Blood, Dimensionless>("felt", Admissible::finite());
-                let value = cv.site_kernel(|mut k| {
-                    let effect = felt(&mut k, &alpha, spelling);
-                    k.finish(effect, cv.every_mode(), class)
+                let val = cv.site_kernel(|mut k| {
+                    let ef = felt(&mut k, &alpha, spelling);
+                    k.finish(ef, cv.every_mode(), class)
                 });
-                cv.define_at(&row, value);
+                cv.define_at(&row, val);
             }
             Reader::Edge => {}
             Reader::Sum => {
                 let total = cv.algebraic::<Dimensionless>("total", Admissible::finite());
                 let own = cv.kernel(|mut k| {
-                    let value = k.algebraic(&total);
-                    k.finish(value, cv.every_mode(), class)
+                    let v = k.algebraic(&total);
+                    k.finish(v, cv.every_mode(), class)
                 });
                 let each = cv.site_kernel::<Blood, _, _>(|mut k| {
-                    let effect = felt(&mut k, &alpha, spelling);
-                    k.finish(effect, cv.every_mode(), class)
+                    let ef = felt(&mut k, &alpha, spelling);
+                    k.finish(ef, cv.every_mode(), class)
                 });
                 cv.sum_at(&total, own, each);
             }
             Reader::Guard => {
                 let [on, off] = cv.modes_along(&route, "switch", ["on", "off"]);
                 let gap = cv.edge_kernel::<VascularEdge, _, _>(|mut k| {
-                    let effect = felt(&mut k, &alpha, spelling);
-                    k.finish(effect, on.only(), class)
+                    let ef = felt(&mut k, &alpha, spelling);
+                    k.finish(ef, on.only(), class)
                 });
                 cv.event(Guard::new(gap, Crossing::Rising, on.to(&off)?));
             }
             Reader::OverItself => {
                 let (row, _) = cv.site_field::<Blood, Dimensionless>("felt", Admissible::finite());
-                let value = cv.site_kernel(|mut k| {
-                    let (over, under) = (felt(&mut k, &alpha, spelling), k.at_junction(&alpha));
-                    let ratio = k.divide(over, under);
+                let val = cv.site_kernel(|mut k| {
+                    let (ov, un) = (felt(&mut k, &alpha, spelling), k.at_junction(&alpha));
+                    let ratio = k.divide(ov, un);
                     let one = k.as_dimension(ratio);
                     k.finish(one, cv.every_mode(), class)
                 });
-                cv.define_at(&row, value);
+                cv.define_at(&row, val);
             }
             Reader::Twice => {
                 let (row, _) = cv.site_field::<Blood, Dimensionless>("felt", Admissible::finite());
-                let value = cv.site_kernel(|mut k| {
-                    let (first, second) = (felt(&mut k, &alpha, spelling), k.at_junction(&alpha));
-                    let both = k.add(first, second);
+                let val = cv.site_kernel(|mut k| {
+                    let (f, s) = (felt(&mut k, &alpha, spelling), k.at_junction(&alpha));
+                    let both = k.add(f, s);
                     k.finish(both, cv.every_mode(), class)
                 });
-                cv.define_at(&row, value);
+                cv.define_at(&row, val);
             }
             Reader::Discarded => {
                 let (row, _) = cv.site_field::<Blood, Dimensionless>("felt", Admissible::finite());
-                let value = cv.site_kernel(|mut k| {
+                let val = cv.site_kernel(|mut k| {
                     felt(&mut k, &alpha, spelling);
-                    let zero = k.zero();
-                    k.finish(zero, cv.every_mode(), class)
+                    let z = k.zero();
+                    k.finish(z, cv.every_mode(), class)
                 });
-                cv.define_at(&row, value);
+                cv.define_at(&row, val);
             }
             Reader::Whole => {
                 let mark = cv.algebraic::<Dimensionless>("marked", Admissible::finite());
                 let held = cv.kernel(|mut k| {
-                    let effect = felt(&mut k, &alpha, spelling);
-                    let own = k.algebraic(&mark);
-                    let gap = k.subtract(own, effect);
+                    let (ef, own) = (felt(&mut k, &alpha, spelling), k.algebraic(&mark));
+                    let gap = k.subtract(own, ef);
                     k.finish(gap, cv.every_mode(), class)
                 });
                 cv.residual(&mark, held);
@@ -173,8 +234,8 @@ fn read_in(reader: Reader, nerve: Nerve, spelling: Spelling) -> Result<CompiledB
             let (mut laws, ports) = body.receptor()?.parts();
             let binding = ports.binding::<Junction, Norepinephrine>(&mut laws);
             let none = laws.site_kernel(|mut k| {
-                let zero = k.zero::<Rate<Norepinephrine>>();
-                k.finish(zero, laws.every_mode(), class)
+                let z = k.zero::<Rate<Norepinephrine>>();
+                k.finish(z, laws.every_mode(), class)
             });
             laws.transfer_at(&binding, none);
             let output = ports.effect::<Junction, Norepinephrine>(&mut laws);
@@ -182,166 +243,15 @@ fn read_in(reader: Reader, nerve: Nerve, spelling: Spelling) -> Result<CompiledB
                 ParameterKey::new("re.share"),
                 Admissible::finite(),
             );
-            let effect = laws.site_kernel(|mut k| {
-                let value = k.site_parameter(&share);
-                k.finish(value, laws.every_mode(), class)
+            let ef = laws.site_kernel(|mut k| {
+                let v = k.site_parameter(&share);
+                k.finish(v, laws.every_mode(), class)
             });
-            laws.define_at(&output, effect);
+            laws.define_at(&output, ef);
             body.add(laws.finish());
         }
         body.compile()
     })
-}
-
-#[test]
-fn a_site_a_law_reads_a_junction_at_must_be_supplied_or_stated_bare() -> Result<(), AdmissionError> {
-    assert!(wall_law(Nerve::Supplied, Spelling::Plain).is_ok());
-    assert!(wall_law(Nerve::Supplied, Spelling::Accepting).is_ok());
-    assert!(wall_law(Nerve::Stated, Spelling::Accepting).is_ok());
-    let site = AnatomyBuilder::new().site::<VesselSegment>("b", at()?).id();
-    let law = LawName {
-        owner: "CV",
-        local: "felt",
-    };
-    for spelling in [Spelling::Plain, Spelling::Accepting] {
-        assert_eq!(
-            wall_law(Nerve::Lost, spelling).err(),
-            Some(AdmissionError::Compile(CompileDefect::NoSupply { law, site }))
-        );
-    }
-    Ok(())
-}
-
-#[test]
-fn a_read_a_law_discards_is_refused_as_one_it_keeps() {
-    let nerves = [
-        Nerve::Supplied,
-        Nerve::Stated,
-        Nerve::Lost,
-        Nerve::NoReceptor,
-        Nerve::Bare,
-    ];
-    for nerve in nerves {
-        for spelling in [Spelling::Plain, Spelling::Accepting] {
-            assert_eq!(
-                read_in(Reader::Discarded, nerve, spelling).err(),
-                read_in(Reader::Site, nerve, spelling).err(),
-            );
-        }
-    }
-}
-
-fn an_effect_written_in<U: Dimension>() -> Result<CompiledBody, AdmissionError> {
-    let mut map = AnatomyBuilder::new();
-    let root = map.site::<TissueSite>("body", at()?);
-    let vessel = map.site::<VesselSegment>("vessel", at()?);
-    let other = map.site::<VesselSegment>("other", at()?);
-    let junction = map.site::<Junction>("junction", at()?);
-    for site in [vessel.id(), other.id(), junction.id()] {
-        map.contain(root.id(), site);
-    }
-    map.connect(Network::Vascular, vessel.id(), other.id());
-    map.connect(Network::Vascular, other.id(), vessel.id());
-    map.supply(&junction, &[vessel.id(), other.id()]);
-    let mut schema = Schema::new(map.finish()?)?;
-    schema.leave_out(Space::Lumen, "a bench of fields alone");
-    assemble(schema, |mut body| {
-        let class = fast()?;
-        let (mut receptor, _) = body.receptor()?.parts();
-        let (output, _) = receptor.site_field::<Junction, U>("effect norepinephrine", Admissible::finite());
-        let value = receptor.site_kernel(|mut k| {
-            let zero = k.zero::<U>();
-            k.finish(zero, receptor.every_mode(), class)
-        });
-        receptor.define_at(&output, value);
-        body.add(receptor.finish());
-        let (mut cv, ports) = body.cardiovascular()?.parts();
-        let (output, _) = cv.site_field::<Blood, Dimensionless>("felt", Admissible::finite());
-        let alpha = ports.effect::<Norepinephrine>();
-        let value = cv.site_kernel(|mut k| {
-            let value = k.at_junction(&alpha);
-            k.finish(value, cv.every_mode(), class)
-        });
-        cv.define_at(&output, value);
-        body.add(cv.finish());
-        body.compile()
-    })
-}
-
-#[test]
-fn a_field_read_in_another_dimension_than_its_own_is_refused_by_name() -> Result<(), AdmissionError> {
-    an_effect_written_in::<Dimensionless>()?;
-    let law = LawName {
-        owner: "CV",
-        local: "felt",
-    };
-    let field = LawName {
-        owner: "Receptor",
-        local: "effect norepinephrine",
-    };
-    assert_eq!(
-        an_effect_written_in::<Pressure>().err(),
-        Some(AdmissionError::Compile(CompileDefect::FieldDimension {
-            law,
-            field
-        }))
-    );
-    Ok(())
-}
-
-#[test]
-fn a_junction_with_no_such_receptor_is_refused_not_read_as_nothing() -> Result<(), AdmissionError> {
-    let junction = AnatomyBuilder::new().site::<Junction>("junction", at()?).id();
-    let law = LawName {
-        owner: "CV",
-        local: "felt",
-    };
-    for spelling in [Spelling::Plain, Spelling::Accepting] {
-        assert_eq!(
-            wall_law(Nerve::NoReceptor, spelling).err(),
-            Some(AdmissionError::Compile(CompileDefect::NoReceptor {
-                law,
-                junction
-            }))
-        );
-    }
-    Ok(())
-}
-
-#[test]
-fn a_plain_read_of_a_nerve_no_site_has_is_refused_wherever_the_law_stands() -> Result<(), AdmissionError> {
-    let site = AnatomyBuilder::new().site::<VesselSegment>("b", at()?).id();
-    for (reader, local) in [
-        (Reader::Site, "felt"),
-        (Reader::Edge, "circulation"),
-        (Reader::Sum, "total"),
-        (Reader::Guard, "switch"),
-    ] {
-        let law = LawName { owner: "CV", local };
-        assert_eq!(
-            read_in(reader, Nerve::Stated, Spelling::Plain).err(),
-            Some(AdmissionError::Compile(CompileDefect::UnsuppliedRead {
-                law,
-                site
-            }))
-        );
-        assert!(read_in(reader, Nerve::Stated, Spelling::Accepting).is_ok());
-    }
-    Ok(())
-}
-
-#[test]
-fn a_whole_body_law_has_no_site_for_either_read() {
-    let law = LawName {
-        owner: "CV",
-        local: "marked",
-    };
-    for spelling in [Spelling::Plain, Spelling::Accepting] {
-        assert_eq!(
-            read_in(Reader::Whole, Nerve::Supplied, spelling).err(),
-            Some(AdmissionError::Compile(CompileDefect::NoSuchRead { law }))
-        );
-    }
 }
 
 fn felt_residuals<const N: usize>(
@@ -349,285 +259,43 @@ fn felt_residuals<const N: usize>(
     share: Binding,
     sites: [SiteId; N],
 ) -> Result<[f64; N], InitializationFailure> {
-    let mut packet = ParameterPacket::new();
-    let value = Measure::<Dimensionless>::new(0.25)?;
-    packet.synthetic(ParameterKey::new("re.share"), share, value, "synthetic")?;
-    let start = |row| match row {
-        RowKind::Algebraic(Slot { law, .. }) if law.owner == "Receptor" => 0.25,
-        _ => 0.0,
-    };
-    packet.start_rest(body, start, "synthetic")?;
-    let port = BoundaryPort::new(Vec::new())?;
-    let request = InitializationRequest::at(SimTime::from_ns(0));
-    let system = body.initialization(body.bind(packet)?, port, request)?;
-    let residuals = system.evaluate(&system.workspace())?;
+    let mut pkt = ParameterPacket::new();
+    pkt.synthetic(
+        ParameterKey::new("re.share"),
+        share,
+        Measure::<Dimensionless>::new(0.25)?,
+        "s",
+    )?;
+    pkt.start_rest(
+        body,
+        |r| match r {
+            RowKind::Algebraic(Slot { law, .. }) if law.owner == "Receptor" => 0.25,
+            _ => 0.0,
+        },
+        "s",
+    )?;
+    let sys = body.initialization(
+        body.bind(pkt)?,
+        BoundaryPort::new(Vec::new())?,
+        InitializationRequest::at(SimTime::from_ns(0)),
+    )?;
+    let res = sys.evaluate(&sys.workspace())?;
     Ok(sites.map(|site| {
-        let law = LawName {
-            owner: "CV",
-            local: "felt",
-        };
         let row = RowKind::Algebraic(Slot {
-            law,
+            law: LawName {
+                owner: "CV",
+                local: "felt",
+            },
             at: Context::Site(site),
         });
-        let found = (body.rows().iter()).find(|known| known.kind() == row);
-        residuals[found.expect("a row at each blood site").id().index()]
+        res[body
+            .rows()
+            .iter()
+            .find(|k| k.kind() == row)
+            .expect("row")
+            .id()
+            .index()]
     }))
-}
-
-#[test]
-fn an_accepting_read_is_its_junctions_entry_or_zero() -> Result<(), InitializationFailure> {
-    let body = wall_law(Nerve::Stated, Spelling::Accepting)?;
-    let junction = AnatomyBuilder::new().site::<Junction>("junction", at()?).id();
-    let vessel = |key| Ok::<_, AdmissionError>(AnatomyBuilder::new().site::<VesselSegment>(key, at()?).id());
-    let residuals = felt_residuals(&body, Binding::Site(junction), [vessel("a")?, vessel("b")?])?;
-    assert_eq!(residuals, [-0.25, 0.0]);
-    Ok(())
-}
-
-fn a_read_beside_a_row(spelling: Spelling) -> Result<(CompiledBody, SiteId), AdmissionError> {
-    let mut map = AnatomyBuilder::new();
-    let root = map.site::<TissueSite>("body", at()?);
-    let vessel = map.site::<VesselSegment>("vessel", at()?);
-    let bed = map.site::<CapillaryBed>("bed", at()?);
-    map.contain(root.id(), vessel.id());
-    map.contain(root.id(), bed.id());
-    map.connect(Network::Vascular, vessel.id(), bed.id());
-    map.connect(Network::Vascular, bed.id(), vessel.id());
-    map.unsupplied(&[vessel.id(), bed.id()]);
-    let mut schema = Schema::new(map.finish()?)?;
-    schema.partial_volume(Measure::new(1.0)?)?;
-    schema.leave_out(Space::Interstitium, "a bench with no tissue");
-    schema.leave_out(Space::Cells, "a bench with no tissue");
-    schema.carry::<Vasopressin, Blood>(Space::Plasma);
-    schema.carry::<Vasopressin, Blood>(Space::Lumen);
-    schema.pool::<Vasopressin>(bed.id(), Space::Bound)?;
-    let body = assemble(schema, |mut body| {
-        let class = fast()?;
-        let (mut cv, ports) = body.cardiovascular()?.parts();
-        let route = ports.circulation(&mut cv);
-        let still = cv.edge_kernel(|mut k| {
-            let zero = k.zero::<Rate<Water>>();
-            k.finish(zero, cv.every_mode(), class)
-        });
-        cv.transfer_along(&route, still);
-        let port = ports.effect::<Vasopressin>();
-        let (row, _) = cv.site_field::<Blood, Dimensionless>("felt", Admissible::finite());
-        let value = cv.site_kernel(|mut k| {
-            let effect = felt(&mut k, &port, spelling);
-            k.finish(effect, cv.every_mode(), class)
-        });
-        cv.define_at(&row, value);
-        body.add(cv.finish());
-        let (mut laws, ports) = body.receptor()?.parts();
-        let binding = ports.binding::<Blood, Vasopressin>(&mut laws);
-        let none = laws.site_kernel(|mut k| {
-            let zero = k.zero::<Rate<Vasopressin>>();
-            k.finish(zero, laws.every_mode(), class)
-        });
-        laws.transfer_at(&binding, none);
-        let output = ports.effect::<Blood, Vasopressin>(&mut laws);
-        let share =
-            laws.site_parameter::<Blood, Dimensionless>(ParameterKey::new("re.share"), Admissible::finite());
-        let effect = laws.site_kernel(|mut k| {
-            let value = k.site_parameter(&share);
-            k.finish(value, laws.every_mode(), class)
-        });
-        laws.define_at(&output, effect);
-        body.add(laws.finish());
-        body.compile()
-    })?;
-    Ok((body, bed.id()))
-}
-
-#[test]
-fn a_row_of_that_name_at_the_reads_own_site_is_no_junctions_entry() -> Result<(), InitializationFailure> {
-    let site = AnatomyBuilder::new().site::<CapillaryBed>("bed", at()?).id();
-    let law = LawName {
-        owner: "CV",
-        local: "felt",
-    };
-    assert_eq!(
-        a_read_beside_a_row(Spelling::Plain).err(),
-        Some(AdmissionError::Compile(CompileDefect::UnsuppliedRead {
-            law,
-            site
-        }))
-    );
-    let (body, bed) = a_read_beside_a_row(Spelling::Accepting)?;
-    assert_eq!(felt_residuals(&body, Binding::Site(bed), [bed])?, [0.0]);
-    Ok(())
-}
-
-fn a_junction_reading_itself<U: Dimension, F>(read: F) -> Result<CompiledBody, AdmissionError>
-where
-    F: for<'b, 'k> FnOnce(
-        &mut Kernel<'b, 'k, Nervous, Junction>,
-        &ReadPort<'b, Nervous, PerSite<Junction, Dimensionless>>,
-        &ReadPort<'b, Nervous, PerSite<Junction, Norepinephrine>>,
-    ) -> Expr<'b, 'k, Nervous, U>,
-{
-    let mut map = AnatomyBuilder::new();
-    let root = map.site::<TissueSite>("body", at()?);
-    let junction = map.site::<Junction>("junction", at()?);
-    map.contain(root.id(), junction.id());
-    let mut schema = Schema::new(map.finish()?)?;
-    schema.pool::<Norepinephrine>(junction.id(), Space::Vesicle)?;
-    schema.pool::<Norepinephrine>(junction.id(), Space::Cleft)?;
-    assemble(schema, |mut body| {
-        let class = fast()?;
-        let (mut ns, ports) = body.nervous()?.parts();
-        let release = ports.release::<Norepinephrine>(&mut ns);
-        let still = ns.site_kernel(|mut k| {
-            let zero = k.zero::<Rate<Norepinephrine>>();
-            k.finish(zero, ns.every_mode(), class)
-        });
-        ns.transfer_at(&release, still);
-        let (own, entry) = ns.site_field::<Junction, Dimensionless>("own", Admissible::finite());
-        let quiet = ns.site_kernel(|mut k| {
-            let zero = k.zero();
-            k.finish(zero, ns.every_mode(), class)
-        });
-        ns.define_at(&own, quiet);
-        let (copy, _) = ns.site_field::<Junction, U>("copy", Admissible::finite());
-        let held = release.from_amount::<Norepinephrine>();
-        let value = ns.site_kernel(|mut k| {
-            let value = read(&mut k, &entry, &held);
-            k.finish(value, ns.every_mode(), class)
-        });
-        ns.define_at(&copy, value);
-        body.add(ns.finish());
-        body.compile()
-    })
-}
-
-#[test]
-fn a_junction_reads_its_own_entry_with_at_site_not_at_junction() -> Result<(), AdmissionError> {
-    assert!(a_junction_reading_itself(|k, entry, _| k.at_site(entry)).is_ok());
-    let site = AnatomyBuilder::new().site::<Junction>("junction", at()?).id();
-    let law = LawName {
-        owner: "NS",
-        local: "copy",
-    };
-    assert_eq!(
-        a_junction_reading_itself(|k, entry, _| k.at_junction(entry)).err(),
-        Some(AdmissionError::Compile(CompileDefect::NoSupply { law, site }))
-    );
-    Ok(())
-}
-
-#[test]
-fn a_junction_read_of_a_routes_amount_is_refused_by_name() {
-    assert!(a_junction_reading_itself(|k, _, held| k.at_site(held)).is_ok());
-    let law = LawName {
-        owner: "NS",
-        local: "copy",
-    };
-    assert_eq!(
-        a_junction_reading_itself(|k, _, held| k.at_junction(held)).err(),
-        Some(AdmissionError::Compile(CompileDefect::NoSuchRead { law }))
-    );
-}
-
-/// A spelling is a statement the compiler checks and nothing a run does, so it must not reach a run's identity or the
-/// order guards fire in, which follows their sealed bytes.
-#[test]
-fn both_spellings_of_a_supplied_read_are_one_model() -> Result<(), AdmissionError> {
-    for reader in [Reader::Site, Reader::Edge, Reader::Sum, Reader::Guard] {
-        let plain = read_in(reader, Nerve::Supplied, Spelling::Plain)?;
-        let accepting = read_in(reader, Nerve::Supplied, Spelling::Accepting)?;
-        assert_eq!(plain.model_hash(), accepting.model_hash());
-        assert_eq!(plain.programs(), accepting.programs());
-    }
-    Ok(())
-}
-
-#[test]
-fn a_spelling_cannot_hide_an_entry_over_itself() -> Result<(), AdmissionError> {
-    let law = LawName {
-        owner: "CV",
-        local: "felt",
-    };
-    for spelling in [Spelling::Plain, Spelling::Accepting] {
-        let body = read_in(Reader::OverItself, Nerve::Supplied, spelling)?;
-        assert_eq!(
-            body.bind(ParameterPacket::<SyntheticFixture>::new()).err(),
-            Some(AdmissionError::UnbackedConstant { law })
-        );
-    }
-    Ok(())
-}
-
-#[test]
-fn a_read_that_accepts_no_nerve_says_nothing_of_the_read_beside_it() -> Result<(), AdmissionError> {
-    let site = AnatomyBuilder::new().site::<VesselSegment>("a", at()?).id();
-    let law = LawName {
-        owner: "CV",
-        local: "felt",
-    };
-    assert_eq!(
-        read_in(Reader::Twice, Nerve::Bare, Spelling::Accepting).err(),
-        Some(AdmissionError::Compile(CompileDefect::UnsuppliedRead {
-            law,
-            site
-        }))
-    );
-    Ok(())
-}
-
-#[test]
-fn a_site_supplied_and_stated_bare_is_refused() -> Result<(), AdmissionError> {
-    let mut map = AnatomyBuilder::new();
-    let root = map.site::<TissueSite>("body", at()?);
-    let a = map.site::<VesselSegment>("a", at()?);
-    let junction = map.site::<Junction>("junction", at()?);
-    map.contain(root.id(), a.id());
-    map.contain(root.id(), junction.id());
-    map.connect(Network::Vascular, a.id(), a.id());
-    map.supply(&junction, &[a.id()]);
-    map.unsupplied(&[a.id()]);
-    assert_eq!(
-        map.finish().err(),
-        Some(AdmissionError::Anatomy(AnatomyDefect::SuppliedTwice {
-            site: "a"
-        }))
-    );
-    Ok(())
-}
-
-#[test]
-fn a_network_edge_of_the_wrong_classes_and_a_landmark_placed_twice_are_refused() -> Result<(), AdmissionError>
-{
-    let build = |twice: bool| -> Result<Result<Anatomy, AdmissionError>, AdmissionError> {
-        let mut map = AnatomyBuilder::new();
-        let root = map.site::<TissueSite>("body", at()?);
-        let (a, b) = (
-            map.site::<VesselSegment>("a", at()?),
-            map.site::<VesselSegment>("b", at()?),
-        );
-        map.contain(root.id(), a.id());
-        map.contain(root.id(), b.id());
-        map.connect(Network::Vascular, a.id(), b.id());
-        map.connect(Network::Vascular, b.id(), a.id());
-        if twice {
-            map.landmark(Landmark::CarotidSinus, a.id(), a.id());
-            map.landmark(Landmark::CarotidSinus, b.id(), b.id());
-        } else {
-            map.connect(Network::Lymph, a.id(), b.id());
-        }
-        Ok(map.finish())
-    };
-    assert_eq!(
-        build(false)?.err(),
-        Some(AdmissionError::Anatomy(AnatomyDefect::WrongNetwork { site: "a" }))
-    );
-    assert_eq!(
-        build(true)?.err(),
-        Some(AdmissionError::Anatomy(AnatomyDefect::LandmarkTwice {
-            site: "a"
-        }))
-    );
-    Ok(())
 }
 
 struct GasAndGut {
@@ -637,333 +305,68 @@ struct GasAndGut {
     bed: SiteId,
 }
 
-fn gas_and_gut() -> Result<GasAndGut, AdmissionError> {
-    let mut map = AnatomyBuilder::new();
-    let root = map.site::<TissueSite>("body", at()?);
-    let airway = map.site::<TissueSite>("airway", at()?);
-    let vessel = map.site::<VesselSegment>("vessel", at()?);
-    let bed = map.site::<CapillaryBed>("bed", at()?);
-    for site in [airway.id(), vessel.id(), bed.id()] {
-        map.contain(root.id(), site);
-    }
-    map.connect(Network::Vascular, vessel.id(), bed.id());
-    map.connect(Network::Vascular, bed.id(), vessel.id());
-    Ok(GasAndGut {
-        map,
-        airway: airway.id(),
-        vessel: vessel.id(),
-        bed: bed.id(),
-    })
-}
-
 fn joined(
     network: Network,
     ends: fn(&GasAndGut) -> (SiteId, SiteId),
 ) -> Result<Result<Anatomy, AdmissionError>, AdmissionError> {
-    let mut sites = gas_and_gut()?;
-    let (from, to) = ends(&sites);
-    sites.map.connect(network, from, to);
-    Ok(sites.map.finish())
+    let mut map = AnatomyBuilder::new();
+    let root = map.site::<TissueSite>("body", at()?);
+    let airway = map.site::<TissueSite>("airway", at()?).id();
+    let vessel = map.site::<VesselSegment>("vessel", at()?).id();
+    let bed = map.site::<CapillaryBed>("bed", at()?).id();
+    for s in [airway, vessel, bed] {
+        map.contain(root.id(), s);
+    }
+    map.connect(Network::Vascular, vessel, bed);
+    map.connect(Network::Vascular, bed, vessel);
+    let gg = GasAndGut {
+        map,
+        airway,
+        vessel,
+        bed,
+    };
+    let (from, to) = ends(&gg);
+    let mut m = gg.map;
+    m.connect(network, from, to);
+    Ok(m.finish())
 }
 
 #[test]
 fn an_airway_edge_out_of_a_vessel_segment_is_refused() -> Result<(), AdmissionError> {
-    assert!(joined(Network::Airway, |sites| (sites.airway, sites.bed))?.is_ok());
+    assert!(joined(Network::Airway, |s| (s.airway, s.bed))?.is_ok());
     assert_eq!(
-        joined(Network::Airway, |sites| (sites.vessel, sites.bed))?.err(),
-        Some(AdmissionError::Anatomy(AnatomyDefect::WrongNetwork {
-            site: "vessel"
-        }))
+        joined(Network::Airway, |s| (s.vessel, s.bed))?.err(),
+        wrong_net("vessel")
     );
     Ok(())
 }
 
 #[test]
 fn a_gut_edge_into_a_tissue_site_is_refused() -> Result<(), AdmissionError> {
-    assert!(joined(Network::Gut, |sites| (sites.vessel, sites.bed))?.is_ok());
+    assert!(joined(Network::Gut, |s| (s.vessel, s.bed))?.is_ok());
     assert_eq!(
-        joined(Network::Gut, |sites| (sites.vessel, sites.airway))?.err(),
-        Some(AdmissionError::Anatomy(AnatomyDefect::WrongNetwork {
-            site: "vessel"
-        }))
+        joined(Network::Gut, |s| (s.vessel, s.airway))?.err(),
+        wrong_net("vessel")
     );
     Ok(())
 }
 
 #[test]
 fn an_airway_edge_into_a_vessel_segment_is_refused() -> Result<(), AdmissionError> {
-    assert!(joined(Network::Airway, |sites| (sites.airway, sites.bed))?.is_ok());
+    assert!(joined(Network::Airway, |s| (s.airway, s.bed))?.is_ok());
     assert_eq!(
-        joined(Network::Airway, |sites| (sites.airway, sites.vessel))?.err(),
-        Some(AdmissionError::Anatomy(AnatomyDefect::WrongNetwork {
-            site: "airway"
-        }))
+        joined(Network::Airway, |s| (s.airway, s.vessel))?.err(),
+        wrong_net("airway")
     );
     Ok(())
 }
 
 #[test]
 fn a_gut_edge_out_of_a_bed_is_refused() -> Result<(), AdmissionError> {
-    assert!(joined(Network::Gut, |sites| (sites.vessel, sites.bed))?.is_ok());
+    assert!(joined(Network::Gut, |s| (s.vessel, s.bed))?.is_ok());
     assert_eq!(
-        joined(Network::Gut, |sites| (sites.bed, sites.vessel))?.err(),
-        Some(AdmissionError::Anatomy(AnatomyDefect::WrongNetwork {
-            site: "bed"
-        }))
-    );
-    Ok(())
-}
-
-/// A tissue has no lumen, so a route from one would lose its flow with nothing said.
-#[test]
-fn a_urinary_edge_out_of_a_site_with_no_lumen_is_refused() -> Result<(), AdmissionError> {
-    let mut map = AnatomyBuilder::new();
-    let root = map.site::<TissueSite>("body", at()?);
-    let tract = map.site::<VesselSegment>("tract", at()?);
-    map.contain(root.id(), tract.id());
-    map.connect(Network::Urinary, root.id(), tract.id());
-    assert_eq!(
-        map.finish().err(),
-        Some(AdmissionError::Anatomy(AnatomyDefect::WrongNetwork {
-            site: "body"
-        }))
-    );
-    Ok(())
-}
-
-#[test]
-fn water_in_an_energy_store_is_refused_so_no_route_turns_it_to_energy() -> Result<(), AdmissionError> {
-    let mut map = AnatomyBuilder::new();
-    let root = map.site::<TissueSite>("body", at()?);
-    map.region("whole", root.id());
-    let mut schema = Schema::new(map.finish()?)?;
-    schema.pool::<Water>(root.id(), Space::Elastic)?;
-    schema.pool::<Energy>(root.id(), Space::Thermal)?;
-    let compiled = assemble(schema, |mut body| {
-        let (mut cv, ports) = body.cardiovascular()?.parts();
-        let route = ports.dissipation(&mut cv);
-        let power = cv.parameter::<Rate<Energy>>(ParameterKey::new("power"), Admissible::positive());
-        let class = RateClass::new(RateBand::Wave, 1_000_000_000)?;
-        let law = cv.kernel(|mut k| {
-            let value = k.parameter(&power);
-            k.finish(value, cv.every_mode(), class)
-        });
-        cv.transfer(Transfer::new(&route, law));
-        body.add(cv.finish());
-        body.compile()
-    });
-    assert_eq!(
-        compiled.err(),
-        Some(AdmissionError::Compile(CompileDefect::OutOfPlace {
-            site: root.id(),
-            space: Space::Elastic,
-            species: Species::Water,
-        }))
-    );
-    Ok(())
-}
-
-fn water_only_tubule(self_read: Option<bool>) -> Result<CompiledBody, AdmissionError> {
-    let mut map = AnatomyBuilder::new();
-    let root = map.site::<TissueSite>("body", at()?);
-    let vessel = map.site::<VesselSegment>("vessel", at()?);
-    let bed = map.site::<CapillaryBed>("bed", at()?);
-    let tubule = map.site::<VesselSegment>("tubule", at()?);
-    let duct = map.site::<VesselSegment>("duct", at()?);
-    for site in [vessel.id(), bed.id(), tubule.id(), duct.id()] {
-        map.contain(root.id(), site);
-    }
-    map.connect(Network::Vascular, vessel.id(), bed.id());
-    map.connect(Network::Vascular, bed.id(), vessel.id());
-    map.connect(Network::Urinary, bed.id(), tubule.id());
-    map.connect(Network::Urinary, tubule.id(), duct.id());
-    map.connect(Network::Reclaim, duct.id(), bed.id());
-    let mut schema = Schema::new(map.finish()?)?;
-    schema.leave_out(Space::Interstitium, "a bench of water alone");
-    schema.leave_out(Space::Cells, "a bench of water alone");
-    assemble(schema, |mut body| {
-        let class = fast()?;
-        let (mut cv, ports) = body.cardiovascular()?.parts();
-        let route = ports.circulation(&mut cv);
-        let still = cv.edge_kernel(|mut k| {
-            let zero = k.zero::<Rate<Water>>();
-            k.finish(zero, cv.every_mode(), class)
-        });
-        cv.transfer_along(&route, still);
-        body.add(cv.finish());
-        let (mut rn, ports) = body.renal()?.parts();
-        let tubular = ports.tubular(&mut rn);
-        let still = rn.edge_kernel(|mut k| {
-            let zero = k.zero::<Rate<Water>>();
-            k.finish(zero, rn.every_mode(), class)
-        });
-        rn.transfer_along(&tubular, still);
-        if let Some(discard) = self_read {
-            let slot = rn.latched::<Rate<Water>>("filtration", Admissible::finite());
-            let [off, on] = rn.modes_along(&tubular, "switch", ["off", "on"]);
-            let gap = rn.edge_kernel::<TubuleEdge, _, _>(|mut k| {
-                let zero = k.zero::<Dimensionless>();
-                k.finish(zero, off.only(), class)
-            });
-            let read = rn.edge_kernel::<TubuleEdge, _, _>(|mut k| {
-                let inflow = k.inflow();
-                let value = if discard { k.zero() } else { inflow };
-                k.finish(value, off.only(), class)
-            });
-            rn.event(Guard::new(gap, Crossing::Rising, off.to(&on)?).latching(&slot, read));
-            body.add(rn.finish());
-            return body.compile();
-        }
-        let filter = ports.filtration(&mut rn);
-        let still = rn.edge_kernel(|mut k| {
-            let zero = k.zero::<Rate<Water>>();
-            k.finish(zero, rn.every_mode(), class)
-        });
-        rn.transfer_along(&filter, still);
-        let reclaim = ports.reclaim::<Water>(&mut rn);
-        let incoming = rn.edge_kernel(|mut k| {
-            let value = k.inflow();
-            k.finish(value, rn.every_mode(), class)
-        });
-        rn.transfer_along(&reclaim, incoming);
-        body.add(rn.finish());
-        body.compile()
-    })
-}
-
-#[test]
-fn tubular_inflow_without_a_flow_row_is_refused_by_name() {
-    let name = |local| LawName {
-        owner: Renal::CARD,
-        local,
-    };
-    let missing = CompileDefect::NoSuchRead {
-        law: name("reclaim water"),
-    };
-    assert_eq!(water_only_tubule(None).err(), Some(missing.into()));
-    let slot = name("filtration").into();
-    for discard in [true, false] {
-        let refused = water_only_tubule(Some(discard)).err();
-        assert_eq!(refused, Some(CompileDefect::SelfReadingLatch { slot }.into()));
-    }
-}
-
-#[test]
-fn a_reclaim_law_that_reads_a_nerve_at_a_bed_no_nerve_reaches_is_refused_by_name()
--> Result<(), AdmissionError> {
-    let mut map = AnatomyBuilder::new();
-    let root = map.site::<TissueSite>("body", at()?);
-    let vessel = map.site::<VesselSegment>("vessel", at()?);
-    let filter = map.site::<CapillaryBed>("filter", at()?);
-    let bed = map.site::<CapillaryBed>("bed", at()?);
-    let tubule = map.site::<VesselSegment>("tubule", at()?);
-    let duct = map.site::<VesselSegment>("duct", at()?);
-    let renal = map.site::<Junction>("renal", at()?);
-    for site in [
-        vessel.id(),
-        filter.id(),
-        bed.id(),
-        tubule.id(),
-        duct.id(),
-        renal.id(),
-    ] {
-        map.contain(root.id(), site);
-    }
-    map.connect(Network::Vascular, vessel.id(), filter.id());
-    map.connect(Network::Vascular, filter.id(), bed.id());
-    map.connect(Network::Vascular, bed.id(), vessel.id());
-    map.connect(Network::Urinary, filter.id(), tubule.id());
-    map.connect(Network::Urinary, tubule.id(), duct.id());
-    map.connect(Network::Reclaim, duct.id(), bed.id());
-    map.supply(&renal, &[filter.id()]);
-    map.unsupplied(&[bed.id()]);
-    let mut schema = Schema::new(map.finish()?)?;
-    schema.leave_out(Space::Interstitium, "a bench of water alone");
-    schema.leave_out(Space::Cells, "a bench of water alone");
-    let compiled = assemble(schema, |mut body| {
-        let class = fast()?;
-        let (mut cv, ports) = body.cardiovascular()?.parts();
-        let route = ports.circulation(&mut cv);
-        let still = cv.edge_kernel(|mut k| {
-            let zero = k.zero::<Rate<Water>>();
-            k.finish(zero, cv.every_mode(), class)
-        });
-        cv.transfer_along(&route, still);
-        body.add(cv.finish());
-        let (mut rn, ports) = body.renal()?.parts();
-        let filtered = ports.filtration(&mut rn);
-        let still = rn.edge_kernel(|mut k| {
-            let zero = k.zero::<Rate<Water>>();
-            k.finish(zero, rn.every_mode(), class)
-        });
-        rn.transfer_along(&filtered, still);
-        let tubular = ports.tubular(&mut rn);
-        let still = rn.edge_kernel(|mut k| {
-            let zero = k.zero::<Rate<Water>>();
-            k.finish(zero, rn.every_mode(), class)
-        });
-        rn.transfer_along(&tubular, still);
-        let (drive, nerve) = rn.site_field::<Junction, Dimensionless>("drive", Admissible::finite());
-        let quiet = rn.site_kernel(|mut k| {
-            let zero = k.zero();
-            k.finish(zero, rn.every_mode(), class)
-        });
-        rn.define_at(&drive, quiet);
-        let reclaim = ports.reclaim::<Water>(&mut rn);
-        let driven = rn.edge_kernel(|mut k| {
-            let nerve = k.at_junction(&nerve);
-            let zero = k.zero::<Rate<Water>>();
-            let rate = k.scale(zero, nerve);
-            k.finish(rate, rn.every_mode(), class)
-        });
-        rn.transfer_along(&reclaim, driven);
-        body.add(rn.finish());
-        body.compile()
-    });
-    let law = LawName {
-        owner: "RN",
-        local: "reclaim water",
-    };
-    assert_eq!(
-        compiled.err(),
-        Some(AdmissionError::Compile(CompileDefect::UnsuppliedRead {
-            law,
-            site: bed.id()
-        }))
-    );
-    Ok(())
-}
-
-#[test]
-fn a_pool_at_a_site_the_map_does_not_hold_is_refused() -> Result<(), AdmissionError> {
-    let mut map = AnatomyBuilder::new();
-    let root = map.site::<TissueSite>("root", at()?);
-    map.region("whole", root.id());
-    let mut schema = Schema::new(map.finish()?)?;
-    let elsewhere = AnatomyBuilder::new()
-        .site::<VesselSegment>("a misspelled vein", at()?)
-        .id();
-    assert_eq!(
-        schema.pool::<Sodium>(elsewhere, Space::Lumen).err(),
-        Some(AdmissionError::SiteOffTheMap { site: elsewhere })
-    );
-    Ok(())
-}
-
-#[test]
-fn a_pool_in_a_space_its_site_has_not_is_refused() -> Result<(), AdmissionError> {
-    let mut map = AnatomyBuilder::new();
-    let root = map.site::<TissueSite>("body", at()?);
-    let a = map.site::<VesselSegment>("a", at()?);
-    map.contain(root.id(), a.id());
-    map.connect(Network::Vascular, a.id(), a.id());
-    let mut schema = Schema::new(map.finish()?)?;
-    assert_eq!(
-        schema.pool::<Norepinephrine>(a.id(), Space::Vesicle).err(),
-        Some(AdmissionError::SpaceOfAnotherClass {
-            site: a.id(),
-            space: Space::Vesicle
-        })
+        joined(Network::Gut, |s| (s.bed, s.vessel))?.err(),
+        wrong_net("bed")
     );
     Ok(())
 }
@@ -977,23 +380,18 @@ fn cargo(tissue_holds: bool, kept_back: bool) -> Result<CompiledBody, AdmissionE
     map.contain(root.id(), bed.id());
     map.connect(Network::Vascular, vessel.id(), bed.id());
     map.connect(Network::Vascular, bed.id(), vessel.id());
-    let mut schema = Schema::new(map.finish()?)?;
-    schema.partial_volume(Measure::new(1.0)?)?;
-    schema.leave_out(Space::Cells, "no cell-water law in this bench");
-    schema.carry::<Albumin, Blood>(Space::Plasma);
-    schema.carry::<Albumin, Blood>(Space::Lumen);
+    let mut sc = Schema::new(map.finish()?)?;
+    sc.partial_volume(Measure::new(1.0)?)?;
+    sc.leave_out(Space::Cells, "bench");
+    sc.carry::<Albumin, Blood>(Space::Plasma);
+    sc.carry::<Albumin, Blood>(Space::Lumen);
     if tissue_holds {
-        schema.carry::<Albumin, CapillaryBed>(Space::Interstitium);
+        sc.carry::<Albumin, CapillaryBed>(Space::Interstitium);
     }
-    assemble(schema, |mut body| {
+    assemble(sc, |mut body| {
         let class = fast()?;
         let (mut cv, ports) = body.cardiovascular()?.parts();
-        let route = ports.circulation(&mut cv);
-        let still = cv.edge_kernel(|mut k| {
-            let zero = k.zero::<Rate<Water>>();
-            k.finish(zero, cv.every_mode(), class)
-        });
-        cv.transfer_along(&route, still);
+        zero_circ(&mut cv, &ports, class);
         body.add(cv.finish());
         let (mut fl, ports) = body.fluids()?.parts();
         let route = ports.starling(&mut fl);
@@ -1001,8 +399,8 @@ fn cargo(tissue_holds: bool, kept_back: bool) -> Result<CompiledBody, AdmissionE
             route.keeps_back::<Albumin>(&mut fl);
         }
         let none = fl.site_kernel(|mut k| {
-            let zero = k.zero::<Rate<Water>>();
-            k.finish(zero, fl.every_mode(), class)
+            let z = k.zero::<Rate<Water>>();
+            k.finish(z, fl.every_mode(), class)
         });
         fl.transfer_at(&route, none);
         body.add(fl.finish());
@@ -1020,256 +418,19 @@ fn a_species_one_end_of_a_route_lacks_is_refused_until_the_route_keeps_it_back()
         cargo(false, false).err(),
         Some(AdmissionError::Compile(CompileDefect::CargoStranded {
             law,
-            species: Species::Albumin
+            species: Species::Albumin,
         }))
     );
-    let kept = cargo(false, true).expect("a stated wall");
-    let crossing = |body: &CompiledBody| {
-        (body.columns().iter())
-            .filter(|column| column.origin().local == "starling")
+    let crossing = |b: &CompiledBody| {
+        b.columns()
+            .iter()
+            .filter(|c| c.origin().local == "starling")
             .count()
     };
-    assert_eq!(
-        crossing(&kept),
-        1,
-        "water alone crosses a wall that keeps albumin back"
-    );
-    assert_eq!(crossing(&cargo(true, false).expect("both ends hold it")), 2);
+    assert_eq!(crossing(&cargo(false, true).expect("kept")), 1);
+    assert_eq!(crossing(&cargo(true, false).expect("both")), 2);
 }
 
-#[test]
-fn a_landmark_the_map_does_not_place_is_refused_by_the_law_that_reads_it() -> Result<(), AdmissionError> {
-    let mut map = AnatomyBuilder::new();
-    let root = map.site::<TissueSite>("body", at()?);
-    let a = map.site::<VesselSegment>("a", at()?);
-    map.contain(root.id(), a.id());
-    map.connect(Network::Vascular, a.id(), a.id());
-    let mut schema = Schema::new(map.finish()?)?;
-    schema.partial_volume(Measure::new(1.0)?)?;
-    let compiled = assemble(schema, |mut body| {
-        let class = fast()?;
-        let (mut cv, ports) = body.cardiovascular()?.parts();
-        let route = ports.circulation(&mut cv);
-        let still = cv.edge_kernel(|mut k| {
-            let zero = k.zero::<Rate<Water>>();
-            k.finish(zero, cv.every_mode(), class)
-        });
-        cv.transfer_along(&route, still);
-        let (row, read) = cv.site_field::<Blood, Pressure>("inside", Admissible::finite());
-        let zero = cv.site_kernel(|mut k| {
-            let zero = k.zero();
-            k.finish(zero, cv.every_mode(), class)
-        });
-        cv.define_at(&row, zero);
-        let mark = cv.algebraic::<Pressure>("marked", Admissible::finite());
-        let held = cv.kernel(|mut k| {
-            let at_mark = k.at_landmark(Landmark::CarotidSinus, &read);
-            let own = k.algebraic(&mark);
-            let residual = k.subtract(at_mark, own);
-            k.finish(residual, cv.every_mode(), class)
-        });
-        cv.residual(&mark, held);
-        body.add(cv.finish());
-        body.compile()
-    });
-    let law = LawName {
-        owner: "CV",
-        local: "marked",
-    };
-    assert_eq!(
-        compiled.err(),
-        Some(AdmissionError::Compile(CompileDefect::NoSuchRead { law }))
-    );
-    Ok(())
-}
-
-#[test]
-fn a_kernel_that_holds_by_a_valves_mode_at_a_body_row_is_refused() -> Result<(), AdmissionError> {
-    let mut map = AnatomyBuilder::new();
-    let root = map.site::<TissueSite>("body", at()?);
-    let (a, b) = (
-        map.site::<VesselSegment>("a", at()?),
-        map.site::<VesselSegment>("b", at()?),
-    );
-    map.contain(root.id(), a.id());
-    map.contain(root.id(), b.id());
-    map.connect(Network::Vascular, a.id(), b.id());
-    map.valve(b.id(), a.id());
-    let mut schema = Schema::new(map.finish()?)?;
-    schema.partial_volume(Measure::new(1.0)?)?;
-    let compiled = assemble(schema, |mut body| {
-        let class = fast()?;
-        let (mut cv, ports) = body.cardiovascular()?.parts();
-        let route = ports.circulation(&mut cv);
-        let still = cv.edge_kernel(|mut k| {
-            let zero = k.zero::<Rate<Water>>();
-            k.finish(zero, cv.every_mode(), class)
-        });
-        cv.transfer_along(&route, still);
-        let valves = ports.valves(&mut cv);
-        let flow = valves.flow_memory();
-        let [open, shut] = cv.modes_along(&valves, "valve", ["open", "shut"]);
-        let rate = cv.edge_kernel::<ValveEdge, _, _>(|mut k| {
-            let zero = k.zero::<Rate<Rate<Water>>>();
-            k.finish(zero, cv.every_mode(), class)
-        });
-        cv.memory_rate(&flow, rate);
-        let mark = cv.algebraic::<Dimensionless>("marked", Admissible::finite());
-        let held = cv.kernel(|mut k| {
-            let value = k.algebraic(&mark);
-            k.finish(value, open.only(), class)
-        });
-        cv.residual(&mark, held);
-        let other = cv.kernel(|mut k| {
-            let value = k.algebraic(&mark);
-            k.finish(value, shut.only(), class)
-        });
-        cv.residual(&mark, other);
-        body.add(cv.finish());
-        body.compile()
-    });
-    let law = LawName {
-        owner: "CV",
-        local: "valve",
-    };
-    assert_eq!(
-        compiled.err(),
-        Some(AdmissionError::Compile(CompileDefect::ModeOfAnotherPlace { law }))
-    );
-    Ok(())
-}
-
-fn with_a_valve<F>(extra: F) -> Result<CompiledBody, AdmissionError>
-where
-    F: for<'b> FnOnce(
-        &mut FragmentBuilder<'b, Cardiovascular>,
-        &StateSlot<'b, Cardiovascular, Rate<Water>>,
-    ) -> Result<(), AdmissionError>,
-{
-    let mut map = AnatomyBuilder::new();
-    let root = map.site::<TissueSite>("body", at()?);
-    let (a, b) = (
-        map.site::<VesselSegment>("a", at()?),
-        map.site::<VesselSegment>("b", at()?),
-    );
-    map.contain(root.id(), a.id());
-    map.contain(root.id(), b.id());
-    map.connect(Network::Vascular, a.id(), b.id());
-    map.valve(b.id(), a.id());
-    let mut schema = Schema::new(map.finish()?)?;
-    schema.partial_volume(Measure::new(1.0)?)?;
-    assemble(schema, |mut body| {
-        let class = fast()?;
-        let (mut cv, ports) = body.cardiovascular()?.parts();
-        let route = ports.circulation(&mut cv);
-        let still = cv.edge_kernel(|mut k| {
-            let zero = k.zero::<Rate<Water>>();
-            k.finish(zero, cv.every_mode(), class)
-        });
-        cv.transfer_along(&route, still);
-        let valves = ports.valves(&mut cv);
-        let flow = valves.flow_memory();
-        let rate = cv.edge_kernel::<ValveEdge, _, _>(|mut k| {
-            let zero = k.zero::<Rate<Rate<Water>>>();
-            k.finish(zero, cv.every_mode(), class)
-        });
-        cv.memory_rate(&flow, rate);
-        extra(&mut cv, &flow)?;
-        body.add(cv.finish());
-        body.compile()
-    })
-}
-
-#[test]
-fn a_body_law_that_reads_an_edges_memory_is_refused_by_name() -> Result<(), AdmissionError> {
-    let compiled = with_a_valve(|cv, flow| {
-        let class = fast()?;
-        let mark = cv.algebraic::<Rate<Water>>("marked", Admissible::finite());
-        let held = cv.kernel(|mut k| {
-            let (value, read) = (k.algebraic(&mark), k.state(flow));
-            let gap = k.subtract(value, read);
-            k.finish(gap, cv.every_mode(), class)
-        });
-        cv.residual(&mark, held);
-        Ok(())
-    });
-    let law = LawName {
-        owner: "CV",
-        local: "marked",
-    };
-    assert_eq!(
-        compiled.err(),
-        Some(AdmissionError::Compile(CompileDefect::NoSuchRead { law }))
-    );
-    Ok(())
-}
-
-#[test]
-fn a_body_guard_that_resets_an_edges_memory_is_refused_by_name() -> Result<(), AdmissionError> {
-    let compiled = with_a_valve(|cv, flow| {
-        let class = fast()?;
-        let [on, off] = cv.modes("switch", ["on", "off"]);
-        let zero = cv.parameter::<Dimensionless>(ParameterKey::new("zero"), Admissible::finite());
-        let gap = cv.kernel(|mut k| {
-            let value = k.parameter(&zero);
-            k.finish(value, on.only(), class)
-        });
-        cv.event(Guard::new(gap, Crossing::Rising, on.to(&off)?).resetting(flow));
-        Ok(())
-    });
-    let law = LawName {
-        owner: "CV",
-        local: "switch",
-    };
-    assert_eq!(
-        compiled.err(),
-        Some(AdmissionError::Compile(CompileDefect::NoSuchRead { law }))
-    );
-    Ok(())
-}
-
-#[test]
-fn a_read_of_a_route_that_does_not_reach_a_site_is_refused_by_name() -> Result<(), AdmissionError> {
-    let mut map = AnatomyBuilder::new();
-    let root = map.site::<TissueSite>("body", at()?);
-    let holding = map.site::<Junction>("holding", at()?);
-    let bare = map.site::<Junction>("bare", at()?);
-    map.contain(root.id(), holding.id());
-    map.contain(root.id(), bare.id());
-    let mut schema = Schema::new(map.finish()?)?;
-    schema.pool::<Norepinephrine>(holding.id(), Space::Vesicle)?;
-    schema.pool::<Norepinephrine>(holding.id(), Space::Cleft)?;
-    let compiled = assemble(schema, |mut body| {
-        let class = fast()?;
-        let (mut ns, ports) = body.nervous()?.parts();
-        let release = ports.release::<Norepinephrine>(&mut ns);
-        let still = ns.site_kernel(|mut k| {
-            let zero = k.zero::<Rate<Norepinephrine>>();
-            k.finish(zero, ns.every_mode(), class)
-        });
-        ns.transfer_at(&release, still);
-        let (row, _) = ns.site_field::<Junction, Norepinephrine>("stored", Admissible::finite());
-        let value = ns.site_kernel(|mut k| {
-            let held = k.at_site(&release.from_amount::<Norepinephrine>());
-            k.finish(held, ns.every_mode(), class)
-        });
-        ns.define_at(&row, value);
-        body.add(ns.finish());
-        body.compile()
-    });
-    let law = LawName {
-        owner: "NS",
-        local: "stored",
-    };
-    assert_eq!(
-        compiled.err(),
-        Some(AdmissionError::Compile(CompileDefect::NoSuchRead { law }))
-    );
-    Ok(())
-}
-
-/// A binding declared for junctions must not run at a bed that happens to hold its species free and bound: a
-/// cleft's law on plasma would pass every orphan check.
 #[test]
 fn a_binding_stands_only_on_its_own_set_of_sites() -> Result<(), AdmissionError> {
     let mut map = AnatomyBuilder::new();
@@ -1277,362 +438,46 @@ fn a_binding_stands_only_on_its_own_set_of_sites() -> Result<(), AdmissionError>
     let vessel = map.site::<VesselSegment>("vessel", at()?);
     let bed = map.site::<CapillaryBed>("bed", at()?);
     let junction = map.site::<Junction>("junction", at()?);
-    for site in [vessel.id(), bed.id(), junction.id()] {
-        map.contain(root.id(), site);
+    for s in [vessel.id(), bed.id(), junction.id()] {
+        map.contain(root.id(), s);
     }
     map.connect(Network::Vascular, vessel.id(), bed.id());
     map.connect(Network::Vascular, bed.id(), vessel.id());
-    let mut schema = Schema::new(map.finish()?)?;
-    schema.leave_out(Space::Cells, "a bench with no tissue");
-    schema.leave_out(Space::Interstitium, "a bench with no tissue");
-    for (site, space) in [(bed.id(), Space::Plasma), (junction.id(), Space::Cleft)] {
-        schema.pool::<Norepinephrine>(site, space)?;
-        schema.pool::<Norepinephrine>(site, Space::Bound)?;
+    let mut sc = Schema::new(map.finish()?)?;
+    sc.leave_out(Space::Cells, "bench");
+    sc.leave_out(Space::Interstitium, "bench");
+    for (s, sp) in [(bed.id(), Space::Plasma), (junction.id(), Space::Cleft)] {
+        sc.pool::<Norepinephrine>(s, sp)?;
+        sc.pool::<Norepinephrine>(s, Space::Bound)?;
     }
     let into = BoundaryDirection::IntoBody;
-    schema.boundary::<Water>("blood", into, bed.id(), Space::Plasma)?;
-    schema.boundary::<Water>("lumen", into, vessel.id(), Space::Lumen)?;
-    schema.boundary::<Norepinephrine>("free", into, bed.id(), Space::Plasma)?;
-    schema.boundary::<Norepinephrine>("bound", into, bed.id(), Space::Bound)?;
-    let body = assemble(schema, |mut body| {
+    sc.boundary::<Water>("blood", into, bed.id(), Space::Plasma)?;
+    sc.boundary::<Water>("lumen", into, vessel.id(), Space::Lumen)?;
+    sc.boundary::<Norepinephrine>("free", into, bed.id(), Space::Plasma)?;
+    sc.boundary::<Norepinephrine>("bound", into, bed.id(), Space::Bound)?;
+    let body = assemble(sc, |mut b| {
         let class = fast()?;
-        let (mut laws, ports) = body.boundary()?.parts();
+        let (mut laws, ports) = b.boundary()?.parts();
         for name in ["blood", "lumen"] {
-            let route = ports.route::<Water>(name)?.route;
-            let rate = laws.kernel(|mut k| {
-                let zero = k.zero();
-                k.finish(zero, laws.every_mode(), class)
-            });
-            laws.transfer(Transfer::new(&route, rate));
+            zero_body(&mut laws, &ports.route::<Water>(name)?.route, class);
         }
         for name in ["free", "bound"] {
-            let route = ports.route::<Norepinephrine>(name)?.route;
-            let rate = laws.kernel(|mut k| {
-                let zero = k.zero();
-                k.finish(zero, laws.every_mode(), class)
-            });
-            laws.transfer(Transfer::new(&route, rate));
+            zero_body(&mut laws, &ports.route::<Norepinephrine>(name)?.route, class);
         }
-        body.add(laws.finish());
-        let (mut laws, ports) = body.receptor()?.parts();
+        b.add(laws.finish());
+        let (mut laws, ports) = b.receptor()?.parts();
         let route = ports.binding::<Junction, Norepinephrine>(&mut laws);
-        let rate = laws.site_kernel(|mut k| {
-            let zero = k.zero();
-            k.finish(zero, laws.every_mode(), class)
-        });
-        laws.transfer_at(&route, rate);
-        body.add(laws.finish());
-        body.compile()
+        zero_site(&mut laws, &route, class);
+        b.add(laws.finish());
+        b.compile()
     })?;
-    let bound = |column: &&Column| column.origin().owner == "Receptor";
-    let bindings: Vec<_> = body.columns().iter().filter(bound).collect();
+    let bindings: Vec<_> = body
+        .columns()
+        .iter()
+        .filter(|c| c.origin().owner == "Receptor")
+        .collect();
     assert_eq!(bindings.len(), 1);
     assert_eq!(bindings[0].context(), Context::Site(junction.id()));
-    Ok(())
-}
-
-fn a_lumen_read_at_a_mark(on_tract: bool) -> Result<CompiledBody, AdmissionError> {
-    let mut map = AnatomyBuilder::new();
-    let vessel = map.site::<VesselSegment>("vessel", at()?);
-    if on_tract {
-        map.connect(Network::Urinary, vessel.id(), vessel.id());
-    }
-    map.landmark(Landmark::MaculaDensa, vessel.id(), vessel.id());
-    let mut schema = Schema::new(map.finish()?)?;
-    let into = BoundaryDirection::IntoBody;
-    schema.boundary::<Water>("water", into, vessel.id(), Space::Lumen)?;
-    assemble(schema, |mut body| {
-        let class = fast()?;
-        let (mut laws, ports) = body.boundary()?.parts();
-        let route = ports.route::<Water>("water")?.route;
-        let rate = laws.kernel(|mut k| {
-            let zero = k.zero();
-            k.finish(zero, laws.every_mode(), class)
-        });
-        laws.transfer(Transfer::new(&route, rate));
-        body.add(laws.finish());
-        let (mut rn, ports) = body.renal()?.parts();
-        let lumen = ports.lumen::<Water>();
-        let row = rn.algebraic::<Water>("reading", Admissible::finite());
-        let residual = rn.kernel(|mut k| {
-            let (read, held) = (k.at_landmark(Landmark::MaculaDensa, &lumen), k.algebraic(&row));
-            let gap = k.subtract(held, read);
-            k.finish(gap, rn.every_mode(), class)
-        });
-        rn.residual(&row, residual);
-        body.add(rn.finish());
-        body.compile()
-    })
-}
-
-/// A mark off the urinary network would feed the kidney's feedback another space's sodium, so the port's own set refuses it.
-#[test]
-fn a_landmark_off_a_ports_set_is_refused_by_name() -> Result<(), AdmissionError> {
-    assert!(a_lumen_read_at_a_mark(true).is_ok());
-    let law = LawName {
-        owner: "RN",
-        local: "reading",
-    };
-    assert_eq!(
-        a_lumen_read_at_a_mark(false).err(),
-        Some(AdmissionError::Compile(CompileDefect::NoSuchRead { law }))
-    );
-    Ok(())
-}
-
-#[test]
-fn a_drain_takes_a_delivery_its_own_law_reads() -> Result<(), InitializationFailure> {
-    let mut map = AnatomyBuilder::new();
-    let vessel = map.site::<VesselSegment>("vessel", at()?);
-    let mut schema = Schema::new(map.finish()?)?;
-    schema.drain("outlet", vessel.id(), Space::Lumen)?;
-    let body = assemble(schema, |mut body| {
-        let class = fast()?;
-        let (mut laws, ports) = body.boundary()?.parts();
-        let BoundaryRoute { route, drive } = ports.route::<Water>("outlet")?;
-        let rate = laws.kernel(|mut k| {
-            let value = k.read(&drive);
-            k.finish(value, laws.every_mode(), class)
-        });
-        laws.transfer(Transfer::new(&route, rate));
-        body.add(laws.finish());
-        body.compile()
-    })?;
-    let mut packet = ParameterPacket::new();
-    packet.start_rest(&body, |_| 1.0, "synthetic")?;
-    let parameters = body.bind(packet)?;
-    let water = BoundaryInput::Water(Delivered {
-        boundary: "outlet",
-        amount: Measure::new(1.0)?,
-        ends: SimTime::from_ns(1_000_000_000),
-    });
-    let id = InputId::new(Digest::of_canonical(b"withdrawal"));
-    let event = BoundaryEvent::new(id, SimTime::from_ns(0), water);
-    let request = InitializationRequest::at(SimTime::from_ns(0));
-    body.initialization(parameters, BoundaryPort::new(vec![event])?, request)?;
-    Ok(())
-}
-
-fn a_small_loop() -> Result<Schema, AdmissionError> {
-    let mut map = AnatomyBuilder::new();
-    let root = map.site::<TissueSite>("body", at()?);
-    let (a, b) = (
-        map.site::<VesselSegment>("a", at()?),
-        map.site::<VesselSegment>("b", at()?),
-    );
-    map.contain(root.id(), a.id());
-    map.contain(root.id(), b.id());
-    map.connect(Network::Vascular, a.id(), b.id());
-    map.connect(Network::Vascular, b.id(), a.id());
-    Schema::new(map.finish()?)
-}
-
-#[test]
-fn a_site_rate_on_a_body_memory_is_refused_by_name() -> Result<(), AdmissionError> {
-    let compiled = assemble(a_small_loop()?, |mut body| {
-        let class = fast()?;
-        let (mut cv, ports) = body.cardiovascular()?.parts();
-        let route = ports.circulation(&mut cv);
-        let still = cv.edge_kernel(|mut k| {
-            let zero = k.zero::<Rate<Water>>();
-            k.finish(zero, cv.every_mode(), class)
-        });
-        cv.transfer_along(&route, still);
-        let memory = cv.state::<Dimensionless>("memory", Admissible::finite());
-        let pace = cv
-            .site_parameter::<Blood, Rate<Dimensionless>>(ParameterKey::new("pace"), Admissible::positive());
-        let rate = cv.site_kernel(|mut k| {
-            let value = k.site_parameter(&pace);
-            k.finish(value, cv.every_mode(), class)
-        });
-        cv.memory_rate(&memory, rate);
-        body.add(cv.finish());
-        body.compile()
-    });
-    let law = LawName {
-        owner: "CV",
-        local: "memory",
-    };
-    assert_eq!(
-        compiled.err(),
-        Some(AdmissionError::Compile(CompileDefect::NoSuchRead { law }))
-    );
-    Ok(())
-}
-
-#[test]
-fn an_edge_guard_on_a_body_mode_is_refused_by_name() -> Result<(), AdmissionError> {
-    let compiled = assemble(a_small_loop()?, |mut body| {
-        let class = fast()?;
-        let (mut cv, ports) = body.cardiovascular()?.parts();
-        let route = ports.circulation(&mut cv);
-        let still = cv.edge_kernel(|mut k| {
-            let zero = k.zero::<Rate<Water>>();
-            k.finish(zero, cv.every_mode(), class)
-        });
-        cv.transfer_along(&route, still);
-        let [first, second] = cv.modes("switch", ["first", "second"]);
-        let threshold = cv
-            .edge_parameter::<VascularEdge, Pressure>(ParameterKey::new("threshold"), Admissible::positive());
-        let zero = cv.edge_kernel(|mut k| {
-            let value = k.edge_parameter(&threshold);
-            k.finish(value, first.only(), class)
-        });
-        cv.event(Guard::new(zero, Crossing::Rising, first.to(&second)?));
-        body.add(cv.finish());
-        body.compile()
-    });
-    let law = LawName {
-        owner: "CV",
-        local: "switch",
-    };
-    assert_eq!(
-        compiled.err(),
-        Some(AdmissionError::Compile(CompileDefect::NoSuchRead { law }))
-    );
-    Ok(())
-}
-
-#[test]
-fn a_hazard_on_a_routes_mode_is_refused_by_name() -> Result<(), AdmissionError> {
-    let compiled = assemble(a_small_loop()?, |mut body| {
-        let class = fast()?;
-        let (mut cv, ports) = body.cardiovascular()?.parts();
-        let route = ports.circulation(&mut cv);
-        let still = cv.edge_kernel(|mut k| {
-            let zero = k.zero::<Rate<Water>>();
-            k.finish(zero, cv.every_mode(), class)
-        });
-        cv.transfer_along(&route, still);
-        let [first, second] = cv.modes_along(&route, "switch", ["first", "second"]);
-        let integral = cv.state::<Dimensionless>("integral", Admissible::nonnegative());
-        let stream = cv.stream("draw");
-        let rate = cv.kernel(|mut k| {
-            let zero = k.zero::<Rate<Dimensionless>>();
-            k.finish(zero, cv.every_mode(), class)
-        });
-        cv.memory_rate(&integral, rate);
-        cv.hazard(HazardGuard::new(&integral, &stream, first.to(&second)?));
-        body.add(cv.finish());
-        body.compile()
-    });
-    let law = LawName {
-        owner: "CV",
-        local: "switch",
-    };
-    assert_eq!(
-        compiled.err(),
-        Some(AdmissionError::Compile(CompileDefect::ModeOfAnotherPlace { law }))
-    );
-    Ok(())
-}
-
-#[test]
-fn a_field_read_at_a_mark_off_its_ports_set_is_refused_by_name() -> Result<(), AdmissionError> {
-    let mut map = AnatomyBuilder::new();
-    let root = map.site::<TissueSite>("body", at()?);
-    let junction = map.site::<Junction>("junction", at()?);
-    map.contain(root.id(), junction.id());
-    map.landmark(Landmark::MaculaDensa, junction.id(), junction.id());
-    let compiled = assemble(Schema::new(map.finish()?)?, |mut body| {
-        let class = fast()?;
-        let (mut rn, ports) = body.renal()?.parts();
-        let blood = ports.blood_pressure();
-        let row = rn.algebraic::<Pressure>("reading", Admissible::finite());
-        let residual = rn.kernel(|mut k| {
-            let (read, held) = (k.at_landmark(Landmark::MaculaDensa, &blood), k.algebraic(&row));
-            let gap = k.subtract(held, read);
-            k.finish(gap, rn.every_mode(), class)
-        });
-        rn.residual(&row, residual);
-        body.add(rn.finish());
-        body.compile()
-    });
-    let law = LawName {
-        owner: "RN",
-        local: "reading",
-    };
-    assert_eq!(
-        compiled.err(),
-        Some(AdmissionError::Compile(CompileDefect::NoSuchRead { law }))
-    );
-    Ok(())
-}
-
-fn a_sum<'b, O: Owner>(laws: &mut FragmentBuilder<'b, O>, name: &'static str) -> Result<(), AdmissionError> {
-    let row = laws.algebraic::<Dimensionless>(name, Admissible::finite());
-    let class = fast()?;
-    let own = laws.kernel(|mut k| {
-        let value = k.algebraic(&row);
-        k.finish(value, laws.every_mode(), class)
-    });
-    let each = laws.site_kernel::<TissueSite, _, _>(|mut k| {
-        let zero = k.zero();
-        k.finish(zero, laws.every_mode(), class)
-    });
-    laws.sum_at(&row, own, each);
-    Ok(())
-}
-
-#[test]
-fn two_systems_may_each_hold_a_sum_of_one_name() -> Result<(), AdmissionError> {
-    let mut map = AnatomyBuilder::new();
-    map.site::<TissueSite>("body", at()?);
-    let body = assemble(Schema::new(map.finish()?)?, |mut body| {
-        let (mut cv, _) = body.cardiovascular()?.parts();
-        a_sum(&mut cv, "total")?;
-        body.add(cv.finish());
-        let (mut ns, _) = body.nervous()?.parts();
-        a_sum(&mut ns, "total")?;
-        body.add(ns.finish());
-        body.compile()
-    })?;
-    assert_eq!(body.rows().len(), 2);
-    Ok(())
-}
-
-/// In a body that carries water alone a plain edge's flow is its column and no row, so a read of it is
-/// refused by name.
-#[test]
-fn a_read_of_a_flow_that_is_no_row_is_refused_by_name() -> Result<(), AdmissionError> {
-    let mut map = AnatomyBuilder::new();
-    let root = map.site::<TissueSite>("body", at()?);
-    let a = map.site::<VesselSegment>("a", at()?);
-    map.contain(root.id(), a.id());
-    map.connect(Network::Vascular, a.id(), a.id());
-    let mut schema = Schema::new(map.finish()?)?;
-    schema.partial_volume(Measure::new(1.0)?)?;
-    schema.pool::<Energy>(root.id(), Space::Elastic)?;
-    let compiled = assemble(schema, |mut body| {
-        let class = fast()?;
-        let (mut cv, ports) = body.cardiovascular()?.parts();
-        let route = ports.circulation(&mut cv);
-        let still = cv.edge_kernel(|mut k| {
-            let zero = k.zero::<Rate<Water>>();
-            k.finish(zero, cv.every_mode(), class)
-        });
-        cv.transfer_along(&route, still);
-        let fallen = ports.gravity_work(&mut cv);
-        let head = cv.parameter::<Pressure>(ParameterKey::new("cv.head"), Admissible::finite());
-        let power = cv.edge_kernel(|mut k| {
-            let (head, flow) = (k.parameter(&head), k.edge_flow());
-            let moved = k.volume_flow(flow);
-            let product = k.multiply(head, moved);
-            let power = k.as_dimension(product);
-            k.finish(power, cv.every_mode(), class)
-        });
-        cv.transfer_along(&fallen, power);
-        body.add(cv.finish());
-        body.compile()
-    });
-    let law = LawName {
-        owner: "CV",
-        local: "gravity work",
-    };
-    assert_eq!(
-        compiled.err(),
-        Some(AdmissionError::Compile(CompileDefect::NoSuchRead { law }))
-    );
     Ok(())
 }
 
@@ -1644,70 +489,65 @@ fn two_veins(marks: usize) -> Result<(Schema, [SiteId; 4]), AdmissionError> {
     let upper = map.site::<VesselSegment>("upper vein", at()?);
     let lower = map.site::<VesselSegment>("lower vein", at()?);
     let sites = [artery.id(), bed.id(), upper.id(), lower.id()];
-    for (at, &site) in sites.iter().enumerate() {
-        map.contain(root.id(), site);
-        map.connect(Network::Vascular, site, sites[(at + 1) % sites.len()]);
+    for (i, &s) in sites.iter().enumerate() {
+        map.contain(root.id(), s);
+        map.connect(Network::Vascular, s, sites[(i + 1) % sites.len()]);
     }
     map.unsupplied(&sites);
-    for vein in [&upper, &lower].into_iter().take(marks) {
-        map.vein(vein);
+    for v in [&upper, &lower].into_iter().take(marks) {
+        map.vein(v);
     }
-    let mut schema = Schema::new(map.finish()?)?;
-    schema.partial_volume(Measure::new(1.0)?)?;
-    schema.leave_out(Space::Interstitium, "a bench with no tissue");
-    schema.leave_out(Space::Cells, "a bench with no tissue");
-    Ok((schema, sites))
+    let mut sc = Schema::new(map.finish()?)?;
+    sc.partial_volume(Measure::new(1.0)?)?;
+    sc.leave_out(Space::Interstitium, "bench");
+    sc.leave_out(Space::Cells, "bench");
+    Ok((sc, sites))
 }
 
 fn laws_across_sets(marks: usize) -> Result<(CompiledBody, [SiteId; 4]), AdmissionError> {
-    let (schema, sites) = two_veins(marks)?;
-    let body = assemble(schema, |mut body| {
+    let (sc, sites) = two_veins(marks)?;
+    let body = assemble(sc, |mut b| {
         let class = fast()?;
-        let (mut cv, ports) = body.cardiovascular()?.parts();
-        let route = ports.circulation(&mut cv);
-        let still = cv.edge_kernel(|mut k| {
-            let zero = k.zero::<Rate<Water>>();
-            k.finish(zero, cv.every_mode(), class)
-        });
-        cv.transfer_along(&route, still);
+        let (mut cv, ports) = b.cardiovascular()?.parts();
+        zero_circ(&mut cv, &ports, class);
         let share =
             cv.site_parameter::<Blood, Dimensionless>(ParameterKey::new("cv.share"), Admissible::finite());
         let (level, read) = cv.site_field::<Blood, Dimensionless>("level", Admissible::finite());
         let held = cv.site_kernel(|mut k| {
-            let value = k.site_parameter(&share);
-            k.finish(value, cv.every_mode(), class)
+            let v = k.site_parameter(&share);
+            k.finish(v, cv.every_mode(), class)
         });
         cv.define_at(&level, held);
         let (vein, _) = cv.site_field::<Veins, Dimensionless>("vein", Admissible::finite());
         let in_vein = cv.site_kernel(|mut k| {
-            let entry = k.at_site_in(&read);
-            let knob = k.site_parameter_in(&share);
-            let value = k.add(entry, knob);
-            k.finish(value, cv.every_mode(), class)
+            let (e, kn) = (k.at_site_in(&read), k.site_parameter_in(&share));
+            let v = k.add(e, kn);
+            k.finish(v, cv.every_mode(), class)
         });
         cv.define_at(&vein, in_vein);
         let (bed, _) = cv.site_field::<CapillaryBed, Dimensionless>("bed", Admissible::finite());
         let in_bed = cv.site_kernel(|mut k| {
-            let entry = k.at_site_in(&read);
-            let knob = k.site_parameter_in(&share);
-            let value = k.add(entry, knob);
-            k.finish(value, cv.every_mode(), class)
+            let (e, kn) = (k.at_site_in(&read), k.site_parameter_in(&share));
+            let v = k.add(e, kn);
+            k.finish(v, cv.every_mode(), class)
         });
         cv.define_at(&bed, in_bed);
-        body.add(cv.finish());
-        body.compile()
+        b.add(cv.finish());
+        b.compile()
     })?;
     Ok((body, sites))
 }
 
 fn rows_of(body: &CompiledBody, local: &'static str) -> Vec<SiteId> {
     let named = LawName { owner: "CV", local };
-    let mut sites: Vec<SiteId> = (body.rows().iter())
-        .filter_map(|row| match row.kind() {
+    let mut sites: Vec<SiteId> = body
+        .rows()
+        .iter()
+        .filter_map(|r| match r.kind() {
             RowKind::Algebraic(Slot {
                 law,
-                at: Context::Site(site),
-            }) if law == named => Some(site),
+                at: Context::Site(s),
+            }) if law == named => Some(s),
             _ => None,
         })
         .collect();
@@ -1715,51 +555,9 @@ fn rows_of(body: &CompiledBody, local: &'static str) -> Vec<SiteId> {
     sites
 }
 
-fn residuals(
-    body: &CompiledBody,
-    [artery, bed, upper, lower]: [SiteId; 4],
-) -> Result<Vec<(&'static str, SiteId, f64)>, InitializationFailure> {
-    let mut packet = ParameterPacket::new();
-    let share = ParameterKey::new("cv.share");
-    for (binding, value) in [
-        (Binding::Network(Network::Vascular), 64.0),
-        (Binding::Site(upper), 16.0),
-        (Binding::Site(lower), 32.0),
-    ] {
-        packet.synthetic(share, binding, Measure::<Dimensionless>::new(value)?, "synthetic")?;
-    }
-    let level = LawName {
-        owner: "CV",
-        local: "level",
-    };
-    let levels = [(upper, 1.0), (lower, 2.0), (artery, 4.0), (bed, 8.0)];
-    let start = |row| match row {
-        RowKind::Algebraic(Slot {
-            law,
-            at: Context::Site(site),
-        }) if law == level => (levels.iter())
-            .find(|entry| entry.0 == site)
-            .map_or(0.0, |entry| entry.1),
-        _ => 0.0,
-    };
-    packet.start_rest(body, start, "synthetic")?;
-    let port = BoundaryPort::new(Vec::new())?;
-    let request = InitializationRequest::at(SimTime::from_ns(0));
-    let system = body.initialization(body.bind(packet)?, port, request)?;
-    let values = system.evaluate(&system.workspace())?;
-    Ok((body.rows().iter())
-        .filter_map(|row| match row.kind() {
-            RowKind::Algebraic(Slot {
-                law,
-                at: Context::Site(site),
-            }) => Some((law.local, site, values[row.id().index()])),
-            _ => None,
-        })
-        .collect())
-}
-
 #[test]
-fn a_law_on_the_veins_stands_at_the_segments_the_map_marks() -> Result<(), AdmissionError> {
+fn a_law_on_a_set_reads_at_its_own_site_the_entry_and_parameter_of_a_set_that_includes_it()
+-> Result<(), InitializationFailure> {
     for marks in 0..=2 {
         let (body, [artery, bed, upper, lower]) = laws_across_sets(marks)?;
         let mut veins: Vec<SiteId> = [upper, lower].into_iter().take(marks).collect();
@@ -1770,74 +568,97 @@ fn a_law_on_the_veins_stands_at_the_segments_the_map_marks() -> Result<(), Admis
         blood.sort_unstable();
         assert_eq!(rows_of(&body, "level"), blood);
     }
-    Ok(())
-}
-
-#[test]
-fn a_law_on_a_set_reads_at_its_own_site_the_entry_and_parameter_of_a_set_that_includes_it()
--> Result<(), InitializationFailure> {
     let (body, sites) = laws_across_sets(2)?;
     let [artery, bed, upper, lower] = sites;
-    let found = residuals(&body, sites)?;
-    let at = |law: &str, site: SiteId| {
-        (found.iter())
-            .find(|row| row.0 == law && row.1 == site)
-            .map(|row| row.2)
+    let mut pkt = ParameterPacket::new();
+    let share = ParameterKey::new("cv.share");
+    for (bind, val) in [
+        (Binding::Network(Network::Vascular), 64.0),
+        (Binding::Site(upper), 16.0),
+        (Binding::Site(lower), 32.0),
+    ] {
+        pkt.synthetic(share, bind, Measure::<Dimensionless>::new(val)?, "s")?;
+    }
+    let levels = [(upper, 1.0), (lower, 2.0), (artery, 4.0), (bed, 8.0)];
+    pkt.start_rest(
+        &body,
+        |r| match r {
+            RowKind::Algebraic(Slot {
+                law:
+                    LawName {
+                        owner: "CV",
+                        local: "level",
+                    },
+                at: Context::Site(s),
+            }) => levels.iter().find(|e| e.0 == s).map_or(0.0, |e| e.1),
+            _ => 0.0,
+        },
+        "s",
+    )?;
+    let sys = body.initialization(
+        body.bind(pkt)?,
+        BoundaryPort::new(Vec::new())?,
+        InitializationRequest::at(SimTime::from_ns(0)),
+    )?;
+    let vals = sys.evaluate(&sys.workspace())?;
+    let at_res = |local: &str, site: SiteId| {
+        body.rows().iter().find_map(|r| match r.kind() {
+            RowKind::Algebraic(Slot {
+                law,
+                at: Context::Site(s),
+            }) if law.local == local && s == site => Some(vals[r.id().index()]),
+            _ => None,
+        })
     };
-    assert_eq!(at("vein", upper), Some(-17.0));
-    assert_eq!(at("vein", lower), Some(-34.0));
-    assert_eq!(at("bed", bed), Some(-72.0));
-    assert_eq!(at("level", upper), Some(-15.0));
-    assert_eq!(at("level", artery), Some(-60.0));
+    assert_eq!(at_res("vein", upper), Some(-17.0));
+    assert_eq!(at_res("vein", lower), Some(-34.0));
+    assert_eq!(at_res("bed", bed), Some(-72.0));
+    assert_eq!(at_res("level", upper), Some(-15.0));
+    assert_eq!(at_res("level", artery), Some(-60.0));
     Ok(())
-}
-
-fn a_parameter_on_the_veins(marks: usize) -> Result<(CompiledBody, [SiteId; 4]), AdmissionError> {
-    let (schema, sites) = two_veins(marks)?;
-    let body = assemble(schema, |mut body| {
-        let class = fast()?;
-        let (mut cv, ports) = body.cardiovascular()?.parts();
-        let route = ports.circulation(&mut cv);
-        let still = cv.edge_kernel(|mut k| {
-            let zero = k.zero::<Rate<Water>>();
-            k.finish(zero, cv.every_mode(), class)
-        });
-        cv.transfer_along(&route, still);
-        let share = cv
-            .site_parameter::<Veins, Dimensionless>(ParameterKey::new("cv.vein-share"), Admissible::finite());
-        let (vein, _) = cv.site_field::<Veins, Dimensionless>("vein", Admissible::finite());
-        let held = cv.site_kernel(|mut k| {
-            let value = k.site_parameter(&share);
-            k.finish(value, cv.every_mode(), class)
-        });
-        cv.define_at(&vein, held);
-        body.add(cv.finish());
-        body.compile()
-    })?;
-    Ok((body, sites))
 }
 
 #[test]
 fn a_parameter_on_the_veins_defaults_from_the_vascular_network() -> Result<(), InitializationFailure> {
-    let (body, [_, _, upper, _]) = a_parameter_on_the_veins(1)?;
+    let (sc, [_, _, upper, _]) = two_veins(1)?;
     let key = ParameterKey::new("cv.vein-share");
-    let slots: Vec<(Binding, Option<Binding>)> = (body.parameters().iter())
-        .filter(|slot| slot.key() == key)
-        .map(|slot| (slot.binding(), slot.default_binding()))
+    let body = assemble(sc, |mut b| {
+        let class = fast()?;
+        let (mut cv, ports) = b.cardiovascular()?.parts();
+        zero_circ(&mut cv, &ports, class);
+        let share = cv.site_parameter::<Veins, Dimensionless>(key, Admissible::finite());
+        let (vein, _) = cv.site_field::<Veins, Dimensionless>("vein", Admissible::finite());
+        let held = cv.site_kernel(|mut k| {
+            let v = k.site_parameter(&share);
+            k.finish(v, cv.every_mode(), class)
+        });
+        cv.define_at(&vein, held);
+        b.add(cv.finish());
+        b.compile()
+    })?;
+    let slots: Vec<_> = body
+        .parameters()
+        .iter()
+        .filter(|s| s.key() == key)
+        .map(|s| (s.binding(), s.default_binding()))
         .collect();
     assert_eq!(
         slots,
         vec![(Binding::Site(upper), Some(Binding::Network(Network::Vascular)))]
     );
-    let mut packet = ParameterPacket::new();
-    let value = Measure::<Dimensionless>::new(0.25)?;
-    packet.synthetic(key, Binding::Network(Network::Vascular), value, "synthetic")?;
-    packet.start_rest(&body, |_| 0.0, "synthetic")?;
-    body.bind(packet)?;
+    let mut pkt = ParameterPacket::new();
+    pkt.synthetic(
+        key,
+        Binding::Network(Network::Vascular),
+        Measure::<Dimensionless>::new(0.25)?,
+        "s",
+    )?;
+    pkt.start_rest(&body, |_| 0.0, "s")?;
+    body.bind(pkt)?;
     Ok(())
 }
 
-fn two_beds(marks: usize) -> Result<(Schema, [SiteId; 4]), AdmissionError> {
+fn collapsible_beds_body(marks: usize) -> Result<(CompiledBody, [SiteId; 4]), AdmissionError> {
     let mut map = AnatomyBuilder::new();
     let root = map.site::<TissueSite>("body", at()?);
     let artery = map.site::<VesselSegment>("artery", at()?);
@@ -1845,32 +666,22 @@ fn two_beds(marks: usize) -> Result<(Schema, [SiteId; 4]), AdmissionError> {
     let lower = map.site::<CapillaryBed>("lower bed", at()?);
     let vein = map.site::<VesselSegment>("vein", at()?);
     let sites = [artery.id(), upper.id(), lower.id(), vein.id()];
-    for (at, &site) in sites.iter().enumerate() {
-        map.contain(root.id(), site);
-        map.connect(Network::Vascular, site, sites[(at + 1) % sites.len()]);
+    for (i, &s) in sites.iter().enumerate() {
+        map.contain(root.id(), s);
+        map.connect(Network::Vascular, s, sites[(i + 1) % sites.len()]);
     }
     map.unsupplied(&sites);
-    for bed in [&upper, &lower].into_iter().take(marks) {
-        map.collapsible_bed(bed);
+    for b in [&upper, &lower].into_iter().take(marks) {
+        map.collapsible_bed(b);
     }
-    let mut schema = Schema::new(map.finish()?)?;
-    schema.partial_volume(Measure::new(1.0)?)?;
-    schema.leave_out(Space::Interstitium, "a bench with no tissue");
-    schema.leave_out(Space::Cells, "a bench with no tissue");
-    Ok((schema, sites))
-}
-
-fn a_parameter_on_the_collapsible_beds(marks: usize) -> Result<(CompiledBody, [SiteId; 4]), AdmissionError> {
-    let (schema, sites) = two_beds(marks)?;
-    let body = assemble(schema, |mut body| {
+    let mut sc = Schema::new(map.finish()?)?;
+    sc.partial_volume(Measure::new(1.0)?)?;
+    sc.leave_out(Space::Interstitium, "bench");
+    sc.leave_out(Space::Cells, "bench");
+    let body = assemble(sc, |mut b| {
         let class = fast()?;
-        let (mut cv, ports) = body.cardiovascular()?.parts();
-        let route = ports.circulation(&mut cv);
-        let still = cv.edge_kernel(|mut k| {
-            let zero = k.zero::<Rate<Water>>();
-            k.finish(zero, cv.every_mode(), class)
-        });
-        cv.transfer_along(&route, still);
+        let (mut cv, ports) = b.cardiovascular()?.parts();
+        zero_circ(&mut cv, &ports, class);
         let share = cv.site_parameter::<CollapsibleBeds, Dimensionless>(
             ParameterKey::new("cv.bed-share"),
             Admissible::finite(),
@@ -1878,12 +689,12 @@ fn a_parameter_on_the_collapsible_beds(marks: usize) -> Result<(CompiledBody, [S
         let (bed, _) =
             cv.site_field::<CollapsibleBeds, Dimensionless>("collapsible bed", Admissible::finite());
         let held = cv.site_kernel(|mut k| {
-            let value = k.site_parameter(&share);
-            k.finish(value, cv.every_mode(), class)
+            let v = k.site_parameter(&share);
+            k.finish(v, cv.every_mode(), class)
         });
         cv.define_at(&bed, held);
-        body.add(cv.finish());
-        body.compile()
+        b.add(cv.finish());
+        b.compile()
     })?;
     Ok((body, sites))
 }
@@ -1891,7 +702,7 @@ fn a_parameter_on_the_collapsible_beds(marks: usize) -> Result<(CompiledBody, [S
 #[test]
 fn a_law_on_the_collapsible_beds_stands_at_the_beds_the_map_marks() -> Result<(), AdmissionError> {
     for marks in 0..=2 {
-        let (body, [_, upper, lower, _]) = a_parameter_on_the_collapsible_beds(marks)?;
+        let (body, [_, upper, lower, _]) = collapsible_beds_body(marks)?;
         let mut beds: Vec<SiteId> = [upper, lower].into_iter().take(marks).collect();
         beds.sort_unstable();
         assert_eq!(rows_of(&body, "collapsible bed"), beds, "{marks}");
@@ -1902,20 +713,836 @@ fn a_law_on_the_collapsible_beds_stands_at_the_beds_the_map_marks() -> Result<()
 #[test]
 fn a_parameter_on_the_collapsible_beds_defaults_from_the_vascular_network()
 -> Result<(), InitializationFailure> {
-    let (body, [_, upper, _, _]) = a_parameter_on_the_collapsible_beds(1)?;
+    let (body, [_, upper, _, _]) = collapsible_beds_body(1)?;
     let key = ParameterKey::new("cv.bed-share");
-    let slots: Vec<(Binding, Option<Binding>)> = (body.parameters().iter())
-        .filter(|slot| slot.key() == key)
-        .map(|slot| (slot.binding(), slot.default_binding()))
+    let slots: Vec<_> = body
+        .parameters()
+        .iter()
+        .filter(|s| s.key() == key)
+        .map(|s| (s.binding(), s.default_binding()))
         .collect();
     assert_eq!(
         slots,
         vec![(Binding::Site(upper), Some(Binding::Network(Network::Vascular)))]
     );
-    let mut packet = ParameterPacket::new();
-    let value = Measure::<Dimensionless>::new(0.25)?;
-    packet.synthetic(key, Binding::Network(Network::Vascular), value, "synthetic")?;
-    packet.start_rest(&body, |_| 0.0, "synthetic")?;
-    body.bind(packet)?;
+    let mut pkt = ParameterPacket::new();
+    pkt.synthetic(
+        key,
+        Binding::Network(Network::Vascular),
+        Measure::<Dimensionless>::new(0.25)?,
+        "s",
+    )?;
+    pkt.start_rest(&body, |_| 0.0, "s")?;
+    body.bind(pkt)?;
+    Ok(())
+}
+
+#[test]
+fn junction_supply_spellings_and_dimension_checks() -> Result<(), InitializationFailure> {
+    assert!(read_in(Reader::Site, Nerve::Supplied, Spelling::Plain).is_ok());
+    assert!(read_in(Reader::Site, Nerve::Supplied, Spelling::Accepting).is_ok());
+    assert!(read_in(Reader::Site, Nerve::Stated, Spelling::Accepting).is_ok());
+    let (site_a, site_b, junc) = (
+        site::<VesselSegment>("a"),
+        site::<VesselSegment>("b"),
+        site::<Junction>("junction"),
+    );
+    let cv_felt = law("CV", "felt");
+
+    for sp in [Spelling::Plain, Spelling::Accepting] {
+        assert_eq!(
+            read_in(Reader::Site, Nerve::Lost, sp).err(),
+            no_supply("CV", "felt", site_b)
+        );
+        assert_eq!(
+            read_in(Reader::Site, Nerve::NoReceptor, sp).err(),
+            Some(AdmissionError::Compile(CompileDefect::NoReceptor {
+                law: cv_felt,
+                junction: junc
+            }))
+        );
+        assert_eq!(
+            read_in(Reader::Whole, Nerve::Supplied, sp).err(),
+            no_read("CV", "marked")
+        );
+        let over_self = read_in(Reader::OverItself, Nerve::Supplied, sp)?;
+        assert_eq!(
+            over_self.bind(ParameterPacket::<SyntheticFixture>::new()).err(),
+            Some(AdmissionError::UnbackedConstant { law: cv_felt })
+        );
+    }
+
+    for nv in [
+        Nerve::Supplied,
+        Nerve::Stated,
+        Nerve::Lost,
+        Nerve::NoReceptor,
+        Nerve::Bare,
+    ] {
+        for sp in [Spelling::Plain, Spelling::Accepting] {
+            assert_eq!(
+                read_in(Reader::Discarded, nv, sp).err(),
+                read_in(Reader::Site, nv, sp).err()
+            );
+        }
+    }
+
+    for (reader, local) in [
+        (Reader::Site, "felt"),
+        (Reader::Edge, "circulation"),
+        (Reader::Sum, "total"),
+        (Reader::Guard, "switch"),
+    ] {
+        assert_eq!(
+            read_in(reader, Nerve::Stated, Spelling::Plain).err(),
+            unsupplied("CV", local, site_b)
+        );
+        assert!(read_in(reader, Nerve::Stated, Spelling::Accepting).is_ok());
+        let plain = read_in(reader, Nerve::Supplied, Spelling::Plain)?;
+        let accepting = read_in(reader, Nerve::Supplied, Spelling::Accepting)?;
+        assert_eq!(plain.model_hash(), accepting.model_hash());
+        assert_eq!(plain.programs(), accepting.programs());
+    }
+
+    assert_eq!(
+        read_in(Reader::Twice, Nerve::Bare, Spelling::Accepting).err(),
+        unsupplied("CV", "felt", site_a)
+    );
+
+    let acc_body = read_in(Reader::Site, Nerve::Stated, Spelling::Accepting)?;
+    assert_eq!(
+        felt_residuals(&acc_body, Binding::Site(junc), [site_a, site_b])?,
+        [-0.25, 0.0]
+    );
+
+    let effect_dim = |wrong_dim: bool| -> Result<CompiledBody, AdmissionError> {
+        let mut map = AnatomyBuilder::new();
+        let root = map.site::<TissueSite>("body", at()?);
+        let (v, o, j) = (
+            map.site::<VesselSegment>("vessel", at()?),
+            map.site::<VesselSegment>("other", at()?),
+            map.site::<Junction>("junction", at()?),
+        );
+        for s in [v.id(), o.id(), j.id()] {
+            map.contain(root.id(), s);
+        }
+        map.connect(Network::Vascular, v.id(), o.id());
+        map.connect(Network::Vascular, o.id(), v.id());
+        map.supply(&j, &[v.id(), o.id()]);
+        let mut sc = Schema::new(map.finish()?)?;
+        sc.leave_out(Space::Lumen, "bench");
+        assemble(sc, |mut b| {
+            let class = fast()?;
+            let (mut rc, _) = b.receptor()?.parts();
+            if wrong_dim {
+                let (out, _) =
+                    rc.site_field::<Junction, Pressure>("effect norepinephrine", Admissible::finite());
+                let val = rc.site_kernel(|mut k| {
+                    let z = k.zero::<Pressure>();
+                    k.finish(z, rc.every_mode(), class)
+                });
+                rc.define_at(&out, val);
+            } else {
+                let (out, _) =
+                    rc.site_field::<Junction, Dimensionless>("effect norepinephrine", Admissible::finite());
+                let val = rc.site_kernel(|mut k| {
+                    let z = k.zero::<Dimensionless>();
+                    k.finish(z, rc.every_mode(), class)
+                });
+                rc.define_at(&out, val);
+            }
+            b.add(rc.finish());
+            let (mut cv, ports) = b.cardiovascular()?.parts();
+            let (out, _) = cv.site_field::<Blood, Dimensionless>("felt", Admissible::finite());
+            let alpha = ports.effect::<Norepinephrine>();
+            let val = cv.site_kernel(|mut k| {
+                let v = k.at_junction(&alpha);
+                k.finish(v, cv.every_mode(), class)
+            });
+            cv.define_at(&out, val);
+            b.add(cv.finish());
+            b.compile()
+        })
+    };
+    effect_dim(false)?;
+    assert_eq!(
+        effect_dim(true).err(),
+        Some(AdmissionError::Compile(CompileDefect::FieldDimension {
+            law: cv_felt,
+            field: LawName {
+                owner: "Receptor",
+                local: "effect norepinephrine"
+            },
+        }))
+    );
+
+    let beside_row = |sp: Spelling| -> Result<(CompiledBody, SiteId), AdmissionError> {
+        let mut map = AnatomyBuilder::new();
+        let root = map.site::<TissueSite>("body", at()?);
+        let vessel = map.site::<VesselSegment>("vessel", at()?);
+        let bed = map.site::<CapillaryBed>("bed", at()?);
+        map.contain(root.id(), vessel.id());
+        map.contain(root.id(), bed.id());
+        map.connect(Network::Vascular, vessel.id(), bed.id());
+        map.connect(Network::Vascular, bed.id(), vessel.id());
+        map.unsupplied(&[vessel.id(), bed.id()]);
+        let mut sc = Schema::new(map.finish()?)?;
+        sc.partial_volume(Measure::new(1.0)?)?;
+        sc.leave_out(Space::Interstitium, "bench");
+        sc.leave_out(Space::Cells, "bench");
+        sc.carry::<Vasopressin, Blood>(Space::Plasma);
+        sc.carry::<Vasopressin, Blood>(Space::Lumen);
+        sc.pool::<Vasopressin>(bed.id(), Space::Bound)?;
+        let body = assemble(sc, |mut b| {
+            let class = fast()?;
+            let (mut cv, ports) = b.cardiovascular()?.parts();
+            zero_circ(&mut cv, &ports, class);
+            let port = ports.effect::<Vasopressin>();
+            let (row, _) = cv.site_field::<Blood, Dimensionless>("felt", Admissible::finite());
+            let val = cv.site_kernel(|mut k| {
+                let ef = felt(&mut k, &port, sp);
+                k.finish(ef, cv.every_mode(), class)
+            });
+            cv.define_at(&row, val);
+            b.add(cv.finish());
+            let (mut rc, ports) = b.receptor()?.parts();
+            let bind = ports.binding::<Blood, Vasopressin>(&mut rc);
+            zero_site(&mut rc, &bind, class);
+            let out = ports.effect::<Blood, Vasopressin>(&mut rc);
+            let sh = rc
+                .site_parameter::<Blood, Dimensionless>(ParameterKey::new("re.share"), Admissible::finite());
+            let ef = rc.site_kernel(|mut k| {
+                let v = k.site_parameter(&sh);
+                k.finish(v, rc.every_mode(), class)
+            });
+            rc.define_at(&out, ef);
+            b.add(rc.finish());
+            b.compile()
+        })?;
+        Ok((body, bed.id()))
+    };
+    assert_eq!(
+        beside_row(Spelling::Plain).err(),
+        unsupplied("CV", "felt", site::<CapillaryBed>("bed"))
+    );
+    let (br_body, br_bed) = beside_row(Spelling::Accepting)?;
+    assert_eq!(felt_residuals(&br_body, Binding::Site(br_bed), [br_bed])?, [0.0]);
+    Ok(())
+}
+
+#[test]
+fn map_reads_self_reads_tubules_valves_landmarks_and_context_mismatches() -> Result<(), InitializationFailure>
+{
+    let junc_self = |mode: u8| -> Result<CompiledBody, AdmissionError> {
+        let mut map = AnatomyBuilder::new();
+        let (root, j) = (
+            map.site::<TissueSite>("body", at()?),
+            map.site::<Junction>("junction", at()?),
+        );
+        map.contain(root.id(), j.id());
+        let mut sc = Schema::new(map.finish()?)?;
+        sc.pool::<Norepinephrine>(j.id(), Vesicle)?;
+        sc.pool::<Norepinephrine>(j.id(), Cleft)?;
+        assemble(sc, |mut b| {
+            let class = fast()?;
+            let (mut ns, ports) = b.nervous()?.parts();
+            let rel = ports.release::<Norepinephrine>(&mut ns);
+            zero_site(&mut ns, &rel, class);
+            let (own, entry) = ns.site_field::<Junction, Dimensionless>("own", Admissible::finite());
+            let q = ns.site_kernel(|mut k| {
+                let z = k.zero();
+                k.finish(z, ns.every_mode(), class)
+            });
+            ns.define_at(&own, q);
+            let held = rel.from_amount::<Norepinephrine>();
+            match mode {
+                0 | 1 => {
+                    let (cp, _) = ns.site_field::<Junction, Dimensionless>("copy", Admissible::finite());
+                    let val = ns.site_kernel(|mut k| {
+                        let v = if mode == 0 {
+                            k.at_site(&entry)
+                        } else {
+                            k.at_junction(&entry)
+                        };
+                        k.finish(v, ns.every_mode(), class)
+                    });
+                    ns.define_at(&cp, val);
+                }
+                _ => {
+                    let (cp, _) = ns.site_field::<Junction, Norepinephrine>("copy", Admissible::finite());
+                    let val = ns.site_kernel(|mut k| {
+                        let v = if mode == 2 {
+                            k.at_site(&held)
+                        } else {
+                            k.at_junction(&held)
+                        };
+                        k.finish(v, ns.every_mode(), class)
+                    });
+                    ns.define_at(&cp, val);
+                }
+            }
+            b.add(ns.finish());
+            b.compile()
+        })
+    };
+    assert!(junc_self(0).is_ok() && junc_self(2).is_ok());
+    assert_eq!(
+        junc_self(1).err(),
+        no_supply("NS", "copy", site::<Junction>("junction"))
+    );
+    assert_eq!(junc_self(3).err(), no_read("NS", "copy"));
+
+    let mut sup_twice = AnatomyBuilder::new();
+    let (r0, a0, j0) = (
+        sup_twice.site::<TissueSite>("body", at()?),
+        sup_twice.site::<VesselSegment>("a", at()?),
+        sup_twice.site::<Junction>("junction", at()?),
+    );
+    sup_twice.contain(r0.id(), a0.id());
+    sup_twice.contain(r0.id(), j0.id());
+    sup_twice.connect(Network::Vascular, a0.id(), a0.id());
+    sup_twice.supply(&j0, &[a0.id()]);
+    sup_twice.unsupplied(&[a0.id()]);
+    assert_eq!(
+        sup_twice.finish().err(),
+        Some(AdmissionError::Anatomy(AnatomyDefect::SuppliedTwice {
+            site: "a"
+        }))
+    );
+
+    for twice in [false, true] {
+        let mut m = AnatomyBuilder::new();
+        let r = m.site::<TissueSite>("body", at()?);
+        let [va, vb] = ["a", "b"].map(|k| m.site::<VesselSegment>(k, at().unwrap()));
+        m.contain(r.id(), va.id());
+        m.contain(r.id(), vb.id());
+        m.connect(Network::Vascular, va.id(), vb.id());
+        m.connect(Network::Vascular, vb.id(), va.id());
+        if twice {
+            m.landmark(Landmark::CarotidSinus, va.id(), va.id());
+            m.landmark(Landmark::CarotidSinus, vb.id(), vb.id());
+            assert_eq!(
+                m.finish().err(),
+                Some(AdmissionError::Anatomy(AnatomyDefect::LandmarkTwice {
+                    site: "a"
+                }))
+            );
+        } else {
+            m.connect(Network::Lymph, va.id(), vb.id());
+            assert_eq!(m.finish().err(), wrong_net("a"));
+        }
+    }
+
+    let mut ur_map = AnatomyBuilder::new();
+    let (ur_r, ur_t) = (
+        ur_map.site::<TissueSite>("body", at()?),
+        ur_map.site::<VesselSegment>("tract", at()?),
+    );
+    ur_map.contain(ur_r.id(), ur_t.id());
+    ur_map.connect(Network::Urinary, ur_r.id(), ur_t.id());
+    assert_eq!(ur_map.finish().err(), wrong_net("body"));
+
+    let mut w_el = AnatomyBuilder::new();
+    let wr = w_el.site::<TissueSite>("body", at()?);
+    w_el.region("whole", wr.id());
+    let mut w_sc = Schema::new(w_el.finish()?)?;
+    w_sc.pool::<Water>(wr.id(), Space::Elastic)?;
+    w_sc.pool::<Energy>(wr.id(), Space::Thermal)?;
+    let w_res = assemble(w_sc, |mut b| {
+        let (mut cv, ports) = b.cardiovascular()?.parts();
+        let r = ports.dissipation(&mut cv);
+        let p = cv.parameter::<Rate<Energy>>(ParameterKey::new("power"), Admissible::positive());
+        let c = RateClass::new(RateBand::Wave, 1_000_000_000)?;
+        let law = cv.kernel(|mut k| {
+            let v = k.parameter(&p);
+            k.finish(v, cv.every_mode(), c)
+        });
+        cv.transfer(Transfer::new(&r, law));
+        b.add(cv.finish());
+        b.compile()
+    });
+    assert_eq!(
+        w_res.err(),
+        Some(AdmissionError::Compile(CompileDefect::OutOfPlace {
+            site: wr.id(),
+            space: Space::Elastic,
+            species: Species::Water,
+        }))
+    );
+
+    let tubule_test = |self_read: Option<bool>| -> Result<CompiledBody, AdmissionError> {
+        let mut m = AnatomyBuilder::new();
+        let r = m.site::<TissueSite>("body", at()?);
+        let v = m.site::<VesselSegment>("vessel", at()?);
+        let bd = m.site::<CapillaryBed>("bed", at()?);
+        let tb = m.site::<VesselSegment>("tubule", at()?);
+        let dc = m.site::<VesselSegment>("duct", at()?);
+        for s in [v.id(), bd.id(), tb.id(), dc.id()] {
+            m.contain(r.id(), s);
+        }
+        m.connect(Network::Vascular, v.id(), bd.id());
+        m.connect(Network::Vascular, bd.id(), v.id());
+        m.connect(Network::Urinary, bd.id(), tb.id());
+        m.connect(Network::Urinary, tb.id(), dc.id());
+        m.connect(Network::Reclaim, dc.id(), bd.id());
+        let mut sc = Schema::new(m.finish()?)?;
+        sc.leave_out(Space::Interstitium, "bench");
+        sc.leave_out(Space::Cells, "bench");
+        assemble(sc, |mut b| {
+            let class = fast()?;
+            let (mut cv, ports) = b.cardiovascular()?.parts();
+            zero_circ(&mut cv, &ports, class);
+            b.add(cv.finish());
+            let (mut rn, ports) = b.renal()?.parts();
+            let tub = ports.tubular(&mut rn);
+            zero_edge(&mut rn, &tub, class);
+            if let Some(discard) = self_read {
+                let slot = rn.latched::<Rate<Water>>("filtration", Admissible::finite());
+                let [off, on] = rn.modes_along(&tub, "switch", ["off", "on"]);
+                let gap = rn.edge_kernel::<TubuleEdge, _, _>(|mut k| {
+                    let z = k.zero::<Dimensionless>();
+                    k.finish(z, off.only(), class)
+                });
+                let rd = rn.edge_kernel::<TubuleEdge, _, _>(|mut k| {
+                    let inf = k.inflow();
+                    let v = if discard { k.zero() } else { inf };
+                    k.finish(v, off.only(), class)
+                });
+                rn.event(Guard::new(gap, Crossing::Rising, off.to(&on)?).latching(&slot, rd));
+                b.add(rn.finish());
+                return b.compile();
+            }
+            let filt = ports.filtration(&mut rn);
+            zero_edge(&mut rn, &filt, class);
+            let rec = ports.reclaim::<Water>(&mut rn);
+            let inc = rn.edge_kernel(|mut k| {
+                let v = k.inflow();
+                k.finish(v, rn.every_mode(), class)
+            });
+            rn.transfer_along(&rec, inc);
+            b.add(rn.finish());
+            b.compile()
+        })
+    };
+    assert_eq!(tubule_test(None).err(), no_read(Renal::CARD, "reclaim water"));
+    for disc in [true, false] {
+        assert_eq!(
+            tubule_test(Some(disc)).err(),
+            Some(
+                CompileDefect::SelfReadingLatch {
+                    slot: law(Renal::CARD, "filtration").into()
+                }
+                .into()
+            )
+        );
+    }
+
+    let mut rec_m = AnatomyBuilder::new();
+    let (rr, rv, rj) = (
+        rec_m.site::<TissueSite>("body", at()?),
+        rec_m.site::<VesselSegment>("vessel", at()?),
+        rec_m.site::<Junction>("renal", at()?),
+    );
+    let [rf, rb] = ["filter", "bed"].map(|k| rec_m.site::<CapillaryBed>(k, at().unwrap()));
+    let [rt, rd] = ["tubule", "duct"].map(|k| rec_m.site::<VesselSegment>(k, at().unwrap()));
+    for s in [rv.id(), rf.id(), rb.id(), rt.id(), rd.id(), rj.id()] {
+        rec_m.contain(rr.id(), s);
+    }
+    for (fr, to) in [(rv.id(), rf.id()), (rf.id(), rb.id()), (rb.id(), rv.id())] {
+        rec_m.connect(Network::Vascular, fr, to);
+    }
+    rec_m.connect(Network::Urinary, rf.id(), rt.id());
+    rec_m.connect(Network::Urinary, rt.id(), rd.id());
+    rec_m.connect(Network::Reclaim, rd.id(), rb.id());
+    rec_m.supply(&rj, &[rf.id()]);
+    rec_m.unsupplied(&[rb.id()]);
+    let mut rec_sc = Schema::new(rec_m.finish()?)?;
+    rec_sc.leave_out(Interstitium, "bench");
+    rec_sc.leave_out(Cells, "bench");
+    let rec_res = assemble(rec_sc, |mut b| {
+        let class = fast()?;
+        let (mut cv, ports) = b.cardiovascular()?.parts();
+        zero_circ(&mut cv, &ports, class);
+        b.add(cv.finish());
+        let (mut rn, ports) = b.renal()?.parts();
+        let f_rt = ports.filtration(&mut rn);
+        zero_edge(&mut rn, &f_rt, class);
+        let t_rt = ports.tubular(&mut rn);
+        zero_edge(&mut rn, &t_rt, class);
+        let (drv, nv) = rn.site_field::<Junction, Dimensionless>("drive", Admissible::finite());
+        let q = rn.site_kernel(|mut k| {
+            let z = k.zero();
+            k.finish(z, rn.every_mode(), class)
+        });
+        rn.define_at(&drv, q);
+        let rec = ports.reclaim::<Water>(&mut rn);
+        let driven = rn.edge_kernel(|mut k| {
+            let (n, z) = (k.at_junction(&nv), k.zero::<Rate<Water>>());
+            let r = k.scale(z, n);
+            k.finish(r, rn.every_mode(), class)
+        });
+        rn.transfer_along(&rec, driven);
+        b.add(rn.finish());
+        b.compile()
+    });
+    assert_eq!(rec_res.err(), unsupplied("RN", "reclaim water", rb.id()));
+
+    let mut off_m = AnatomyBuilder::new();
+    let off_r = off_m.site::<TissueSite>("root", at()?);
+    off_m.region("whole", off_r.id());
+    let mut off_sc = Schema::new(off_m.finish()?)?;
+    let ew = site::<VesselSegment>("a misspelled vein");
+    assert_eq!(
+        off_sc.pool::<Sodium>(ew, Lumen).err(),
+        Some(AdmissionError::SiteOffTheMap { site: ew })
+    );
+
+    let mut sp_m = AnatomyBuilder::new();
+    let (sp_r, sp_a) = (
+        sp_m.site::<TissueSite>("body", at()?),
+        sp_m.site::<VesselSegment>("a", at()?),
+    );
+    sp_m.contain(sp_r.id(), sp_a.id());
+    sp_m.connect(Network::Vascular, sp_a.id(), sp_a.id());
+    let mut sp_sc = Schema::new(sp_m.finish()?)?;
+    assert_eq!(
+        sp_sc.pool::<Norepinephrine>(sp_a.id(), Vesicle).err(),
+        Some(AdmissionError::SpaceOfAnotherClass {
+            site: sp_a.id(),
+            space: Vesicle
+        })
+    );
+
+    sp_sc.partial_volume(Measure::new(1.0)?)?;
+    let no_lm = assemble(sp_sc, |mut b| {
+        let class = fast()?;
+        let (mut cv, ports) = b.cardiovascular()?.parts();
+        zero_circ(&mut cv, &ports, class);
+        let (row, rd) = cv.site_field::<Blood, Pressure>("inside", Admissible::finite());
+        let z = cv.site_kernel(|mut k| {
+            let z = k.zero();
+            k.finish(z, cv.every_mode(), class)
+        });
+        cv.define_at(&row, z);
+        let mark = cv.algebraic::<Pressure>("marked", Admissible::finite());
+        let held = cv.kernel(|mut k| {
+            let (am, own) = (k.at_landmark(Landmark::CarotidSinus, &rd), k.algebraic(&mark));
+            let res = k.subtract(am, own);
+            k.finish(res, cv.every_mode(), class)
+        });
+        cv.residual(&mark, held);
+        b.add(cv.finish());
+        b.compile()
+    });
+    assert_eq!(no_lm.err(), no_read("CV", "marked"));
+
+    let valve_case = |which: u8| -> Result<CompiledBody, AdmissionError> {
+        let mut m = AnatomyBuilder::new();
+        let r = m.site::<TissueSite>("body", at()?);
+        let (va, vb) = (
+            m.site::<VesselSegment>("a", at()?),
+            m.site::<VesselSegment>("b", at()?),
+        );
+        m.contain(r.id(), va.id());
+        m.contain(r.id(), vb.id());
+        m.connect(Network::Vascular, va.id(), vb.id());
+        m.valve(vb.id(), va.id());
+        let mut sc = Schema::new(m.finish()?)?;
+        sc.partial_volume(Measure::new(1.0)?)?;
+        assemble(sc, |mut b| {
+            let class = fast()?;
+            let (mut cv, ports) = b.cardiovascular()?.parts();
+            zero_circ(&mut cv, &ports, class);
+            let valves = ports.valves(&mut cv);
+            let flow = valves.flow_memory();
+            let rate = cv.edge_kernel::<ValveEdge, _, _>(|mut k| {
+                let z = k.zero::<Rate<Rate<Water>>>();
+                k.finish(z, cv.every_mode(), class)
+            });
+            cv.memory_rate(&flow, rate);
+            match which {
+                0 => {
+                    let [open, shut] = cv.modes_along(&valves, "valve", ["open", "shut"]);
+                    let mark = cv.algebraic::<Dimensionless>("marked", Admissible::finite());
+                    for m_set in [open.only(), shut.only()] {
+                        let held = cv.kernel(|mut k| {
+                            let v = k.algebraic(&mark);
+                            k.finish(v, m_set, class)
+                        });
+                        cv.residual(&mark, held);
+                    }
+                }
+                1 => {
+                    let mark = cv.algebraic::<Rate<Water>>("marked", Admissible::finite());
+                    let held = cv.kernel(|mut k| {
+                        let (v, rd) = (k.algebraic(&mark), k.state(&flow));
+                        let gap = k.subtract(v, rd);
+                        k.finish(gap, cv.every_mode(), class)
+                    });
+                    cv.residual(&mark, held);
+                }
+                _ => {
+                    let [on, off] = cv.modes("switch", ["on", "off"]);
+                    let zero = cv.parameter::<Dimensionless>(ParameterKey::new("zero"), Admissible::finite());
+                    let gap = cv.kernel(|mut k| {
+                        let v = k.parameter(&zero);
+                        k.finish(v, on.only(), class)
+                    });
+                    cv.event(Guard::new(gap, Crossing::Rising, on.to(&off)?).resetting(&flow));
+                }
+            }
+            b.add(cv.finish());
+            b.compile()
+        })
+    };
+    assert_eq!(
+        valve_case(0).err(),
+        Some(AdmissionError::Compile(CompileDefect::ModeOfAnotherPlace {
+            law: law("CV", "valve")
+        }))
+    );
+    assert_eq!(valve_case(1).err(), no_read("CV", "marked"));
+    assert_eq!(valve_case(2).err(), no_read("CV", "switch"));
+
+    let mut bare_j = AnatomyBuilder::new();
+    let br = bare_j.site::<TissueSite>("body", at()?);
+    let [bh, bb] = ["holding", "bare"].map(|k| bare_j.site::<Junction>(k, at().unwrap()));
+    bare_j.contain(br.id(), bh.id());
+    bare_j.contain(br.id(), bb.id());
+    let mut bj_sc = Schema::new(bare_j.finish()?)?;
+    bj_sc.pool::<Norepinephrine>(bh.id(), Vesicle)?;
+    bj_sc.pool::<Norepinephrine>(bh.id(), Cleft)?;
+    let bj_res = assemble(bj_sc, |mut b| {
+        let class = fast()?;
+        let (mut ns, ports) = b.nervous()?.parts();
+        let rel = ports.release::<Norepinephrine>(&mut ns);
+        zero_site(&mut ns, &rel, class);
+        let (row, _) = ns.site_field::<Junction, Norepinephrine>("stored", Admissible::finite());
+        let val = ns.site_kernel(|mut k| {
+            let h = k.at_site(&rel.from_amount::<Norepinephrine>());
+            k.finish(h, ns.every_mode(), class)
+        });
+        ns.define_at(&row, val);
+        b.add(ns.finish());
+        b.compile()
+    });
+    assert_eq!(bj_res.err(), no_read("NS", "stored"));
+
+    for on_tract in [true, false] {
+        let mut m = AnatomyBuilder::new();
+        let v = m.site::<VesselSegment>("vessel", at()?);
+        if on_tract {
+            m.connect(Network::Urinary, v.id(), v.id());
+        }
+        m.landmark(Landmark::MaculaDensa, v.id(), v.id());
+        let mut sc = Schema::new(m.finish()?)?;
+        sc.boundary::<Water>("water", BoundaryDirection::IntoBody, v.id(), Lumen)?;
+        let res = assemble(sc, |mut b| {
+            let class = fast()?;
+            let (mut laws, ports) = b.boundary()?.parts();
+            zero_body(&mut laws, &ports.route::<Water>("water")?.route, class);
+            b.add(laws.finish());
+            let (mut rn, ports) = b.renal()?.parts();
+            let lumen = ports.lumen::<Water>();
+            let row = rn.algebraic::<Water>("reading", Admissible::finite());
+            let res = rn.kernel(|mut k| {
+                let (rd, h) = (k.at_landmark(Landmark::MaculaDensa, &lumen), k.algebraic(&row));
+                let gap = k.subtract(h, rd);
+                k.finish(gap, rn.every_mode(), class)
+            });
+            rn.residual(&row, res);
+            b.add(rn.finish());
+            b.compile()
+        });
+        if on_tract {
+            assert!(res.is_ok());
+        } else {
+            assert_eq!(res.err(), no_read("RN", "reading"));
+        }
+    }
+
+    let mut dr_m = AnatomyBuilder::new();
+    let dr_v = dr_m.site::<VesselSegment>("vessel", at()?);
+    let mut dr_sc = Schema::new(dr_m.finish()?)?;
+    dr_sc.drain("outlet", dr_v.id(), Space::Lumen)?;
+    let dr_body = assemble(dr_sc, |mut b| {
+        let class = fast()?;
+        let (mut laws, ports) = b.boundary()?.parts();
+        let BoundaryRoute { route, drive } = ports.route::<Water>("outlet")?;
+        let rate = laws.kernel(|mut k| {
+            let v = k.read(&drive);
+            k.finish(v, laws.every_mode(), class)
+        });
+        laws.transfer(Transfer::new(&route, rate));
+        b.add(laws.finish());
+        b.compile()
+    })?;
+    let mut dr_pkt = ParameterPacket::new();
+    dr_pkt.start_rest(&dr_body, |_| 1.0, "s")?;
+    let dr_ev = BoundaryEvent::new(
+        InputId::new(Digest::of_canonical(b"withdrawal")),
+        SimTime::from_ns(0),
+        BoundaryInput::Water(Delivered {
+            boundary: "outlet",
+            amount: Measure::new(1.0)?,
+            ends: SimTime::from_ns(1_000_000_000),
+        }),
+    );
+    dr_body.initialization(
+        dr_body.bind(dr_pkt)?,
+        BoundaryPort::new(vec![dr_ev])?,
+        InitializationRequest::at(SimTime::from_ns(0)),
+    )?;
+
+    let small_loop = || -> Result<Schema, AdmissionError> {
+        let mut m = AnatomyBuilder::new();
+        let r = m.site::<TissueSite>("body", at()?);
+        let (va, vb) = (
+            m.site::<VesselSegment>("a", at()?),
+            m.site::<VesselSegment>("b", at()?),
+        );
+        m.contain(r.id(), va.id());
+        m.contain(r.id(), vb.id());
+        m.connect(Network::Vascular, va.id(), vb.id());
+        m.connect(Network::Vascular, vb.id(), va.id());
+        Schema::new(m.finish()?)
+    };
+    for which in 0..3 {
+        let res = assemble(small_loop()?, |mut b| {
+            let class = fast()?;
+            let (mut cv, ports) = b.cardiovascular()?.parts();
+            let route = ports.circulation(&mut cv);
+            zero_edge(&mut cv, &route, class);
+            match which {
+                0 => {
+                    let mem = cv.state::<Dimensionless>("memory", Admissible::finite());
+                    let pace = cv.site_parameter::<Blood, Rate<Dimensionless>>(
+                        ParameterKey::new("pace"),
+                        Admissible::positive(),
+                    );
+                    let rate = cv.site_kernel(|mut k| {
+                        let v = k.site_parameter(&pace);
+                        k.finish(v, cv.every_mode(), class)
+                    });
+                    cv.memory_rate(&mem, rate);
+                }
+                1 => {
+                    let [f, s] = cv.modes("switch", ["first", "second"]);
+                    let th = cv.edge_parameter::<VascularEdge, Pressure>(
+                        ParameterKey::new("threshold"),
+                        Admissible::positive(),
+                    );
+                    let z = cv.edge_kernel(|mut k| {
+                        let v = k.edge_parameter(&th);
+                        k.finish(v, f.only(), class)
+                    });
+                    cv.event(Guard::new(z, Crossing::Rising, f.to(&s)?));
+                }
+                _ => {
+                    let [f, s] = cv.modes_along(&route, "switch", ["first", "second"]);
+                    let intg = cv.state::<Dimensionless>("integral", Admissible::nonnegative());
+                    let st = cv.stream("draw");
+                    let rate = cv.kernel(|mut k| {
+                        let z = k.zero::<Rate<Dimensionless>>();
+                        k.finish(z, cv.every_mode(), class)
+                    });
+                    cv.memory_rate(&intg, rate);
+                    cv.hazard(HazardGuard::new(&intg, &st, f.to(&s)?));
+                }
+            }
+            b.add(cv.finish());
+            b.compile()
+        });
+        let expected = match which {
+            0 => no_read("CV", "memory"),
+            1 => no_read("CV", "switch"),
+            _ => Some(AdmissionError::Compile(CompileDefect::ModeOfAnotherPlace {
+                law: law("CV", "switch"),
+            })),
+        };
+        assert_eq!(res.err(), expected);
+    }
+
+    let mut md_m = AnatomyBuilder::new();
+    let (mdr, mdj) = (
+        md_m.site::<TissueSite>("body", at()?),
+        md_m.site::<Junction>("junction", at()?),
+    );
+    md_m.contain(mdr.id(), mdj.id());
+    md_m.landmark(Landmark::MaculaDensa, mdj.id(), mdj.id());
+    let md_res = assemble(Schema::new(md_m.finish()?)?, |mut b| {
+        let class = fast()?;
+        let (mut rn, ports) = b.renal()?.parts();
+        let blood = ports.blood_pressure();
+        let row = rn.algebraic::<Pressure>("reading", Admissible::finite());
+        let res = rn.kernel(|mut k| {
+            let (rd, h) = (k.at_landmark(Landmark::MaculaDensa, &blood), k.algebraic(&row));
+            let gap = k.subtract(h, rd);
+            k.finish(gap, rn.every_mode(), class)
+        });
+        rn.residual(&row, res);
+        b.add(rn.finish());
+        b.compile()
+    });
+    assert_eq!(md_res.err(), no_read("RN", "reading"));
+
+    let mut sum_m = AnatomyBuilder::new();
+    sum_m.site::<TissueSite>("body", at()?);
+    let sum_body = assemble(Schema::new(sum_m.finish()?)?, |mut b| {
+        let class = fast()?;
+        let (mut cv, _) = b.cardiovascular()?.parts();
+        let r1 = cv.algebraic::<Dimensionless>("total", Admissible::finite());
+        let o1 = cv.kernel(|mut k| {
+            let v = k.algebraic(&r1);
+            k.finish(v, cv.every_mode(), class)
+        });
+        let e1 = cv.site_kernel::<TissueSite, _, _>(|mut k| {
+            let z = k.zero();
+            k.finish(z, cv.every_mode(), class)
+        });
+        cv.sum_at(&r1, o1, e1);
+        b.add(cv.finish());
+        let (mut ns, _) = b.nervous()?.parts();
+        let r2 = ns.algebraic::<Dimensionless>("total", Admissible::finite());
+        let o2 = ns.kernel(|mut k| {
+            let v = k.algebraic(&r2);
+            k.finish(v, ns.every_mode(), class)
+        });
+        let e2 = ns.site_kernel::<TissueSite, _, _>(|mut k| {
+            let z = k.zero();
+            k.finish(z, ns.every_mode(), class)
+        });
+        ns.sum_at(&r2, o2, e2);
+        b.add(ns.finish());
+        b.compile()
+    })?;
+    assert_eq!(sum_body.rows().len(), 2);
+
+    let mut fl_m = AnatomyBuilder::new();
+    let fl_r = fl_m.site::<TissueSite>("body", at()?);
+    let fl_a = fl_m.site::<VesselSegment>("a", at()?);
+    fl_m.contain(fl_r.id(), fl_a.id());
+    fl_m.connect(Network::Vascular, fl_a.id(), fl_a.id());
+    let mut fl_sc = Schema::new(fl_m.finish()?)?;
+    fl_sc.partial_volume(Measure::new(1.0)?)?;
+    fl_sc.pool::<Energy>(fl_r.id(), Space::Elastic)?;
+    let fl_res = assemble(fl_sc, |mut b| {
+        let class = fast()?;
+        let (mut cv, ports) = b.cardiovascular()?.parts();
+        zero_circ(&mut cv, &ports, class);
+        let fallen = ports.gravity_work(&mut cv);
+        let head = cv.parameter::<Pressure>(ParameterKey::new("cv.head"), Admissible::finite());
+        let pwr = cv.edge_kernel(|mut k| {
+            let (h, fl) = (k.parameter(&head), k.edge_flow());
+            let mv = k.volume_flow(fl);
+            let pr = k.multiply(h, mv);
+            let p = k.as_dimension(pr);
+            k.finish(p, cv.every_mode(), class)
+        });
+        cv.transfer_along(&fallen, pwr);
+        b.add(cv.finish());
+        b.compile()
+    });
+    assert_eq!(fl_res.err(), no_read("CV", "gravity work"));
     Ok(())
 }

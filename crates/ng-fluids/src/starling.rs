@@ -33,13 +33,9 @@ pub(crate) fn declare<'b>(
     route.keeps_back::<Vasopressin>(fl);
     route.keeps_back::<Oxygen>(fl);
     route.keeps_back::<CarbonDioxide>(fl);
-    route.keeps_back::<Glucose>(fl);
     route.keeps_back::<Triglyceride>(fl);
     route.keeps_back::<FattyAcids>(fl);
-    route.keeps_back::<Glycerol>(fl);
-    route.keeps_back::<Lactate>(fl);
     route.keeps_back::<Ketones>(fl);
-    route.keeps_back::<Urea>(fl);
     route.keeps_back::<Ammonium>(fl);
     route.keeps_back::<Creatinine>(fl);
     route.keeps_back::<FixedAcid>(fl);

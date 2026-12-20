@@ -1,7 +1,4 @@
-//! The pump drive reaches the respiratory pump as acetylcholine released at the pump's junction: the nervous card's
-//! breath and release, the receptor card's binding and effect, and the musculoskeletal card's force, on one junction
-//! with no body admission. A stated vagal traffic stands in for the baroreflex, so a law that lets it reach the pump
-//! shows.
+//! Respiratory pump junction acetylcholine release, binding, effect, force, and missing-pool refusals.
 
 use core::num::NonZeroU64;
 use ng_contract::*;
@@ -64,80 +61,83 @@ struct Case {
     scale: f64,
     split: Split,
 }
-
 const HELD: Case = Case {
     breath_start: 0.0,
     rise: 1.5,
     scale: 1.0,
     split: SPLIT,
 };
-/// The breath starts within a millisecond of admission and the drive meets its peak within 25 ms.
 const STEPPED: Case = Case {
     breath_start: 1e4,
     rise: 1e3,
     ..HELD
 };
 
-/// Vesicle, cleft and bound at a held release drive `d`: `C = rho V` with `rho = q d / r`,
-/// `B = R k_on C / (k_off + k_on C)` and `V + C + B = T`, so the cleft is the positive root of
-/// `alpha k_on C^2 + (alpha k_off + (R - T) k_on) C - T k_off = 0` with `alpha = (1 + rho) / rho`. The effect at
-/// efficacy one is `B / R`.
 fn steady(drive: f64) -> [f64; 3] {
     let rho = RELEASE * drive / REUPTAKE;
     let alpha = (1.0 + rho) / rho;
     let (a, b, c) = (alpha * ON, alpha * OFF + (SITES - STORE) * ON, STORE * OFF);
     let cleft = 2.0 * c / (b + (b * b + 4.0 * a * c).sqrt());
-    let bound = SITES * ON * cleft / (OFF + ON * cleft);
-    [cleft / rho, cleft, bound]
+    [cleft / rho, cleft, SITES * ON * cleft / (OFF + ON * cleft)]
 }
-
 fn effect(drive: f64) -> f64 {
     steady(drive)[2] / SITES
 }
+fn origin() -> Result<Position, AdmissionError> {
+    Ok(Position::new(
+        Measure::new(0.0)?,
+        Measure::new(0.0)?,
+        Measure::new(0.0)?,
+    ))
+}
+fn site<C: SiteClass>(key: &'static str) -> Result<SiteId, AdmissionError> {
+    Ok(AnatomyBuilder::new().site::<C>(key, origin()?).id())
+}
 
-fn compiled() -> Result<CompiledBody, AdmissionError> {
-    let origin = || -> Result<Position, AdmissionError> {
-        Ok(Position::new(
-            Measure::new(0.0)?,
-            Measure::new(0.0)?,
-            Measure::new(0.0)?,
-        ))
-    };
+fn compiled_with_pump_spaces(spaces: &[Space]) -> Result<CompiledBody, AdmissionError> {
     let mut map = AnatomyBuilder::new();
     let root = map.site::<TissueSite>("body", origin()?).id();
-    let junction = map.site::<Junction>(JUNCTION, origin()?).id();
-    map.contain(root, junction);
-    map.landmark(Landmark::RespiratoryPump, junction, junction);
-    let mut schema = Schema::new(map.finish()?)?;
-    schema.partial_volume(Measure::new(1.0)?)?;
-    for space in [Space::Vesicle, Space::Cleft, Space::Bound] {
-        schema.pool::<Acetylcholine>(junction, space)?;
+    let junc = map.site::<Junction>(JUNCTION, origin()?).id();
+    map.contain(root, junc);
+    map.landmark(Landmark::RespiratoryPump, junc, junc);
+    let mut s = Schema::new(map.finish()?)?;
+    s.partial_volume(Measure::new(1.0)?)?;
+    for &sp in spaces {
+        s.pool::<Acetylcholine>(junc, sp)?;
     }
-    assemble(schema, |mut body| {
+    assemble(s, |mut body| {
         let (mut ns, ports) = body.nervous()?.parts();
         let class = RateClass::new(RateBand::Reflex, SECOND)?;
-        let vagal = ns.algebraic::<Dimensionless>("vagal traffic", Admissible::unit_interval());
-        let stated =
-            ns.parameter::<Dimensionless>(ParameterKey::new("fixture.vagal"), Admissible::unit_interval());
-        let residual = ns.kernel(|mut k| {
-            let (held, value) = (k.algebraic(&vagal), k.parameter(&stated));
-            let residual = k.subtract(held, value);
-            k.finish(residual, ns.every_mode(), class)
-        });
-        ns.residual(&vagal, residual);
-        let scale = ns.algebraic::<Dimensionless>("drive scale", Admissible::positive());
-        let stated =
-            ns.parameter::<Dimensionless>(ParameterKey::new("fixture.drive-scale"), Admissible::positive());
-        let residual = ns.kernel(|mut k| {
-            let (held, value) = (k.algebraic(&scale), k.parameter(&stated));
-            let residual = k.subtract(held, value);
-            k.finish(residual, ns.every_mode(), class)
-        });
-        ns.residual(&scale, residual);
+        fn pin<'b>(
+            ns: &mut FragmentBuilder<'b, Nervous>,
+            nm: &'static str,
+            key: &'static str,
+            unit: bool,
+            class: RateClass,
+        ) -> AlgebraicSlot<'b, Nervous, Dimensionless> {
+            let mk = || {
+                if unit {
+                    Admissible::unit_interval()
+                } else {
+                    Admissible::positive()
+                }
+            };
+            let alg = ns.algebraic::<Dimensionless>(nm, mk());
+            let par = ns.parameter::<Dimensionless>(ParameterKey::new(key), mk());
+            let res = ns.kernel(|mut k| {
+                let (h, v) = (k.algebraic(&alg), k.parameter(&par));
+                let g = k.subtract(h, v);
+                k.finish(g, ns.every_mode(), class)
+            });
+            ns.residual(&alg, res);
+            alg
+        }
+        let vagal = pin(&mut ns, "vagal traffic", "fixture.vagal", true, class);
+        let scale = pin(&mut ns, "drive scale", "fixture.drive-scale", false, class);
         ng_nervous::breathing(&mut ns, &ports, (&vagal, &scale))?;
         body.add(ns.finish());
-        let fragment = ng_receptor::declare(body.receptor()?)?;
-        body.add(fragment);
+        let rc = ng_receptor::declare(body.receptor()?)?;
+        body.add(rc);
         let (mut ms, ports) = body.musculoskeletal(None)?.parts();
         ng_musculoskeletal::pump(&mut ms, &ports)?;
         body.add(ms.finish());
@@ -147,19 +147,19 @@ fn compiled() -> Result<CompiledBody, AdmissionError> {
 
 fn packet(body: &CompiledBody, case: Case) -> Result<ParameterPacket<SyntheticFixture>, AdmissionError> {
     fn set<U: Dimension>(
-        packet: &mut ParameterPacket<SyntheticFixture>,
-        key: &'static str,
-        binding: Binding,
-        value: f64,
+        p: &mut ParameterPacket<SyntheticFixture>,
+        k: &'static str,
+        b: Binding,
+        v: f64,
     ) -> Result<(), AdmissionError> {
-        packet.synthetic(ParameterKey::new(key), binding, Measure::<U>::new(value)?, NOTE)
+        p.synthetic(ParameterKey::new(k), b, Measure::<U>::new(v)?, NOTE)
     }
-    let mut packet = ParameterPacket::new();
-    let p = &mut packet;
-    let (all, junctions) = (Binding::Body, Binding::Class(Class::Junction));
-    set::<Dimensionless>(p, "fixture.vagal", all, VAGAL)?;
-    set::<Dimensionless>(p, "fixture.drive-scale", all, case.scale)?;
-    for (key, value) in [
+    let (mut pkt, body_b, junc) = (
+        ParameterPacket::new(),
+        Binding::Body,
+        Binding::Class(Class::Junction),
+    );
+    for (k, v) in [
         ("ns.breath-rate", RATE),
         ("ns.drive-rise", case.rise),
         ("ns.drive-fall", 2.0),
@@ -167,9 +167,11 @@ fn packet(body: &CompiledBody, case: Case) -> Result<ParameterPacket<SyntheticFi
         ("ns.share-fall", 1.0),
         ("ns.breath-start", case.breath_start),
     ] {
-        set::<Rate<Dimensionless>>(p, key, all, value)?;
+        set::<Rate<Dimensionless>>(&mut pkt, k, body_b, v)?;
     }
-    for (key, value) in [
+    for (k, v) in [
+        ("fixture.vagal", VAGAL),
+        ("fixture.drive-scale", case.scale),
         ("ns.inspiration-length", 0.4),
         ("ns.expiration-length", 0.6),
         ("ns.drive-peak", PEAK),
@@ -180,145 +182,320 @@ fn packet(body: &CompiledBody, case: Case) -> Result<ParameterPacket<SyntheticFi
         ("ns.breath-split-intercept", case.split.intercept),
         ("ns.breath-split-width", case.split.width),
     ] {
-        set::<Dimensionless>(p, key, all, value)?;
+        set::<Dimensionless>(&mut pkt, k, body_b, v)?;
     }
-    set::<Dimensionless>(p, "ns.vagal-share", junctions, 0.0)?;
-    set::<Dimensionless>(p, "ns.motor-share", junctions, 1.0)?;
-    set::<Rate<Dimensionless>>(p, "ns.release-ach", junctions, RELEASE)?;
-    set::<Rate<Dimensionless>>(p, "ns.reuptake-ach", junctions, REUPTAKE)?;
-    set::<Acetylcholine>(p, "rc.ach-sites", junctions, SITES)?;
-    set::<Affinity<Acetylcholine>>(p, "rc.ach-on", junctions, ON)?;
-    set::<Rate<Dimensionless>>(p, "rc.ach-off", junctions, OFF)?;
-    set::<Dimensionless>(p, "rc.ach-efficacy", junctions, 1.0)?;
-    set::<Pressure>(p, "ms.pump-pressure", all, PIMAX)?;
-    let [vesicle, cleft, bound] = steady(REST_DRIVE);
-    let guess = |row: RowKind| match row {
-        RowKind::Amount {
-            space: Space::Vesicle,
-            ..
-        } => vesicle,
-        RowKind::Amount {
-            space: Space::Cleft, ..
-        } => cleft,
-        RowKind::Amount { .. } => bound,
-        RowKind::Memory(slot) if slot.law.local == "pump drive" => REST_DRIVE,
-        RowKind::Memory(slot) if slot.law.local == "mixing share" => 1.0,
-        RowKind::Memory(slot) if slot.law.local == "latched drive scale" => 1.0,
-        RowKind::Memory(slot) if slot.law.local == "ventilation scale" => 1.0,
-        RowKind::Memory(slot) if slot.law.local == "latched drive peak" => PEAK,
-        RowKind::Algebraic(slot) if slot.law.local == "vagal traffic" => VAGAL,
-        RowKind::Algebraic(slot) if slot.law.local == "pump_force" => PIMAX * effect(REST_DRIVE),
-        RowKind::Algebraic(slot) if slot.law.local == "mixing_share" => 1.0,
-        RowKind::Algebraic(slot) if slot.law.local == "ventilation_scale" => 1.0,
-        RowKind::Algebraic(slot) if slot.law.owner == Receptor::CARD => effect(REST_DRIVE),
-        RowKind::Algebraic(slot) if slot.law.local == "drive scale" => case.scale,
-        RowKind::Memory(_) | RowKind::Algebraic(_) => 0.0,
-    };
-    let breath = LawName {
-        owner: Nervous::CARD,
-        local: "breath",
-    };
-    packet.start_mode(breath, "rest", NOTE)?;
-    packet.start_rest(body, guess, NOTE)?;
-    packet.within(ErrorScales::uniform(Measure::new(1e-12)?, Measure::new(1e-13)?)?);
-    Ok(packet)
+    for (k, v) in [
+        ("ns.vagal-share", 0.0),
+        ("ns.motor-share", 1.0),
+        ("rc.ach-efficacy", 1.0),
+    ] {
+        set::<Dimensionless>(&mut pkt, k, junc, v)?;
+    }
+    for (k, v) in [
+        ("ns.release-ach", RELEASE),
+        ("ns.reuptake-ach", REUPTAKE),
+        ("rc.ach-off", OFF),
+    ] {
+        set::<Rate<Dimensionless>>(&mut pkt, k, junc, v)?;
+    }
+    set::<Acetylcholine>(&mut pkt, "rc.ach-sites", junc, SITES)?;
+    set::<Affinity<Acetylcholine>>(&mut pkt, "rc.ach-on", junc, ON)?;
+    set::<Pressure>(&mut pkt, "ms.pump-pressure", body_b, PIMAX)?;
+    let ([ves, clf, bnd], eff) = (steady(REST_DRIVE), effect(REST_DRIVE));
+    pkt.start_mode(
+        LawName {
+            owner: Nervous::CARD,
+            local: "breath",
+        },
+        "rest",
+        NOTE,
+    )?;
+    pkt.start_rest(
+        body,
+        |row| match row {
+            RowKind::Amount {
+                space: Space::Vesicle,
+                ..
+            } => ves,
+            RowKind::Amount {
+                space: Space::Cleft, ..
+            } => clf,
+            RowKind::Amount { .. } => bnd,
+            RowKind::Memory(s) if s.law.local == "pump drive" => REST_DRIVE,
+            RowKind::Memory(s) if s.law.local == "mixing share" => 1.0,
+            RowKind::Memory(s) if s.law.local == "latched drive scale" => 1.0,
+            RowKind::Memory(s) if s.law.local == "ventilation scale" => 1.0,
+            RowKind::Memory(s) if s.law.local == "latched drive peak" => PEAK,
+            RowKind::Algebraic(s) if s.law.local == "vagal traffic" => VAGAL,
+            RowKind::Algebraic(s) if s.law.local == "pump_force" => PIMAX * eff,
+            RowKind::Algebraic(s)
+                if matches!(s.law.local, "mixing_share" | "ventilation_scale" | "drive scale") =>
+            {
+                1.0
+            }
+            RowKind::Algebraic(s) if s.law.owner == Receptor::CARD => eff,
+            _ => 0.0,
+        },
+        NOTE,
+    )?;
+    pkt.within(ErrorScales::uniform(Measure::new(1e-12)?, Measure::new(1e-13)?)?);
+    Ok(pkt)
 }
 
 fn run<T>(
     case: Case,
     then: impl FnOnce(&CompiledBody, Session<'_, Running>) -> T,
 ) -> Result<T, InitializationFailure> {
-    let body = compiled()?;
-    let core = ng_solver::Core::new(SECOND / 1_000);
-    let store = MemoryStore::default();
+    let body = compiled_with_pump_spaces(&[Space::Vesicle, Space::Cleft, Space::Bound])?;
+    let (core, store) = (ng_solver::Core::new(SECOND / 1_000), MemoryStore::default());
     let lens = body.lens(Vec::new(), NonZeroU64::MIN.saturating_add(SECOND - 1))?;
-    let port = BoundaryPort::new(Vec::new())?;
-    let session = admit_solved(&body, packet(&body, case)?, port, &core, &lens, &store)?.session;
-    Ok(then(&body, session))
+    let sess = admit_solved(
+        &body,
+        packet(&body, case)?,
+        BoundaryPort::new(Vec::new())?,
+        &core,
+        &lens,
+        &store,
+    )?
+    .session;
+    Ok(then(&body, sess))
 }
 
 fn algebraic(body: &CompiledBody, owner: &str, local: Option<&str>) -> RowId {
-    (body.rows().iter())
-        .find(|row| {
-            matches!(row.kind(), RowKind::Algebraic(slot)
-                if slot.law.owner == owner && local.is_none_or(|local| slot.law.local == local))
-        })
-        .unwrap_or_else(|| panic!("no algebraic row of {owner}"))
+    body.rows()
+        .iter()
+        .find(|r| matches!(r.kind(), RowKind::Algebraic(s) if s.law.owner == owner && local.is_none_or(|l| s.law.local == l)))
+        .expect("row")
         .id()
 }
 
 fn memory(body: &CompiledBody, local: &str) -> RowId {
-    (body.rows().iter())
-        .find(|row| matches!(row.kind(), RowKind::Memory(slot) if slot.law.local == local))
-        .unwrap_or_else(|| panic!("no memory {local}"))
+    body.rows()
+        .iter()
+        .find(|r| matches!(r.kind(), RowKind::Memory(s) if s.law.local == local))
+        .expect("row")
         .id()
 }
 
-fn now(session: &Session<'_, Running>, row: RowId) -> f64 {
-    f64::from_bits(session.record().accepted().value(row).bits()[0])
+fn now(s: &Session<'_, Running>, r: RowId) -> f64 {
+    f64::from_bits(s.record().accepted().value(r).bits()[0])
+}
+fn until(s: Session<'_, Running>, secs: f64) -> Session<'_, Running> {
+    run_until(s, SimTime::from_ns((secs * SECOND as f64) as u64))
+        .unwrap_or_else(|e| panic!("{:?}", e.fault()))
+}
+fn close_within(got: f64, want: f64, tol: f64) -> bool {
+    (got - want).abs() <= tol * want.abs()
+}
+fn close(got: f64, want: f64) -> bool {
+    (got - want).abs() <= 1e-9 * want.abs()
 }
 
-fn until<'b>(session: Session<'b, Running>, seconds: f64) -> Session<'b, Running> {
-    let at = SimTime::from_ns((seconds * SECOND as f64) as u64);
-    run_until(session, at).unwrap_or_else(|stopped| panic!("{:?}", stopped.fault()))
-}
-
-fn close(measured: f64, expected: f64, relative: f64) -> bool {
-    (measured - expected).abs() <= relative * expected.abs()
-}
-
-/// At a held drive the junction sits where release from the vesicle meets reuptake and binding meets unbinding, so
-/// the effect is the closed form's at the pump drive alone, whatever the vagal traffic, and the force is `PImax E`.
 #[test]
 fn at_a_held_drive_the_pumps_effect_and_force_meet_the_junctions_closed_form()
 -> Result<(), InitializationFailure> {
-    let expected = effect(REST_DRIVE);
-    let readings = run(HELD, |body, session| {
-        let (effect_row, force_row) = (
-            algebraic(body, Receptor::CARD, None),
-            algebraic(body, Musculoskeletal::CARD, Some("pump_force")),
+    let exp = effect(REST_DRIVE);
+    let rds = run(HELD, |b, s| {
+        let (er, fr) = (
+            algebraic(b, Receptor::CARD, None),
+            algebraic(b, Musculoskeletal::CARD, Some("pump_force")),
         );
-        let first = (0.0, now(&session, effect_row), now(&session, force_row));
-        let session = until(session, 1.0);
-        [first, (1.0, now(&session, effect_row), now(&session, force_row))]
+        let first = (now(&s, er), now(&s, fr));
+        let s = until(s, 1.0);
+        [first, (now(&s, er), now(&s, fr))]
     })?;
-    for (at, measured, force) in readings {
-        assert!(
-            close(measured, expected, 1e-9),
-            "at {at} s the effect is {measured}, the closed form at the held drive {expected}"
-        );
-        assert!(
-            close(force, PIMAX * expected, 1e-9),
-            "at {at} s the pump's force is {force}, PImax times the closed form {}",
-            PIMAX * expected
-        );
+    for (eff, frc) in rds {
+        assert!(close(eff, exp) && close(frc, PIMAX * exp));
     }
     Ok(())
 }
-/// The breath starts at once and the drive steps to its peak, and the effect follows within a tenth of a second: the
-/// junction's slowest mode is about 31 ms, so 0.1 s leaves about 4% of the step. Late in inspiration the drive holds
-/// at its peak and the effect meets the closed form there.
+
+fn slice_with_sinoatrial_spaces(spaces: &[Space]) -> Result<CompiledBody, AdmissionError> {
+    let mut s = Schema::new(arena_anatomy()?)?;
+    s.partial_volume(Measure::new(1.0)?)?;
+    fn ions<Q: Substance>(s: &mut Schema) {
+        s.carry::<Q, Blood>(Space::Plasma);
+        s.carry::<Q, Blood>(Space::Lumen);
+        s.carry::<Q, CapillaryBed>(Space::Interstitium);
+        s.carry::<Q, Urinary>(Space::Lumen);
+    }
+    ions::<Sodium>(&mut s);
+    ions::<Potassium>(&mut s);
+    ions::<Chloride>(&mut s);
+    s.carry::<Albumin, Blood>(Space::Plasma);
+    s.carry::<Albumin, Blood>(Space::Lumen);
+    s.carry::<Albumin, CapillaryBed>(Space::Interstitium);
+    s.carry::<Vasopressin, Blood>(Space::Plasma);
+    s.carry::<Vasopressin, Blood>(Space::Lumen);
+    for sp in [Space::Vesicle, Space::Cleft, Space::Bound] {
+        s.carry::<Norepinephrine, Junction>(sp);
+    }
+    for &sp in spaces {
+        s.pool::<Acetylcholine>(site::<Junction>("sinoatrial junction")?, sp)?;
+    }
+    s.pool::<Vasopressin>(site::<CapillaryBed>("peritubular bed")?, Space::Bound)?;
+    let root = site::<TissueSite>("body")?;
+    s.pool::<Energy>(root, Space::Elastic)?;
+    s.pool::<Energy>(root, Space::Thermal)?;
+    let (into, out, spl) = (
+        BoundaryDirection::IntoBody,
+        BoundaryDirection::OutOfBody,
+        site::<VesselSegment>("splanchnic veins")?,
+    );
+    s.boundary::<Water>("gut water", into, spl, Space::Lumen)?;
+    s.boundary::<Sodium>("gut sodium", into, spl, Space::Lumen)?;
+    s.boundary::<Potassium>("gut potassium", into, spl, Space::Lumen)?;
+    s.boundary::<Chloride>("gut chloride", into, spl, Space::Lumen)?;
+    s.boundary::<Water>(
+        "skin water",
+        out,
+        site::<CapillaryBed>("leg bed")?,
+        Space::Interstitium,
+    )?;
+    s.drain("urine", site::<VesselSegment>("bladder")?, Space::Lumen)?;
+    s.boundary::<Energy>("heat", out, root, Space::Thermal)?;
+    let cv = site::<VesselSegment>("central veins")?;
+    s.boundary::<Vasopressin>("vasopressin secretion", into, cv, Space::Lumen)?;
+    s.boundary::<Vasopressin>("vasopressin clearance", out, cv, Space::Lumen)?;
+    assemble(s, |mut b| {
+        hold_outside_slice(&mut b)?;
+        arena_organs(&mut b)?;
+        b.compile()
+    })
+}
+
+fn routed<Q: Substance>(spaces: &[Space], release: bool) -> Result<CompiledBody, AdmissionError> {
+    let mut map = AnatomyBuilder::new();
+    let (root, junc) = (
+        map.site::<TissueSite>("body", origin()?).id(),
+        map.site::<Junction>("junction", origin()?).id(),
+    );
+    map.contain(root, junc);
+    let mut s = Schema::new(map.finish()?)?;
+    for &sp in spaces {
+        s.pool::<Q>(junc, sp)?;
+    }
+    assemble(s, |mut body| {
+        let class = RateClass::new(RateBand::Reflex, SECOND)?;
+        let (mut ns, ports) = body.nervous()?.parts();
+        let mv = if release {
+            ports.release::<Q>(&mut ns)
+        } else {
+            ports.reuptake::<Q>(&mut ns)
+        };
+        let still = ns.site_kernel(|mut k| {
+            let z = k.zero::<Rate<Q>>();
+            k.finish(z, ns.every_mode(), class)
+        });
+        ns.transfer_at(&mv, still);
+        body.add(ns.finish());
+        body.compile()
+    })
+}
+
+fn nervous(local: &'static str) -> LawName {
+    LawName {
+        owner: Nervous::CARD,
+        local,
+    }
+}
+fn left_out(res: Result<CompiledBody, AdmissionError>) -> (LawName, &'static str, Space) {
+    match res {
+        Err(AdmissionError::Compile(CompileDefect::LeftOutTouched { law, site, space })) => {
+            (law, site.key(), space)
+        }
+        Err(e) => panic!("unexpected: {e:?}"),
+        Ok(_) => panic!("compiled/bound"),
+    }
+}
+
 #[test]
-fn the_pumps_effect_follows_a_step_in_the_drive_within_a_tenth_of_a_second()
--> Result<(), InitializationFailure> {
+fn a_pump_without_a_vesicle_names_the_missing_release_pool() -> Result<(), InitializationFailure> {
+    run(HELD, |_, _| ())?;
+    let res =
+        compiled_with_pump_spaces(&[Space::Cleft, Space::Bound]).and_then(|b| b.bind(packet(&b, HELD)?));
+    match res {
+        Err(AdmissionError::Compile(CompileDefect::LeftOutTouched { law, site, space })) => {
+            assert_eq!(
+                (site.key(), space, law.owner),
+                (JUNCTION, Space::Vesicle, Nervous::CARD)
+            );
+            assert!(matches!(
+                law.local,
+                "release acetylcholine" | "reuptake acetylcholine"
+            ));
+        }
+        Err(e) => panic!("unexpected: {e:?}"),
+        Ok(_) => panic!("compiled/bound"),
+    }
+    for (sp, miss) in [
+        (&[Space::Cleft, Space::Bound][..], Space::Vesicle),
+        (&[Space::Vesicle, Space::Bound], Space::Cleft),
+        (&[Space::Vesicle], Space::Cleft),
+        (&[Space::Cleft], Space::Vesicle),
+        (&[Space::Bound], Space::Vesicle),
+    ] {
+        assert_eq!(
+            left_out(compiled_with_pump_spaces(sp)),
+            (nervous("release acetylcholine"), JUNCTION, miss)
+        );
+    }
+    for (sp, miss) in [
+        (&[Space::Cleft, Space::Bound][..], Space::Vesicle),
+        (&[Space::Vesicle, Space::Bound], Space::Cleft),
+    ] {
+        assert_eq!(
+            left_out(routed::<Acetylcholine>(sp, false)),
+            (nervous("reuptake acetylcholine"), "junction", miss)
+        );
+    }
+    assert_eq!(
+        left_out(routed::<Norepinephrine>(&[Space::Cleft, Space::Bound], true)),
+        (nervous("release norepinephrine"), "junction", Space::Vesicle)
+    );
+    assert_eq!(
+        left_out(routed::<Norepinephrine>(&[Space::Vesicle], false)),
+        (nervous("reuptake norepinephrine"), "junction", Space::Cleft)
+    );
+    assert_eq!(
+        left_out(slice_with_sinoatrial_spaces(&[Space::Cleft, Space::Bound])),
+        (
+            nervous("release acetylcholine"),
+            "sinoatrial junction",
+            Space::Vesicle
+        )
+    );
+    Ok(())
+}
+
+#[test]
+fn stepped_drive_response_and_slice_acetylcholine_sites() -> Result<(), InitializationFailure> {
     let (low, high) = (effect(REST_DRIVE), effect(PEAK));
-    let (stepped, late) = run(STEPPED, |body, session| {
-        let effect_row = algebraic(body, Receptor::CARD, None);
-        let session = until(session, 0.1);
-        let stepped = now(&session, effect_row);
-        let session = until(session, 1.5);
-        (stepped, now(&session, effect_row))
+    let (stepped, late) = run(STEPPED, |b, s| {
+        let er = algebraic(b, Receptor::CARD, None);
+        let s = until(s, 0.1);
+        let v1 = now(&s, er);
+        (v1, now(&until(s, 1.5), er))
     })?;
-    let gap = (stepped - high).abs();
-    assert!(
-        gap <= 0.1 * (high - low),
-        "0.1 s after the step the effect is {gap} from the closed form at the peak, of a step of {}",
-        high - low
-    );
-    assert!(
-        close(late, high, 1e-9),
-        "late in inspiration the effect is {late}, the closed form at the peak {high}"
-    );
+    assert!((stepped - high).abs() <= 0.1 * (high - low) && close(late, high));
+
+    let body = slice_with_sinoatrial_spaces(&[Space::Vesicle, Space::Cleft, Space::Bound])?;
+    assert_eq!(body.model_hash(), arena_body()?.model_hash());
+    let holding = |want: Species| {
+        let mut sites: Vec<_> = body
+            .rows()
+            .iter()
+            .filter_map(|r| match r.kind() {
+                RowKind::Amount { site, species, .. } if species == want => Some(site.key()),
+                _ => None,
+            })
+            .collect();
+        sites.sort_unstable();
+        sites.dedup();
+        sites
+    };
+    assert_eq!(holding(Species::Acetylcholine), ["sinoatrial junction"]);
+    assert!(holding(Species::Norepinephrine).len() > 1);
     Ok(())
 }
 
@@ -362,13 +539,13 @@ fn the_drive_scale_splits_into_the_ranges_forms_rate_factor_and_depth_factor_at_
         } = split;
         let (rate, depth) = (split.rate(scale), split.depth(scale));
         assert!(
-            close(latched, PEAK * depth, 4.0 * f64::EPSILON),
+            close_within(latched, PEAK * depth, 4.0 * f64::EPSILON),
             "at a drive scale of {scale}, with a bend of {bend}, an intercept of {intercept} and a width of {width}, \
              the latched peak is {latched}, the peak times the depth factor {}",
             PEAK * depth
         );
         assert!(
-            close(advanced, RATE * rate, 1e-9),
+            close_within(advanced, RATE * rate, 1e-9),
             "at a drive scale of {scale}, with a bend of {bend}, an intercept of {intercept} and a width of {width}, \
              the phase advanced {advanced} in a second, the breath's rate times the rate factor {}",
             RATE * rate
@@ -407,7 +584,7 @@ fn late_in_inspiration_the_pumps_effect_meets_the_closed_form_at_the_latched_pea
     })?;
     let (high, unscaled) = (effect(PEAK * SPLIT.depth(case.scale)), effect(PEAK));
     assert!(
-        close(late, high, 1e-9),
+        close_within(late, high, 1e-9),
         "late in inspiration the effect is {late}, the closed form at the latched peak {high}, and at the packet's \
          peak {unscaled}"
     );

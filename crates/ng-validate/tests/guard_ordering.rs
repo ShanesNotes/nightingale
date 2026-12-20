@@ -7,91 +7,15 @@ const SECOND: u64 = 1_000_000_000;
 const ABOVE: usize = 0;
 const BELOW: usize = 1;
 
-fn measure<U>(value: f64) -> Measure<U> {
-    Measure::new(value).expect("finite synthetic value")
+fn m<U>(v: f64) -> Measure<U> {
+    Measure::new(v).expect("finite")
 }
-
-#[test]
-fn a_guard_at_the_end_of_a_step_hides_no_earlier_crossing_at_a_stage() {
-    let store = MemoryStore::default();
-    let mut map = AnatomyBuilder::new();
-    map.site::<TissueSite>("body", Position::new(measure(0.0), measure(0.0), measure(0.0)));
-    let schema = Schema::new(map.finish().expect("map")).expect("schema");
-    let body = assemble(schema, |mut body| {
-        let (mut laws, _) = body.nervous()?.parts();
-        let x = laws.state::<Dimensionless>("x", Admissible::finite());
-        let slope = laws.parameter::<Rate<Dimensionless>>(ParameterKey::new("slope"), Admissible::finite());
-        let radius =
-            laws.parameter::<Dimensionless>(ParameterKey::new("radius squared"), Admissible::finite());
-        let late = laws.parameter::<Dimensionless>(ParameterKey::new("late threshold"), Admissible::finite());
-        let class = RateClass::new(RateBand::Wave, SECOND)?;
-        let rate = laws.kernel(|mut k| {
-            let value = k.parameter(&slope);
-            k.finish(value, laws.every_mode(), class)
-        });
-        laws.memory_rate(&x, rate);
-        let [before, early, later] = laws.modes("state", ["before", "early", "later"]);
-        let pulse = laws.kernel(|mut k| {
-            let (a, b) = (k.state(&x), k.state(&x));
-            let square = k.scale(a, b);
-            let radius = k.parameter(&radius);
-            let gap = k.subtract(radius, square);
-            k.finish(gap, before.only(), class)
-        });
-        laws.event(Guard::new(pulse, Crossing::Rising, before.to(&early)?));
-        let endpoint = laws.kernel(|mut k| {
-            let (value, threshold) = (k.state(&x), k.parameter(&late));
-            let gap = k.subtract(value, threshold);
-            k.finish(gap, before.only(), class)
-        });
-        laws.event(Guard::new(endpoint, Crossing::Rising, before.to(&later)?));
-        body.add(laws.finish());
-        body.compile()
-    })
-    .expect("compiled");
-    let mut packet = ParameterPacket::new();
-    packet
-        .synthetic(
-            ParameterKey::new("slope"),
-            Binding::Body,
-            measure::<Rate<Dimensionless>>(2.0),
-            "synthetic",
-        )
-        .expect("slope");
-    for (key, value) in [("radius squared", 0.01), ("late threshold", 0.6)] {
-        packet
-            .synthetic(
-                ParameterKey::new(key),
-                Binding::Body,
-                measure::<Dimensionless>(value),
-                "synthetic",
-            )
-            .expect("parameter");
-    }
-    let name = |local| LawName { owner: "NS", local };
-    packet
-        .start(
-            RowKind::Memory(name("x").into()),
-            measure::<Dimensionless>(-1.0),
-            "synthetic",
-        )
-        .expect("start");
-    packet
-        .start_mode(name("state"), "before", "synthetic")
-        .expect("mode");
-    let core = ReferenceIntegrator::new(SECOND).with_floor(NonZeroU64::new(SECOND / 1000).expect("a floor"));
-    let port = BoundaryPort::new(Vec::new()).expect("empty timeline");
-    let session = admit_fixture(&body, packet, port, &core, &store).expect("admitted");
-    let Ok(session) = run_until(session, SimTime::from_ns(1)) else {
-        panic!("synthetic run faulted");
-    };
-    let accepted = session.record().accepted();
-    let landed = accepted.time().nanoseconds();
-    assert!(
-        landed.abs_diff(450_000_000) <= 1_000_000,
-        "the crossing seen at the 500 ms stage was skipped"
-    );
-    assert_eq!(accepted.modes(), &[1], "the early guard must win");
+fn syn<U: Dimension>(p: &mut ParameterPacket<SyntheticFixture>, k: &'static str, v: f64) {
+    p.synthetic(ParameterKey::new(k), Binding::Body, m::<U>(v), "synthetic")
+        .unwrap();
+}
+fn ns(local: &'static str) -> LawName {
+    LawName { owner: "NS", local }
 }
 
 struct Counted {
@@ -103,23 +27,21 @@ impl CoupledSolver for Counted {
     fn resolution(&self) -> DeclaredResolution {
         self.core.resolution()
     }
-    fn next_step(&self, accepted: AcceptedStateView<'_>) -> u64 {
-        self.core.next_step(accepted)
+    fn next_step(&self, acc: AcceptedStateView<'_>) -> u64 {
+        self.core.next_step(acc)
     }
-    fn solve(&self, problem: &CoupledProblem<'_>, ticket: &StepTicket) -> Result<StepProposal, TrialFailure> {
+    fn solve(&self, p: &CoupledProblem<'_>, t: &StepTicket) -> Result<StepProposal, TrialFailure> {
         if self.solves.get() == 1 {
-            self.first_trial_ns.set(Some(ticket.length_ns()));
+            self.first_trial_ns.set(Some(t.length_ns()));
         }
         self.solves.set(self.solves.get() + 1);
-        self.core.solve(problem, ticket)
+        self.core.solve(p, t)
     }
 }
 
 #[derive(Clone, Copy)]
 enum Gap {
     Straight(f64),
-    /// `coefficient (x + 1)^4 - offset`. At `first_step`'s 1.1 and 0.1, a straight line from its start to its end at
-    /// one second puts its root at 0.09 s, and it crosses at 0.55 s.
     Quartic,
 }
 
@@ -134,47 +56,45 @@ fn first_step(first: Gap, second: Gap) -> Landed {
     first_step_with_quartic(first, second, 1.1, 0.1)
 }
 
-fn first_step_with_quartic(first: Gap, second: Gap, coefficient: f64, offset: f64) -> Landed {
-    let store = MemoryStore::default();
+fn first_step_with_quartic(first: Gap, second: Gap, coeff: f64, off: f64) -> Landed {
     let mut map = AnatomyBuilder::new();
-    map.site::<TissueSite>("body", Position::new(measure(0.0), measure(0.0), measure(0.0)));
-    let schema = Schema::new(map.finish().expect("map")).expect("schema");
-    let body = assemble(schema, |mut body| {
+    map.site::<TissueSite>("body", Position::new(m(0.0), m(0.0), m(0.0)));
+    let body = assemble(Schema::new(map.finish().unwrap()).unwrap(), |mut body| {
         let (mut laws, _) = body.nervous()?.parts();
         let x = laws.state::<Dimensionless>("x", Admissible::finite());
         let slope = laws.parameter::<Rate<Dimensionless>>(ParameterKey::new("slope"), Admissible::finite());
         let class = RateClass::new(RateBand::Wave, SECOND)?;
         let rate = laws.kernel(|mut k| {
-            let value = k.parameter(&slope);
-            k.finish(value, laws.every_mode(), class)
+            let v = k.parameter(&slope);
+            k.finish(v, laws.every_mode(), class)
         });
         laws.memory_rate(&x, rate);
-        for (name, gap) in [("first", first), ("second", second)] {
-            let [above, below] = laws.modes(name, ["above", "below"]);
+        for (nm, gap) in [("first", first), ("second", second)] {
+            let [above, below] = laws.modes(nm, ["above", "below"]);
             let zero = match gap {
                 Gap::Straight(_) => {
-                    let threshold =
-                        laws.parameter::<Dimensionless>(ParameterKey::new(name), Admissible::finite());
+                    let thr = laws.parameter::<Dimensionless>(ParameterKey::new(nm), Admissible::finite());
                     laws.kernel(|mut k| {
-                        let (value, threshold) = (k.state(&x), k.parameter(&threshold));
-                        let gap = k.subtract(value, threshold);
-                        k.finish(gap, below.only(), class)
+                        let (v, t) = (k.state(&x), k.parameter(&thr));
+                        let g = k.subtract(v, t);
+                        k.finish(g, below.only(), class)
                     })
                 }
                 Gap::Quartic => {
-                    let mut key =
-                        |key| laws.parameter::<Dimensionless>(ParameterKey::new(key), Admissible::finite());
-                    let (one, coefficient, offset) = (key("one"), key("coefficient"), key("offset"));
+                    let one = laws.parameter::<Dimensionless>(ParameterKey::new("one"), Admissible::finite());
+                    let cf = laws
+                        .parameter::<Dimensionless>(ParameterKey::new("coefficient"), Admissible::finite());
+                    let of =
+                        laws.parameter::<Dimensionless>(ParameterKey::new("offset"), Admissible::finite());
                     laws.kernel(|mut k| {
-                        let (value, one) = (k.state(&x), k.parameter(&one));
-                        let shifted = k.add(value, one);
-                        let square = k.scale(shifted, shifted);
-                        let fourth = k.scale(square, square);
-                        let coefficient = k.parameter(&coefficient);
-                        let raised = k.scale(fourth, coefficient);
-                        let offset = k.parameter(&offset);
-                        let gap = k.subtract(raised, offset);
-                        k.finish(gap, below.only(), class)
+                        let (v, o, c, f) =
+                            (k.state(&x), k.parameter(&one), k.parameter(&cf), k.parameter(&of));
+                        let sh = k.add(v, o);
+                        let sq = k.scale(sh, sh);
+                        let q4 = k.scale(sq, sq);
+                        let rs = k.scale(q4, c);
+                        let g = k.subtract(rs, f);
+                        k.finish(g, below.only(), class)
                     })
                 }
             };
@@ -183,59 +103,42 @@ fn first_step_with_quartic(first: Gap, second: Gap, coefficient: f64, offset: f6
         body.add(laws.finish());
         body.compile()
     })
-    .expect("compiled");
-    let mut packet = ParameterPacket::new();
-    packet
-        .synthetic(
-            ParameterKey::new("slope"),
-            Binding::Body,
-            measure::<Rate<Dimensionless>>(1.0),
-            "synthetic",
-        )
-        .expect("slope");
-    let mut values = Vec::new();
-    for (name, gap) in [("first", first), ("second", second)] {
+    .unwrap();
+    let mut pkt = ParameterPacket::new();
+    syn::<Rate<Dimensionless>>(&mut pkt, "slope", 1.0);
+    for (nm, gap) in [("first", first), ("second", second)] {
         match gap {
-            Gap::Straight(threshold) => values.push((name, threshold)),
-            Gap::Quartic => values.extend([("one", 1.0), ("coefficient", coefficient), ("offset", offset)]),
+            Gap::Straight(t) => syn::<Dimensionless>(&mut pkt, nm, t),
+            Gap::Quartic => {
+                for (k, v) in [("one", 1.0), ("coefficient", coeff), ("offset", off)] {
+                    syn::<Dimensionless>(&mut pkt, k, v);
+                }
+            }
         }
     }
-    for (key, value) in values {
-        packet
-            .synthetic(
-                ParameterKey::new(key),
-                Binding::Body,
-                measure::<Dimensionless>(value),
-                "synthetic",
-            )
-            .expect("parameter");
-    }
-    let name = |local| LawName { owner: "NS", local };
-    packet
-        .start(
-            RowKind::Memory(name("x").into()),
-            measure::<Dimensionless>(-1.0),
-            "synthetic",
-        )
-        .expect("start");
+    pkt.start(
+        RowKind::Memory(ns("x").into()),
+        m::<Dimensionless>(-1.0),
+        "synthetic",
+    )
+    .unwrap();
     for mode in ["first", "second"] {
-        packet.start_mode(name(mode), "below", "synthetic").expect("mode");
+        pkt.start_mode(ns(mode), "below", "synthetic").unwrap();
     }
+    let floor = NonZeroU64::new(SECOND / 1000).unwrap();
     let core = Counted {
-        core: ReferenceIntegrator::new(SECOND).with_floor(NonZeroU64::new(SECOND / 1000).expect("a floor")),
+        core: ReferenceIntegrator::new(SECOND).with_floor(floor),
         solves: Cell::new(0),
         first_trial_ns: Cell::new(None),
     };
-    let port = BoundaryPort::new(Vec::new()).expect("empty timeline");
-    let session = admit_fixture(&body, packet, port, &core, &store).expect("admitted");
+    let store = MemoryStore::default();
+    let sess = admit_fixture(&body, pkt, BoundaryPort::new(Vec::new()).unwrap(), &core, &store).unwrap();
     core.solves.set(0);
-    let Ok(session) = run_until(session, SimTime::from_ns(1)) else {
-        panic!("synthetic run faulted");
-    };
-    let accepted = session.record().accepted();
+    let sess = run_until(sess, SimTime::from_ns(1)).unwrap_or_else(|e| panic!("{:?}", e.fault()));
+    let acc = sess.record().accepted();
     Landed {
-        at_ns: accepted.time().nanoseconds(),
-        modes: accepted.modes().to_vec(),
+        at_ns: acc.time().nanoseconds(),
+        modes: acc.modes().to_vec(),
         solves: core.solves.get(),
         first_trial_ns: core.first_trial_ns.get(),
     }
@@ -243,66 +146,92 @@ fn first_step_with_quartic(first: Gap, second: Gap, coefficient: f64, offset: f6
 
 #[test]
 fn a_landing_reads_the_guard_that_crossed_first_not_the_first_in_layout_order() {
-    let landed = first_step(Gap::Straight(-0.05), Gap::Straight(-0.75));
-    assert!(
-        landed.at_ns.abs_diff(250_000_000) <= 1_000_000,
-        "landed at {} ns",
-        landed.at_ns
-    );
-    assert_eq!(landed.modes, [BELOW, ABOVE], "only the second guard fires");
-    assert!(
-        landed.solves <= 3,
-        "{} solves: the step and two trials land a straight gap",
-        landed.solves
-    );
+    let l = first_step(Gap::Straight(-0.05), Gap::Straight(-0.75));
+    assert!(l.at_ns.abs_diff(250_000_000) <= 1_000_000 && l.modes == [BELOW, ABOVE] && l.solves <= 3);
+
+    let mut map = AnatomyBuilder::new();
+    map.site::<TissueSite>("body", Position::new(m(0.0), m(0.0), m(0.0)));
+    let body = assemble(Schema::new(map.finish().unwrap()).unwrap(), |mut body| {
+        let (mut laws, _) = body.nervous()?.parts();
+        let x = laws.state::<Dimensionless>("x", Admissible::finite());
+        let sl = laws.parameter::<Rate<Dimensionless>>(ParameterKey::new("slope"), Admissible::finite());
+        let rad = laws.parameter::<Dimensionless>(ParameterKey::new("radius squared"), Admissible::finite());
+        let late = laws.parameter::<Dimensionless>(ParameterKey::new("late threshold"), Admissible::finite());
+        let class = RateClass::new(RateBand::Wave, SECOND)?;
+        let rate = laws.kernel(|mut k| {
+            let v = k.parameter(&sl);
+            k.finish(v, laws.every_mode(), class)
+        });
+        laws.memory_rate(&x, rate);
+        let [before, early, later] = laws.modes("state", ["before", "early", "later"]);
+        let pulse = laws.kernel(|mut k| {
+            let (a, b, r) = (k.state(&x), k.state(&x), k.parameter(&rad));
+            let sq = k.scale(a, b);
+            let g = k.subtract(r, sq);
+            k.finish(g, before.only(), class)
+        });
+        laws.event(Guard::new(pulse, Crossing::Rising, before.to(&early)?));
+        let endp = laws.kernel(|mut k| {
+            let (v, t) = (k.state(&x), k.parameter(&late));
+            let g = k.subtract(v, t);
+            k.finish(g, before.only(), class)
+        });
+        laws.event(Guard::new(endp, Crossing::Rising, before.to(&later)?));
+        body.add(laws.finish());
+        body.compile()
+    })
+    .unwrap();
+    let mut pkt = ParameterPacket::new();
+    syn::<Rate<Dimensionless>>(&mut pkt, "slope", 2.0);
+    syn::<Dimensionless>(&mut pkt, "radius squared", 0.01);
+    syn::<Dimensionless>(&mut pkt, "late threshold", 0.6);
+    pkt.start(
+        RowKind::Memory(ns("x").into()),
+        m::<Dimensionless>(-1.0),
+        "synthetic",
+    )
+    .unwrap();
+    pkt.start_mode(ns("state"), "before", "synthetic").unwrap();
+    let core = ReferenceIntegrator::new(SECOND).with_floor(NonZeroU64::new(SECOND / 1000).unwrap());
+    let store = MemoryStore::default();
+    let sess = run_until(
+        admit_fixture(&body, pkt, BoundaryPort::new(Vec::new()).unwrap(), &core, &store).unwrap(),
+        SimTime::from_ns(1),
+    )
+    .unwrap_or_else(|e| panic!("{:?}", e.fault()));
+    let acc = sess.record().accepted();
+    assert!(acc.time().nanoseconds().abs_diff(450_000_000) <= 1_000_000 && acc.modes() == [1]);
 }
 
-/// The seals' hash order puts the guard on mode `first` first here. Read first, the later crossing lands just short
-/// of itself and fires only the earlier; read first, the earlier lands past both.
 #[test]
 fn two_crossings_inside_the_floor_land_where_layout_order_puts_them() {
-    let later_first = first_step(Gap::Straight(-0.4997), Gap::Straight(-0.5));
+    let lf = first_step(Gap::Straight(-0.4997), Gap::Straight(-0.5));
     assert_eq!(
-        (later_first.at_ns, later_first.modes, later_first.solves),
+        (lf.at_ns, lf.modes, lf.solves),
         (500_299_999, vec![BELOW, ABOVE], 4)
     );
-    let earlier_first = first_step(Gap::Straight(-0.5), Gap::Straight(-0.4997));
+    let ef = first_step(Gap::Straight(-0.5), Gap::Straight(-0.4997));
     assert_eq!(
-        (earlier_first.at_ns, earlier_first.modes, earlier_first.solves),
+        (ef.at_ns, ef.modes, ef.solves),
         (500_500_000, vec![ABOVE, ABOVE], 3)
     );
 }
 
 #[test]
 fn a_guard_at_its_crossing_at_the_base_lands_one_floor_in() {
-    let landed = first_step(Gap::Straight(-1.0), Gap::Straight(-0.75));
-    assert_eq!(
-        (landed.at_ns, landed.modes, landed.solves),
-        (1_000_000, vec![ABOVE, BELOW], 2)
-    );
+    let l = first_step(Gap::Straight(-1.0), Gap::Straight(-0.75));
+    assert_eq!((l.at_ns, l.modes, l.solves), (1_000_000, vec![ABOVE, BELOW], 2));
 }
 
 #[test]
 fn a_curved_gap_that_looked_first_gives_way_to_the_guard_that_crossed_first() {
-    let landed = first_step(Gap::Quartic, Gap::Straight(-0.7));
-    assert!(
-        landed.at_ns.abs_diff(300_000_000) <= 1_000_000,
-        "landed at {} ns",
-        landed.at_ns
-    );
-    assert_eq!(landed.modes, [BELOW, ABOVE], "only the second guard fires");
-    assert!(
-        landed.solves <= 6,
-        "{} solves: the step, three trials on the quartic's line and two on the straight gap",
-        landed.solves
-    );
+    let l = first_step(Gap::Quartic, Gap::Straight(-0.7));
+    assert!(l.at_ns.abs_diff(300_000_000) <= 1_000_000 && l.modes == [BELOW, ABOVE] && l.solves <= 6);
 }
 
 #[test]
 fn finite_quartic_gaps_keep_the_first_trial_when_a_later_guard_crosses() {
-    let land = |threshold| first_step_with_quartic(Gap::Quartic, Gap::Straight(threshold), 1.1e302, 1.0e301);
-    let alone = land(0.25);
-    let together = land(-0.25);
-    let expected = alone.first_trial_ns.expect("the quartic crosses");
-    assert_eq!(together.first_trial_ns, Some(expected));
+    let land = |t| first_step_with_quartic(Gap::Quartic, Gap::Straight(t), 1.1e302, 1.0e301);
+    let exp = land(0.25).first_trial_ns.expect("crosses");
+    assert_eq!(land(-0.25).first_trial_ns, Some(exp));
 }

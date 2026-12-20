@@ -190,11 +190,11 @@ test = "-p ng-validate --test body the_whole_body_holds_its_rows_columns_and_dig
 [[mutant]]
 name = "body-13b-amino-kept-back"
 path = "crates/ng-fluids/src/starling.rs"
-old = '''    route.keeps_back::<Glycerol>(fl);
-    route.keeps_back::<Lactate>(fl);'''
-new = '''    route.keeps_back::<Glycerol>(fl);
+old = '''    route.keeps_back::<FattyAcids>(fl);
+    route.keeps_back::<Ketones>(fl);'''
+new = '''    route.keeps_back::<FattyAcids>(fl);
     route.keeps_back::<AminoAcids>(fl);
-    route.keeps_back::<Lactate>(fl);'''
+    route.keeps_back::<Ketones>(fl);'''
 test = "-p ng-validate --test body fl_crosses_each_wall_with_only_the_species_body_01_gives_it"
 
 [[mutant]]

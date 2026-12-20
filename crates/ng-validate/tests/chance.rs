@@ -13,8 +13,6 @@ use ng_validate::*;
 
 const SECOND: u64 = 1_000_000_000;
 const MILLISECOND: u64 = 1_000_000;
-/// A model default: the landing tolerance plus what a quadrature books wrong on this case, about a quarter of
-/// the coarser step times the rate's relative swing.
 const EVENT_TOLERANCE_NS: u64 = 500 * MILLISECOND;
 const ONSET_PER_SECOND: f64 = 0.05;
 const ONSET_INTEGRAL: &str = "onset-hazard";
@@ -23,15 +21,19 @@ const SECOND_INTEGRAL: &str = "second-hazard";
 const ONSET: &str = "ectopic-beat";
 const RETURN: &str = "sinus-return";
 const SECOND_STREAM: &str = "second-stream";
+const PROBE: LawName = LawName {
+    owner: "CV",
+    local: "probe",
+};
+const HEADER: usize = 128;
+const RAW_DIGEST: core::ops::Range<usize> = 8..40;
 
-fn at(seconds: u64) -> SimTime {
-    SimTime::from_ns(seconds * SECOND)
+fn at(s: u64) -> SimTime {
+    SimTime::from_ns(s * SECOND)
 }
-
-fn reference(interval_ns: u64) -> ReferenceIntegrator {
-    ReferenceIntegrator::new(interval_ns)
+fn reference(ns: u64) -> ReferenceIntegrator {
+    ReferenceIntegrator::new(ns)
 }
-
 fn clock() -> ReadingClock {
     ReadingClock {
         readings: vec![0, 40, 90, 170, 900, 90_000],
@@ -53,21 +55,23 @@ fn plan<'c>(clock: &'c ReadingClock, second: &'c dyn CoreFactory) -> ReplayPlan<
     }
 }
 
-fn finished<'m>(session: Session<'m, Running>, end: SimTime) -> (Session<'m, Running>, Vec<Fired>) {
-    let mut session = session;
+fn one_step(session: Session<'_, Running>) -> (Session<'_, Running>, StepReceipt) {
+    let mut attempt = session.step();
+    loop {
+        attempt = match attempt {
+            Step::Accepted(s, r) => return (s, r),
+            Step::Refused(s) => s.retry(),
+            Step::Faulted(s) => panic!("{:?}", s.fault()),
+        };
+    }
+}
+
+fn finished(mut session: Session<'_, Running>, end: SimTime) -> (Session<'_, Running>, Vec<Fired>) {
     let mut fired = Vec::new();
     while session.record().accepted().time() < end {
-        let mut attempt = session.step();
-        session = loop {
-            attempt = match attempt {
-                Step::Accepted(session, receipt) => {
-                    fired.extend_from_slice(receipt.fired());
-                    break session;
-                }
-                Step::Refused(session) => session.retry(),
-                Step::Faulted(stopped) => panic!("{:?}", stopped.fault()),
-            };
-        };
+        let (next, r) = one_step(session);
+        fired.extend_from_slice(r.fired());
+        session = next;
     }
     (session, fired)
 }
@@ -77,152 +81,65 @@ fn events(case: &dyn ReplayCase, core: &dyn CoupledSolver) -> Vec<Fired> {
     finished(case.admit(core, &store).expect("admitted"), case.end()).1
 }
 
-fn one_step<'m>(session: Session<'m, Running>) -> (Session<'m, Running>, StepReceipt) {
-    let mut attempt = session.step();
-    loop {
-        attempt = match attempt {
-            Step::Accepted(session, receipt) => return (session, receipt),
-            Step::Refused(session) => session.retry(),
-            Step::Faulted(stopped) => panic!("{:?}", stopped.fault()),
-        };
-    }
-}
-
 fn row(case: &ChanceCase, local: &'static str) -> RowId {
-    case.memory(local).expect("the body declares it")
+    case.memory(local).expect("declared")
 }
 
-#[test]
-fn a_streams_ordinals_climb_by_one_per_event_from_zero() {
-    let case = ChanceCase::ectopy().expect("a body");
-    let fired = events(&case, &reference(SECOND));
-    let ordinals = |local: &'static str| -> Vec<u64> {
-        (fired.iter())
-            .filter(|event| event.stream().local == local)
-            .map(|event| event.ordinal())
-            .collect()
+fn two_vessels() -> Result<Schema, AdmissionError> {
+    let pos = || {
+        Ok::<_, AdmissionError>(Position::new(
+            Measure::new(0.0)?,
+            Measure::new(0.0)?,
+            Measure::new(0.0)?,
+        ))
     };
-    let (onset, recovery) = (ordinals(ONSET), ordinals(RETURN));
-    assert!(onset.len() >= 2);
-    assert_eq!(onset, (0..onset.len() as u64).collect::<Vec<u64>>());
-    assert_eq!(recovery, (0..recovery.len() as u64).collect::<Vec<u64>>());
-}
-
-#[test]
-fn each_stream_and_each_ordinal_has_its_own_draw() {
-    let case = ChanceCase::ectopy().expect("a body");
-    let fired = events(&case, &reference(SECOND));
-    let mut draws: Vec<[u64; 2]> = fired.iter().map(|event| event.threshold().bits()).collect();
-    let count = draws.len();
-    assert!(count >= 4);
-    draws.sort_unstable();
-    draws.dedup();
-    assert_eq!(draws.len(), count);
-}
-
-#[test]
-fn a_rate_runs_only_in_the_mode_its_law_holds_in() {
-    let store = MemoryStore::default();
-    let case = ChanceCase::ectopy().expect("a body");
-    let core = reference(SECOND);
-    let (onset, recovery) = (row(&case, ONSET_INTEGRAL), row(&case, RETURN_INTEGRAL));
-    let bits = |session: &Session<'_, Running>, row| session.record().accepted().value(row).bits();
-    let mut session = case.admit(&core, &store).expect("admitted");
-    let mut idle = recovery;
-    let (mut moved, mut held) = (0, 0);
-    while session.record().accepted().time() < case.end() {
-        let before = bits(&session, idle);
-        let (next, receipt) = one_step(session);
-        session = next;
-        match receipt.fired().first() {
-            None => {
-                assert_eq!(bits(&session, idle), before, "the zero law holds here");
-                held += 1;
-            }
-            Some(event) => {
-                idle = if event.entered().value == "sinus" {
-                    recovery
-                } else {
-                    onset
-                };
-                moved += 1;
-            }
-        }
-    }
-    assert!(moved >= 2 && held >= 20, "{moved} firings and {held} held steps");
-}
-
-#[test]
-fn an_integral_past_its_draw_when_its_guard_arms_fires_within_a_floor() {
-    let case = ChanceCase::racing().expect("a body").until(at(2_400));
-    let fired = events(&case, &reference(SECOND));
-    let overdue = fired.windows(2).filter(|pair| {
-        pair[0].entered().value == "sinus"
-            && pair[1].stream().local == SECOND_STREAM
-            && pair[1].at().nanoseconds() - pair[0].at().nanoseconds() <= MILLISECOND
-    });
-    assert!(
-        overdue.count() > 0,
-        "no guard armed past its draw in {} events",
-        fired.len()
+    let mut map = AnatomyBuilder::new();
+    let root = map.site::<TissueSite>("body", pos()?);
+    let (a, b) = (
+        map.site::<VesselSegment>("a", pos()?),
+        map.site::<VesselSegment>("b", pos()?),
     );
+    map.contain(root.id(), a.id());
+    map.contain(root.id(), b.id());
+    map.connect(Network::Vascular, a.id(), b.id());
+    Schema::new(map.finish()?)
 }
 
-#[test]
-fn an_integral_past_its_draw_stops_no_step_while_its_guard_is_disarmed() {
-    let store = MemoryStore::default();
-    let case = ChanceCase::racing()
-        .expect("a body")
-        .delivering(Vec::new())
-        .until(at(2_400));
-    let core = reference(SECOND);
-    let mut session = case.admit(&core, &store).expect("admitted");
-    let mut fired = Vec::new();
-    while session.record().accepted().time() < case.end() {
-        let before = session.record().accepted().time().nanoseconds();
-        let (next, receipt) = one_step(session);
-        session = next;
-        let span = session.record().accepted().time().nanoseconds() - before;
-        if receipt.fired().is_empty() {
-            assert_eq!(span, SECOND, "a step from {before} ns stopped for no firing");
-        }
-        fired.extend_from_slice(receipt.fired());
-    }
-    let overdue = fired.windows(2).filter(|pair| {
-        pair[0].entered().value == "sinus"
-            && pair[1].stream().local == SECOND_STREAM
-            && pair[1].at().nanoseconds() - pair[0].at().nanoseconds() <= MILLISECOND
-    });
-    assert!(
-        overdue.count() > 0,
-        "no guard stood past its draw, so this test pressed nothing"
-    );
+fn holds_a_forcing() -> Result<(CompiledBody, RowId), AdmissionError> {
+    let body = assemble(two_vessels()?, |mut body| {
+        let (mut laws, ports) = body.cardiovascular()?.parts();
+        let route = ports.circulation(&mut laws);
+        let wave = RateClass::new(RateBand::Wave, 3_600_000_000_000)?;
+        let flow = laws.edge_kernel(|mut k| {
+            let z = k.zero::<Rate<Water>>();
+            k.finish(z, laws.every_mode(), wave)
+        });
+        laws.transfer_along(&route, flow);
+        let scale = laws.parameter(ParameterKey::new("fixture.scale"), Admissible::finite());
+        let wobble = laws.forcing(
+            "wobble",
+            ParameterKey::new("fixture.period"),
+            ParameterKey::new("fixture.amplitude"),
+        );
+        let held = laws.algebraic::<Dimensionless>("held", Admissible::finite());
+        let closure = laws.kernel(|mut k| {
+            let (seen, sc, fac) = (k.algebraic(&held), k.parameter(&scale), k.forcing(&wobble));
+            let tgt = k.scale(sc, fac);
+            let res = k.subtract(seen, tgt);
+            k.finish(res, laws.every_mode(), wave)
+        });
+        laws.residual(&held, closure);
+        body.add(laws.finish());
+        body.compile()
+    })?;
+    let r = body
+        .rows()
+        .iter()
+        .find(|r| matches!(r.kind(), RowKind::Algebraic(_)))
+        .unwrap()
+        .id();
+    Ok((body, r))
 }
-
-#[test]
-fn a_guard_a_firing_arms_fires_on_the_next_step_within_a_floor() {
-    let case = ChanceCase::echoing().expect("a body").until(at(2_400));
-    let fired = events(&case, &reference(SECOND));
-    let mut echoes = 0;
-    for pair in fired.windows(2) {
-        let apart = pair[1].at().nanoseconds() - pair[0].at().nanoseconds();
-        if pair[0].stream().local == ONSET && pair[1].stream().local == SECOND_STREAM && apart <= MILLISECOND
-        {
-            assert!(apart > 0, "a firing armed a guard that fired in its own step");
-            echoes += 1;
-        }
-    }
-    assert!(
-        echoes > 0,
-        "no firing armed a guard past its draw in {} events",
-        fired.len()
-    );
-}
-
-const PROBE: LawName = LawName {
-    owner: "CV",
-    local: "probe",
-};
 
 #[derive(Clone, Copy, PartialEq)]
 enum Reads {
@@ -232,953 +149,83 @@ enum Reads {
     TheClimb,
 }
 
-/// An integral that climbs in the first mode, and a law that holds only in the second, so the law first reads what a
-/// firing leaves. Its range lies above any value it can read there. A law on the climb holds only in the first mode,
-/// under a range no climb stays in, so what a firing leaves shows no excursion.
 fn reads_a_reset(reads: Reads) -> Result<(CompiledBody, ParameterPacket<SyntheticFixture>), AdmissionError> {
     let body = assemble(two_vessels()?, |mut body| {
         let (mut laws, ports) = body.cardiovascular()?.parts();
         let route = ports.circulation(&mut laws);
         let class = RateClass::new(RateBand::Beat, SECOND)?;
         let flow = laws.edge_kernel(|mut k| {
-            let zero = k.zero::<Rate<Water>>();
-            k.finish(zero, laws.every_mode(), class)
+            let z = k.zero::<Rate<Water>>();
+            k.finish(z, laws.every_mode(), class)
         });
         laws.transfer_along(&route, flow);
-        let integral = laws.state::<Dimensionless>("integral", Admissible::nonnegative());
+        let intg = laws.state::<Dimensionless>("integral", Admissible::nonnegative());
         let probe = laws.state::<Dimensionless>(PROBE.local, Admissible::finite());
         let pace = laws.parameter(ParameterKey::new("fixture.pace"), Admissible::positive());
         let dice = laws.stream("dice");
         let [before, after] = laws.modes("rhythm", ["before", "after"]);
         let still = |holds| {
             laws.kernel(|mut k| {
-                let rate = k.zero::<Rate<Dimensionless>>();
-                k.finish(rate, holds, class)
+                let r = k.zero::<Rate<Dimensionless>>();
+                k.finish(r, holds, class)
             })
         };
-        let (holds, rests, lower, upper) = match reads {
+        let (holds, rests, lo, hi) = match reads {
             Reads::TheClimb => (before.only(), after.only(), 0.0, 0.0),
             _ => (after.only(), before.only(), 1.0, 2.0),
         };
-        let (idle_integral, idle_probe) = (still(after.only()), still(rests));
-        let climbing = laws.kernel(|mut k| {
-            let rate = k.parameter(&pace);
-            k.finish(rate, before.only(), class)
+        let (idle_i, idle_p) = (still(after.only()), still(rests));
+        let climb = laws.kernel(|mut k| {
+            let r = k.parameter(&pace);
+            k.finish(r, before.only(), class)
         });
-        let reading = laws.kernel(|mut k| {
-            let value = k.state(&integral);
-            let factor = match reads {
-                Reads::LogarithmOfTheIntegral => k.ln(value),
-                Reads::TheIntegral | Reads::TheClimb => value,
+        let rd = laws.kernel(|mut k| {
+            let v = k.state(&intg);
+            let fac = match reads {
+                Reads::LogarithmOfTheIntegral => k.ln(v),
+                Reads::TheIntegral | Reads::TheClimb => v,
                 Reads::TheDraw => k.draw(&dice),
             };
-            let pace = k.parameter(&pace);
-            let rate = k.scale(pace, factor);
-            k.finish(rate, holds, class)
+            let p = k.parameter(&pace);
+            let r = k.scale(p, fac);
+            k.finish(r, holds, class)
         });
         if reads != Reads::LogarithmOfTheIntegral {
-            let range = ValidityRange::new(
-                Measure::new(lower)?,
-                Measure::new(upper)?,
-                Basis::Fixture("synthetic"),
-            )?;
-            laws.validity(&reading, range);
+            laws.validity(
+                &rd,
+                ValidityRange::new(Measure::new(lo)?, Measure::new(hi)?, Basis::Fixture("s"))?,
+            );
         }
-        laws.memory_rate(&integral, climbing);
-        laws.memory_rate(&integral, idle_integral);
-        laws.memory_rate(&probe, reading);
-        laws.memory_rate(&probe, idle_probe);
-        laws.hazard(HazardGuard::new(&integral, &dice, before.to(&after)?));
+        laws.memory_rate(&intg, climb);
+        laws.memory_rate(&intg, idle_i);
+        laws.memory_rate(&probe, rd);
+        laws.memory_rate(&probe, idle_p);
+        laws.hazard(HazardGuard::new(&intg, &dice, before.to(&after)?));
         body.add(laws.finish());
         body.compile()
     })?;
-    let mut packet = ParameterPacket::new();
-    let pace = Measure::<Rate<Dimensionless>>::new(1.0)?;
-    packet.synthetic(
+    let mut pkt = ParameterPacket::new();
+    pkt.synthetic(
         ParameterKey::new("fixture.pace"),
         Binding::Body,
-        pace,
-        "synthetic",
+        Measure::<Rate<Dimensionless>>::new(1.0)?,
+        "s",
     )?;
-    for row in body.rows() {
-        match row.kind() {
-            RowKind::Memory(_) => {
-                packet.start(row.kind(), Measure::<Dimensionless>::new(0.0)?, "synthetic")?
-            }
-            _ => packet.start(row.kind(), Measure::<Water>::new(100.0)?, "synthetic")?,
+    for r in body.rows() {
+        match r.kind() {
+            RowKind::Memory(_) => pkt.start(r.kind(), Measure::<Dimensionless>::new(0.0)?, "s")?,
+            _ => pkt.start(r.kind(), Measure::<Water>::new(100.0)?, "s")?,
         }
     }
-    let rhythm = LawName {
-        owner: "CV",
-        local: "rhythm",
-    };
-    packet.start_mode(rhythm, "before", "synthetic")?;
-    Ok((body, packet))
-}
-
-#[test]
-fn a_firing_no_law_can_read_faults_short_of_its_crossing_and_names_the_law()
--> Result<(), InitializationFailure> {
-    let store = MemoryStore::default();
-    let (body, packet) = reads_a_reset(Reads::LogarithmOfTheIntegral)?;
-    let core = reference(SECOND);
-    let mut session = admit_fixture(&body, packet, BoundaryPort::new(Vec::new())?, &core, &store)?;
-    loop {
-        let mut attempt = session.step();
-        session = loop {
-            attempt = match attempt {
-                Step::Accepted(session, receipt) => {
-                    assert!(receipt.fired().is_empty(), "a state no law can read published");
-                    break session;
-                }
-                Step::Refused(session) => session.retry(),
-                Step::Faulted(stopped) => {
-                    let fault = stopped.fault();
-                    assert_eq!(fault.kind(), EngineFaultKind::NoAdmissibleStep);
-                    let Some(NumericalRefusal::TrialDomain { source }) = fault.last_refusal() else {
-                        panic!("{fault:?}");
-                    };
-                    assert_eq!(
-                        body.refusal_sources()[source.index()],
-                        RefusalSource::LogarithmArgument { law: PROBE }
-                    );
-                    return Ok(());
-                }
-            };
-        };
-    }
-}
-
-fn first_excursion_after_a_firing(reads: Reads) -> Result<(ValidityExcursion, Fired), InitializationFailure> {
-    let store = MemoryStore::default();
-    let (body, packet) = reads_a_reset(reads)?;
-    let core = reference(SECOND);
-    let mut session = admit_fixture(&body, packet, BoundaryPort::new(Vec::new())?, &core, &store)?;
-    loop {
-        let (next, receipt) = one_step(session);
-        session = next;
-        let Some(event) = receipt.fired().first() else {
-            assert!(receipt.excursions().is_empty(), "the law does not hold yet");
-            continue;
-        };
-        let excursion = (receipt.excursions().first()).expect("what it left is below its range");
-        assert_eq!((excursion.law(), excursion.side()), (PROBE, ExcursionSide::Below));
-        assert_eq!(excursion.at(), event.at());
-        return Ok((*excursion, *event));
-    }
-}
-
-#[test]
-fn a_range_is_judged_on_what_a_firing_leaves() -> Result<(), InitializationFailure> {
-    let (excursion, _) = first_excursion_after_a_firing(Reads::TheIntegral)?;
-    assert_eq!(excursion.value().bits(), Compensated::ZERO.bits());
-    Ok(())
-}
-
-/// The law stops holding at the firing, so only the end of the climb shows how far it went.
-#[test]
-fn a_firing_keeps_the_excursion_its_step_ended_on() -> Result<(), InitializationFailure> {
-    let store = MemoryStore::default();
-    let (body, packet) = reads_a_reset(Reads::TheClimb)?;
-    let core = reference(SECOND);
-    let mut session = admit_fixture(&body, packet, BoundaryPort::new(Vec::new())?, &core, &store)?;
-    loop {
-        let (next, receipt) = one_step(session);
-        session = next;
-        let Some(event) = receipt.fired().first() else {
-            continue;
-        };
-        let [excursion] = receipt.excursions() else {
-            panic!("the climb ended past its range: {:?}", receipt.excursions());
-        };
-        assert_eq!((excursion.law(), excursion.side()), (PROBE, ExcursionSide::Above));
-        assert_eq!(excursion.at(), event.at());
-        assert!(
-            event.threshold().at_most(excursion.value()),
-            "it stopped short of the draw"
-        );
-        return Ok(());
-    }
-}
-
-#[test]
-fn what_a_firing_leaves_reads_the_next_draw() -> Result<(), InitializationFailure> {
-    let (excursion, event) = first_excursion_after_a_firing(Reads::TheDraw)?;
-    let [threshold, _] = event.threshold().bits();
-    let spent = exp(-f64::from_bits(threshold));
-    let [read, _] = excursion.value().bits();
-    let read = f64::from_bits(read);
-    assert!((read - spent).abs() > 1e-9, "{read} is the draw that fired");
-    Ok(())
-}
-
-#[test]
-fn a_rate_that_falls_below_zero_never_lowers_its_integral() {
-    let store = MemoryStore::default();
-    let case = ChanceCase::relaxing().expect("a body");
-    let core = reference(SECOND / 4);
-    let integral = row(&case, ONSET_INTEGRAL);
-    let mut session = case.admit(&core, &store).expect("admitted");
-    let mut last = Compensated::ZERO;
-    let mut held = 0;
-    while session.record().accepted().time() < case.end() {
-        let (next, receipt) = one_step(session);
-        session = next;
-        let now = session.record().accepted().value(integral);
-        if receipt.fired().is_empty() {
-            assert!(last.at_most(now), "the integral fell with no firing");
-            held += u32::from(now.bits() == last.bits() && now.bits() != Compensated::ZERO.bits());
-        }
-        last = now;
-    }
-    assert!(
-        held > 0,
-        "the rate never went negative, so this test pressed nothing"
-    );
-}
-
-#[test]
-fn a_segment_ends_at_the_left_limit_of_a_reset() {
-    let store = MemoryStore::default();
-    let case = ChanceCase::ectopy().expect("a body");
-    let core = reference(SECOND);
-    let integral = row(&case, ONSET_INTEGRAL);
-    let mut session = case.admit(&core, &store).expect("admitted");
-    loop {
-        let (next, receipt) = one_step(session);
-        session = next;
-        if receipt.fired().is_empty() {
-            continue;
-        }
-        let accepted = session.record().accepted();
-        assert_eq!(
-            accepted.value(integral).bits(),
-            Compensated::ZERO.bits(),
-            "the reset"
-        );
-        let segment = accepted.last_segment();
-        let reached = segment.sample(integral, accepted.time()).expect("its end");
-        assert!(
-            !reached.at_most(Compensated::ZERO),
-            "the chord does not run through the reset"
-        );
-        return;
-    }
-}
-
-/// A floor past the span lands a guard at the first ticket that crosses, so two can cross in one landing.
-#[test]
-fn two_guards_racing_for_one_mode_fire_once_and_the_loser_keeps_its_draw() {
-    let store = MemoryStore::default();
-    let mut raced = 0;
-    for seed in 0..64 {
-        let case = ChanceCase::racing()
-            .expect("a body")
-            .delivering(Vec::new())
-            .seeded(Seed::new([seed, 1, 2, 3]))
-            .until(at(120));
-        let core = reference(16 * SECOND).with_floor(NonZeroU64::new(300 * SECOND).expect("a floor"));
-        let thresholds = events(&case, &reference(SECOND));
-        let Some(loser) = (thresholds.iter()).find(|event| event.stream().local == SECOND_STREAM) else {
-            continue;
-        };
-        let (draw, ordinal) = (loser.threshold(), loser.ordinal());
-        if ordinal != 0 {
-            continue;
-        }
-        let second = row(&case, SECOND_INTEGRAL);
-        let mut session = case.admit(&core, &store).expect("admitted");
-        let mut lost = false;
-        while session.record().accepted().time() < case.end() {
-            let (next, receipt) = one_step(session);
-            session = next;
-            assert!(receipt.fired().len() <= 1, "one mode variable moves once");
-            let Some(event) = receipt.fired().first() else {
-                continue;
-            };
-            if lost && event.stream().local == SECOND_STREAM {
-                let fired = (event.ordinal(), event.threshold().bits());
-                assert_eq!(fired, (0, draw.bits()), "the loser kept its draw");
-                raced += 1;
-                break;
-            }
-            let kept = session.record().accepted().value(second);
-            lost = lost || (event.stream().local == ONSET && draw.at_most(kept));
-            if !lost {
-                break;
-            }
-        }
-    }
-    assert!(
-        raced > 0,
-        "no two guards raced in 64 seeds, so this test pressed nothing"
-    );
-}
-
-#[test]
-fn a_cut_that_crosses_lands_short_of_its_input_and_leaves_a_fence() {
-    let store = MemoryStore::default();
-    let mut found = 0;
-    for seed in 0..400 {
-        let base = ChanceCase::ectopy().expect("a body");
-        let tone = base.tone_slot();
-        let stamp = at(5 + seed % 40);
-        let delivery = Delivery {
-            id: b"shown input",
-            from: stamp,
-            to: at(100),
-            amount: Measure::new(10.0).expect("finite"),
-        };
-        let case = base.delivering(vec![delivery]).seeded(Seed::new([seed, 1, 2, 3]));
-        let core = DrawsPerStep {
-            interval_ns: 8 * SECOND,
-            tone,
-            reach: 1.5,
-        };
-        let mut session = case.admit(&core, &store).expect("admitted");
-        while session.record().accepted().time() < stamp {
-            let (next, receipt) = one_step(session);
-            session = next;
-            let (head, earliest) = (
-                session.record().accepted().time(),
-                session.record().earliest_stamp(),
-            );
-            if head < stamp && earliest == stamp {
-                assert!(
-                    !receipt.fired().is_empty(),
-                    "a landing fires on the step it stops"
-                );
-                found += 1;
-                let between = SimTime::from_ns(head.nanoseconds() + 1);
-                let late = BoundaryEvent::new(
-                    InputId::new(Digest::of_canonical(b"between")),
-                    between,
-                    BoundaryInput::Water(WaterDelivery {
-                        boundary: "exterior",
-                        amount: Measure::new(1.0).expect("finite"),
-                        ends: at(100),
-                    }),
-                );
-                let command = Digest::of_canonical(b"a command");
-                let input = AuthorizedInput::from_command_receipt(command, late);
-                assert!(matches!(
-                    session.enqueue(input),
-                    Err(AdmissionError::EventBeforeFence { .. })
-                ));
-                break;
-            }
-        }
-    }
-    assert!(
-        found > 0,
-        "no cut crossed in 400 seeds, so this test pressed nothing"
-    );
-}
-
-#[test]
-fn a_guard_inside_a_span_ends_the_step_short_of_the_span() {
-    let case = ChanceCase::ectopy().expect("a body");
-    let core = reference(64 * SECOND);
-    let landed = events(&case, &core);
-    let fine = events(&case, &reference(SECOND / 8));
-    assert!(!landed.is_empty());
-    for (a, b) in landed.iter().zip(&fine) {
-        assert_eq!((a.stream(), a.ordinal()), (b.stream(), b.ordinal()));
-        assert_ne!(
-            a.at().nanoseconds() % (64 * SECOND),
-            0,
-            "a landing lies inside a span"
-        );
-    }
-}
-
-/// One seed is not enough: a guard that crossed nothing moved another stream's landing on about one seed in six
-/// while a search read every armed guard.
-#[test]
-fn adding_a_second_stream_leaves_the_first_streams_events_unchanged() {
-    let core = reference(SECOND);
-    let mut compared = 0;
-    for word in 0..24 {
-        let seed = Seed::new([word, 5, 6, 7]);
-        let one = ChanceCase::ectopy().expect("a body").seeded(seed);
-        let both = ChanceCase::ectopy_and_bystander().expect("a body").seeded(seed);
-        let (lone, shared) = (events(&one, &core), events(&both, &core));
-        let first = (shared.iter()).position(|event| event.stream().local == "bystander-stream");
-        let upto = first.unwrap_or(shared.len());
-        assert_eq!(
-            lone[..upto],
-            shared[..upto],
-            "every bit of each event, seed {word}"
-        );
-        compared += upto;
-    }
-    assert!(compared >= 24, "{compared} events compared");
-}
-
-#[test]
-fn a_hazard_rate_outside_its_range_is_reported_though_it_holds_flat() {
-    let store = MemoryStore::default();
-    let case = ChanceCase::relaxing_within(
-        ValidityRange::new(
-            Measure::new(0.0).expect("finite"),
-            Measure::new(1.0).expect("finite"),
-            Basis::Fixture("synthetic"),
-        )
-        .expect("a range"),
-    )
-    .expect("a body");
-    let core = reference(SECOND / 4);
-    let mut session = case.admit(&core, &store).expect("admitted");
-    let mut below = 0;
-    while session.record().accepted().time() < case.end() {
-        let (next, receipt) = one_step(session);
-        session = next;
-        below += (receipt.excursions().iter())
-            .filter(|excursion| excursion.side() == ExcursionSide::Below)
-            .count();
-    }
-    assert!(
-        below > 0,
-        "the rate never left its range, so this test pressed nothing"
-    );
-}
-
-#[test]
-fn a_slope_is_the_slope_of_what_a_run_integrates_in_each_mode_and_past_a_rates_zero() {
-    let cases = [ChanceCase::ectopy, ChanceCase::relaxing];
-    for case in cases.map(|case| case().expect("a body")) {
-        let core = DifferencesItsJacobian {
-            inner: reference(SECOND / 4),
-            compared: Cell::new(0),
-        };
-        let fired = events(&case, &core);
-        assert!(fired.len() >= 2, "both modes ran");
-        assert!(core.compared.get() > 100);
-    }
-}
-
-/// Ordinals keep climbing where a mode comes back, so one list cannot stand in for the other.
-#[test]
-fn the_modes_digest_reads_modes_and_the_streams_digest_reads_ordinals() {
-    let store = MemoryStore::default();
-    let case = ChanceCase::ectopy().expect("a body");
-    let core = reference(SECOND);
-    let mut session = case.admit(&core, &store).expect("admitted");
-    let start = session.record().digests();
-    let mut fired = 0;
-    while fired < 2 {
-        let (next, receipt) = one_step(session);
-        session = next;
-        fired += receipt.fired().len();
-        if fired == 1 {
-            assert_ne!(session.record().digests().modes, start.modes);
-        }
-    }
-    let back = session.record().digests();
-    assert_eq!(back.modes, start.modes);
-    assert_ne!(back.streams, start.streams);
-}
-
-#[test]
-fn a_draw_is_a_function_of_seed_key_and_ordinal_whatever_else_fires() {
-    let plain = ChanceCase::ectopy().expect("a body").until(at(1_200));
-    let raced = ChanceCase::racing().expect("a body").until(at(1_200));
-    let core = reference(SECOND);
-    let (lone, shared) = (events(&plain, &core), events(&raced, &core));
-    let mut compared = 0;
-    for event in shared
-        .iter()
-        .filter(|event| event.stream().local != SECOND_STREAM)
-    {
-        let same = (lone.iter())
-            .find(|known| known.stream() == event.stream() && known.ordinal() == event.ordinal());
-        if let Some(known) = same {
-            assert_eq!(known.threshold().bits(), event.threshold().bits());
-            compared += 1;
-        }
-    }
-    assert!(compared >= 4, "{compared} draws compared");
-    assert_ne!(lone, shared, "the second stream changed the course");
-}
-
-#[test]
-fn a_new_seed_gives_a_different_course_through_the_same_body() {
-    let first = ChanceCase::ectopy().expect("a body");
-    let second = ChanceCase::ectopy()
-        .expect("a body")
-        .seeded(Seed::new([9, 9, 9, 9]));
-    let core = reference(SECOND);
-    assert_ne!(events(&first, &core), events(&second, &core));
-}
-
-#[test]
-fn a_forced_extra_evaluation_leaves_every_draw_and_ordinal_unchanged() {
-    let case = ChanceCase::ectopy().expect("a body");
-    let clock = clock();
-    let fine = || reference(SECOND / 4);
-    let plan = plan(&clock, &fine);
-    let cores = || CountsEvaluations {
-        inner: reference(SECOND),
-        evaluations: Cell::new(0),
-    };
-    let evidence = replay_gate(ReplayGate::ExtraEvaluation, &case, &cores, &plan).expect("the gate");
-    assert!(!evidence.fired().is_empty());
-    assert_eq!(evidence.runs()[0].streams, evidence.runs()[1].streams);
-}
-
-#[test]
-fn a_core_that_draws_per_evaluation_fails_the_extra_evaluation_gate() {
-    let case = ChanceCase::ectopy().expect("a body");
-    let tone = case.tone_slot();
-    let clock = clock();
-    let fine = || reference(SECOND / 4);
-    let plan = plan(&clock, &fine);
-    let cores = move || DrawsPerEvaluation {
-        interval_ns: SECOND,
-        tone,
-        reach: 0.5,
-        solves: Cell::new(0),
-    };
-    let failure = replay_gate(ReplayGate::ExtraEvaluation, &case, &cores, &plan);
-    assert!(matches!(
-        failure,
-        Err(ReplayFailure::Diverged {
-            gate: ReplayGate::ExtraEvaluation,
-            ..
-        })
-    ));
-}
-
-#[test]
-fn two_step_policies_fire_the_same_events_within_the_tolerance() {
-    let case = ChanceCase::ectopy().expect("a body");
-    let clock = clock();
-    let fine = || reference(SECOND / 4);
-    let plan = plan(&clock, &fine);
-    let coarse = || reference(SECOND);
-    let evidence = replay_gate(ReplayGate::StepPolicy, &case, &coarse, &plan).expect("the gate");
-    assert!(evidence.fired().len() >= 2, "more than one event, so a reset ran");
-}
-
-#[test]
-fn a_step_length_from_private_dice_is_a_legal_step_policy() {
-    let case = ChanceCase::ectopy().expect("a body");
-    let clock = clock();
-    let fine = || reference(SECOND / 4);
-    let plan = plan(&clock, &fine);
-    let jitters = || JittersItsSpan {
-        inner: reference(SECOND / 2),
-        spread_ns: SECOND / 4,
-    };
-    assert!(replay_gates(&case, &jitters, &plan).is_ok());
-}
-
-#[test]
-fn a_core_that_draws_per_step_passes_every_bit_gate_and_fails_the_step_policy_gate() {
-    let case = ChanceCase::ectopy().expect("a body");
-    let tone = case.tone_slot();
-    let clock = clock();
-    let fine = || reference(SECOND / 4);
-    let plan = plan(&clock, &fine);
-    let cores = move || DrawsPerStep {
-        interval_ns: SECOND / 4,
-        tone,
-        reach: 1.5,
-    };
-    for gate in [
-        ReplayGate::Pace,
-        ReplayGate::Resume,
-        ReplayGate::LateAdmission,
-        ReplayGate::Rewind,
-        ReplayGate::ExtraEvaluation,
-        ReplayGate::NonPerturbation,
-    ] {
-        assert!(replay_gate(gate, &case, &cores, &plan).is_ok(), "{gate:?}");
-    }
-    let failure = replay_gate(ReplayGate::StepPolicy, &case, &cores, &plan);
-    assert!(matches!(failure, Err(ReplayFailure::EventMoved { .. })));
-}
-
-#[test]
-fn a_core_that_delays_every_event_alike_fails_against_a_reference_policy() {
-    let case = ChanceCase::ectopy().expect("a body");
-    let tone = case.tone_slot();
-    let clock = clock();
-    let delayed = |interval_ns| DelaysEveryEvent {
-        interval_ns,
-        tone,
-        by: 0.5,
-        from: at(0),
-    };
-    let second = move || delayed(SECOND / 16);
-    let plan = self::plan(&clock, &second);
-    let cores = move || delayed(SECOND / 4);
-    let failure = replay_gate(ReplayGate::StepPolicy, &case, &cores, &plan);
-    assert!(
-        matches!(failure, Err(ReplayFailure::EventMoved { .. })),
-        "{failure:?}"
-    );
-    let honest = || reference(SECOND);
-    let failure = replay_gate(ReplayGate::StepPolicy, &case, &honest, &plan);
-    assert!(
-        matches!(failure, Err(ReplayFailure::EventMoved { .. })),
-        "the second policy answers too: {failure:?}"
-    );
-}
-
-/// It stalls just before the reference's last event, so its own falls past the case's end, every pair agrees
-/// and the list is one short.
-#[test]
-fn a_core_that_stops_firing_differs_from_the_reference_by_its_list_of_events() {
-    let whole = ChanceCase::ectopy().expect("a body");
-    let tone = whole.tone_slot();
-    let fired = events(&whole, &reference(SECOND / 16));
-    let last = fired.last().expect("an event").at().nanoseconds();
-    let case = ChanceCase::ectopy()
-        .expect("a body")
-        .until(SimTime::from_ns(last + 5 * SECOND));
-    let clock = clock();
-    let fine = || reference(SECOND / 4);
-    let plan = plan(&clock, &fine);
-    let cores = move || DelaysEveryEvent {
-        interval_ns: SECOND / 8,
-        tone,
-        by: 1.0,
-        from: SimTime::from_ns(last - SECOND),
-    };
-    let failure = replay_gate(ReplayGate::StepPolicy, &case, &cores, &plan);
-    assert!(
-        matches!(failure, Err(ReplayFailure::EventsDiffer { .. })),
-        "{failure:?}"
-    );
-}
-
-/// A negative delay hurries, past the reference's last event, so every pair agrees and the policy's list is one
-/// long, with its extra event far enough from the end to be no straddle.
-#[test]
-fn a_core_that_fires_an_event_too_many_differs_from_the_reference_by_its_list_of_events() {
-    let long = ChanceCase::ectopy().expect("a body").until(at(2_400));
-    let tone = long.tone_slot();
-    let fired = events(&long, &reference(SECOND / 16));
-    let pair = fired.windows(2).find(|pair| {
-        pair[0].entered().value == "sinus"
-            && pair[1].at().nanoseconds() - pair[0].at().nanoseconds() >= 16 * SECOND
-    });
-    let pair = pair.expect("a long wait for an event");
-    let case = ChanceCase::ectopy()
-        .expect("a body")
-        .until(SimTime::from_ns(pair[1].at().nanoseconds() - 2 * SECOND));
-    let clock = clock();
-    let fine = || reference(SECOND / 4);
-    let plan = plan(&clock, &fine);
-    let cores = move || DelaysEveryEvent {
-        interval_ns: SECOND / 8,
-        tone,
-        by: -1.0,
-        from: SimTime::from_ns(pair[0].at().nanoseconds() + SECOND),
-    };
-    let failure = replay_gate(ReplayGate::StepPolicy, &case, &cores, &plan);
-    assert!(
-        matches!(failure, Err(ReplayFailure::EventsDiffer { .. })),
-        "{failure:?}"
-    );
-}
-
-/// Two rhythms fire independently, so two unrelated events can share a landing under a coarser policy and come
-/// out in another order, and each still pairs by its stream and ordinal. One seed in 48 shows this.
-#[test]
-fn two_step_policies_may_fire_unrelated_events_in_another_order() {
-    let case = ChanceCase::two_rhythms()
-        .expect("a body")
-        .delivering(Vec::new())
-        .seeded(Seed::new([37, 8, 9, 10]));
-    let order = |list: &[Fired]| -> Vec<(LawName, u64)> {
-        (list.iter())
-            .map(|event| (event.stream(), event.ordinal()))
-            .collect()
-    };
-    assert_ne!(
-        order(&events(&case, &reference(SECOND))),
-        order(&events(&case, &reference(SECOND / 16))),
-        "no two events swapped, so this test pressed nothing"
-    );
-    let clock = clock();
-    let fine = || reference(SECOND / 4);
-    let plan = plan(&clock, &fine);
-    let cores = || reference(SECOND);
-    let verdict = replay_gate(ReplayGate::StepPolicy, &case, &cores, &plan);
-    assert!(verdict.is_ok(), "{:?}", verdict.err());
-}
-
-/// A landing reads one guard's gap, and another guard can cross first in the same span. With the forcing flat a
-/// first crossing is a threshold over a rate, so this needs no run to compare with.
-#[test]
-fn a_landing_stops_at_the_first_crossing_whichever_guard_it_reads() {
-    let core = reference(64 * SECOND);
-    let floor = core.resolution().minimum_interval_ns().get() as f64;
-    let mut first_of_a_shared_span = 0;
-    for word in 0..64 {
-        let case = ChanceCase::two_rhythms()
-            .expect("a body")
-            .steady()
-            .delivering(Vec::new())
-            .until(at(64))
-            .seeded(Seed::new([word, 11, 12, 13]));
-        let fired = events(&case, &core);
-        let first = |stream: &str| {
-            (fired.iter()).find(|event| event.stream().local == stream && event.ordinal() == 0)
-        };
-        let (read, other) = (first("ectopic-beat"), first("second-there"));
-        for event in [read, other].into_iter().flatten() {
-            let [threshold, _] = event.threshold().bits();
-            let truth = f64::from_bits(threshold) / ONSET_PER_SECOND * SECOND as f64;
-            let apart = event.at().nanoseconds() as f64 - truth;
-            assert!(
-                apart.abs() <= floor + 1.0,
-                "seed {word}: {apart} ns from its crossing"
-            );
-        }
-        if let (Some(read), Some(other)) = (read, other) {
-            first_of_a_shared_span += usize::from(other.at() < read.at());
-        }
-    }
-    assert!(
-        first_of_a_shared_span >= 8,
-        "{first_of_a_shared_span} shared spans"
-    );
-}
-
-/// A run stops at its first head past the end. Just short of an event, a coarse step overshoots and fires it and a
-/// fine run stops before it, so one list is short and nothing differs.
-#[test]
-fn an_event_only_a_coarse_step_reaches_past_the_end_is_no_difference() {
-    let whole = ChanceCase::ectopy().expect("a body");
-    let last = events(&whole, &reference(SECOND / 16));
-    let last = last.last().expect("an event").at().nanoseconds();
-    let case = ChanceCase::ectopy()
-        .expect("a body")
-        .until(SimTime::from_ns(last - SECOND / 8));
-    assert_eq!(
-        events(&case, &reference(SECOND)).len(),
-        events(&case, &reference(SECOND / 16)).len() + 1,
-        "one list is short, or this test presses nothing"
-    );
-    let clock = clock();
-    let fine = || reference(SECOND / 4);
-    let cores = || reference(SECOND);
-    for distance in [EVENT_TOLERANCE_NS, u64::MAX] {
-        let mut plan = plan(&clock, &fine);
-        plan.chance
-            .as_mut()
-            .expect("a plan for chance")
-            .event_tolerance_ns = distance;
-        let gate = replay_gate(ReplayGate::StepPolicy, &case, &cores, &plan);
-        assert!(gate.is_ok(), "{distance}: {:?}", gate.err());
-    }
-}
-
-#[test]
-fn step_policy_evidence_names_the_distance_it_held() {
-    let case = ChanceCase::ectopy().expect("a body");
-    let clock = clock();
-    let fine = || reference(SECOND / 4);
-    let plan = plan(&clock, &fine);
-    let cores = || reference(SECOND);
-    let evidence = replay_gate(ReplayGate::StepPolicy, &case, &cores, &plan).expect("the gate");
-    assert_eq!(evidence.tolerance_ns(), Some(EVENT_TOLERANCE_NS));
-}
-
-#[test]
-fn two_policies_on_one_grid_are_missing_evidence() {
-    let case = ChanceCase::ectopy().expect("a body");
-    let clock = clock();
-    let same = || reference(SECOND);
-    let plan = plan(&clock, &same);
-    let failure = replay_gate(ReplayGate::StepPolicy, &case, &same, &plan);
-    assert_eq!(
-        failure.err(),
-        Some(ReplayFailure::MissingEvidence {
-            gate: ReplayGate::StepPolicy
-        })
-    );
-}
-
-#[test]
-fn a_body_with_a_hazard_and_no_second_policy_is_missing_evidence() {
-    let case = ChanceCase::ectopy().expect("a body");
-    let clock = clock();
-    let fine = || reference(SECOND / 4);
-    let plan = ReplayPlan {
-        chance: None,
-        ..plan(&clock, &fine)
-    };
-    let cores = || reference(SECOND);
-    let failure = replay_gate(ReplayGate::StepPolicy, &case, &cores, &plan);
-    assert_eq!(
-        failure.err(),
-        Some(ReplayFailure::MissingEvidence {
-            gate: ReplayGate::StepPolicy
-        })
-    );
-}
-
-#[test]
-fn a_run_that_fired_nothing_is_missing_evidence_for_every_gate() {
-    let case = ChanceCase::ectopy().expect("a body").until(at(1));
-    let clock = clock();
-    let fine = || reference(SECOND / 4);
-    let plan = plan(&clock, &fine);
-    let cores = || reference(SECOND / 4);
-    for gate in [
-        ReplayGate::Pace,
-        ReplayGate::Resume,
-        ReplayGate::LateAdmission,
-        ReplayGate::Rewind,
-        ReplayGate::ExtraEvaluation,
-        ReplayGate::StepPolicy,
-        ReplayGate::NonPerturbation,
-    ] {
-        let failure = replay_gate(gate, &case, &cores, &plan);
-        assert_eq!(failure.err(), Some(ReplayFailure::MissingEvidence { gate }));
-    }
-}
-
-/// The first firing with no input in play tells where the crossing lies, and each input then sits inside one 64 s
-/// span with it, on one side. The late run takes its input at the last head it can, so every ticket either run
-/// solved, refusals included, must be the same.
-#[test]
-fn a_late_input_on_either_side_of_a_crossing_takes_the_known_runs_tickets_under_refusals() {
-    let store = MemoryStore::default();
-    let core = || TracesItsTickets {
-        inner: RefusesByHash {
-            inner: reference(64 * SECOND),
-            salt: 7,
+    pkt.start_mode(
+        LawName {
+            owner: "CV",
+            local: "rhythm",
         },
-        trace: RefCell::new(Vec::new()),
-    };
-    let seeded = |word| {
-        ChanceCase::ectopy()
-            .expect("a body")
-            .seeded(Seed::new([word, 2, 3, 4]))
-    };
-    let first = |word| {
-        let quiet = seeded(word).delivering(Vec::new());
-        events(&quiet, &core())[0].at().nanoseconds()
-    };
-    let word = (0..64).find(|&word| (20 * SECOND..60 * SECOND).contains(&first(word)));
-    let word = word.expect("a seed whose first crossing lies past the short spans");
-    let crossing = first(word);
-    let mut refusals = 0;
-    for stamp in [crossing - 5 * SECOND, crossing + 5 * SECOND] {
-        let delivery = Delivery {
-            id: b"on one side",
-            from: SimTime::from_ns(stamp),
-            to: at(100),
-            amount: Measure::new(10.0).expect("finite"),
-        };
-        let case = seeded(word).delivering(vec![delivery]).until(at(120));
-        let withheld = core();
-        let mut heads = vec![case.admit_withheld(&withheld, &store).expect("admitted")];
-        let mut late = None;
-        let mut stepped = heads.pop().expect("a session");
-        while stepped.record().accepted().time() < case.end() {
-            let (next, _) = one_step(stepped);
-            stepped = next;
-            if stepped.record().earliest_stamp() <= SimTime::from_ns(stamp) {
-                late = Some(stepped.record().revision());
-            }
-        }
-        let arrival = late.expect("a head before the input");
-        let run = |core: &TracesItsTickets, known: bool| {
-            let mut session = if known {
-                case.admit(core, &store)
-            } else {
-                case.admit_withheld(core, &store)
-            }
-            .expect("admitted");
-            let mut rows = Vec::new();
-            while session.record().accepted().time() < case.end() {
-                if !known && session.record().revision() == arrival {
-                    let event = case.events().expect("events").remove(0);
-                    let command = Digest::of_canonical(b"a command");
-                    let input = AuthorizedInput::from_command_receipt(command, event);
-                    session.enqueue(input).expect("it can still arrive");
-                }
-                let (next, _) = one_step(session);
-                session = next;
-                rows.push((session.record().accepted().time(), session.record().seal()));
-            }
-            (rows, session.record().digests())
-        };
-        let (known_core, late_core) = (core(), core());
-        assert_eq!(run(&known_core, true), run(&late_core, false));
-        assert_eq!(*known_core.trace.borrow(), *late_core.trace.borrow());
-        let trace = known_core.trace.borrow();
-        let attempts = trace.iter().map(|ticket| ticket.2).filter(|&attempt| attempt > 0);
-        refusals += attempts.count();
-    }
-    assert!(
-        refusals > 0,
-        "no ticket was refused, so this test pressed nothing"
-    );
-}
-
-/// The step into a firing is a landing, so its head is where a resume has the most to lose, and no spacing of
-/// `resume_every` is what picks it here.
-#[test]
-fn the_resume_gate_presses_the_head_just_before_a_firing() {
-    let store = MemoryStore::default();
-    let case = ChanceCase::ectopy().expect("a body").delivering(Vec::new());
-    let honest = reference(SECOND);
-    let mut session = case.admit(&honest, &store).expect("admitted");
-    let head = loop {
-        let head = session.record().accepted().time();
-        let (next, receipt) = one_step(session);
-        session = next;
-        if !receipt.fired().is_empty() {
-            break head;
-        }
-    };
-    assert!(head > at(1), "the gate's first revisions would pick this head");
-    let clock = clock();
-    let fine = || reference(SECOND / 4);
-    let plan = ReplayPlan {
-        resume_every: u64::MAX,
-        ..plan(&clock, &fine)
-    };
-    let cores = move || LosesItsWayIfResumedAt {
-        inner: reference(SECOND),
-        head,
-        first: Cell::new(true),
-    };
-    let failure = replay_gate(ReplayGate::Resume, &case, &cores, &plan);
-    assert!(
-        matches!(failure, Err(ReplayFailure::Faulted { .. })),
-        "{failure:?}"
-    );
-}
-
-const HEADER: usize = 128;
-const RAW_DIGEST: core::ops::Range<usize> = 8..40;
-
-fn chance_fields(body: &CompiledBody) -> (usize, usize, usize) {
-    let rows = body.rows();
-    let count = |wanted: fn(&RowKind) -> bool| rows.iter().filter(|row| wanted(&row.kind())).count();
-    let amounts = count(|kind| matches!(kind, RowKind::Amount { .. }));
-    let memory = count(|kind| matches!(kind, RowKind::Memory(_)));
-    let algebraic = rows.len() - amounts - memory;
-    let tag = 8 + "ng-contract image 1".len();
-    let lists = (8 + 16 * amounts) + (8 + 8 * memory) + (8 + 8 * algebraic);
-    let modes = HEADER + 8 + tag + 8 + lists + 8;
-    let ordinals = modes + 8 + 8;
-    (modes, ordinals, ordinals + 2 * 8)
-}
-
-/// The image closes on the bound first modes, and the fixture's one variable is its last word.
-fn bound_mode(saved: &Checkpoint) -> usize {
-    let bytes = saved.as_bytes();
-    let stated = bytes[HEADER..].first_chunk().expect("the image's length");
-    HEADER + u64::from_be_bytes(*stated) as usize
+        "before",
+        "s",
+    )?;
+    Ok((body, pkt))
 }
 
 fn resealed(mut bytes: Vec<u8>) -> Checkpoint {
@@ -1193,308 +240,6 @@ fn forged(saved: &Checkpoint, at: usize, value: u64) -> Checkpoint {
     resealed(bytes)
 }
 
-/// One ordinal gone and every length around it true, so only the list's length is wrong.
-fn short_of_an_ordinal(saved: &Checkpoint, ordinals: usize) -> Checkpoint {
-    let mut bytes = saved.as_bytes().to_vec();
-    bytes.drain(ordinals..ordinals + 8);
-    let mut lower = |at: usize| {
-        let stated = bytes[at..at + 8].first_chunk().expect("eight bytes");
-        let shorter = u64::from_be_bytes(*stated) - 8;
-        bytes[at..at + 8].copy_from_slice(&shorter.to_be_bytes());
-    };
-    lower(RAW_DIGEST.end);
-    lower(HEADER);
-    let count = ordinals - 8;
-    bytes[count..ordinals].copy_from_slice(&1_u64.to_be_bytes());
-    resealed(bytes)
-}
-
-#[test]
-fn a_head_after_a_firing_resumes_and_rewinds_exactly_and_refuses_forged_chance_state() {
-    let store = MemoryStore::default();
-    let case = ChanceCase::ectopy().expect("a body").delivering(Vec::new());
-    let (core, fresh) = (reference(SECOND), reference(SECOND));
-    let mut session = case.admit(&core, &store).expect("admitted");
-    loop {
-        let (next, receipt) = one_step(session);
-        session = next;
-        if !receipt.fired().is_empty() {
-            break;
-        }
-    }
-    let saved = session.checkpoint().expect("saved");
-    let identity = session.record().identity().clone();
-    let body = case.body();
-    let (modes, ordinals, flag) = chance_fields(body);
-    for (place, value, expected) in [
-        (modes, 99, CheckpointError::Malformed),
-        (modes, 1, CheckpointError::SealMismatch),
-        (ordinals, 55, CheckpointError::SealMismatch),
-        (flag, 0, CheckpointError::SealMismatch),
-        (flag, 2, CheckpointError::Malformed),
-    ] {
-        let refused = Session::resume(&forged(&saved, place, value), &identity, body, &fresh, &store);
-        assert_eq!(refused.err(), Some(expected), "at {place}, {value}");
-    }
-    let moved = forged(&saved, bound_mode(&saved), 0);
-    assert!(matches!(
-        Session::resume(&moved, &identity, body, &fresh, &store).err(),
-        Some(CheckpointError::HistoryAltered { .. })
-    ));
-    let short = short_of_an_ordinal(&saved, ordinals);
-    assert_eq!(
-        Session::resume(&short, &identity, body, &fresh, &store).err(),
-        Some(CheckpointError::Malformed)
-    );
-    let resumed = Session::resume(&saved, &identity, body, &fresh, &store).expect("resumed");
-    let (continued, receipt) = one_step(session);
-    let (resumed, on_resume) = one_step(resumed);
-    let branch = BranchId::new(Digest::of_canonical(b"a fork at a firing"));
-    let forked = continued.rewind(&saved, branch).expect("a fork");
-    let (forked, on_fork) = one_step(forked);
-    assert_eq!(continued.record().digests(), resumed.record().digests());
-    assert_eq!(continued.record().digests(), forked.record().digests());
-    assert!(receipt.after_breakpoint() && on_resume.after_breakpoint() && on_fork.after_breakpoint());
-}
-
-#[test]
-fn a_long_span_over_a_forcing_lands_its_events_and_never_crawls() {
-    let store = MemoryStore::default();
-    let case = ChanceCase::ectopy().expect("a body");
-    let core = reference(64 * SECOND);
-    let mut session = case.admit(&core, &store).expect("admitted");
-    let (mut steps, mut fired) = (0, 0);
-    while session.record().accepted().time() < case.end() {
-        let next = session.record().accepted().time().nanoseconds() + 1;
-        let (reached, events) = finished(session, SimTime::from_ns(next));
-        session = reached;
-        fired += events.len();
-        steps += 1;
-        assert!(
-            steps < 400,
-            "a run of 240 s at 64 s spans crawled at {steps} steps"
-        );
-    }
-    assert!(fired >= 8, "{fired} events in {steps} steps");
-}
-
-#[test]
-fn a_span_stops_at_a_forcings_knot() {
-    let store = MemoryStore::default();
-    let case = ChanceCase::ectopy().expect("a body");
-    let core = reference(1_000 * SECOND);
-    let mut session = case.admit(&core, &store).expect("admitted");
-    let mut longest = 0;
-    while session.record().accepted().time() < SimTime::from_ns(120 * SECOND) {
-        let from = session.record().accepted().time().nanoseconds();
-        let (reached, _) = finished(session, SimTime::from_ns(from + 1));
-        session = reached;
-        longest = longest.max(session.record().accepted().time().nanoseconds() - from);
-    }
-    assert!(longest <= 10 * SECOND, "a span of {longest} ns");
-}
-
-#[test]
-fn a_core_that_refuses_every_landing_faults_and_publishes_nothing_past_the_crossing() {
-    let store = MemoryStore::default();
-    let case = ChanceCase::ectopy().expect("a body");
-    let honest = events(&case, &reference(SECOND));
-    let core = RefusesEveryLanding {
-        inner: reference(SECOND),
-        interval_ns: SECOND,
-    };
-    let mut session = case.admit(&core, &store).expect("admitted");
-    let stopped = loop {
-        let mut attempt = session.step();
-        session = loop {
-            attempt = match attempt {
-                Step::Accepted(session, _) => break session,
-                Step::Refused(session) => session.retry(),
-                Step::Faulted(stopped) => {
-                    assert_eq!(stopped.fault().kind(), EngineFaultKind::NoAdmissibleStep);
-                    let head = stopped.record().accepted().time();
-                    assert!(head < honest[0].at());
-                    return;
-                }
-            };
-        };
-        if session.record().accepted().time() >= case.end() {
-            break session;
-        }
-    };
-    panic!("{:?}", stopped.record().accepted().time());
-}
-
-#[test]
-fn a_refused_landing_trial_retries_at_a_halved_span_and_loses_nothing() {
-    let case = ChanceCase::ectopy().expect("a body");
-    let core = RefusesItsFirstTrial {
-        inner: reference(SECOND),
-        interval_ns: SECOND,
-        seen: Cell::new(None),
-    };
-    let events = events(&case, &core);
-    let honest = self::events(&case, &reference(SECOND));
-    assert_eq!(events.len(), honest.len());
-    for (a, b) in events.iter().zip(&honest) {
-        assert_eq!((a.stream(), a.ordinal()), (b.stream(), b.ordinal()));
-        assert!(a.at().nanoseconds().abs_diff(b.at().nanoseconds()) <= EVENT_TOLERANCE_NS);
-    }
-}
-
-#[test]
-fn a_core_that_keeps_its_history_across_a_firing_is_a_method_mismatch() {
-    let store = MemoryStore::default();
-    // No delivery, so a firing is the only breakpoint that can catch it.
-    let case = ChanceCase::ectopy().expect("a body").delivering(Vec::new());
-    let core = KeepsItsHistoryAcrossAFiring { interval_ns: SECOND };
-    let mut session = case.admit(&core, &store).expect("admitted");
-    let fault = loop {
-        let mut attempt = session.step();
-        session = loop {
-            attempt = match attempt {
-                Step::Accepted(session, _) => break session,
-                Step::Refused(session) => session.retry(),
-                Step::Faulted(stopped) => {
-                    assert_eq!(stopped.fault().kind(), EngineFaultKind::MethodMismatch);
-                    return;
-                }
-            };
-        };
-        if session.record().accepted().time() >= case.end() {
-            break session.record().revision();
-        }
-    };
-    panic!("{fault}");
-}
-
-#[test]
-fn a_firing_is_a_breakpoint_a_fresh_session_reaches_from_sealed_state() {
-    let store = MemoryStore::default();
-    let case = ChanceCase::ectopy().expect("a body").delivering(Vec::new());
-    let core = reference(SECOND);
-    let session = case.admit(&core, &store).expect("admitted");
-    let (session, fired) = finished(session, at(1));
-    let first = events(&case, &core)[0];
-    assert!(fired.is_empty(), "no event yet");
-    let mut session = session;
-    let mut last = None;
-    while session.record().accepted().time() < first.at() {
-        let mut attempt = session.step();
-        session = loop {
-            attempt = match attempt {
-                Step::Accepted(session, receipt) => {
-                    last = Some(receipt);
-                    break session;
-                }
-                Step::Refused(session) => session.retry(),
-                Step::Faulted(stopped) => panic!("{:?}", stopped.fault()),
-            };
-        };
-    }
-    assert_eq!(last.expect("a step").fired()[0].at(), first.at());
-    let Step::Accepted(session, receipt) = session.step() else {
-        panic!("the step after a firing");
-    };
-    assert!(receipt.after_breakpoint());
-    let Step::Accepted(_, receipt) = session.step() else {
-        panic!("the step after that");
-    };
-    assert!(!receipt.after_breakpoint(), "one firing is one breakpoint");
-}
-
-#[test]
-fn a_refusal_discards_the_reset_the_advance_and_the_mode_together() {
-    let store = MemoryStore::default();
-    let case = ChanceCase::ectopy().expect("a body");
-    let core = RefusesItsFirstTrial {
-        inner: reference(SECOND),
-        interval_ns: SECOND,
-        seen: Cell::new(None),
-    };
-    let mut session = case.admit(&core, &store).expect("admitted");
-    loop {
-        let before = session.record().digests();
-        match session.step() {
-            Step::Accepted(next, _) => session = next,
-            Step::Refused(refused) => {
-                assert_eq!(refused.record().digests(), before);
-                return;
-            }
-            Step::Faulted(stopped) => panic!("{:?}", stopped.fault()),
-        }
-    }
-}
-
-#[test]
-fn a_forcing_period_the_clock_cannot_hold_is_refused_at_binding() {
-    let (body, _) = holds_a_forcing().expect("a body");
-    let key = ParameterKey::new("fixture.period");
-    for seconds in [1.5e-9, 1e-12, 1e100, 0.1 + 0.2] {
-        let mut packet = ParameterPacket::<SyntheticFixture>::new();
-        let note = "synthetic";
-        let scale = Measure::<Dimensionless>::new(3.0).expect("finite");
-        packet
-            .synthetic(ParameterKey::new("fixture.scale"), Binding::Body, scale, note)
-            .expect("one entry");
-        let amplitude = Measure::<Dimensionless>::new(0.5).expect("finite");
-        packet
-            .synthetic(
-                ParameterKey::new("fixture.amplitude"),
-                Binding::Body,
-                amplitude,
-                note,
-            )
-            .expect("one entry");
-        let period = Measure::<Time>::new(seconds).expect("finite");
-        packet
-            .synthetic(key, Binding::Body, period, note)
-            .expect("one entry");
-        assert_eq!(
-            body.bind(packet).err(),
-            Some(AdmissionError::ForcingPeriod { key }),
-            "{seconds}"
-        );
-    }
-}
-
-#[test]
-fn a_forcing_period_the_clock_cannot_hold_is_malformed_under_a_good_digest() {
-    let store = MemoryStore::default();
-    let case = ChanceCase::ectopy().expect("a body");
-    let core = reference(SECOND);
-    let session = case.admit(&core, &store).expect("admitted");
-    let saved = session.checkpoint().expect("saved");
-    let identity = session.record().identity().clone();
-    let held = 10.0_f64.to_bits().to_be_bytes();
-    let bytes = saved.as_bytes();
-    let at = (0..bytes.len() - 8)
-        .find(|&at| bytes[at..at + 8] == held)
-        .expect("the bound period");
-    for seconds in [1.5e-9_f64, 0.0, 1e100] {
-        let forged = forged(&saved, at, seconds.to_bits());
-        assert_eq!(
-            Session::resume(&forged, &identity, case.body(), &core, &store).err(),
-            Some(CheckpointError::Malformed),
-            "{seconds}"
-        );
-    }
-}
-
-#[test]
-fn every_replay_gate_passes_with_a_stream_and_a_forcing_on() {
-    let case = ChanceCase::ectopy().expect("a body");
-    let clock = clock();
-    let fine = || reference(SECOND / 4);
-    let plan = plan(&clock, &fine);
-    let evidence = replay_gates(&case, &|| reference(SECOND), &plan).expect("every gate");
-    assert!(!evidence.of(ReplayGate::Resume).fired().is_empty());
-    let watched = evidence.of(ReplayGate::NonPerturbation);
-    assert_eq!(watched.gate(), ReplayGate::NonPerturbation);
-    assert!(!watched.fired().is_empty());
-    assert_eq!(watched.observed().len(), 2);
-}
-
 struct Random(u64);
 impl Random {
     fn below(&mut self, limit: u64) -> u64 {
@@ -1505,338 +250,1202 @@ impl Random {
     }
 }
 
-fn random_case(random: &mut Random, case: ChanceCase) -> ChanceCase {
+fn late_inputs_match(case_fn: fn() -> Result<ChanceCase, AdmissionError>) {
     let names: [&'static [u8]; 3] = [b"a", b"b", b"c"];
-    let deliveries = (0..1 + random.below(3))
-        .map(|name| {
-            let from = SECOND + random.below(40 * SECOND);
-            let to = from + (1 + random.below(30)) * SECOND;
-            Delivery {
-                id: names[name as usize],
-                from: SimTime::from_ns(from),
-                to: SimTime::from_ns(to),
-                amount: Measure::new((10 * (1 + from % 50)) as f64).expect("finite"),
-            }
-        })
-        .collect();
-    let words = [random.below(1 << 40), random.below(1 << 40), 3, 4];
-    case.delivering(deliveries).seeded(Seed::new(words)).until(at(60))
-}
-
-#[test]
-fn late_inputs_match_the_known_timeline_with_a_guard_among_them() {
-    late_inputs_match(ChanceCase::ectopy);
-}
-
-#[test]
-fn late_inputs_match_the_known_timeline_when_an_input_moves_a_crossing() {
-    late_inputs_match(ChanceCase::fed);
-}
-
-#[test]
-fn a_delivery_moves_when_a_fed_hazard_crosses() {
-    let store = MemoryStore::default();
-    let events = |case: ChanceCase| {
-        let case = case.until(at(120));
-        let core = reference(SECOND);
-        let mut session = case.admit(&core, &store).expect("admitted");
-        let mut fired = Vec::new();
-        while session.record().accepted().time() < case.end() {
-            let next = session.record().accepted().time().nanoseconds() + 1;
-            let (reached, events) = finished(session, SimTime::from_ns(next));
-            session = reached;
-            fired.extend(events.iter().map(Fired::at));
-        }
-        fired
-    };
-    let quiet = events(ChanceCase::fed().expect("a body").delivering(Vec::new()));
-    let fed = events(ChanceCase::fed().expect("a body"));
-    assert_ne!(quiet, fed);
-}
-
-fn late_inputs_match(case: fn() -> Result<ChanceCase, AdmissionError>) {
-    let mut random = Random(0x9E37_79B9_7F4A_7C15);
-    let (mut same, mut said_nothing) = (0, 0);
+    let mut rng = Random(0x9E37_79B9_7F4A_7C15);
+    let (mut same, mut quiet) = (0, 0);
     for round in 0..120 {
-        let case = random_case(&mut random, case().expect("a body"));
-        let interval_ns = (1 + random.below(40)) * SECOND / 2;
-        let salt = random.below(u64::MAX);
-        let clock = clock();
+        let deliveries = (0..1 + rng.below(3))
+            .map(|n| {
+                let fr = SECOND + rng.below(40 * SECOND);
+                let to = fr + (1 + rng.below(30)) * SECOND;
+                Delivery {
+                    id: names[n as usize],
+                    from: SimTime::from_ns(fr),
+                    to: SimTime::from_ns(to),
+                    amount: Measure::new((10 * (1 + fr % 50)) as f64).unwrap(),
+                }
+            })
+            .collect();
+        let case = case_fn()
+            .unwrap()
+            .delivering(deliveries)
+            .seeded(Seed::new([rng.below(1 << 40), rng.below(1 << 40), 3, 4]))
+            .until(at(60));
+        let iv = (1 + rng.below(40)) * SECOND / 2;
+        let salt = rng.below(u64::MAX);
+        let clk = clock();
         let fine = || reference(SECOND);
-        let plan = plan(&clock, &fine);
+        let pl = plan(&clk, &fine);
         let tone = case.tone_slot();
-        let honest = move || reference(interval_ns);
+        let honest = move || reference(iv);
         let refusing = move || RefusesByHash {
-            inner: reference(interval_ns),
+            inner: reference(iv),
             salt,
         };
         let jagged = move || DrawsPerStep {
-            interval_ns,
+            interval_ns: iv,
             tone,
             reach: 1.5,
         };
-        let cores: [&dyn CoreFactory; 3] = [&honest, &refusing, &jagged];
-        let cores = cores[round % 3];
-        match replay_gate(ReplayGate::LateAdmission, &case, cores, &plan) {
+        let factories: [&dyn CoreFactory; 3] = [&honest, &refusing, &jagged];
+        match replay_gate(ReplayGate::LateAdmission, &case, factories[round % 3], &pl) {
             Ok(_) => same += 1,
             Err(
                 ReplayFailure::NoLateBoundary { .. }
                 | ReplayFailure::Faulted { .. }
                 | ReplayFailure::MissingEvidence { .. },
-            ) => said_nothing += 1,
-            Err(failure) => panic!("round {round}: {failure:?}"),
+            ) => quiet += 1,
+            Err(e) => panic!("round {round}: {e:?}"),
         }
     }
-    assert!(same > 60, "{same} compared and {said_nothing} said nothing");
+    assert!(same > 60 && same + quiet == 120);
 }
 
-/// No run writes a posture past straight up or a leg share with no descriptor, so a resume refuses the bytes.
 #[test]
-fn a_posture_no_run_writes_is_malformed() {
+fn a_core_that_draws_per_evaluation_fails_the_extra_evaluation_gate() {
+    let case = ChanceCase::ectopy().unwrap();
+    let tone = case.tone_slot();
+    let clk = clock();
+    let fine = || reference(SECOND / 4);
+    let cores = move || DrawsPerEvaluation {
+        interval_ns: SECOND,
+        tone,
+        reach: 0.5,
+        solves: Cell::new(0),
+    };
+    assert!(matches!(
+        replay_gate(ReplayGate::ExtraEvaluation, &case, &cores, &plan(&clk, &fine)),
+        Err(ReplayFailure::Diverged {
+            gate: ReplayGate::ExtraEvaluation,
+            ..
+        })
+    ));
+}
+
+#[test]
+fn a_core_that_draws_per_step_passes_every_bit_gate_and_fails_the_step_policy_gate() {
+    let case = ChanceCase::ectopy().unwrap();
+    let tone = case.tone_slot();
+    let clk = clock();
+    let fine = || reference(SECOND / 4);
+    let pl = plan(&clk, &fine);
+    let cores = move || DrawsPerStep {
+        interval_ns: SECOND / 4,
+        tone,
+        reach: 1.5,
+    };
+    for g in [
+        ReplayGate::Pace,
+        ReplayGate::Resume,
+        ReplayGate::LateAdmission,
+        ReplayGate::Rewind,
+        ReplayGate::ExtraEvaluation,
+        ReplayGate::NonPerturbation,
+    ] {
+        assert!(replay_gate(g, &case, &cores, &pl).is_ok());
+    }
+    assert!(matches!(
+        replay_gate(ReplayGate::StepPolicy, &case, &cores, &pl),
+        Err(ReplayFailure::EventMoved { .. })
+    ));
+}
+
+#[test]
+fn a_core_that_delays_every_event_alike_fails_against_a_reference_policy() {
+    let case = ChanceCase::ectopy().unwrap();
+    let tone = case.tone_slot();
+    let clk = clock();
+    let delayed = move |iv| DelaysEveryEvent {
+        interval_ns: iv,
+        tone,
+        by: 0.5,
+        from: at(0),
+    };
+    let sec = move || delayed(SECOND / 16);
+    let pl = plan(&clk, &sec);
+    assert!(matches!(
+        replay_gate(ReplayGate::StepPolicy, &case, &move || delayed(SECOND / 4), &pl),
+        Err(ReplayFailure::EventMoved { .. })
+    ));
+    assert!(matches!(
+        replay_gate(ReplayGate::StepPolicy, &case, &|| reference(SECOND), &pl),
+        Err(ReplayFailure::EventMoved { .. })
+    ));
+}
+
+#[test]
+fn a_core_that_refuses_every_landing_faults_and_publishes_nothing_past_the_crossing() {
     let store = MemoryStore::default();
-    let case = ChanceCase::ectopy().expect("a body");
-    let core = reference(SECOND);
-    let mut session = case.admit(&core, &store).expect("admitted");
-    let posture = Posture::new(Measure::new(0.75).expect("finite"), Legs::SeatedDependent).expect("in range");
-    let id = InputId::new(Digest::of_canonical(b"sit"));
-    let event = BoundaryEvent::new(id, at(200), BoundaryInput::Posture(posture));
-    let command = Digest::of_canonical(b"a command");
-    session
-        .enqueue(AuthorizedInput::from_command_receipt(command, event))
-        .expect("admitted");
-    let saved = session.checkpoint().expect("saved");
-    let identity = session.record().identity().clone();
-    let resumed = Session::resume(&saved, &identity, case.body(), &core, &store);
-    assert!(resumed.is_ok(), "the bytes a run writes read back");
-    let bytes = saved.as_bytes();
-    let wanted = 0.75_f64.to_bits().to_be_bytes();
-    let trunk = (128..bytes.len() - 8)
-        .rev()
-        .find(|&at| bytes[at..at + 8] == wanted);
-    let trunk = trunk.expect("the posture's bytes");
-    // The trunk, then the end no posture has, then the legs' share.
-    for (place, bad) in [(trunk, 1.5_f64), (trunk + 16, 0.25)] {
-        let mut forged = bytes.to_vec();
-        forged[place..place + 8].copy_from_slice(&bad.to_bits().to_be_bytes());
-        let refused = Session::resume(&resealed(forged), &identity, case.body(), &core, &store);
-        assert_eq!(refused.err(), Some(CheckpointError::Malformed), "at {place}");
+    let case = ChanceCase::ectopy().unwrap();
+    let honest = events(&case, &reference(SECOND));
+    let core = RefusesEveryLanding {
+        inner: reference(SECOND),
+        interval_ns: SECOND,
+    };
+    let mut s = case.admit(&core, &store).unwrap();
+    loop {
+        let mut att = s.step();
+        s = loop {
+            att = match att {
+                Step::Accepted(nx, _) => break nx,
+                Step::Refused(rf) => rf.retry(),
+                Step::Faulted(st) => {
+                    assert_eq!(st.fault().kind(), EngineFaultKind::NoAdmissibleStep);
+                    assert!(st.record().accepted().time() < honest[0].at());
+                    return;
+                }
+            };
+        };
+        assert!(s.record().accepted().time() < case.end());
     }
 }
 
-fn two_vessels() -> Result<Schema, AdmissionError> {
-    let origin = || -> Result<Position, AdmissionError> {
-        Ok(Position::new(
-            Measure::new(0.0)?,
-            Measure::new(0.0)?,
-            Measure::new(0.0)?,
-        ))
-    };
-    let mut map = AnatomyBuilder::new();
-    let root = map.site::<TissueSite>("body", origin()?);
-    let a = map.site::<VesselSegment>("a", origin()?);
-    let b = map.site::<VesselSegment>("b", origin()?);
-    map.contain(root.id(), a.id());
-    map.contain(root.id(), b.id());
-    map.connect(Network::Vascular, a.id(), b.id());
-    Schema::new(map.finish()?)
-}
-
-fn holds_a_forcing() -> Result<(CompiledBody, RowId), AdmissionError> {
-    let body = assemble(two_vessels()?, |mut body| {
-        let (mut laws, ports) = body.cardiovascular()?.parts();
-        let route = ports.circulation(&mut laws);
-        let wave = RateClass::new(RateBand::Wave, 3_600_000_000_000)?;
-        let flow = laws.edge_kernel(|mut k| {
-            let zero = k.zero::<Rate<Water>>();
-            k.finish(zero, laws.every_mode(), wave)
-        });
-        laws.transfer_along(&route, flow);
-        let scale = laws.parameter(ParameterKey::new("fixture.scale"), Admissible::finite());
-        let wobble = laws.forcing(
-            "wobble",
-            ParameterKey::new("fixture.period"),
-            ParameterKey::new("fixture.amplitude"),
-        );
-        let held = laws.algebraic::<Dimensionless>("held", Admissible::finite());
-        let closure = laws.kernel(|mut k| {
-            let seen = k.algebraic(&held);
-            let scale = k.parameter(&scale);
-            let factor = k.forcing(&wobble);
-            let target = k.scale(scale, factor);
-            let residual = k.subtract(seen, target);
-            k.finish(residual, laws.every_mode(), wave)
-        });
-        laws.residual(&held, closure);
-        body.add(laws.finish());
-        body.compile()
-    })?;
-    let row = (body.rows().iter())
-        .find(|row| matches!(row.kind(), RowKind::Algebraic(_)))
-        .map(Row::id)
-        .expect("the slot");
-    Ok((body, row))
+#[test]
+fn a_core_that_keeps_its_history_across_a_firing_is_a_method_mismatch() {
+    let store = MemoryStore::default();
+    let case = ChanceCase::ectopy().unwrap().delivering(Vec::new());
+    let cr_kh = KeepsItsHistoryAcrossAFiring { interval_ns: SECOND };
+    let mut s = case.admit(&cr_kh, &store).unwrap();
+    loop {
+        let mut att = s.step();
+        s = loop {
+            att = match att {
+                Step::Accepted(nx, _) => break nx,
+                Step::Refused(rf) => rf.retry(),
+                Step::Faulted(st) => {
+                    assert_eq!(st.fault().kind(), EngineFaultKind::MethodMismatch);
+                    return;
+                }
+            };
+        };
+        assert!(s.record().accepted().time() < case.end());
+    }
 }
 
 #[test]
-fn a_dry_verify_fires_nothing_and_shows_no_threshold() {
-    let case = ChanceCase::ectopy().expect("a body");
-    let core = VerifiesDry {
+fn stream_ordinals_draws_resets_and_excursions_tables() -> Result<(), InitializationFailure> {
+    let store = MemoryStore::default();
+    let (cr1, cr_q) = (reference(SECOND), reference(SECOND / 4));
+    let ectopy = ChanceCase::ectopy().unwrap();
+    let fired = events(&ectopy, &cr1);
+    let ords = |l: &str| {
+        fired
+            .iter()
+            .filter(|e| e.stream().local == l)
+            .map(Fired::ordinal)
+            .collect::<Vec<_>>()
+    };
+    let (on_o, ret_o) = (ords(ONSET), ords(RETURN));
+    assert!(
+        on_o.len() >= 2
+            && on_o == (0..on_o.len() as u64).collect::<Vec<_>>()
+            && ret_o == (0..ret_o.len() as u64).collect::<Vec<_>>()
+    );
+    let mut draws: Vec<_> = fired.iter().map(|e| e.threshold().bits()).collect();
+    let n_dr = draws.len();
+    draws.sort_unstable();
+    draws.dedup();
+    assert!(n_dr >= 4 && draws.len() == n_dr);
+
+    let (on_r, ret_r) = (row(&ectopy, ONSET_INTEGRAL), row(&ectopy, RETURN_INTEGRAL));
+    let mut s = ectopy.admit(&cr1, &store).unwrap();
+    let mut idle = ret_r;
+    let (mut moved, mut held_cnt) = (0, 0);
+    while s.record().accepted().time() < ectopy.end() {
+        let b4 = s.record().accepted().value(idle).bits();
+        let (nx, r) = one_step(s);
+        s = nx;
+        match r.fired().first() {
+            None => {
+                assert_eq!(s.record().accepted().value(idle).bits(), b4);
+                held_cnt += 1;
+            }
+            Some(ev) => {
+                idle = if ev.entered().value == "sinus" {
+                    ret_r
+                } else {
+                    on_r
+                };
+                moved += 1;
+            }
+        }
+    }
+    assert!(moved >= 2 && held_cnt >= 20);
+
+    let rc24 = ChanceCase::racing().unwrap().until(at(2_400));
+    let is_overdue = |p: &[Fired]| {
+        p[0].entered().value == "sinus"
+            && p[1].stream().local == SECOND_STREAM
+            && p[1].at().nanoseconds() - p[0].at().nanoseconds() <= MILLISECOND
+    };
+    assert!(events(&rc24, &reference(SECOND)).windows(2).any(is_overdue));
+
+    let rc_quiet = ChanceCase::racing()
+        .unwrap()
+        .delivering(Vec::new())
+        .until(at(2_400));
+    let mut sr = rc_quiet.admit(&cr1, &store).unwrap();
+    let mut rfired = Vec::new();
+    while sr.record().accepted().time() < rc_quiet.end() {
+        let b4 = sr.record().accepted().time().nanoseconds();
+        let (nx, r) = one_step(sr);
+        sr = nx;
+        if r.fired().is_empty() {
+            assert_eq!(sr.record().accepted().time().nanoseconds() - b4, SECOND);
+        }
+        rfired.extend_from_slice(r.fired());
+    }
+    assert!(rfired.windows(2).any(is_overdue));
+
+    let ec_f = events(
+        &ChanceCase::echoing().unwrap().until(at(2_400)),
+        &reference(SECOND),
+    );
+    let mut echoes = 0;
+    for p in ec_f.windows(2) {
+        let dt = p[1].at().nanoseconds() - p[0].at().nanoseconds();
+        if p[0].stream().local == ONSET && p[1].stream().local == SECOND_STREAM && dt <= MILLISECOND {
+            assert!(dt > 0);
+            echoes += 1;
+        }
+    }
+    assert!(echoes > 0);
+
+    let (ln_b, ln_p) = reads_a_reset(Reads::LogarithmOfTheIntegral)?;
+    let mut sln = admit_fixture(&ln_b, ln_p, BoundaryPort::new(Vec::new())?, &cr1, &store)?;
+    'ln_loop: loop {
+        let mut att = sln.step();
+        sln = loop {
+            att = match att {
+                Step::Accepted(nx, r) => {
+                    assert!(r.fired().is_empty());
+                    break nx;
+                }
+                Step::Refused(rf) => rf.retry(),
+                Step::Faulted(st) => {
+                    assert_eq!(st.fault().kind(), EngineFaultKind::NoAdmissibleStep);
+                    let Some(NumericalRefusal::TrialDomain { source }) = st.fault().last_refusal() else {
+                        panic!()
+                    };
+                    assert_eq!(
+                        ln_b.refusal_sources()[source.index()],
+                        RefusalSource::LogarithmArgument { law: PROBE }
+                    );
+                    break 'ln_loop;
+                }
+            };
+        };
+    }
+
+    let first_exc = |rds: Reads| -> Result<(ValidityExcursion, Fired), InitializationFailure> {
+        let (b, p) = reads_a_reset(rds)?;
+        let mut sx = admit_fixture(&b, p, BoundaryPort::new(Vec::new())?, &cr1, &store)?;
+        loop {
+            let (nx, r) = one_step(sx);
+            sx = nx;
+            let Some(ev) = r.fired().first() else {
+                assert!(r.excursions().is_empty());
+                continue;
+            };
+            let exc = r.excursions().first().unwrap();
+            assert_eq!(
+                (exc.law(), exc.side(), exc.at()),
+                (PROBE, ExcursionSide::Below, ev.at())
+            );
+            return Ok((*exc, *ev));
+        }
+    };
+    assert_eq!(
+        first_exc(Reads::TheIntegral)?.0.value().bits(),
+        Compensated::ZERO.bits()
+    );
+    let (dr_exc, dr_ev) = first_exc(Reads::TheDraw)?;
+    assert!(
+        (f64::from_bits(dr_exc.value().bits()[0]) - exp(-f64::from_bits(dr_ev.threshold().bits()[0]))).abs()
+            > 1e-9
+    );
+
+    let (cl_b, cl_p) = reads_a_reset(Reads::TheClimb)?;
+    let mut scl = admit_fixture(&cl_b, cl_p, BoundaryPort::new(Vec::new())?, &cr1, &store)?;
+    loop {
+        let (nx, r) = one_step(scl);
+        scl = nx;
+        if let Some(ev) = r.fired().first() {
+            let [exc] = r.excursions() else { panic!() };
+            assert_eq!(
+                (exc.law(), exc.side(), exc.at()),
+                (PROBE, ExcursionSide::Above, ev.at())
+            );
+            assert!(ev.threshold().at_most(exc.value()));
+            break;
+        }
+    }
+
+    let rlx = ChanceCase::relaxing().unwrap();
+    let rlx_i = row(&rlx, ONSET_INTEGRAL);
+    let mut srlx = rlx.admit(&cr_q, &store).unwrap();
+    let (mut last_v, mut flat_cnt) = (Compensated::ZERO, 0);
+    while srlx.record().accepted().time() < rlx.end() {
+        let (nx, r) = one_step(srlx);
+        srlx = nx;
+        let now = srlx.record().accepted().value(rlx_i);
+        if r.fired().is_empty() {
+            assert!(last_v.at_most(now));
+            flat_cnt += u32::from(now.bits() == last_v.bits() && now.bits() != Compensated::ZERO.bits());
+        }
+        last_v = now;
+    }
+    assert!(flat_cnt > 0);
+
+    let mut s_lim = ectopy.admit(&cr1, &store).unwrap();
+    loop {
+        let (nx, r) = one_step(s_lim);
+        s_lim = nx;
+        if !r.fired().is_empty() {
+            let acc = s_lim.record().accepted();
+            assert_eq!(acc.value(on_r).bits(), Compensated::ZERO.bits());
+            assert!(
+                !acc.last_segment()
+                    .sample(on_r, acc.time())
+                    .unwrap()
+                    .at_most(Compensated::ZERO)
+            );
+            break;
+        }
+    }
+
+    let mut raced_cnt = 0;
+    for sd in 0..64 {
+        let c = ChanceCase::racing()
+            .unwrap()
+            .delivering(Vec::new())
+            .seeded(Seed::new([sd, 1, 2, 3]))
+            .until(at(120));
+        let coarse = reference(16 * SECOND).with_floor(NonZeroU64::new(300 * SECOND).unwrap());
+        let Some(loser) = events(&c, &reference(SECOND))
+            .into_iter()
+            .find(|e| e.stream().local == SECOND_STREAM)
+        else {
+            continue;
+        };
+        if loser.ordinal() != 0 {
+            continue;
+        }
+        let sec_r = row(&c, SECOND_INTEGRAL);
+        let mut sc = c.admit(&coarse, &store).unwrap();
+        let mut lost = false;
+        while sc.record().accepted().time() < c.end() {
+            let (nx, r) = one_step(sc);
+            sc = nx;
+            assert!(r.fired().len() <= 1);
+            let Some(ev) = r.fired().first() else { continue };
+            if lost && ev.stream().local == SECOND_STREAM {
+                assert_eq!(
+                    (ev.ordinal(), ev.threshold().bits()),
+                    (0, loser.threshold().bits())
+                );
+                raced_cnt += 1;
+                break;
+            }
+            lost = lost
+                || (ev.stream().local == ONSET
+                    && loser.threshold().at_most(sc.record().accepted().value(sec_r)));
+            if !lost {
+                break;
+            }
+        }
+    }
+    assert!(raced_cnt > 0);
+
+    let mut fence_found = 0;
+    for sd in 0..400 {
+        let base = ChanceCase::ectopy().unwrap();
+        let tone = base.tone_slot();
+        let stp = at(5 + sd % 40);
+        let d = Delivery {
+            id: b"in",
+            from: stp,
+            to: at(100),
+            amount: Measure::new(10.0).unwrap(),
+        };
+        let c = base.delivering(vec![d]).seeded(Seed::new([sd, 1, 2, 3]));
+        let cr_dps = DrawsPerStep {
+            interval_ns: 8 * SECOND,
+            tone,
+            reach: 1.5,
+        };
+        let mut sf = c.admit(&cr_dps, &store).unwrap();
+        while sf.record().accepted().time() < stp {
+            let (nx, r) = one_step(sf);
+            sf = nx;
+            let (hd, earl) = (sf.record().accepted().time(), sf.record().earliest_stamp());
+            if hd < stp && earl == stp {
+                assert!(!r.fired().is_empty());
+                fence_found += 1;
+                let late = BoundaryEvent::new(
+                    InputId::new(Digest::of_canonical(b"b")),
+                    SimTime::from_ns(hd.nanoseconds() + 1),
+                    BoundaryInput::Water(WaterDelivery {
+                        boundary: "exterior",
+                        amount: Measure::new(1.0).unwrap(),
+                        ends: at(100),
+                    }),
+                );
+                assert!(matches!(
+                    sf.enqueue(AuthorizedInput::from_command_receipt(
+                        Digest::of_canonical(b"c"),
+                        late
+                    )),
+                    Err(AdmissionError::EventBeforeFence { .. })
+                ));
+                break;
+            }
+        }
+    }
+    assert!(fence_found > 0);
+
+    let (land64, fine8) = (
+        events(&ectopy, &reference(64 * SECOND)),
+        events(&ectopy, &reference(SECOND / 8)),
+    );
+    assert!(!land64.is_empty());
+    for (a, b) in land64.iter().zip(&fine8) {
+        assert_eq!((a.stream(), a.ordinal()), (b.stream(), b.ordinal()));
+        assert_ne!(a.at().nanoseconds() % (64 * SECOND), 0);
+    }
+
+    let mut cmp_ev = 0;
+    for w in 0..24 {
+        let sd = Seed::new([w, 5, 6, 7]);
+        let (lone, sh) = (
+            events(&ChanceCase::ectopy().unwrap().seeded(sd), &reference(SECOND)),
+            events(&ChanceCase::ectopy_and_bystander().unwrap().seeded(sd), &cr1),
+        );
+        let upto = sh
+            .iter()
+            .position(|e| e.stream().local == "bystander-stream")
+            .unwrap_or(sh.len());
+        assert_eq!(lone[..upto], sh[..upto]);
+        cmp_ev += upto;
+    }
+    assert!(cmp_ev >= 24);
+
+    let rlx_w = ChanceCase::relaxing_within(ValidityRange::new(
+        Measure::new(0.0)?,
+        Measure::new(1.0)?,
+        Basis::Fixture("s"),
+    )?)?;
+    let mut srw = rlx_w.admit(&cr_q, &store)?;
+    let mut below = 0;
+    while srw.record().accepted().time() < rlx_w.end() {
+        let (nx, r) = one_step(srw);
+        srw = nx;
+        below += r
+            .excursions()
+            .iter()
+            .filter(|e| e.side() == ExcursionSide::Below)
+            .count();
+    }
+    assert!(below > 0);
+
+    for cf in [ChanceCase::ectopy, ChanceCase::relaxing] {
+        let dc = DifferencesItsJacobian {
+            inner: reference(SECOND / 4),
+            compared: Cell::new(0),
+        };
+        assert!(events(&cf()?, &dc).len() >= 2 && dc.compared.get() > 100);
+    }
+
+    let mut sdg = ectopy.admit(&cr1, &store)?;
+    let dg0 = sdg.record().digests();
+    let mut fc = 0;
+    while fc < 2 {
+        let (nx, r) = one_step(sdg);
+        sdg = nx;
+        fc += r.fired().len();
+        if fc == 1 {
+            assert_ne!(sdg.record().digests().modes, dg0.modes);
+        }
+    }
+    assert!(sdg.record().digests().modes == dg0.modes && sdg.record().digests().streams != dg0.streams);
+
+    let (lone12, sh12) = (
+        events(&ChanceCase::ectopy()?.until(at(1_200)), &reference(SECOND)),
+        events(&ChanceCase::racing()?.until(at(1_200)), &reference(SECOND)),
+    );
+    let mut dr_cmp = 0;
+    for ev in sh12.iter().filter(|e| e.stream().local != SECOND_STREAM) {
+        if let Some(kn) = lone12
+            .iter()
+            .find(|k| k.stream() == ev.stream() && k.ordinal() == ev.ordinal())
+        {
+            assert_eq!(kn.threshold().bits(), ev.threshold().bits());
+            dr_cmp += 1;
+        }
+    }
+    assert!(dr_cmp >= 4 && lone12 != sh12);
+    assert_ne!(
+        fired,
+        events(
+            &ChanceCase::ectopy()?.seeded(Seed::new([9, 9, 9, 9])),
+            &reference(SECOND)
+        )
+    );
+    Ok(())
+}
+
+#[test]
+fn chance_replay_gates_checkpoints_and_forcing_admission_tables() -> Result<(), InitializationFailure> {
+    let store = MemoryStore::default();
+    let (cr1, cr1000) = (reference(SECOND), reference(1_000 * SECOND));
+    let ectopy = ChanceCase::ectopy()?;
+    let tone = ectopy.tone_slot();
+    let clk = clock();
+    let fine = || reference(SECOND / 4);
+    let pl = plan(&clk, &fine);
+
+    let ev_ex = replay_gate(
+        ReplayGate::ExtraEvaluation,
+        &ectopy,
+        &|| CountsEvaluations {
+            inner: reference(SECOND),
+            evaluations: Cell::new(0),
+        },
+        &pl,
+    )
+    .unwrap();
+    assert!(!ev_ex.fired().is_empty() && ev_ex.runs()[0].streams == ev_ex.runs()[1].streams);
+
+    let ev_sp = replay_gate(ReplayGate::StepPolicy, &ectopy, &|| reference(SECOND), &pl).unwrap();
+    assert!(ev_sp.fired().len() >= 2 && ev_sp.tolerance_ns() == Some(EVENT_TOLERANCE_NS));
+
+    assert!(
+        replay_gates(
+            &ectopy,
+            &|| JittersItsSpan {
+                inner: reference(SECOND / 2),
+                spread_ns: SECOND / 4
+            },
+            &plan(&clock(), &fine)
+        )
+        .is_ok()
+    );
+
+    let last16 = events(&ectopy, &reference(SECOND / 16))
+        .last()
+        .unwrap()
+        .at()
+        .nanoseconds();
+    let stalled = ChanceCase::ectopy()?.until(SimTime::from_ns(last16 + 5 * SECOND));
+    assert!(matches!(
+        replay_gate(
+            ReplayGate::StepPolicy,
+            &stalled,
+            &move || DelaysEveryEvent {
+                interval_ns: SECOND / 8,
+                tone,
+                by: 1.0,
+                from: SimTime::from_ns(last16 - SECOND)
+            },
+            &pl
+        ),
+        Err(ReplayFailure::EventsDiffer { .. })
+    ));
+
+    let long_f = events(&ChanceCase::ectopy()?.until(at(2_400)), &reference(SECOND / 16));
+    let wait_p = long_f
+        .windows(2)
+        .find(|p| {
+            p[0].entered().value == "sinus"
+                && p[1].at().nanoseconds() - p[0].at().nanoseconds() >= 16 * SECOND
+        })
+        .unwrap();
+    let hurried = ChanceCase::ectopy()?.until(SimTime::from_ns(wait_p[1].at().nanoseconds() - 2 * SECOND));
+    let from_h = SimTime::from_ns(wait_p[0].at().nanoseconds() + SECOND);
+    assert!(matches!(
+        replay_gate(
+            ReplayGate::StepPolicy,
+            &hurried,
+            &move || DelaysEveryEvent {
+                interval_ns: SECOND / 8,
+                tone,
+                by: -1.0,
+                from: from_h
+            },
+            &pl
+        ),
+        Err(ReplayFailure::EventsDiffer { .. })
+    ));
+
+    let two_r = ChanceCase::two_rhythms()?
+        .delivering(Vec::new())
+        .seeded(Seed::new([37, 8, 9, 10]));
+    let ord_of = |l: &[Fired]| l.iter().map(|e| (e.stream(), e.ordinal())).collect::<Vec<_>>();
+    assert_ne!(
+        ord_of(&events(&two_r, &reference(SECOND))),
+        ord_of(&events(&two_r, &reference(SECOND / 16)))
+    );
+    assert!(replay_gate(ReplayGate::StepPolicy, &two_r, &|| reference(SECOND), &pl).is_ok());
+
+    let c64 = reference(64 * SECOND);
+    let fl_ns = c64.resolution().minimum_interval_ns().get() as f64;
+    let mut swapped = 0;
+    for w in 0..64 {
+        let c = ChanceCase::two_rhythms()?
+            .steady()
+            .delivering(Vec::new())
+            .until(at(64))
+            .seeded(Seed::new([w, 11, 12, 13]));
+        let fd = events(&c, &c64);
+        let f_st = |st: &str| fd.iter().find(|e| e.stream().local == st && e.ordinal() == 0);
+        let (r1, r2) = (f_st("ectopic-beat"), f_st("second-there"));
+        for ev in [r1, r2].into_iter().flatten() {
+            let truth = f64::from_bits(ev.threshold().bits()[0]) / ONSET_PER_SECOND * SECOND as f64;
+            assert!((ev.at().nanoseconds() as f64 - truth).abs() <= fl_ns + 1.0);
+        }
+        if let (Some(a), Some(b)) = (r1, r2) {
+            swapped += usize::from(b.at() < a.at());
+        }
+    }
+    assert!(swapped >= 8);
+
+    let strad = ChanceCase::ectopy()?.until(SimTime::from_ns(last16 - SECOND / 8));
+    assert_eq!(
+        events(&strad, &reference(SECOND)).len(),
+        events(&strad, &reference(SECOND / 16)).len() + 1
+    );
+    for dist in [EVENT_TOLERANCE_NS, u64::MAX] {
+        let mut p2 = plan(&clk, &fine);
+        p2.chance.as_mut().unwrap().event_tolerance_ns = dist;
+        assert!(replay_gate(ReplayGate::StepPolicy, &strad, &|| reference(SECOND), &p2).is_ok());
+    }
+
+    let same_f = || reference(SECOND);
+    assert_eq!(
+        replay_gate(ReplayGate::StepPolicy, &ectopy, &same_f, &plan(&clk, &same_f)).err(),
+        Some(ReplayFailure::MissingEvidence {
+            gate: ReplayGate::StepPolicy
+        })
+    );
+    assert_eq!(
+        replay_gate(
+            ReplayGate::StepPolicy,
+            &ectopy,
+            &|| reference(SECOND),
+            &ReplayPlan {
+                chance: None,
+                ..plan(&clk, &fine)
+            }
+        )
+        .err(),
+        Some(ReplayFailure::MissingEvidence {
+            gate: ReplayGate::StepPolicy
+        })
+    );
+    let short1 = ChanceCase::ectopy()?.until(at(1));
+    for g in [
+        ReplayGate::Pace,
+        ReplayGate::Resume,
+        ReplayGate::LateAdmission,
+        ReplayGate::Rewind,
+        ReplayGate::ExtraEvaluation,
+        ReplayGate::StepPolicy,
+        ReplayGate::NonPerturbation,
+    ] {
+        assert_eq!(
+            replay_gate(g, &short1, &fine, &plan(&clock(), &fine)).err(),
+            Some(ReplayFailure::MissingEvidence { gate: g })
+        );
+    }
+
+    let tr_core = || TracesItsTickets {
+        inner: RefusesByHash {
+            inner: reference(64 * SECOND),
+            salt: 7,
+        },
+        trace: RefCell::new(Vec::new()),
+    };
+    let seeded_ec = |w| ChanceCase::ectopy().unwrap().seeded(Seed::new([w, 2, 3, 4]));
+    let first_t = |w| {
+        events(&seeded_ec(w).delivering(Vec::new()), &tr_core())[0]
+            .at()
+            .nanoseconds()
+    };
+    let w_pick = (0..64)
+        .find(|&w| (20 * SECOND..60 * SECOND).contains(&first_t(w)))
+        .unwrap();
+    let cross_t = first_t(w_pick);
+    let mut ref_cnt = 0;
+    for stp in [cross_t - 5 * SECOND, cross_t + 5 * SECOND] {
+        let d = Delivery {
+            id: b"s",
+            from: SimTime::from_ns(stp),
+            to: at(100),
+            amount: Measure::new(10.0)?,
+        };
+        let c = seeded_ec(w_pick).delivering(vec![d]).until(at(120));
+        let wh = tr_core();
+        let mut s_wh = c.admit_withheld(&wh, &store).unwrap();
+        let mut arr = None;
+        while s_wh.record().accepted().time() < c.end() {
+            (s_wh, _) = one_step(s_wh);
+            if s_wh.record().earliest_stamp() <= SimTime::from_ns(stp) {
+                arr = Some(s_wh.record().revision());
+            }
+        }
+        let arr = arr.unwrap();
+        let run_tr = |cr: &TracesItsTickets, known: bool| {
+            let mut sx = if known {
+                c.admit(cr, &store)
+            } else {
+                c.admit_withheld(cr, &store)
+            }
+            .unwrap();
+            let mut rows = Vec::new();
+            while sx.record().accepted().time() < c.end() {
+                if !known && sx.record().revision() == arr {
+                    let ev = c.events().unwrap().remove(0);
+                    sx.enqueue(AuthorizedInput::from_command_receipt(
+                        Digest::of_canonical(b"c"),
+                        ev,
+                    ))
+                    .unwrap();
+                }
+                (sx, _) = one_step(sx);
+                rows.push((sx.record().accepted().time(), sx.record().seal()));
+            }
+            (rows, sx.record().digests())
+        };
+        let (kc, lc) = (tr_core(), tr_core());
+        assert_eq!(run_tr(&kc, true), run_tr(&lc, false));
+        assert_eq!(*kc.trace.borrow(), *lc.trace.borrow());
+        ref_cnt += kc.trace.borrow().iter().filter(|t| t.2 > 0).count();
+    }
+    assert!(ref_cnt > 0);
+
+    let ec_nodel = ChanceCase::ectopy()?.delivering(Vec::new());
+    let mut s_res = ec_nodel.admit(&cr1, &store).unwrap();
+    let pre_fire = loop {
+        let h = s_res.record().accepted().time();
+        let (nx, r) = one_step(s_res);
+        s_res = nx;
+        if !r.fired().is_empty() {
+            break h;
+        }
+    };
+    assert!(pre_fire > at(1));
+    assert!(matches!(
+        replay_gate(
+            ReplayGate::Resume,
+            &ec_nodel,
+            &move || LosesItsWayIfResumedAt {
+                inner: reference(SECOND),
+                head: pre_fire,
+                first: Cell::new(true)
+            },
+            &ReplayPlan {
+                resume_every: u64::MAX,
+                ..plan(&clk, &fine)
+            }
+        ),
+        Err(ReplayFailure::Faulted { .. })
+    ));
+
+    let saved = s_res.checkpoint().unwrap();
+    let id = s_res.record().identity().clone();
+    let body = ec_nodel.body();
+    let amts = body
+        .rows()
+        .iter()
+        .filter(|r| matches!(r.kind(), RowKind::Amount { .. }))
+        .count();
+    let mems = body
+        .rows()
+        .iter()
+        .filter(|r| matches!(r.kind(), RowKind::Memory(_)))
+        .count();
+    let algs = body.rows().len() - amts - mems;
+    let modes_pos = HEADER
+        + 8
+        + (8 + "ng-contract image 1".len())
+        + 8
+        + ((8 + 16 * amts) + (8 + 8 * mems) + (8 + 8 * algs))
+        + 8;
+    let ords_pos = modes_pos + 16;
+    let flag_pos = ords_pos + 16;
+    for (pl_i, val, exp_e) in [
+        (modes_pos, 99, CheckpointError::Malformed),
+        (modes_pos, 1, CheckpointError::SealMismatch),
+        (ords_pos, 55, CheckpointError::SealMismatch),
+        (flag_pos, 0, CheckpointError::SealMismatch),
+        (flag_pos, 2, CheckpointError::Malformed),
+    ] {
+        assert_eq!(
+            Session::resume(&forged(&saved, pl_i, val), &id, body, &cr1, &store).err(),
+            Some(exp_e)
+        );
+    }
+    let bm_pos = HEADER + u64::from_be_bytes(*saved.as_bytes()[HEADER..].first_chunk().unwrap()) as usize;
+    assert!(matches!(
+        Session::resume(&forged(&saved, bm_pos, 0), &id, body, &cr1, &store).err(),
+        Some(CheckpointError::HistoryAltered { .. })
+    ));
+    let mut sh_b = saved.as_bytes().to_vec();
+    sh_b.drain(ords_pos..ords_pos + 8);
+    for pos in [RAW_DIGEST.end, HEADER] {
+        let low = u64::from_be_bytes(*sh_b[pos..pos + 8].first_chunk().unwrap()) - 8;
+        sh_b[pos..pos + 8].copy_from_slice(&low.to_be_bytes());
+    }
+    sh_b[ords_pos - 8..ords_pos].copy_from_slice(&1_u64.to_be_bytes());
+    assert_eq!(
+        Session::resume(&resealed(sh_b), &id, body, &cr1, &store).err(),
+        Some(CheckpointError::Malformed)
+    );
+
+    let res_ok = Session::resume(&saved, &id, body, &cr1, &store).unwrap();
+    let (cont, rc_c) = one_step(s_res);
+    let (res_s, rc_r) = one_step(res_ok);
+    let (fk_s, rc_f) = one_step(
+        cont.rewind(&saved, BranchId::new(Digest::of_canonical(b"fk")))
+            .unwrap(),
+    );
+    assert!(
+        cont.record().digests() == res_s.record().digests()
+            && cont.record().digests() == fk_s.record().digests()
+    );
+    assert!(rc_c.after_breakpoint() && rc_r.after_breakpoint() && rc_f.after_breakpoint());
+
+    let mut slong = ectopy.admit(&c64, &store).unwrap();
+    let (mut st_cnt, mut fr_cnt) = (0, 0);
+    while slong.record().accepted().time() < ectopy.end() {
+        let nx_t = slong.record().accepted().time().nanoseconds() + 1;
+        let (r_s, evs) = finished(slong, SimTime::from_ns(nx_t));
+        slong = r_s;
+        fr_cnt += evs.len();
+        st_cnt += 1;
+        assert!(st_cnt < 400);
+    }
+    assert!(fr_cnt >= 8);
+
+    let mut sknot = ectopy.admit(&cr1000, &store).unwrap();
+    let mut max_sp = 0;
+    while sknot.record().accepted().time() < at(120) {
+        let fr = sknot.record().accepted().time().nanoseconds();
+        sknot = finished(sknot, SimTime::from_ns(fr + 1)).0;
+        max_sp = max_sp.max(sknot.record().accepted().time().nanoseconds() - fr);
+    }
+    assert!(max_sp <= 10 * SECOND);
+
+    let rf_ev = events(
+        &ectopy,
+        &RefusesItsFirstTrial {
+            inner: reference(SECOND),
+            interval_ns: SECOND,
+            seen: Cell::new(None),
+        },
+    );
+    let hn_ev = events(&ectopy, &reference(SECOND));
+    assert_eq!(rf_ev.len(), hn_ev.len());
+    for (a, b) in rf_ev.iter().zip(&hn_ev) {
+        assert!(
+            (a.stream(), a.ordinal()) == (b.stream(), b.ordinal())
+                && a.at().nanoseconds().abs_diff(b.at().nanoseconds()) <= EVENT_TOLERANCE_NS
+        );
+    }
+
+    let (mut s_bp, fd0) = finished(ec_nodel.admit(&cr1, &store).unwrap(), at(1));
+    assert!(fd0.is_empty());
+    let f0_at = events(&ec_nodel, &reference(SECOND))[0].at();
+    let mut last_rc = None;
+    while s_bp.record().accepted().time() < f0_at {
+        let (nx, r) = one_step(s_bp);
+        last_rc = Some(r);
+        s_bp = nx;
+    }
+    assert_eq!(last_rc.unwrap().fired()[0].at(), f0_at);
+    let Step::Accepted(s_bp, r_bp1) = s_bp.step() else {
+        panic!()
+    };
+    assert!(r_bp1.after_breakpoint());
+    let Step::Accepted(_, r_bp2) = s_bp.step() else {
+        panic!()
+    };
+    assert!(!r_bp2.after_breakpoint());
+
+    let cr_disc = RefusesItsFirstTrial {
+        inner: reference(SECOND),
+        interval_ns: SECOND,
+        seen: Cell::new(None),
+    };
+    let mut s_disc = ectopy.admit(&cr_disc, &store).unwrap();
+    loop {
+        let b4 = s_disc.record().digests();
+        match s_disc.step() {
+            Step::Accepted(nx, _) => s_disc = nx,
+            Step::Refused(rf) => {
+                assert_eq!(rf.record().digests(), b4);
+                break;
+            }
+            Step::Faulted(st) => panic!("{:?}", st.fault()),
+        }
+    }
+
+    let (f_body, f_held) = holds_a_forcing()?;
+    let p_key = ParameterKey::new("fixture.period");
+    for sec in [1.5e-9, 1e-12, 1e100, 0.1 + 0.2] {
+        let mut p = ParameterPacket::<SyntheticFixture>::new();
+        p.synthetic(
+            ParameterKey::new("fixture.scale"),
+            Binding::Body,
+            Measure::<Dimensionless>::new(3.0)?,
+            "s",
+        )?;
+        p.synthetic(
+            ParameterKey::new("fixture.amplitude"),
+            Binding::Body,
+            Measure::<Dimensionless>::new(0.5)?,
+            "s",
+        )?;
+        p.synthetic(p_key, Binding::Body, Measure::<Time>::new(sec)?, "s")?;
+        assert_eq!(
+            f_body.bind(p).err(),
+            Some(AdmissionError::ForcingPeriod { key: p_key })
+        );
+    }
+
+    let s_per = ectopy.admit(&cr1, &store).unwrap();
+    let sv_per = s_per.checkpoint().unwrap();
+    let id_per = s_per.record().identity().clone();
+    let held_b = 10.0_f64.to_bits().to_be_bytes();
+    let per_at = (0..sv_per.as_bytes().len() - 8)
+        .find(|&i| sv_per.as_bytes()[i..i + 8] == held_b)
+        .unwrap();
+    for sec in [1.5e-9_f64, 0.0, 1e100] {
+        assert_eq!(
+            Session::resume(
+                &forged(&sv_per, per_at, sec.to_bits()),
+                &id_per,
+                ectopy.body(),
+                &cr1,
+                &store
+            )
+            .err(),
+            Some(CheckpointError::Malformed)
+        );
+    }
+
+    let all_ev = replay_gates(&ectopy, &|| reference(SECOND), &plan(&clock(), &fine)).unwrap();
+    assert!(!all_ev.of(ReplayGate::Resume).fired().is_empty());
+    let np_ev = all_ev.of(ReplayGate::NonPerturbation);
+    assert!(
+        np_ev.gate() == ReplayGate::NonPerturbation
+            && !np_ev.fired().is_empty()
+            && np_ev.observed().len() == 2
+    );
+
+    late_inputs_match(ChanceCase::ectopy);
+    late_inputs_match(ChanceCase::fed);
+
+    let fed_times = |c: ChanceCase| {
+        let c = c.until(at(120));
+        let mut sx = c.admit(&cr1, &store).unwrap();
+        let mut out = Vec::new();
+        while sx.record().accepted().time() < c.end() {
+            let nx_t = sx.record().accepted().time().nanoseconds() + 1;
+            let (r_s, evs) = finished(sx, SimTime::from_ns(nx_t));
+            sx = r_s;
+            out.extend(evs.iter().map(Fired::at));
+        }
+        out
+    };
+    assert_ne!(
+        fed_times(ChanceCase::fed()?.delivering(Vec::new())),
+        fed_times(ChanceCase::fed()?)
+    );
+
+    let mut s_pos = ectopy.admit(&cr1, &store).unwrap();
+    let pos_ev = BoundaryEvent::new(
+        InputId::new(Digest::of_canonical(b"sit")),
+        at(200),
+        BoundaryInput::Posture(Posture::new(Measure::new(0.75)?, Legs::SeatedDependent)?),
+    );
+    s_pos
+        .enqueue(AuthorizedInput::from_command_receipt(
+            Digest::of_canonical(b"c"),
+            pos_ev,
+        ))
+        .unwrap();
+    let sv_pos = s_pos.checkpoint().unwrap();
+    let id_pos = s_pos.record().identity().clone();
+    assert!(Session::resume(&sv_pos, &id_pos, ectopy.body(), &cr1, &store).is_ok());
+    let pb = sv_pos.as_bytes();
+    let tr_at = (128..pb.len() - 8)
+        .rev()
+        .find(|&i| pb[i..i + 8] == 0.75_f64.to_bits().to_be_bytes())
+        .unwrap();
+    for (pl_i, bad) in [(tr_at, 1.5_f64), (tr_at + 16, 0.25)] {
+        let mut fg = pb.to_vec();
+        fg[pl_i..pl_i + 8].copy_from_slice(&bad.to_bits().to_be_bytes());
+        assert_eq!(
+            Session::resume(&resealed(fg), &id_pos, ectopy.body(), &cr1, &store).err(),
+            Some(CheckpointError::Malformed)
+        );
+    }
+
+    let vd = VerifiesDry {
         inner: reference(SECOND),
         checked: Cell::new(0),
     };
-    let fired = events(&case, &core);
-    assert!(!fired.is_empty());
-    assert!(core.checked.get() > fired.len() as u64);
-}
+    let vd_f = events(&ectopy, &vd);
+    assert!(!vd_f.is_empty() && vd.checked.get() > vd_f.len() as u64);
 
-/// Two spans to one instant: a forcing read at a ticket's start would differ between them, and one read at
-/// the stage's instant agrees to the solve's own rounding.
-#[test]
-fn a_forcing_is_a_function_of_the_instant_and_not_of_the_step() -> Result<(), InitializationFailure> {
-    let store = MemoryStore::default();
-    let (body, held) = holds_a_forcing()?;
-    let packet = || -> Result<ParameterPacket<SyntheticFixture>, AdmissionError> {
-        let mut packet = ParameterPacket::new();
-        let note = "synthetic";
-        let body_binding = Binding::Body;
-        let scale = Measure::<Dimensionless>::new(3.0)?;
-        packet.synthetic(ParameterKey::new("fixture.scale"), body_binding, scale, note)?;
-        let amplitude = Measure::<Dimensionless>::new(0.5)?;
-        packet.synthetic(
-            ParameterKey::new("fixture.amplitude"),
-            body_binding,
-            amplitude,
-            note,
+    let f_pkt = |held_v: f64| -> Result<ParameterPacket<SyntheticFixture>, AdmissionError> {
+        let mut p = ParameterPacket::new();
+        p.synthetic(
+            ParameterKey::new("fixture.scale"),
+            Binding::Body,
+            Measure::<Dimensionless>::new(3.0)?,
+            "s",
         )?;
-        let period = Measure::<Time>::new(1.0)?;
-        packet.synthetic(ParameterKey::new("fixture.period"), body_binding, period, note)?;
-        for row in body.rows() {
-            match row.kind() {
-                RowKind::Algebraic(_) => {
-                    packet.start(row.kind(), Measure::<Dimensionless>::new(3.0)?, note)?
-                }
-                _ => packet.start(row.kind(), Measure::<Water>::new(100.0)?, note)?,
+        p.synthetic(
+            ParameterKey::new("fixture.amplitude"),
+            Binding::Body,
+            Measure::<Dimensionless>::new(0.5)?,
+            "s",
+        )?;
+        p.synthetic(
+            ParameterKey::new("fixture.period"),
+            Binding::Body,
+            Measure::<Time>::new(1.0)?,
+            "s",
+        )?;
+        for r in f_body.rows() {
+            match r.kind() {
+                RowKind::Algebraic(_) => p.start(r.kind(), Measure::<Dimensionless>::new(held_v)?, "s")?,
+                _ => p.start(r.kind(), Measure::<Water>::new(100.0)?, "s")?,
             }
         }
-        Ok(packet)
+        Ok(p)
     };
-    let value_at_one_second = |interval: u64| -> Result<Compensated, InitializationFailure> {
-        let core = reference(interval);
-        let session = admit_fixture(&body, packet()?, BoundaryPort::new(Vec::new())?, &core, &store)?;
-        let (session, _) = finished(session, at(1));
-        Ok(session.record().accepted().value(held))
+    let val_1s = |iv| -> Result<Compensated, InitializationFailure> {
+        let cr_iv = reference(iv);
+        let sx = admit_fixture(
+            &f_body,
+            f_pkt(3.0)?,
+            BoundaryPort::new(Vec::new())?,
+            &cr_iv,
+            &store,
+        )?;
+        Ok(finished(sx, at(1)).0.record().accepted().value(f_held))
     };
-    let (long, short) = (value_at_one_second(SECOND)?, value_at_one_second(SECOND / 4)?);
-    let apart = long.minus(short);
-    let small = Compensated::of(&Measure::<Dimensionless>::new(1e-6)?);
-    assert!(apart.at_most(small) && Compensated::ZERO.minus(apart).at_most(small));
-    let unmoved = Compensated::of(&Measure::<Dimensionless>::new(3.0)?);
-    assert_ne!(long.bits(), unmoved.bits(), "the forcing moved it");
-    Ok(())
-}
+    let (v_lg, v_sh) = (val_1s(SECOND)?, val_1s(SECOND / 4)?);
+    let diff = v_lg.minus(v_sh);
+    let eps = Compensated::of(&Measure::<Dimensionless>::new(1e-6)?);
+    assert!(diff.at_most(eps) && Compensated::ZERO.minus(diff).at_most(eps));
+    assert_ne!(
+        v_lg.bits(),
+        Compensated::of(&Measure::<Dimensionless>::new(3.0)?).bits()
+    );
 
-/// An algebraic law may not read a draw a firing moves, so a law's own domain shows the value: `ln(draw - p)`
-/// has a value at admission only for `p` below one half.
-#[test]
-fn admission_holds_a_draw_at_its_mean() -> Result<(), InitializationFailure> {
-    let store = MemoryStore::default();
-    let body = assemble(two_vessels()?, |mut body| {
+    assert!(
+        admit_fixture(
+            &f_body,
+            f_pkt(3.0)?,
+            BoundaryPort::new(Vec::new())?,
+            &reference(SECOND),
+            &store
+        )
+        .is_ok()
+    );
+    assert!(matches!(
+        admit_fixture(
+            &f_body,
+            f_pkt(3.0001)?,
+            BoundaryPort::new(Vec::new())?,
+            &reference(SECOND),
+            &store
+        )
+        .err(),
+        Some(InitializationFailure::Inconsistent { .. })
+    ));
+
+    let dr_mean = assemble(two_vessels()?, |mut body| {
         let (mut laws, ports) = body.cardiovascular()?.parts();
         let route = ports.circulation(&mut laws);
         let wave = RateClass::new(RateBand::Wave, 3_600_000_000_000)?;
         let flow = laws.edge_kernel(|mut k| {
-            let zero = k.zero::<Rate<Water>>();
-            k.finish(zero, laws.every_mode(), wave)
+            let z = k.zero::<Rate<Water>>();
+            k.finish(z, laws.every_mode(), wave)
         });
         laws.transfer_along(&route, flow);
-        let offset = laws.parameter(ParameterKey::new("fixture.offset"), Admissible::finite());
+        let off = laws.parameter(ParameterKey::new("fixture.offset"), Admissible::finite());
         let pace = laws.parameter(ParameterKey::new("fixture.pace"), Admissible::finite());
         let dice = laws.stream("dice");
-        let integral = laws.state::<Dimensionless>("integral", Admissible::nonnegative());
+        let intg = laws.state::<Dimensionless>("integral", Admissible::nonnegative());
         let [a, b] = laws.modes("rhythm", ["a", "b"]);
         let rate = laws.kernel(|mut k| {
-            let draw = k.draw(&dice);
-            let offset = k.parameter(&offset);
-            let above = k.subtract(draw, offset);
-            let logarithm = k.ln(above);
-            let pace = k.parameter(&pace);
-            let rate = k.scale(pace, logarithm);
-            k.finish(rate, laws.every_mode(), wave)
+            let (dr, o, p) = (k.draw(&dice), k.parameter(&off), k.parameter(&pace));
+            let ab = k.subtract(dr, o);
+            let lg = k.ln(ab);
+            let r = k.scale(p, lg);
+            k.finish(r, laws.every_mode(), wave)
         });
-        laws.memory_rate(&integral, rate);
-        laws.hazard(HazardGuard::new(&integral, &dice, a.to(&b)?));
+        laws.memory_rate(&intg, rate);
+        laws.hazard(HazardGuard::new(&intg, &dice, a.to(&b)?));
         body.add(laws.finish());
         body.compile()
     })?;
-    let start = |offset: f64| -> Result<ParameterPacket<SyntheticFixture>, AdmissionError> {
-        let mut packet = ParameterPacket::new();
-        let note = "synthetic";
-        let number = Measure::<Dimensionless>::new(offset)?;
-        packet.synthetic(ParameterKey::new("fixture.offset"), Binding::Body, number, note)?;
-        let pace = Measure::<Rate<Dimensionless>>::new(1.0)?;
-        packet.synthetic(ParameterKey::new("fixture.pace"), Binding::Body, pace, note)?;
-        let variable = LawName {
-            owner: "CV",
-            local: "rhythm",
-        };
-        packet.start_mode(variable, "a", note)?;
-        for row in body.rows() {
-            match row.kind() {
-                RowKind::Memory(_) => packet.start(row.kind(), Measure::<Dimensionless>::new(0.0)?, note)?,
-                _ => packet.start(row.kind(), Measure::<Water>::new(100.0)?, note)?,
+    let dm_pkt = |off_v: f64| -> Result<ParameterPacket<SyntheticFixture>, AdmissionError> {
+        let mut p = ParameterPacket::new();
+        p.synthetic(
+            ParameterKey::new("fixture.offset"),
+            Binding::Body,
+            Measure::<Dimensionless>::new(off_v)?,
+            "s",
+        )?;
+        p.synthetic(
+            ParameterKey::new("fixture.pace"),
+            Binding::Body,
+            Measure::<Rate<Dimensionless>>::new(1.0)?,
+            "s",
+        )?;
+        p.start_mode(
+            LawName {
+                owner: "CV",
+                local: "rhythm",
+            },
+            "a",
+            "s",
+        )?;
+        for r in dr_mean.rows() {
+            match r.kind() {
+                RowKind::Memory(_) => p.start(r.kind(), Measure::<Dimensionless>::new(0.0)?, "s")?,
+                _ => p.start(r.kind(), Measure::<Water>::new(100.0)?, "s")?,
             }
         }
-        Ok(packet)
+        Ok(p)
     };
-    let core = reference(SECOND);
-    let port = || BoundaryPort::new(Vec::new());
-    assert!(admit_fixture(&body, start(0.4999)?, port()?, &core, &store).is_ok());
-    let past = admit_fixture(&body, start(0.5001)?, port()?, &core, &store).err();
-    assert!(matches!(past, Some(InitializationFailure::Undefined { .. })));
-    Ok(())
-}
-
-/// A law's algebraic row equals the forcing's factor times a constant, so admission's exact-zero check passes
-/// only if it read exactly the mean.
-#[test]
-fn admission_holds_the_forcing_at_its_mean() -> Result<(), InitializationFailure> {
-    let store = MemoryStore::default();
-    let (body, _) = holds_a_forcing()?;
-    let start = |held: f64| -> Result<ParameterPacket<SyntheticFixture>, AdmissionError> {
-        let mut packet = ParameterPacket::new();
-        let default = Binding::Body;
-        packet.synthetic(
-            ParameterKey::new("fixture.scale"),
-            default,
-            Measure::<Dimensionless>::new(3.0)?,
-            "synthetic",
-        )?;
-        packet.synthetic(
-            ParameterKey::new("fixture.amplitude"),
-            default,
-            Measure::<Dimensionless>::new(0.5)?,
-            "synthetic",
-        )?;
-        packet.synthetic(
-            ParameterKey::new("fixture.period"),
-            default,
-            Measure::<Time>::new(1.0)?,
-            "synthetic",
-        )?;
-        for row in body.rows() {
-            match row.kind() {
-                RowKind::Algebraic(_) => {
-                    packet.start(row.kind(), Measure::<Dimensionless>::new(held)?, "synthetic")?;
-                }
-                _ => packet.start(row.kind(), Measure::<Water>::new(100.0)?, "synthetic")?,
-            }
-        }
-        Ok(packet)
-    };
-    let core = reference(SECOND);
-    let port = || BoundaryPort::new(Vec::new());
-    assert!(admit_fixture(&body, start(3.0)?, port()?, &core, &store).is_ok());
-    let off = admit_fixture(&body, start(3.0001)?, port()?, &core, &store).err();
-    assert!(matches!(off, Some(InitializationFailure::Inconsistent { .. })));
+    assert!(
+        admit_fixture(
+            &dr_mean,
+            dm_pkt(0.4999)?,
+            BoundaryPort::new(Vec::new())?,
+            &reference(SECOND),
+            &store
+        )
+        .is_ok()
+    );
+    assert!(matches!(
+        admit_fixture(
+            &dr_mean,
+            dm_pkt(0.5001)?,
+            BoundaryPort::new(Vec::new())?,
+            &reference(SECOND),
+            &store
+        )
+        .err(),
+        Some(InitializationFailure::Undefined { .. })
+    ));
     Ok(())
 }

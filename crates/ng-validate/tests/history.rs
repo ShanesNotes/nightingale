@@ -10,6 +10,7 @@ use ng_validate::*;
 
 const SECOND: u64 = 1_000_000_000;
 const MILLISECOND: u64 = 1_000_000;
+const STEP: u64 = 100 * MILLISECOND;
 
 struct Ticks(Cell<u64>);
 impl WallClock for Ticks {
@@ -30,77 +31,21 @@ struct Compacting {
 impl HistoryStore for Compacting {
     fn resolve(&self, seal: &Digest) -> Option<Vec<u8>> {
         let held = self.held.borrow();
-        let at = held.iter().position(|(held, _)| held == seal)?;
-        let previous = at.checked_sub(1).map(|before| CompactLink {
-            seal: held[before].0,
-            bytes: &held[before].1,
+        let at = held.iter().position(|(h, _)| h == seal)?;
+        let prev = at.checked_sub(1).map(|i| CompactLink {
+            seal: held[i].0,
+            bytes: &held[i].1,
         });
-        expand(previous, &held[at].1)
+        expand(prev, &held[at].1)
     }
     fn keep(&self, seal: Digest, link: &[u8]) -> Result<(), CheckpointError> {
         self.given.borrow_mut().push((seal, link.to_vec()));
         let mut held = self.held.borrow_mut();
-        if held.iter().any(|(held, _)| *held == seal) {
-            return Ok(());
+        if !held.iter().any(|(h, _)| *h == seal) {
+            let kept = compact(held.last().map(|(s, b)| CompactLink { seal: *s, bytes: b }), link);
+            held.push((seal, kept));
         }
-        let kept = compact(
-            held.last().map(|(seal, kept)| CompactLink {
-                seal: *seal,
-                bytes: kept,
-            }),
-            link,
-        );
-        held.push((seal, kept));
         Ok(())
-    }
-}
-
-#[test]
-fn a_store_that_keeps_end_values_only_gives_back_every_link_of_a_slice_run() {
-    let body = arena_body().expect("compiled");
-    let core = Core::new(10 * MILLISECOND);
-    let store = Compacting::default();
-    let end = SimTime::from_ns(anchor_moment().nanoseconds() + 3 * SECOND);
-    let spec = ArenaSpec {
-        window: Interval::new(anchor_moment(), end).expect("an interval"),
-        packet: arena_packet(&body).expect("a packet"),
-        lens: arena_lens(&body).expect("a lens"),
-        boundary: BoundaryPort::new(Vec::new()).expect("no event"),
-        seed: arena_seed(),
-        repeats: NonZeroU32::new(2).expect("positive"),
-    };
-    let arena = run(&body, &core, spec, &Ticks(Cell::new(0)), &store).expect("the slice runs");
-    let session = arena.session();
-    let (seal, revision) = (session.record().seal(), session.record().revision());
-    let saved = session.checkpoint().expect("a checkpoint");
-    let resumed = Session::resume(&saved, session.record().identity(), &body, &core, &store);
-    assert_eq!(
-        resumed.expect("every link chains to its seal").record().seal(),
-        seal
-    );
-
-    let (given, held) = (store.given.borrow(), store.held.borrow());
-    assert!(revision > 200, "{revision} links");
-    assert_eq!(
-        given.len() as u64,
-        2 * revision,
-        "each repeat hands over each link"
-    );
-    assert_eq!(held.len() as u64, revision, "two repeats hold one chain");
-    for (seal, link) in given.iter() {
-        assert_eq!(
-            store.resolve(seal).as_ref(),
-            Some(link),
-            "the link kept under {seal:?}"
-        );
-    }
-    for ((_, kept), (_, link)) in held.iter().zip(given.iter()).skip(1) {
-        assert!(
-            kept.len() <= link.len() / 2 + 1,
-            "{} of {} bytes",
-            kept.len(),
-            link.len()
-        );
     }
 }
 
@@ -129,190 +74,6 @@ impl HistoryStore for Counting {
     }
 }
 
-const STEP: u64 = 100 * MILLISECOND;
-
-fn twenty_minutes() -> TwoReservoirs {
-    let end = SimTime::from_ns(1_200 * SECOND);
-    let inflow = Delivery {
-        id: b"inflow",
-        from: SimTime::from_ns(0),
-        to: end,
-        amount: Measure::new(120.0).expect("an amount"),
-    };
-    let start = [600.0, 424.0].map(|amount| Measure::new(amount).expect("a start"));
-    TwoReservoirs::delivering(start, vec![inflow])
-        .expect("a body")
-        .until(end)
-}
-
-fn run_marked<'s>(
-    case: &'s TwoReservoirs,
-    store: &'s Counting,
-    core: &'s Core,
-    marks: &[SimTime],
-) -> (Session<'s, Running>, Vec<Digest>) {
-    let mut session = case.admit(core, store).expect("admitted");
-    let mut seals = Vec::new();
-    for &mark in marks {
-        let Ok(at) = run_until(session, mark) else {
-            panic!("the run faulted");
-        };
-        seals.push(at.record().seal().digest());
-        session = at;
-    }
-    let Ok(session) = run_until(session, case.end()) else {
-        panic!("the run faulted");
-    };
-    (session, seals)
-}
-
-fn values(segment: &HistorySegment, basis: &ConservedBasis) -> Vec<[u64; 2]> {
-    let piece = segment.interval();
-    let mut values = Vec::new();
-    for quantity in basis.ids() {
-        for curve in [
-            segment.inventory(quantity),
-            segment.inflow(quantity),
-            segment.outflow(quantity),
-        ] {
-            let ends = curve.on(piece).expect("its own segment");
-            values.extend(ends.iter().map(|value| value.bits()));
-        }
-    }
-    values
-}
-
-#[test]
-fn the_steps_in_time_order_are_the_steps_newest_first_reversed_and_a_cursor_holds_one_page_at_most() {
-    let (case, store, core) = (twenty_minutes(), Counting::default(), Core::new(STEP));
-    let (session, _) = run_marked(&case, &store, &core, &[]);
-    let view = session.conservation();
-    let mut newest = view
-        .newest_first()
-        .collect::<Result<Vec<_>, _>>()
-        .expect("a whole chain");
-    newest.reverse();
-    let steps = newest.len() as u64;
-    assert_eq!(steps, 12_000, "twenty minutes of 0.1 s steps");
-
-    let before = store.resolved.get();
-    let order = view.in_time_order().expect("a whole chain");
-    let passed = store.resolved.get();
-    assert_eq!(
-        passed - before,
-        steps - 1,
-        "the walk reads each link once, and the head from memory"
-    );
-
-    let mut served = 0;
-    let mut most_held = 0;
-    for (item, expected) in order.from(newest[0].interval().start()).zip(&newest) {
-        let (revision, segment) = item.expect("a whole chain");
-        served += 1;
-        let held = store.resolved.get() - passed - served.min(steps - 1);
-        most_held = most_held.max(held);
-        assert!(held <= 64, "{held} decoded steps held at revision {revision}");
-        assert_eq!(revision, served, "oldest first, each with its revision");
-        assert_eq!(segment.interval(), expected.interval());
-        assert_eq!(values(&segment, view.basis()), values(expected, view.basis()));
-    }
-    assert_eq!(served, steps, "every step once, the head last");
-    assert_eq!(most_held, 63, "a page of 64 read, one served");
-    let first_cursor = store.resolved.get() - passed;
-    assert_eq!(first_cursor, steps - 1, "the cursor reads each link once");
-
-    let late = SimTime::from_ns(newest[0].interval().start().nanoseconds() + 400 * SECOND);
-    let read = order.from(late).count() as u64;
-    let second_cursor = store.resolved.get() - passed - first_cursor;
-    assert!(
-        read < steps && second_cursor < read,
-        "{second_cursor} links read for {read} steps"
-    );
-    assert!(
-        store.resolved.get() - before <= 3 * (steps - 1),
-        "each link is read at most three times"
-    );
-}
-
-#[test]
-fn a_cursor_starts_before_its_instant_and_reaches_the_step_that_holds_it_within_a_page() {
-    let (case, store, core) = (twenty_minutes(), Counting::default(), Core::new(STEP));
-    let (session, _) = run_marked(&case, &store, &core, &[]);
-    let view = session.conservation();
-    let mut newest = view
-        .newest_first()
-        .collect::<Result<Vec<_>, _>>()
-        .expect("a whole chain");
-    newest.reverse();
-    let order = view.in_time_order().expect("a whole chain");
-    let admission = newest[0].interval().start().nanoseconds();
-    let mut instants = vec![admission, admission + 1];
-    for segment in newest.iter().step_by(37).chain(newest.last()) {
-        let start = segment.interval().start().nanoseconds();
-        instants.extend([start, start + 1, segment.interval().end().nanoseconds()]);
-    }
-    for instant in instants {
-        let at = SimTime::from_ns(instant);
-        let served: Vec<_> = (order.from(at).map(|item| item.expect("a whole chain"))).collect();
-        let (first, _) = served[0];
-        let opening = newest[first as usize - 1].interval().start();
-        assert!(
-            opening < at || first == 1,
-            "the first step served at {instant} starts before it, or opens the history"
-        );
-        let holding = served
-            .iter()
-            .position(|(_, segment)| at <= segment.interval().end());
-        assert!(
-            holding.is_some_and(|holding| holding < 64),
-            "the step holding {instant} is {holding:?} steps in"
-        );
-        let revisions: Vec<u64> = served.iter().map(|(revision, _)| *revision).collect();
-        let expected: Vec<u64> = (first..=newest.len() as u64).collect();
-        assert_eq!(revisions, expected, "then every later step, in order");
-    }
-}
-
-#[test]
-fn a_walk_in_time_order_refuses_the_link_a_walk_newest_first_refuses() {
-    let (case, store, core) = (twenty_minutes(), Counting::default(), Core::new(STEP));
-    let (session, seals) = run_marked(
-        &case,
-        &store,
-        &core,
-        &[SimTime::from_ns(300 * SECOND), SimTime::from_ns(900 * SECOND)],
-    );
-    let view = session.conservation();
-    let (older, newer) = (seals[0], seals[1]);
-    let refusal = |lost: &[Digest], altered: &[Digest]| {
-        *store.lost.borrow_mut() = lost.to_vec();
-        *store.altered.borrow_mut() = altered.to_vec();
-        let newest_first = view.newest_first().find_map(Result::err);
-        let in_time_order = view.in_time_order().err();
-        assert_eq!(in_time_order, newest_first, "lost {lost:?}, altered {altered:?}");
-        in_time_order
-    };
-    assert_eq!(
-        refusal(&[older], &[]),
-        Some(CheckpointError::HistoryMissing { seal: older })
-    );
-    assert_eq!(
-        refusal(&[], &[older]),
-        Some(CheckpointError::HistoryAltered { seal: older })
-    );
-    assert_eq!(
-        refusal(&[older], &[newer]),
-        Some(CheckpointError::HistoryAltered { seal: newer }),
-        "the newer of two bad links"
-    );
-    assert_eq!(
-        refusal(&[newer], &[older]),
-        Some(CheckpointError::HistoryMissing { seal: newer }),
-        "the newer of two bad links"
-    );
-    assert_eq!(refusal(&[], &[]), None);
-}
-
 #[derive(Default)]
 struct Given<S> {
     kept: S,
@@ -332,39 +93,80 @@ impl<S: HistoryStore> HistoryStore for Given<S> {
 struct Raw(RefCell<Vec<(Digest, Vec<u8>)>>);
 impl HistoryStore for Raw {
     fn resolve(&self, seal: &Digest) -> Option<Vec<u8>> {
-        let links = self.0.borrow();
-        let (_, link) = links.iter().find(|(kept, _)| kept == seal)?;
-        Some(link.clone())
+        self.0
+            .borrow()
+            .iter()
+            .find(|(k, _)| k == seal)
+            .map(|(_, l)| l.clone())
     }
     fn keep(&self, seal: Digest, link: &[u8]) -> Result<(), CheckpointError> {
-        let mut links = self.0.borrow_mut();
-        if !links.iter().any(|(kept, _)| *kept == seal) {
-            links.push((seal, link.to_vec()));
+        let mut ls = self.0.borrow_mut();
+        if !ls.iter().any(|(k, _)| *k == seal) {
+            ls.push((seal, link.to_vec()));
         }
         Ok(())
     }
 }
 
-fn follows(link: &[u8]) -> Digest {
-    ng_record::follows(link).expect("a link opens on the seal it follows")
+fn twenty_minutes() -> TwoReservoirs {
+    let end = SimTime::from_ns(1_200 * SECOND);
+    let d = Delivery {
+        id: b"inflow",
+        from: SimTime::from_ns(0),
+        to: end,
+        amount: Measure::new(120.0).unwrap(),
+    };
+    TwoReservoirs::delivering([600.0, 424.0].map(|a| Measure::new(a).unwrap()), vec![d])
+        .unwrap()
+        .until(end)
 }
 
-fn to<'s>(session: Session<'s, Running>, seconds: u64) -> Session<'s, Running> {
-    let Ok(session) = run_until(session, SimTime::from_ns(seconds * SECOND)) else {
-        panic!("the run faulted");
-    };
-    session
+fn to<'s>(s: Session<'s, Running>, secs: u64) -> Session<'s, Running> {
+    run_until(s, SimTime::from_ns(secs * SECOND)).unwrap_or_else(|_| panic!("faulted"))
+}
+
+fn run_marked<'s>(
+    case: &'s TwoReservoirs,
+    store: &'s Counting,
+    core: &'s Core,
+    marks: &[SimTime],
+) -> (Session<'s, Running>, Vec<Digest>) {
+    let (mut s, mut seals) = (case.admit(core, store).unwrap(), Vec::new());
+    for &m in marks {
+        s = run_until(s, m).unwrap_or_else(|_| panic!("faulted"));
+        seals.push(s.record().seal().digest());
+    }
+    (
+        run_until(s, case.end()).unwrap_or_else(|_| panic!("faulted")),
+        seals,
+    )
+}
+
+fn values(seg: &HistorySegment, basis: &ConservedBasis) -> Vec<[u64; 2]> {
+    let (pc, mut out) = (seg.interval(), Vec::new());
+    for q in basis.ids() {
+        for c in [seg.inventory(q), seg.inflow(q), seg.outflow(q)] {
+            out.extend(c.on(pc).unwrap().iter().map(|v| v.bits()));
+        }
+    }
+    out
+}
+
+fn follows(link: &[u8]) -> Digest {
+    ng_record::follows(link).unwrap()
 }
 
 fn loose(basis: &ConservedBasis) -> CertificatePolicy {
-    let water = |value| Measure::<Water>::new(value).expect("finite");
-    let ratio = || Measure::<Dimensionless>::new(1e-9).expect("finite");
-    let quantities = (basis.ids())
-        .map(|quantity| QuantityPolicy::new(quantity, water(1e9), ratio(), water(1e9)).expect("water"))
+    let (w, r) = (
+        |v| Measure::<Water>::new(v).unwrap(),
+        || Measure::<Dimensionless>::new(1e-9).unwrap(),
+    );
+    let qs = basis
+        .ids()
+        .map(|q| QuantityPolicy::new(q, w(1e9), r(), w(1e9)).unwrap())
         .collect();
-    let window = NonZeroU64::new(10 * SECOND).expect("positive");
-    let windows = SlidingWindows::new(window, 20 * SECOND).expect("windows");
-    CertificatePolicy::new(basis, quantities, ExpectedDrift::Zero, windows).expect("a policy")
+    let wins = SlidingWindows::new(NonZeroU64::new(10 * SECOND).unwrap(), 20 * SECOND).unwrap();
+    CertificatePolicy::new(basis, qs, ExpectedDrift::Zero, wins).unwrap()
 }
 
 struct Branched<S> {
@@ -373,73 +175,49 @@ struct Branched<S> {
     branch: usize,
     certificate: Result<String, String>,
 }
-impl<S> Branched<S> {
-    fn named(&self, at: usize) -> &'static str {
-        match at {
-            0 => "the chain's first link, ",
-            at if at == self.after_the_head => "the first link after the resumed head, ",
-            at if at == self.branch => "the branch's first link, ",
-            _ => "",
-        }
-    }
-}
 
 fn branched<S: HistoryStore + Default + 'static>() -> Branched<S> {
     let (case, core, store) = (twenty_minutes(), Core::new(STEP), Given::<S>::default());
-    let given = || store.links.borrow().len();
-    let session = to(case.admit(&core, &store).expect("admitted"), 20);
-    let (saved, identity) = (
-        session.checkpoint().expect("a checkpoint"),
-        session.record().identity().clone(),
-    );
-    let session = to(session, 40);
-    let head = session.checkpoint().expect("the head");
-    drop(session);
-    let resumed = |saved: &Checkpoint| {
-        Session::resume(saved, &identity, case.body(), &core, &store).expect("every link chains to its seal")
-    };
-    let after_the_head = given();
+    let s20 = to(case.admit(&core, &store).unwrap(), 20);
+    let (saved, id) = (s20.checkpoint().unwrap(), s20.record().identity().clone());
+    let s40 = to(s20, 40);
+    let head = s40.checkpoint().unwrap();
+    drop(s40);
+    let resumed = |cp: &Checkpoint| Session::resume(cp, &id, case.body(), &core, &store).unwrap();
+    let after_the_head = store.links.borrow().len();
     drop(to(resumed(&head), 50));
-    let branch = given();
-    let mut session = resumed(&saved);
-    let from = session.record().earliest_stamp();
-    let delivery = BoundaryInput::Water(WaterDelivery {
-        boundary: "exterior",
-        amount: Measure::new(100.0).expect("finite"),
-        ends: SimTime::from_ns(from.nanoseconds() + 5 * SECOND),
-    });
-    let event = BoundaryEvent::new(
+    let branch = store.links.borrow().len();
+    let mut sb = resumed(&saved);
+    let from = sb.record().earliest_stamp();
+    let ev = BoundaryEvent::new(
         InputId::new(Digest::of_canonical(b"the branch's own")),
         from,
-        delivery,
+        BoundaryInput::Water(WaterDelivery {
+            boundary: "exterior",
+            amount: Measure::new(100.0).unwrap(),
+            ends: SimTime::from_ns(from.nanoseconds() + 5 * SECOND),
+        }),
     );
-    let input = AuthorizedInput::from_command_receipt(Digest::of_canonical(b"a command"), event);
-    session.enqueue(input).expect("taken");
-    let session = to(session, 30);
-    let view = session.conservation();
-    let certificate = certify(&view, &loose(view.basis()));
-    let certificate =
-        (certificate.map(|certificate| format!("{certificate:?}"))).map_err(|failed| format!("{failed:?}"));
-    drop(session);
+    sb.enqueue(AuthorizedInput::from_command_receipt(
+        Digest::of_canonical(b"a command"),
+        ev,
+    ))
+    .unwrap();
+    let sb = to(sb, 30);
+    let view = sb.conservation();
+    let certificate = certify(&view, &loose(view.basis()))
+        .map(|c| format!("{c:?}"))
+        .map_err(|e| format!("{e:?}"));
+    drop(sb);
 
     let links = store.links.borrow();
-    let held_before = |at: usize, seal: Digest| links[..at].iter().any(|(given, _)| *given == seal);
+    let held_before = |at: usize, seal: Digest| links[..at].iter().any(|(g, _)| *g == seal);
+    assert!(!held_before(links.len(), follows(&links[0].1)));
+    assert!(!held_before(after_the_head, links[after_the_head].0));
+    assert_eq!(follows(&links[after_the_head].1), links[after_the_head - 1].0);
+    assert!(!held_before(branch, links[branch].0));
     assert!(
-        !held_before(links.len(), follows(&links[0].1)),
-        "the chain's first link follows its origin, which no store is given"
-    );
-    let (head, after) = (&links[after_the_head - 1], &links[after_the_head]);
-    assert!(!held_before(after_the_head, after.0), "a new link");
-    assert_eq!(
-        follows(&after.1),
-        head.0,
-        "the link after the head follows the last link given"
-    );
-    let (last, first) = (&links[branch - 1], &links[branch]);
-    assert!(!held_before(branch, first.0), "a new link");
-    assert!(
-        held_before(branch, follows(&first.1)) && follows(&first.1) != last.0,
-        "the branch's first link follows a link given before the last"
+        held_before(branch, follows(&links[branch].1)) && follows(&links[branch].1) != links[branch - 1].0
     );
     drop(links);
     Branched {
@@ -451,19 +229,146 @@ fn branched<S: HistoryStore + Default + 'static>() -> Branched<S> {
 }
 
 #[test]
+fn a_store_that_keeps_end_values_only_gives_back_every_link_of_a_slice_run() {
+    let (body, core, store) = (
+        arena_body().unwrap(),
+        Core::new(10 * MILLISECOND),
+        Compacting::default(),
+    );
+    let end = SimTime::from_ns(anchor_moment().nanoseconds() + 3 * SECOND);
+    let spec = ArenaSpec {
+        window: Interval::new(anchor_moment(), end).unwrap(),
+        packet: arena_packet(&body).unwrap(),
+        lens: arena_lens(&body).unwrap(),
+        boundary: BoundaryPort::new(Vec::new()).unwrap(),
+        seed: arena_seed(),
+        repeats: NonZeroU32::new(2).unwrap(),
+    };
+    let arena = run(&body, &core, spec, &Ticks(Cell::new(0)), &store).unwrap();
+    let s = arena.session();
+    let (seal, rev, saved) = (s.record().seal(), s.record().revision(), s.checkpoint().unwrap());
+    assert_eq!(
+        Session::resume(&saved, s.record().identity(), &body, &core, &store)
+            .unwrap()
+            .record()
+            .seal(),
+        seal
+    );
+    let (given, held) = (store.given.borrow(), store.held.borrow());
+    assert!(rev > 200 && given.len() as u64 == 2 * rev && held.len() as u64 == rev);
+    for (sl, lk) in given.iter() {
+        assert_eq!(store.resolve(sl).as_ref(), Some(lk));
+    }
+    for ((_, kp), (_, lk)) in held.iter().zip(given.iter()).skip(1) {
+        assert!(kp.len() <= lk.len() / 2 + 1);
+    }
+}
+
+#[test]
+fn a_cursor_starts_before_its_instant_and_reaches_the_step_that_holds_it_within_a_page() {
+    let (case, store, core) = (twenty_minutes(), Counting::default(), Core::new(STEP));
+    let (s, _) = run_marked(&case, &store, &core, &[]);
+    let view = s.conservation();
+    let mut newest = view.newest_first().collect::<Result<Vec<_>, _>>().unwrap();
+    newest.reverse();
+    let steps = newest.len() as u64;
+    assert_eq!(steps, 12_000);
+
+    let before = store.resolved.get();
+    let order = view.in_time_order().unwrap();
+    let passed = store.resolved.get();
+    assert_eq!(passed - before, steps - 1);
+
+    let (mut served, mut most_held) = (0, 0);
+    for (item, exp) in order.from(newest[0].interval().start()).zip(&newest) {
+        let (rev, seg) = item.unwrap();
+        served += 1;
+        let held = store.resolved.get() - passed - served.min(steps - 1);
+        most_held = most_held.max(held);
+        assert!(held <= 64 && rev == served && seg.interval() == exp.interval());
+        assert_eq!(values(&seg, view.basis()), values(exp, view.basis()));
+    }
+    assert_eq!((served, most_held), (steps, 63));
+    let first_cursor = store.resolved.get() - passed;
+    assert_eq!(first_cursor, steps - 1);
+
+    let late = SimTime::from_ns(newest[0].interval().start().nanoseconds() + 400 * SECOND);
+    let read = order.from(late).count() as u64;
+    let second_cursor = store.resolved.get() - passed - first_cursor;
+    assert!(read < steps && second_cursor < read && store.resolved.get() - before <= 3 * (steps - 1));
+
+    let adm = newest[0].interval().start().nanoseconds();
+    let mut instants = vec![adm, adm + 1];
+    for seg in newest.iter().step_by(37).chain(newest.last()) {
+        let st = seg.interval().start().nanoseconds();
+        instants.extend([st, st + 1, seg.interval().end().nanoseconds()]);
+    }
+    for inst in instants {
+        let at = SimTime::from_ns(inst);
+        let svd: Vec<_> = order.from(at).map(Result::unwrap).collect();
+        let first = svd[0].0;
+        assert!(newest[first as usize - 1].interval().start() < at || first == 1);
+        assert!(
+            svd.iter()
+                .position(|(_, seg)| at <= seg.interval().end())
+                .is_some_and(|h| h < 64)
+        );
+        assert_eq!(
+            svd.iter().map(|(r, _)| *r).collect::<Vec<_>>(),
+            (first..=steps).collect::<Vec<_>>()
+        );
+    }
+}
+
+#[test]
+fn a_walk_in_time_order_refuses_the_link_a_walk_newest_first_refuses() {
+    let (case, store, core) = (twenty_minutes(), Counting::default(), Core::new(STEP));
+    let (s, seals) = run_marked(
+        &case,
+        &store,
+        &core,
+        &[SimTime::from_ns(300 * SECOND), SimTime::from_ns(900 * SECOND)],
+    );
+    let view = s.conservation();
+    let (older, newer) = (seals[0], seals[1]);
+    let refusal = |lost: &[Digest], altered: &[Digest]| {
+        *store.lost.borrow_mut() = lost.to_vec();
+        *store.altered.borrow_mut() = altered.to_vec();
+        let (nf, ito) = (
+            view.newest_first().find_map(Result::err),
+            view.in_time_order().err(),
+        );
+        assert_eq!(ito, nf);
+        ito
+    };
+    assert_eq!(
+        refusal(&[older], &[]),
+        Some(CheckpointError::HistoryMissing { seal: older })
+    );
+    assert_eq!(
+        refusal(&[], &[older]),
+        Some(CheckpointError::HistoryAltered { seal: older })
+    );
+    assert_eq!(
+        refusal(&[older], &[newer]),
+        Some(CheckpointError::HistoryAltered { seal: newer })
+    );
+    assert_eq!(
+        refusal(&[newer], &[older]),
+        Some(CheckpointError::HistoryMissing { seal: newer })
+    );
+    assert_eq!(refusal(&[], &[]), None);
+}
+
+#[test]
 fn the_memory_store_gives_back_every_link_byte_for_byte_the_first_after_a_resumed_head_and_a_branchs_first_among_them()
  {
     let run = branched::<MemoryStore>();
-    let links = run.store.links.borrow();
-    for (at, (seal, link)) in links.iter().enumerate() {
-        assert_eq!(
-            run.store.kept.resolve(seal).as_ref(),
-            Some(link),
-            "{}link {at} of {}",
-            run.named(at),
-            links.len()
-        );
+    for (seal, link) in run.store.links.borrow().iter() {
+        assert_eq!(run.store.kept.resolve(seal).as_ref(), Some(link));
     }
+    let raw = branched::<Raw>();
+    assert!(raw.certificate.is_ok() && run.certificate == raw.certificate);
 }
 
 #[test]
@@ -472,25 +377,11 @@ fn the_memory_store_keeps_each_link_that_follows_one_it_holds_in_fewer_bytes_tha
     let links = run.store.links.borrow();
     let mut checked = Vec::new();
     for (at, (seal, link)) in links.iter().enumerate() {
-        let held_before = |seal: Digest| links[..at].iter().any(|(given, _)| *given == seal);
-        if held_before(*seal) || !held_before(follows(link)) {
-            continue;
+        let hb = |s: Digest| links[..at].iter().any(|(g, _)| *g == s);
+        if !hb(*seal) && hb(follows(link)) {
+            assert!(run.store.kept.kept_len(seal).unwrap() < link.len());
+            checked.push(at);
         }
-        let kept = run.store.kept.kept_len(seal).expect("kept");
-        assert!(
-            kept < link.len(),
-            "{}link {at}: {kept} bytes kept of {} given",
-            run.named(at),
-            link.len()
-        );
-        checked.push(at);
     }
     assert!(checked.contains(&run.after_the_head) && checked.contains(&run.branch));
-}
-
-#[test]
-fn a_certificate_from_the_memory_store_is_the_one_from_a_store_of_raw_links_on_the_same_branched_run() {
-    let raw = branched::<Raw>();
-    assert!(raw.certificate.is_ok(), "{:?}", raw.certificate);
-    assert_eq!(branched::<MemoryStore>().certificate, raw.certificate);
 }

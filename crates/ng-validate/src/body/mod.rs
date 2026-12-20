@@ -229,9 +229,9 @@ fn assembled(schema: Schema, added: Added) -> Result<CompiledBody, AdmissionErro
         exits(&mut body, added)?;
         let fragment = ng_cardiovascular::declare_in_the_whole_body(body.cardiovascular()?)?;
         body.add(fragment);
-        let fragment = ng_fluids::declare(body.fluids()?)?;
+        let fragment = ng_fluids::declare_in_the_whole_body(body.fluids()?)?;
         body.add(fragment);
-        let fragment = ng_renal::declare(body.renal()?)?;
+        let fragment = ng_renal::declare_in_the_whole_body(body.renal()?)?;
         body.add(fragment);
         let fragment = ng_nervous::declare_in_the_whole_body(body.nervous()?)?;
         body.add(fragment);

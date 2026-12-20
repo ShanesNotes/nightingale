@@ -2,12 +2,14 @@ use ng_contract::*;
 
 fn schema() -> Result<Schema, AdmissionError> {
     let mut map = AnatomyBuilder::new();
-    let at = Position::new(Measure::new(0.0)?, Measure::new(0.0)?, Measure::new(0.0)?);
-    map.site::<TissueSite>("body", at);
+    map.site::<TissueSite>(
+        "body",
+        Position::new(Measure::new(0.0)?, Measure::new(0.0)?, Measure::new(0.0)?),
+    );
     Schema::new(map.finish()?)
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Defect {
     None,
     UnattachedSlot,
@@ -93,12 +95,9 @@ fn body(defect: Defect) -> Result<CompiledBody, AdmissionError> {
             (Defect::TransitionToOtherVariable, Some([_, open])) => on.to(open)?,
             _ => on.to(&off)?,
         };
-
         let relax = |modes| {
             laws.kernel(|mut k| {
-                let toward = k.parameter(&target);
-                let now = k.state(&filter);
-                let pace = k.parameter(&speed);
+                let (toward, now, pace) = (k.parameter(&target), k.state(&filter), k.parameter(&speed));
                 let rate = k.relax(toward, now, pace);
                 k.finish(rate, modes, reflex)
             })
@@ -111,17 +110,17 @@ fn body(defect: Defect) -> Result<CompiledBody, AdmissionError> {
         };
         let gap = |modes| {
             laws.kernel(|mut k| {
-                let actual = k.algebraic(&pressure);
-                let wanted = k.parameter(&reference);
-                let gap = k.subtract(actual, wanted);
-                k.finish(gap, modes, reflex)
+                let (actual, wanted) = (k.algebraic(&pressure), k.parameter(&reference));
+                let diff = k.subtract(actual, wanted);
+                k.finish(diff, modes, reflex)
             })
         };
         let rate = relax(laws.every_mode());
         let again = (defect == Defect::SecondEveryModeRate).then(|| relax(laws.every_mode()));
         let when_on = still(on.only());
         let when_off = (defect != Defect::UncoveredValue).then(|| still(off.only()));
-        let when_shut = (valve.as_ref())
+        let when_shut = valve
+            .as_ref()
             .filter(|_| defect == Defect::LawOnSecondVariable)
             .map(|[shut, _]| still(shut.only()));
         let residual = if defect == Defect::ResidualWithoutUnknown {
@@ -137,24 +136,21 @@ fn body(defect: Defect) -> Result<CompiledBody, AdmissionError> {
         } else {
             on.only()
         });
-
-        let (lower, upper) = if defect == Defect::ReversedValidityRange {
+        let (lo, hi) = if defect == Defect::ReversedValidityRange {
             (1.0, -1.0)
         } else {
             (-1.0, 1.0)
         };
-        let trusted = ValidityRange::new(
-            Measure::new(lower)?,
-            Measure::new(upper)?,
-            Basis::Fixture("synthetic"),
-        )?;
-        laws.validity(&rate, trusted);
+        laws.validity(
+            &rate,
+            ValidityRange::new(Measure::new(lo)?, Measure::new(hi)?, Basis::Fixture("synthetic"))?,
+        );
         laws.memory_rate(&filter, rate);
-        for rate in [Some(when_on), when_off, when_shut].into_iter().flatten() {
-            laws.memory_rate(&gate, rate);
+        for r in [Some(when_on), when_off, when_shut].into_iter().flatten() {
+            laws.memory_rate(&gate, r);
         }
-        if let Some(rate) = again {
-            laws.memory_rate(&filter, rate);
+        if let Some(r) = again {
+            laws.memory_rate(&filter, r);
         }
         laws.residual(&pressure, residual);
         laws.event(Guard::new(head, Crossing::Rising, transition));
@@ -169,22 +165,22 @@ fn named(local: &'static str) -> LawName {
     LawName { owner: "NS", local }
 }
 
-fn refusal(defect: Defect) -> AdmissionError {
-    match body(defect) {
-        Ok(compiled) => panic!("compiled to {:?}", compiled.model_hash()),
-        Err(refused) => refused,
-    }
-}
-
-fn compile_refusal(defect: Defect) -> CompileDefect {
-    match refusal(defect) {
-        AdmissionError::Compile(found) => found,
-        other => panic!("refused at construction: {other:?}"),
-    }
+fn blocks(compiled: &CompiledBody) -> Vec<(Vec<usize>, Vec<usize>, RateBand)> {
+    compiled
+        .blocks()
+        .iter()
+        .map(|b| {
+            (
+                b.rows().iter().map(|r| r.index()).collect(),
+                b.unknowns().iter().map(|u| u.index()).collect(),
+                b.rate_class().band(),
+            )
+        })
+        .collect()
 }
 
 #[test]
-fn the_valid_body_lays_out_memory_then_algebraic_rows() -> Result<(), AdmissionError> {
+fn valid_whole_body_layout_parameters_and_sparsity() -> Result<(), AdmissionError> {
     let compiled = body(Defect::None)?;
     let kinds: Vec<RowKind> = compiled.rows().iter().map(Row::kind).collect();
     assert_eq!(
@@ -195,8 +191,8 @@ fn the_valid_body_lays_out_memory_then_algebraic_rows() -> Result<(), AdmissionE
             RowKind::Algebraic(named("pressure").into()),
         ]
     );
-    let unknowns: Vec<usize> = compiled.rows().iter().map(|row| row.unknown().index()).collect();
-    assert_eq!(unknowns, [0, 1, 2]);
+    let row_unknowns: Vec<usize> = compiled.rows().iter().map(|r| r.unknown().index()).collect();
+    assert_eq!(row_unknowns, [0, 1, 2]);
     let sets: Vec<AdmissibleSet> = compiled.rows().iter().map(Row::admissible).collect();
     assert_eq!(
         sets,
@@ -206,25 +202,16 @@ fn the_valid_body_lays_out_memory_then_algebraic_rows() -> Result<(), AdmissionE
             AdmissibleSet::Finite
         ]
     );
-    Ok(())
-}
 
-#[test]
-fn each_law_is_one_program_with_one_whole_body_instance() -> Result<(), AdmissionError> {
-    let compiled = body(Defect::None)?;
     assert_eq!(compiled.programs().len(), 4);
-    let row = |target: Target| match target {
-        Target::Row(row) => Some(row.index()),
+    let row_idx = |t: Target| match t {
+        Target::Row(r) => Some(r.index()),
         Target::Column(_) => None,
     };
-    let placed: Vec<(usize, Context, Option<usize>)> = (compiled.instances().iter())
-        .map(|instance| {
-            (
-                instance.program().index(),
-                instance.context(),
-                row(instance.target()),
-            )
-        })
+    let placed: Vec<_> = compiled
+        .instances()
+        .iter()
+        .map(|i| (i.program().index(), i.context(), row_idx(i.target())))
         .collect();
     assert_eq!(
         placed,
@@ -232,24 +219,14 @@ fn each_law_is_one_program_with_one_whole_body_instance() -> Result<(), Admissio
             (0, Context::Body, Some(0)),
             (1, Context::Body, Some(1)),
             (2, Context::Body, Some(1)),
-            (3, Context::Body, Some(2))
+            (3, Context::Body, Some(2)),
         ]
     );
-    Ok(())
-}
 
-#[test]
-fn whole_body_parameters_have_one_slot_each_and_no_default() -> Result<(), AdmissionError> {
-    let compiled = body(Defect::None)?;
-    let slots: Vec<(ParameterKey, Binding, Option<Binding>, AdmissibleSet)> = (compiled.parameters().iter())
-        .map(|slot| {
-            (
-                slot.key(),
-                slot.binding(),
-                slot.default_binding(),
-                slot.admissible(),
-            )
-        })
+    let slots: Vec<_> = compiled
+        .parameters()
+        .iter()
+        .map(|s| (s.key(), s.binding(), s.default_binding(), s.admissible()))
         .collect();
     assert_eq!(
         slots,
@@ -274,249 +251,154 @@ fn whole_body_parameters_have_one_slot_each_and_no_default() -> Result<(), Admis
             ),
         ]
     );
-    let filter = &compiled.instances()[0];
-    let keys: Vec<ParameterKey> = (filter.parameters().iter())
+    let filter_keys: Vec<_> = compiled.instances()[0]
+        .parameters()
+        .iter()
         .map(|id| compiled.parameters()[id.index()].key())
         .collect();
     assert_eq!(
-        keys,
+        filter_keys,
         [ParameterKey::new("ns.target"), ParameterKey::new("ns.speed")]
     );
-    Ok(())
-}
 
-#[test]
-fn sparsity_reads_each_rows_unknowns_and_a_differential_row_its_own() -> Result<(), AdmissionError> {
-    let compiled = body(Defect::None)?;
     let sparsity = compiled.sparsity();
     assert_eq!(sparsity.row_offsets(), [0, 1, 2, 3]);
-    let unknowns: Vec<usize> = sparsity
-        .unknowns()
-        .iter()
-        .map(|unknown| unknown.index())
-        .collect();
-    assert_eq!(unknowns, [0, 1, 2]);
+    let sp_unknowns: Vec<usize> = sparsity.unknowns().iter().map(|u| u.index()).collect();
+    assert_eq!(sp_unknowns, [0, 1, 2]);
+
+    let repeated = body(Defect::ParameterRepeated)?;
+    assert_eq!(repeated.parameters().len(), 3);
+    assert_eq!(repeated.model_hash(), compiled.model_hash());
     Ok(())
 }
 
 #[test]
-fn an_identical_repeat_of_a_parameter_is_the_same_parameter() -> Result<(), AdmissionError> {
-    let compiled = body(Defect::ParameterRepeated)?;
-    assert_eq!(compiled.parameters().len(), 3);
-    assert_eq!(compiled.model_hash(), body(Defect::None)?.model_hash());
-    Ok(())
-}
-
-#[test]
-fn a_slot_no_law_defines_is_an_omitted_law() {
-    assert_eq!(
-        compile_refusal(Defect::UnattachedSlot),
-        CompileDefect::OmittedLaw {
-            law: named("unattached")
-        }
-    );
-}
-
-#[test]
-fn an_algebraic_slot_no_residual_closes_is_an_omitted_law() {
-    assert_eq!(
-        compile_refusal(Defect::UnclosedAlgebraicSlot),
-        CompileDefect::OmittedLaw {
-            law: named("unclosed")
-        }
-    );
-}
-
-#[test]
-fn two_every_mode_laws_on_one_row_are_a_second_owner() {
-    assert_eq!(
-        compile_refusal(Defect::SecondEveryModeRate),
-        CompileDefect::SecondOwner {
-            law: named("filter"),
-            first: Predicate::EveryMode,
-            second: Predicate::EveryMode,
-        }
-    );
-}
-
-#[test]
-fn laws_on_two_mode_variables_hold_together_as_a_second_owner() {
+fn whole_body_defect_table() {
     let mode = |variable, value| Predicate::Only(ModeValue { variable, value });
-    assert_eq!(
-        compile_refusal(Defect::LawOnSecondVariable),
-        CompileDefect::SecondOwner {
-            law: named("gate"),
-            first: mode("switch", "off"),
-            second: mode("valve", "shut"),
-        }
-    );
-}
-
-#[test]
-fn a_value_no_law_holds_in_is_an_uncovered_mode() {
-    assert_eq!(
-        compile_refusal(Defect::UncoveredValue),
-        CompileDefect::UncoveredMode {
-            law: named("gate"),
-            mode: ModeValue {
-                variable: "switch",
-                value: "off"
-            },
-        }
-    );
-}
-
-#[test]
-fn a_guard_holds_in_the_value_it_leaves() {
-    assert_eq!(
-        compile_refusal(Defect::GuardInOtherValue),
-        CompileDefect::GuardOutsideMode {
-            variable: named("switch"),
-            leaves: "on"
-        }
-    );
-}
-
-#[test]
-fn a_scope_whose_fragment_never_arrives_is_a_missing_fragment() {
-    assert_eq!(
-        compile_refusal(Defect::UnaddedFragment),
-        CompileDefect::MissingFragment { owner: "NS" }
-    );
-}
-
-#[test]
-fn two_slots_under_one_name_are_named_twice() {
-    assert_eq!(
-        compile_refusal(Defect::SlotNamedTwice),
-        CompileDefect::NamedTwice { law: named("filter") }
-    );
-}
-
-#[test]
-fn a_mode_variable_under_a_slots_name_is_named_twice() {
-    assert_eq!(
-        compile_refusal(Defect::ModeVariableNamedLikeSlot),
-        CompileDefect::NamedTwice { law: named("filter") }
-    );
-}
-
-#[test]
-fn one_parameter_key_with_two_dimensions_is_a_conflict() {
-    assert_eq!(
-        compile_refusal(Defect::ParameterRedimensioned),
-        CompileDefect::ParameterConflict {
-            key: ParameterKey::new("ns.target")
-        }
-    );
-}
-
-#[test]
-fn one_parameter_key_with_two_admissible_sets_is_a_conflict() {
-    assert_eq!(
-        compile_refusal(Defect::ParameterResetToOtherSet),
-        CompileDefect::ParameterConflict {
-            key: ParameterKey::new("ns.target")
-        }
-    );
-}
-
-#[test]
-fn a_mode_variable_with_no_values_is_refused() {
-    assert_eq!(
-        compile_refusal(Defect::NoModeValues),
-        CompileDefect::BadModeVariable {
-            variable: named("empty")
-        }
-    );
-}
-
-#[test]
-fn a_mode_variable_with_a_repeated_value_is_refused() {
-    assert_eq!(
-        compile_refusal(Defect::RepeatedModeValue),
-        CompileDefect::BadModeVariable {
-            variable: named("twice")
-        }
-    );
-}
-
-#[test]
-fn a_residual_that_reads_no_unknown_is_structurally_singular() {
-    assert_eq!(
-        compile_refusal(Defect::ResidualWithoutUnknown),
-        CompileDefect::StructuralSingularity {
-            law: named("pressure")
-        }
-    );
-}
-
-#[test]
-fn a_scope_is_issued_once() {
-    assert_eq!(
-        refusal(Defect::ScopeIssuedTwice),
-        AdmissionError::ScopeIssuedTwice { owner: "NS" }
-    );
-}
-
-#[test]
-fn a_transition_to_its_own_value_is_refused() {
     let on = ModeValue {
         variable: "switch",
         value: "on",
     };
-    assert_eq!(
-        refusal(Defect::TransitionToSameValue),
-        AdmissionError::InvalidTransition { from: on, to: on }
-    );
+    let open = ModeValue {
+        variable: "valve",
+        value: "open",
+    };
+    let off = ModeValue {
+        variable: "switch",
+        value: "off",
+    };
+    let cases: &[(Defect, AdmissionError)] = &[
+        (
+            Defect::UnattachedSlot,
+            AdmissionError::Compile(CompileDefect::OmittedLaw {
+                law: named("unattached"),
+            }),
+        ),
+        (
+            Defect::UnclosedAlgebraicSlot,
+            AdmissionError::Compile(CompileDefect::OmittedLaw {
+                law: named("unclosed"),
+            }),
+        ),
+        (
+            Defect::SecondEveryModeRate,
+            AdmissionError::Compile(CompileDefect::SecondOwner {
+                law: named("filter"),
+                first: Predicate::EveryMode,
+                second: Predicate::EveryMode,
+            }),
+        ),
+        (
+            Defect::LawOnSecondVariable,
+            AdmissionError::Compile(CompileDefect::SecondOwner {
+                law: named("gate"),
+                first: mode("switch", "off"),
+                second: mode("valve", "shut"),
+            }),
+        ),
+        (
+            Defect::UncoveredValue,
+            AdmissionError::Compile(CompileDefect::UncoveredMode {
+                law: named("gate"),
+                mode: off,
+            }),
+        ),
+        (
+            Defect::GuardInOtherValue,
+            AdmissionError::Compile(CompileDefect::GuardOutsideMode {
+                variable: named("switch"),
+                leaves: "on",
+            }),
+        ),
+        (
+            Defect::UnaddedFragment,
+            AdmissionError::Compile(CompileDefect::MissingFragment { owner: "NS" }),
+        ),
+        (
+            Defect::SlotNamedTwice,
+            AdmissionError::Compile(CompileDefect::NamedTwice { law: named("filter") }),
+        ),
+        (
+            Defect::ModeVariableNamedLikeSlot,
+            AdmissionError::Compile(CompileDefect::NamedTwice { law: named("filter") }),
+        ),
+        (
+            Defect::ParameterRedimensioned,
+            AdmissionError::Compile(CompileDefect::ParameterConflict {
+                key: ParameterKey::new("ns.target"),
+            }),
+        ),
+        (
+            Defect::ParameterResetToOtherSet,
+            AdmissionError::Compile(CompileDefect::ParameterConflict {
+                key: ParameterKey::new("ns.target"),
+            }),
+        ),
+        (
+            Defect::NoModeValues,
+            AdmissionError::Compile(CompileDefect::BadModeVariable {
+                variable: named("empty"),
+            }),
+        ),
+        (
+            Defect::RepeatedModeValue,
+            AdmissionError::Compile(CompileDefect::BadModeVariable {
+                variable: named("twice"),
+            }),
+        ),
+        (
+            Defect::ResidualWithoutUnknown,
+            AdmissionError::Compile(CompileDefect::StructuralSingularity {
+                law: named("pressure"),
+            }),
+        ),
+        (
+            Defect::ScopeIssuedTwice,
+            AdmissionError::ScopeIssuedTwice { owner: "NS" },
+        ),
+        (
+            Defect::TransitionToSameValue,
+            AdmissionError::InvalidTransition { from: on, to: on },
+        ),
+        (
+            Defect::TransitionToOtherVariable,
+            AdmissionError::InvalidTransition { from: on, to: open },
+        ),
+        (Defect::ZeroRateInterval, AdmissionError::ZeroRateInterval),
+        (
+            Defect::ReversedValidityRange,
+            AdmissionError::ReversedValidityRange,
+        ),
+    ];
+    for &(defect, ref expected) in cases {
+        let actual = body(defect).map(|c| c.model_hash());
+        assert_eq!(actual.as_ref(), Err(expected), "defect {defect:?}");
+    }
 }
 
 #[test]
-fn a_transition_to_another_variables_value_is_refused() {
-    assert_eq!(
-        refusal(Defect::TransitionToOtherVariable),
-        AdmissionError::InvalidTransition {
-            from: ModeValue {
-                variable: "switch",
-                value: "on"
-            },
-            to: ModeValue {
-                variable: "valve",
-                value: "open"
-            },
-        }
-    );
-}
-
-#[test]
-fn a_rate_class_has_a_nonzero_interval() {
-    assert_eq!(
-        refusal(Defect::ZeroRateInterval),
-        AdmissionError::ZeroRateInterval
-    );
-}
-
-#[test]
-fn a_validity_range_runs_from_lower_to_upper() {
-    assert_eq!(
-        refusal(Defect::ReversedValidityRange),
-        AdmissionError::ReversedValidityRange
-    );
-}
-
-fn blocks(compiled: &CompiledBody) -> Vec<(Vec<usize>, Vec<usize>, RateBand)> {
-    (compiled.blocks().iter())
-        .map(|block| {
-            let rows = block.rows().iter().map(|row| row.index()).collect();
-            let unknowns = block.unknowns().iter().map(|unknown| unknown.index()).collect();
-            (rows, unknowns, block.rate_class().band())
-        })
-        .collect()
-}
-
-#[test]
-fn a_block_comes_after_the_blocks_it_depends_on() -> Result<(), AdmissionError> {
-    let compiled = assemble(schema()?, |mut body| {
+fn block_ordering_matching_volume_guard_and_mode_singularity() -> Result<(), AdmissionError> {
+    let ordered = assemble(schema()?, |mut body| {
         let (mut laws, _ports) = body.nervous()?.parts();
         let reflex = RateClass::new(RateBand::Reflex, 3_600_000_000_000)?;
         let hours = RateClass::new(RateBand::Hours, 3_600_000_000_000)?;
@@ -525,9 +407,7 @@ fn a_block_comes_after_the_blocks_it_depends_on() -> Result<(), AdmissionError> 
         let follower = laws.state::<Dimensionless>("follower", Admissible::finite());
         let leader = laws.state::<Dimensionless>("leader", Admissible::finite());
         let follow = laws.kernel(|mut k| {
-            let toward = k.state(&leader);
-            let now = k.state(&follower);
-            let pace = k.parameter(&speed);
+            let (toward, now, pace) = (k.state(&leader), k.state(&follower), k.parameter(&speed));
             let rate = k.relax(toward, now, pace);
             k.finish(rate, laws.every_mode(), reflex)
         });
@@ -541,33 +421,27 @@ fn a_block_comes_after_the_blocks_it_depends_on() -> Result<(), AdmissionError> 
         body.compile()
     })?;
     assert_eq!(
-        blocks(&compiled),
+        blocks(&ordered),
         [
             (vec![1], vec![1], RateBand::Hours),
             (vec![0], vec![0], RateBand::Reflex)
         ]
     );
-    Ok(())
-}
 
-#[test]
-fn the_matching_pairs_each_residual_with_an_unknown_it_reads() -> Result<(), AdmissionError> {
-    let compiled = assemble(schema()?, |mut body| {
+    let matched = assemble(schema()?, |mut body| {
         let (mut laws, _ports) = body.nervous()?.parts();
         let wave = RateClass::new(RateBand::Wave, 3_600_000_000_000)?;
         let level = laws.parameter::<Pressure>(ParameterKey::new("ns.level"), Admissible::finite());
         let p = laws.algebraic::<Pressure>("p", Admissible::finite());
         let q = laws.algebraic::<Pressure>("q", Admissible::finite());
         let closes_q = laws.kernel(|mut k| {
-            let q = k.algebraic(&q);
-            let level = k.parameter(&level);
-            let gap = k.subtract(q, level);
+            let (qv, lv) = (k.algebraic(&q), k.parameter(&level));
+            let gap = k.subtract(qv, lv);
             k.finish(gap, laws.every_mode(), wave)
         });
         let ties_p = laws.kernel(|mut k| {
-            let p = k.algebraic(&p);
-            let q = k.algebraic(&q);
-            let gap = k.subtract(p, q);
+            let (pv, qv) = (k.algebraic(&p), k.algebraic(&q));
+            let gap = k.subtract(pv, qv);
             k.finish(gap, laws.every_mode(), wave)
         });
         laws.residual(&p, closes_q);
@@ -575,63 +449,48 @@ fn the_matching_pairs_each_residual_with_an_unknown_it_reads() -> Result<(), Adm
         body.add(laws.finish());
         body.compile()
     })?;
-    let unknowns: Vec<usize> = compiled
-        .sparsity()
-        .unknowns()
-        .iter()
-        .map(|unknown| unknown.index())
-        .collect();
+    let unknowns: Vec<usize> = matched.sparsity().unknowns().iter().map(|u| u.index()).collect();
     assert_eq!(
-        (compiled.sparsity().row_offsets(), &unknowns[..]),
+        (matched.sparsity().row_offsets(), &unknowns[..]),
         (&[0, 1, 3][..], &[1, 0, 1][..])
     );
     assert_eq!(
-        blocks(&compiled),
+        blocks(&matched),
         [
             (vec![0], vec![1], RateBand::Wave),
             (vec![1], vec![0], RateBand::Wave)
         ]
     );
-    Ok(())
-}
 
-fn volume_guard(partial_volume: bool) -> Result<CompiledBody, AdmissionError> {
-    let mut schema = schema()?;
-    if partial_volume {
-        schema.partial_volume(Measure::new(1.0)?)?;
-    }
-    assemble(schema, |mut body| {
-        let (mut laws, _ports) = body.nervous()?.parts();
-        let held = laws.parameter::<Water>(ParameterKey::new("ns.held"), Admissible::nonnegative());
-        let [low, high] = laws.modes("level", ["low", "high"]);
-        let reflex = RateClass::new(RateBand::Reflex, 3_600_000_000_000)?;
-        let zero = laws.kernel(|mut k| {
-            let amount = k.parameter(&held);
-            let volume = k.volume(amount);
-            k.finish(volume, low.only(), reflex)
-        });
-        laws.event(Guard::new(zero, Crossing::Rising, low.to(&high)?));
-        body.add(laws.finish());
-        body.compile()
-    })
-}
-
-#[test]
-fn a_guard_that_reads_a_volume_needs_the_schemas_partial_volume() -> Result<(), AdmissionError> {
+    let volume_guard = |pv: bool| -> Result<CompiledBody, AdmissionError> {
+        let mut s = schema()?;
+        if pv {
+            s.partial_volume(Measure::new(1.0)?)?;
+        }
+        assemble(s, |mut body| {
+            let (mut laws, _ports) = body.nervous()?.parts();
+            let held = laws.parameter::<Water>(ParameterKey::new("ns.held"), Admissible::nonnegative());
+            let [low, high] = laws.modes("level", ["low", "high"]);
+            let reflex = RateClass::new(RateBand::Reflex, 3_600_000_000_000)?;
+            let zero = laws.kernel(|mut k| {
+                let amount = k.parameter(&held);
+                let vol = k.volume(amount);
+                k.finish(vol, low.only(), reflex)
+            });
+            laws.event(Guard::new(zero, Crossing::Rising, low.to(&high)?));
+            body.add(laws.finish());
+            body.compile()
+        })
+    };
     assert_eq!(
-        volume_guard(false).map(|compiled| compiled.model_hash()),
+        volume_guard(false).map(|c| c.model_hash()),
         Err(AdmissionError::Compile(CompileDefect::MissingPartialVolume {
             law: named("level")
         }))
     );
     volume_guard(true)?;
-    Ok(())
-}
 
-/// `q`'s residual reads `q` only while the switch is on, so while it is off nothing determines `q`,
-/// though across both modes together every residual has an unknown of its own.
-fn singular_while_off() -> Result<CompiledBody, AdmissionError> {
-    assemble(schema()?, |mut body| {
+    let singular_off = assemble(schema()?, |mut body| {
         let (mut laws, _ports) = body.nervous()?.parts();
         let wave = RateClass::new(RateBand::Wave, 3_600_000_000_000)?;
         let level = laws.parameter::<Pressure>(ParameterKey::new("ns.level"), Admissible::finite());
@@ -639,21 +498,18 @@ fn singular_while_off() -> Result<CompiledBody, AdmissionError> {
         let q = laws.algebraic::<Pressure>("q", Admissible::finite());
         let [off, on] = laws.modes("switch", ["off", "on"]);
         let closes_p = laws.kernel(|mut k| {
-            let p = k.algebraic(&p);
-            let level = k.parameter(&level);
-            let gap = k.subtract(p, level);
+            let (pv, lv) = (k.algebraic(&p), k.parameter(&level));
+            let gap = k.subtract(pv, lv);
             k.finish(gap, laws.every_mode(), wave)
         });
         let off_reads_p = laws.kernel(|mut k| {
-            let p = k.algebraic(&p);
-            let level = k.parameter(&level);
-            let gap = k.subtract(p, level);
+            let (pv, lv) = (k.algebraic(&p), k.parameter(&level));
+            let gap = k.subtract(pv, lv);
             k.finish(gap, off.only(), wave)
         });
         let on_reads_q = laws.kernel(|mut k| {
-            let q = k.algebraic(&q);
-            let level = k.parameter(&level);
-            let gap = k.subtract(q, level);
+            let (qv, lv) = (k.algebraic(&q), k.parameter(&level));
+            let gap = k.subtract(qv, lv);
             k.finish(gap, on.only(), wave)
         });
         laws.residual(&p, closes_p);
@@ -661,22 +517,15 @@ fn singular_while_off() -> Result<CompiledBody, AdmissionError> {
         laws.residual(&q, on_reads_q);
         body.add(laws.finish());
         body.compile()
-    })
-}
-
-#[test]
-fn a_mode_in_which_a_residual_reads_no_unknown_of_its_own_is_structurally_singular() {
+    });
     assert_eq!(
-        singular_while_off().map(|compiled| compiled.model_hash()),
+        singular_off.map(|c| c.model_hash()),
         Err(AdmissionError::Compile(CompileDefect::StructuralSingularity {
             law: named("q")
         }))
     );
-}
 
-#[test]
-fn an_uncovered_mode_is_named_by_its_least_value_whatever_the_declared_order() -> Result<(), AdmissionError> {
-    let refused = assemble(schema()?, |mut body| {
+    let uncovered_order = assemble(schema()?, |mut body| {
         let (mut laws, _ports) = body.nervous()?.parts();
         let reflex = RateClass::new(RateBand::Reflex, 3_600_000_000_000)?;
         let filter = laws.state::<Dimensionless>("filter", Admissible::unit_interval());
@@ -690,13 +539,13 @@ fn an_uncovered_mode_is_named_by_its_least_value_whatever_the_declared_order() -
         body.compile()
     });
     assert_eq!(
-        refused.map(|compiled| compiled.model_hash()),
+        uncovered_order.map(|c| c.model_hash()),
         Err(AdmissionError::Compile(CompileDefect::UncoveredMode {
             law: named("filter"),
             mode: ModeValue {
                 variable: "phase",
                 value: "a"
-            }
+            },
         }))
     );
     Ok(())

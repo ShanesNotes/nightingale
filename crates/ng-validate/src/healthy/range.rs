@@ -44,6 +44,10 @@ impl RangeReport {
     pub fn gaps(&self) -> &[RangeGap] {
         &self.gaps
     }
+    /// Each result's stretches, in the results' order.
+    pub fn stretches(&self) -> impl Iterator<Item = &RangeStretch> {
+        self.results.iter().flat_map(RangeResult::stretches)
+    }
     pub fn verdict(&self) -> CheckVerdict {
         verdict(&self.results, &self.gaps)
     }
@@ -57,8 +61,8 @@ fn verdict(results: &[RangeResult], gaps: &[RangeGap]) -> CheckVerdict {
 }
 
 /// What one set range judged: windows or whole periods, the earliest that failed, and the periods the run's start
-/// or end cut, which it counted and did not judge.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// or end cut and the stretches none of its windows held, which it counted and did not judge.
+#[derive(Clone, Debug, PartialEq)]
 pub struct RangeResult {
     range: &'static str,
     row: RowKind,
@@ -66,6 +70,7 @@ pub struct RangeResult {
     judged: u64,
     failure: Option<RangeFailure>,
     cut: u64,
+    stretches: Vec<RangeStretch>,
 }
 impl RangeResult {
     /// The range's id in its set.
@@ -86,6 +91,50 @@ impl RangeResult {
     }
     pub fn cut(&self) -> u64 {
         self.cut
+    }
+    /// In time order for each reading.
+    pub fn stretches(&self) -> &[RangeStretch] {
+        &self.stretches
+    }
+    /// The values its stretches hold.
+    pub fn stretched(&self) -> u64 {
+        self.stretches.iter().map(RangeStretch::values).sum()
+    }
+}
+
+/// Values of one reading, fewer than a window and outside the time a change owns, that no window of their activity's
+/// range held, as at the run's start or end beside a change with a range of its own. The check counts and names them
+/// and judges them against no range.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RangeStretch {
+    row: RowKind,
+    method: &'static str,
+    range: &'static str,
+    first: SimTime,
+    last: SimTime,
+    values: u64,
+}
+impl RangeStretch {
+    pub fn row(&self) -> RowKind {
+        self.row
+    }
+    pub fn method(&self) -> &'static str {
+        self.method
+    }
+    /// The id of the range none of whose windows held it.
+    pub fn range(&self) -> &'static str {
+        self.range
+    }
+    /// When its first value was read.
+    pub fn first(&self) -> SimTime {
+        self.first
+    }
+    /// When its last value was read.
+    pub fn last(&self) -> SimTime {
+        self.last
+    }
+    pub fn values(&self) -> u64 {
+        self.values
     }
 }
 
@@ -195,6 +244,7 @@ struct Before {
     absent: u64,
     span: usize,
     covers: u64,
+    at: SimTime,
 }
 
 struct Window {
@@ -202,6 +252,15 @@ struct Window {
     absent: u64,
     first: usize,
     covers: u64,
+}
+
+#[derive(Clone, Copy)]
+struct Stretch {
+    range: usize,
+    first: SimTime,
+    last: SimTime,
+    values: u64,
+    through: u64,
 }
 
 struct Slider {
@@ -214,23 +273,28 @@ struct Slider {
     within: Vec<Option<usize>>,
     across: Vec<Across>,
     every: Option<usize>,
+    judged_through: u64,
+    stretches: Vec<Stretch>,
 }
 impl Slider {
-    fn push(&mut self, span: usize, covers: u64, value: Option<Compensated>) -> Option<Window> {
+    fn push(&mut self, span: usize, covers: u64, at: SimTime, value: Option<Compensated>) -> Option<Window> {
         self.held.push_back(Before {
             sum: self.sum,
             absent: self.absent,
             span,
             covers,
+            at,
         });
         self.sum = self.sum.plus(value.unwrap_or(Compensated::ZERO));
         self.absent += u64::from(value.is_none());
         self.received += 1;
+        if self.held.len() as u64 > self.count
+            && let Some(left) = self.held.pop_front()
+        {
+            self.leave(self.received - self.count, left);
+        }
         if self.received < self.count {
             return None;
-        }
-        while self.held.len() as u64 > self.count {
-            self.held.pop_front();
         }
         let first = *self.held.front()?;
         Some(Window {
@@ -258,6 +322,34 @@ impl Slider {
             (None, None, Across::Own { range, .. }) => Judging::of(range),
             _ => Judging::Blocked { change_into },
         }
+    }
+    fn leave(&mut self, index: u64, value: Before) {
+        let owned = matches!(self.across[value.span],
+            Across::Own { shift_ends_ns, .. } if value.covers < shift_ends_ns);
+        let Some(range) = self.within[value.span].filter(|_| index > self.judged_through && !owned) else {
+            return;
+        };
+        match self.stretches.last_mut() {
+            Some(open) if (open.range, open.through + 1) == (range, index) => {
+                open.last = value.at;
+                open.values += 1;
+                open.through = index;
+            }
+            _ => self.stretches.push(Stretch {
+                range,
+                first: value.at,
+                last: value.at,
+                values: 1,
+                through: index,
+            }),
+        }
+    }
+    fn close(mut self) -> Vec<Stretch> {
+        let first = self.received + 1 - self.held.len() as u64;
+        for (index, value) in (first..).zip(core::mem::take(&mut self.held)) {
+            self.leave(index, value);
+        }
+        self.stretches
     }
 }
 
@@ -350,6 +442,8 @@ impl Reading {
                     within: spans.iter().map(|span| family(span.activity)).collect(),
                     across,
                     every: find(Scope::Every, sliding),
+                    judged_through: 0,
+                    stretches: Vec::new(),
                 }
             })
             .collect();
@@ -473,6 +567,7 @@ impl RangeFold {
                     judged: 0,
                     failure: None,
                     cut: 0,
+                    stretches: Vec::new(),
                 })
                 .collect(),
             readings: folds,
@@ -509,13 +604,16 @@ impl RangeFold {
             );
         }
         for slider in &mut fold.sliders {
-            let Some(window) = slider.push(span, covers, value) else {
+            let Some(window) = slider.push(span, covers, at, value) else {
                 continue;
             };
             match slider.judging(window.first, window.covers, span) {
                 Judging::By(range) => {
                     let mean = mean(window.sum, window.absent, slider.count);
                     judge(&limits[range], &mut results[range], mean, at, slider.length_ns);
+                    if slider.within[span] == Some(range) {
+                        slider.judged_through = slider.received;
+                    }
                 }
                 Judging::NoRangeOfThisLength => {}
                 Judging::Blocked { change_into } => {
@@ -608,6 +706,19 @@ impl RangeFold {
         }
         if gaps.is_empty() && results.iter().all(|result| result.judged == 0) {
             gaps.push(RangeGap::NothingJudged);
+        }
+        for reading in readings {
+            for stretch in reading.sliders.into_iter().flat_map(Slider::close) {
+                let result = &mut results[stretch.range];
+                result.stretches.push(RangeStretch {
+                    row: reading.row,
+                    method: reading.method,
+                    range: result.range,
+                    first: stretch.first,
+                    last: stretch.last,
+                    values: stretch.values,
+                });
+            }
         }
         (results, gaps)
     }

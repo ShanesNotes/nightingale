@@ -949,7 +949,7 @@ A lens's readings with no window, delay or measurement error: each grid instant'
 The whole span of one activity, such as the night, when a healthy range's study averaged over it. The healthy-range check judges each whole period the run holds and counts the ones the run's start or end cuts.
 
 **Coverage gap**:
-Something a check could not judge: a reading, an activity or a change with no healthy range, an anchor with no within-subject variation or no bare reading, a morning the run did not reach, a range whose activity or change the run holds but which judged no whole window or whole period, a reading that gave no value, or a check that judged nothing at all. Each is named and blocks the verdict, and none leaves a reading unchecked silently (record 0004). It is not a missing reading in the chart.
+Something a check could not judge: a reading, an activity or a change with no healthy range, an anchor with no within-subject variation or no bare reading, a morning the run did not reach, a range whose activity or change the run holds but which judged no whole window or whole period, a reading that gave no value, or a check that judged nothing at all. Each is named and blocks the verdict, and none leaves a reading unchecked silently (record 0004). It is not a missing reading in the chart. A whole period the run's start or end cuts, and a stretch of values beside a change with a range of its own that no window of their activity's range held, as at the run's start or end, are not coverage gaps: the healthy-range check counts them, names the stretch, and does not block.
 _Avoid_: skipped, exempt
 
 **Accuracy gate**:

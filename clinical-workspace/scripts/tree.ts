@@ -3,9 +3,10 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { basename, dirname, join, parse, resolve, sep } from 'node:path'
 import { parseArgs } from 'node:util'
 import { parseReadModel } from '../src/chart-api.ts'
+import { parseAsOfClock, type PatientTime } from '../src/time.ts'
 import { tree } from '../src/tree.ts'
 
-const USAGE = 'usage: node scripts/tree.ts <folder> [service-url] [--save-chart <json-file>]'
+const USAGE = 'usage: node scripts/tree.ts <folder> [service-url] [--save-chart <json-file>] [--as-of <clock|ns>] [--encounter]'
 const STATE_FILE = new URL('../.dev/state.json', import.meta.url)
 
 function fail(reason: string): never {
@@ -14,11 +15,15 @@ function fail(reason: string): never {
 }
 
 function parseCliArgs(argv: readonly string[]) {
-  let parsed: { values: { 'save-chart'?: string[] }; positionals: string[] }
+  let parsed: { values: { 'save-chart'?: string[]; 'as-of'?: string[]; encounter?: boolean }; positionals: string[] }
   try {
     parsed = parseArgs({
       args: [...argv],
-      options: { 'save-chart': { type: 'string', multiple: true } },
+      options: {
+        'save-chart': { type: 'string', multiple: true },
+        'as-of': { type: 'string', multiple: true },
+        encounter: { type: 'boolean' },
+      },
       allowPositionals: true,
       strict: true,
     })
@@ -29,13 +34,21 @@ function parseCliArgs(argv: readonly string[]) {
   if (saveChart !== undefined && saveChart.length > 1) fail('duplicate --save-chart option')
   const saveChartPath = saveChart?.[0]
   if (saveChart !== undefined && (saveChartPath === undefined || saveChartPath.length === 0)) fail('--save-chart requires a file path')
+  const asOfRawList = parsed.values['as-of']
+  if (asOfRawList !== undefined && asOfRawList.length > 1) fail('duplicate --as-of option')
+  const asOfRaw = asOfRawList?.[0]
+  let asOf: PatientTime | undefined
+  if (asOfRawList !== undefined) {
+    if (asOfRaw === undefined || asOfRaw.length === 0) fail('--as-of requires a clock or nanosecond instant')
+    asOf = parseAsOfClock(asOfRaw) ?? fail(`invalid --as-of instant: ${asOfRaw}`)
+  }
   const { positionals } = parsed
   if (positionals.length < 1 || positionals.length > 2) fail(USAGE)
   const folder = positionals[0]!
   if (folder.length === 0) fail(`folder path cannot be empty\n${USAGE}`)
   const serviceUrlArg = positionals[1]
   if (serviceUrlArg !== undefined && serviceUrlArg.length === 0) fail(`service url cannot be empty\n${USAGE}`)
-  return { folder, serviceUrlArg, saveChartPath }
+  return { folder, serviceUrlArg, saveChartPath, asOf, encounter: parsed.values.encounter === true }
 }
 
 function resolveServiceUrl(positional: string | undefined): string {
@@ -147,8 +160,8 @@ function writeTreeAtomically(resolvedFolder: string, files: ReadonlyMap<string, 
   }
 }
 
-async function fetchChartText(serviceUrl: string): Promise<string> {
-  const endpoint = `${serviceUrl}/api/chart`
+async function fetchChartText(serviceUrl: string, asOf: PatientTime | undefined): Promise<string> {
+  const endpoint = asOf === undefined ? `${serviceUrl}/api/chart` : `${serviceUrl}/api/chart?as_of=${asOf}`
   let response: Response
   try {
     response = await fetch(endpoint, { signal: AbortSignal.timeout(10_000) })
@@ -160,14 +173,14 @@ async function fetchChartText(serviceUrl: string): Promise<string> {
 }
 
 async function main(): Promise<void> {
-  const { folder, serviceUrlArg, saveChartPath } = parseCliArgs(process.argv.slice(2))
+  const { folder, serviceUrlArg, saveChartPath, asOf, encounter } = parseCliArgs(process.argv.slice(2))
   const resolvedFolder = resolveSafePath(folder, 'target folder')
   const resolvedSaveChart = saveChartPath === undefined ? undefined : resolveSafePath(saveChartPath, '--save-chart file')
   if (resolvedSaveChart !== undefined && (pathsOverlap(resolvedSaveChart, resolvedFolder) || pathsOverlap(canonicalPath(resolvedSaveChart), canonicalPath(resolvedFolder)))) {
     fail(`--save-chart path ${resolvedSaveChart} overlaps target folder ${resolvedFolder}`)
   }
   const serviceUrl = resolveServiceUrl(serviceUrlArg)
-  const rawText = await fetchChartText(serviceUrl)
+  const rawText = await fetchChartText(serviceUrl, asOf)
   let rawJson: unknown
   try {
     rawJson = JSON.parse(rawText)
@@ -177,7 +190,7 @@ async function main(): Promise<void> {
   const parsed = parseReadModel(rawJson)
   if (!parsed.ok) fail(`chart service returned malformed chart data: ${parsed.reason}`)
   if (resolvedSaveChart !== undefined) writeAtomicFile(resolvedSaveChart, rawText)
-  const files = tree(parsed.value)
+  const files = tree(parsed.value, { projection: encounter ? 'encounter' : 'full' })
   writeTreeAtomically(resolvedFolder, files)
   process.stdout.write(`tree: wrote ${files.size} files to ${resolvedFolder}\n`)
 }

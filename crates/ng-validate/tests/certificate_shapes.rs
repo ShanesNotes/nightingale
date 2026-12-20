@@ -12,86 +12,39 @@ const HOUR: u64 = 3_600 * SECOND;
 const STEP: u64 = 100 * MILLISECOND;
 const PAIR_PRECISION: f64 = f64::EPSILON * f64::EPSILON / 2.0;
 
-fn measure<U>(value: f64) -> Measure<U> {
-    Measure::new(value).expect("finite")
+fn m<U>(v: f64) -> Measure<U> {
+    Measure::new(v).expect("finite")
 }
 
 fn to<'m>(session: Session<'m, Running>, end: SimTime) -> Session<'m, Running> {
-    match run_until(session, end) {
-        Ok(session) => session,
-        Err(stopped) => panic!("{:?}", stopped.fault()),
-    }
+    run_until(session, end).unwrap_or_else(|s| panic!("{:?}", s.fault()))
 }
 
 fn start_of(failure: &CertificateFailure) -> u64 {
-    failure.window().expect("a window").start().nanoseconds()
+    failure.window().expect("window").start().nanoseconds()
+}
+
+fn delivery(id: &'static [u8], from: u64, to: u64, amount: f64) -> Delivery {
+    Delivery {
+        id,
+        from: SimTime::from_ns(from),
+        to: SimTime::from_ns(to),
+        amount: m(amount),
+    }
 }
 
 fn drifts_then_opens() -> TwoReservoirs {
     let held = 1e18;
-    let bulk = Delivery {
-        id: b"bulk",
-        from: SimTime::from_ns(0),
-        to: SimTime::from_ns(600 * SECOND),
-        amount: measure(600.0),
-    };
-    let tiny = Delivery {
-        id: b"below the pair's precision",
-        from: SimTime::from_ns(2 * HOUR),
-        to: SimTime::from_ns(4 * HOUR),
-        amount: measure(held * PAIR_PRECISION / 4.0),
-    };
-    TwoReservoirs::delivering([measure(held), measure(held)], vec![bulk, tiny]).expect("a body")
-}
-
-#[test]
-fn a_closure_failure_outranks_an_earlier_drift_failure() {
-    let (case, store) = (drifts_then_opens(), MemoryStore::default());
-    let core = ReferenceIntegrator::new(60 * SECOND);
-    let session = to(
-        case.admit(&core, &store).expect("admitted"),
-        SimTime::from_ns(4 * HOUR),
-    );
-    let view = session.conservation();
-    let ledger = |absolute| Ledger::sliding(view.basis(), HOUR, 4 * HOUR, absolute, 1e-9, 1.0);
-    let drifted = certified(&view, &ledger(1e300)).expect_err("the bulk moves the body");
-    assert_eq!(
-        (drifted.check(), start_of(&drifted)),
-        (CertificateCheck::Drift, 0),
-        "with closure held loosely, the first window drifts"
-    );
-    let failure = certified(&view, &ledger(1e-24)).expect_err("it does not close");
-    assert_eq!(
-        (failure.check(), start_of(&failure)),
-        (CertificateCheck::Closure, HOUR + 60 * SECOND),
-        "the earliest window that reaches past two hours, later than the drift"
-    );
-}
-
-#[test]
-fn of_equal_worst_windows_the_earliest_is_kept() {
-    let rested = [measure(1_000.0), measure(1_000.0)];
-    let (case, store) = (
-        TwoReservoirs::delivering(rested, Vec::new()).expect("a body"),
-        MemoryStore::default(),
-    );
-    let core = ReferenceIntegrator::new(60 * SECOND);
-    let session = to(
-        case.admit(&core, &store).expect("admitted"),
-        SimTime::from_ns(4 * HOUR),
-    );
-    let view = session.conservation();
-    let ledger = Ledger::sliding(view.basis(), HOUR, 4 * HOUR, 1e-24, 1e-9, 1e-6);
-    let certificate = certified(&view, &ledger).expect("a body at rest holds still");
-    let result = certificate.results()[0];
-    let zero = Compensated::ZERO.bits();
-    assert_eq!(
-        (result.worst_closure().bits(), result.worst_drift().bits()),
-        (zero, zero),
-        "every window ties at zero"
-    );
-    let first = Interval::new(SimTime::from_ns(0), SimTime::from_ns(HOUR)).expect("an hour");
-    assert_eq!((result.closure_window(), result.drift_window()), (first, first));
+    let d = vec![
+        delivery(b"bulk", 0, 600 * SECOND, 600.0),
+        delivery(
+            b"below the pair's precision",
+            2 * HOUR,
+            4 * HOUR,
+            held * PAIR_PRECISION / 4.0,
+        ),
+    ];
+    TwoReservoirs::delivering([m(held), m(held)], d).expect("body")
 }
 
 #[derive(Default)]
@@ -100,6 +53,7 @@ struct Damaged {
     lost: RefCell<Vec<Digest>>,
     altered: RefCell<Vec<Digest>>,
 }
+
 impl HistoryStore for Damaged {
     fn resolve(&self, seal: &Digest) -> Option<Vec<u8>> {
         if self.lost.borrow().contains(seal) {
@@ -118,175 +72,176 @@ impl HistoryStore for Damaged {
 }
 
 #[test]
+fn a_closure_failure_outranks_an_earlier_drift_failure() {
+    let (case, store) = (drifts_then_opens(), MemoryStore::default());
+    let core = ReferenceIntegrator::new(60 * SECOND);
+    let sess = to(
+        case.admit(&core, &store).expect("adm"),
+        SimTime::from_ns(4 * HOUR),
+    );
+    let view = sess.conservation();
+    let chk = |abs| {
+        let e = certified(
+            &view,
+            &Ledger::sliding(view.basis(), HOUR, 4 * HOUR, abs, 1e-9, 1.0),
+        )
+        .unwrap_err();
+        (e.check(), start_of(&e))
+    };
+    assert_eq!(chk(1e300), (CertificateCheck::Drift, 0));
+    assert_eq!(chk(1e-24), (CertificateCheck::Closure, HOUR + 60 * SECOND));
+}
+
+#[test]
+fn of_equal_worst_windows_the_earliest_is_kept() {
+    let case = TwoReservoirs::delivering([m(1_000.0), m(1_000.0)], Vec::new()).expect("body");
+    let (store, core) = (MemoryStore::default(), ReferenceIntegrator::new(60 * SECOND));
+    let sess = to(
+        case.admit(&core, &store).expect("adm"),
+        SimTime::from_ns(4 * HOUR),
+    );
+    let view = sess.conservation();
+    let cert = certified(
+        &view,
+        &Ledger::sliding(view.basis(), HOUR, 4 * HOUR, 1e-24, 1e-9, 1e-6),
+    )
+    .expect("ok");
+    let (res, zero) = (cert.results()[0], Compensated::ZERO.bits());
+    assert_eq!(
+        (res.worst_closure().bits(), res.worst_drift().bits()),
+        (zero, zero)
+    );
+    let first = Interval::new(SimTime::from_ns(0), SimTime::from_ns(HOUR)).expect("hour");
+    assert_eq!((res.closure_window(), res.drift_window()), (first, first));
+}
+
+#[test]
 fn a_history_error_outranks_a_closure_failure_and_the_newer_of_two_bad_links_is_reported() {
     let (case, store) = (drifts_then_opens(), Damaged::default());
     let core = ReferenceIntegrator::new(60 * SECOND);
-    let session = to(
-        case.admit(&core, &store).expect("admitted"),
-        SimTime::from_ns(HOUR),
-    );
-    let early = session.record().seal().digest();
-    let session = to(session, SimTime::from_ns(3 * HOUR));
-    let late = session.record().seal().digest();
-    let session = to(session, SimTime::from_ns(4 * HOUR));
-    let view = session.conservation();
+    let sess = to(case.admit(&core, &store).expect("adm"), SimTime::from_ns(HOUR));
+    let early = sess.record().seal().digest();
+    let sess = to(sess, SimTime::from_ns(3 * HOUR));
+    let late = sess.record().seal().digest();
+    let sess = to(sess, SimTime::from_ns(4 * HOUR));
+    let view = sess.conservation();
     let ledger = Ledger::sliding(view.basis(), HOUR, 4 * HOUR, 1e-24, 1e-9, 1.0);
-    let opened = certified(&view, &ledger).expect_err("it does not close");
-    assert_eq!(opened.check(), CertificateCheck::Closure);
-    let damaged = |lost: Digest, altered: Option<Digest>| {
-        *store.lost.borrow_mut() = vec![lost];
-        *store.altered.borrow_mut() = altered.into_iter().collect();
-        certified(&view, &ledger).expect_err("a bad link").check()
-    };
-    let missing = |seal| CertificateCheck::History(CheckpointError::HistoryMissing { seal });
-    let altered = |seal| CertificateCheck::History(CheckpointError::HistoryAltered { seal });
     assert_eq!(
-        damaged(late, None),
-        missing(late),
-        "a link newer than the window that fails closure"
+        certified(&view, &ledger).unwrap_err().check(),
+        CertificateCheck::Closure
     );
-    assert_eq!(damaged(late, Some(early)), missing(late), "the newer of two");
-    assert_eq!(damaged(early, Some(late)), altered(late), "the newer of two");
+    let damaged = |lost: Digest, alt: Option<Digest>| {
+        *store.lost.borrow_mut() = vec![lost];
+        *store.altered.borrow_mut() = alt.into_iter().collect();
+        certified(&view, &ledger).unwrap_err().check()
+    };
+    let miss = |seal| CertificateCheck::History(CheckpointError::HistoryMissing { seal });
+    let alt = |seal| CertificateCheck::History(CheckpointError::HistoryAltered { seal });
+    assert_eq!(damaged(late, None), miss(late));
+    assert_eq!(damaged(late, Some(early)), miss(late));
+    assert_eq!(damaged(early, Some(late)), alt(late));
 }
 
 #[test]
 fn a_history_shorter_than_its_coverage_fails_coverage_before_a_bad_link_is_read() {
     let (case, store) = (drifts_then_opens(), Damaged::default());
     let core = ReferenceIntegrator::new(60 * SECOND);
-    let session = to(
-        case.admit(&core, &store).expect("admitted"),
-        SimTime::from_ns(HOUR),
-    );
-    let lost = session.record().seal().digest();
-    let session = to(session, SimTime::from_ns(4 * HOUR));
-    let view = session.conservation();
+    let sess = to(case.admit(&core, &store).expect("adm"), SimTime::from_ns(HOUR));
+    let lost = sess.record().seal().digest();
+    let sess = to(sess, SimTime::from_ns(4 * HOUR));
+    let view = sess.conservation();
     *store.lost.borrow_mut() = vec![lost];
-    let covering = |coverage| Ledger::sliding(view.basis(), HOUR, coverage, 1e-24, 1e-9, 1.0);
+    let cov = |c| {
+        certified(&view, &Ledger::sliding(view.basis(), HOUR, c, 1e-24, 1e-9, 1.0))
+            .unwrap_err()
+            .check()
+    };
     assert_eq!(
-        certified(&view, &covering(4 * HOUR))
-            .expect_err("a bad link")
-            .check(),
-        CertificateCheck::History(CheckpointError::HistoryMissing { seal: lost }),
-        "a coverage the history spans reads the lost link"
+        cov(4 * HOUR),
+        CertificateCheck::History(CheckpointError::HistoryMissing { seal: lost })
     );
-    assert_eq!(
-        certified(&view, &covering(5 * HOUR))
-            .expect_err("too short")
-            .check(),
-        CertificateCheck::Coverage,
-        "a coverage longer than the history fails before any link is read"
-    );
+    assert_eq!(cov(5 * HOUR), CertificateCheck::Coverage);
+}
+
+fn certify_rounded(case: &TwoReservoirs, sess: &Session<'_, Running>, len: u64, span: u64) -> Certificate {
+    let view = sess.conservation();
+    let mut ledger = Ledger::sliding(view.basis(), len, span, 0.0, 1e-12, 1e9);
+    ledger.policy = ledger
+        .policy
+        .admitting_row_rounding(case.body(), 7)
+        .expect("policy");
+    ledger.admit_row_rounding(case.body(), 7);
+    certified(&view, &ledger).expect("rounded")
 }
 
 #[test]
 fn a_shared_start_is_judged_by_both_of_its_pieces_and_the_earlier_ones_steps_are_reported() {
-    let (span, length) = (6 * HOUR, 3 * HOUR + STEP / 2);
-    let start = [measure(600.0), measure(424.0)];
-    let case = TwoReservoirs::delivering(start, Vec::new())
-        .expect("a body")
+    let (span, len) = (6 * HOUR, 3 * HOUR + STEP / 2);
+    let case = TwoReservoirs::delivering([m(600.0), m(424.0)], Vec::new())
+        .expect("b")
         .until(SimTime::from_ns(span));
     let (store, core) = (MemoryStore::default(), ng_solver::Core::new(STEP));
-    let session = to(case.admit(&core, &store).expect("admitted"), case.end());
-    let view = session.conservation();
-    let mut ledger = Ledger::sliding(view.basis(), length, span, 0.0, 1e-12, 1e9);
-    ledger.policy = (ledger.policy)
-        .admitting_row_rounding(case.body(), 7)
-        .expect("a policy");
-    ledger.admit_row_rounding(case.body(), 7);
-    let certificate = certified(&view, &ledger).expect("within seven last places per row update");
-    let water = certificate.results()[0];
+    let sess = to(case.admit(&core, &store).expect("adm"), case.end());
+    let water = certify_rounded(&case, &sess, len, span).results()[0];
     let worst = water.closure_window();
-
-    let mut segments: Vec<Interval> = (view.newest_first())
-        .map(|segment| segment.expect("a whole chain").interval())
+    let mut segs: Vec<Interval> = sess
+        .conservation()
+        .newest_first()
+        .map(|s| s.expect("ok").interval())
         .collect();
-    segments.reverse();
-    let holding = |instant: SimTime, ending_there: bool| {
-        let holds = |segment: &Interval| match ending_there {
-            true => instant <= segment.end(),
-            false => instant < segment.end(),
-        };
-        segments.iter().position(holds).expect("inside the history") as u64
+    segs.reverse();
+    let hold = |t: SimTime, eq: bool| {
+        segs.iter()
+            .position(|s| if eq { t <= s.end() } else { t < s.end() })
+            .unwrap() as u64
     };
-    let steps = |ending_there| holding(worst.end(), ending_there) - holding(worst.start(), ending_there) + 1;
-    let (earlier, later) = (steps(true), steps(false));
-    assert_ne!(
-        earlier, later,
-        "the worst window starts or ends on a step boundary"
-    );
-    assert_eq!(
-        water.closure_last_places(),
-        7 * 3 * earlier,
-        "seven last places for each of water's three row updates in each step of the earlier piece"
-    );
+    let steps = |eq| hold(worst.end(), eq) - hold(worst.start(), eq) + 1;
+    assert_ne!(steps(true), steps(false));
+    assert_eq!(water.closure_last_places(), 7 * 3 * steps(true));
 }
 
 #[test]
 fn the_worst_closure_reports_the_place_of_its_own_windows_closing_total() {
-    let (span, length, from) = (6 * HOUR, 2 * HOUR, 10_200 * SECOND);
-    let inflow = Delivery {
-        id: b"inflow",
-        from: SimTime::from_ns(from),
-        to: SimTime::from_ns(span),
-        amount: measure(f64::from(1 << 20)),
-    };
-    let start = [600.0, 424.0];
-    let case = TwoReservoirs::delivering(start.map(measure), vec![inflow])
-        .expect("a body")
+    let (span, len, from, start) = (6 * HOUR, 2 * HOUR, 10_200 * SECOND, [600.0, 424.0]);
+    let d = vec![delivery(b"inflow", from, span, f64::from(1 << 20))];
+    let case = TwoReservoirs::delivering(start.map(m), d)
+        .expect("b")
         .until(SimTime::from_ns(span));
     let (store, core) = (MemoryStore::default(), ng_solver::Core::new(STEP));
-    let session = to(case.admit(&core, &store).expect("admitted"), case.end());
-    let view = session.conservation();
-    let mut ledger = Ledger::sliding(view.basis(), length, span, 0.0, 1e-12, 1e9);
-    ledger.policy = (ledger.policy)
-        .admitting_row_rounding(case.body(), 7)
-        .expect("a policy");
-    ledger.admit_row_rounding(case.body(), 7);
-    let certificate = certified(&view, &ledger).expect("within seven last places per row update");
-    let water = certificate.results()[0];
+    let sess = to(case.admit(&core, &store).expect("adm"), case.end());
+    let water = certify_rounded(&case, &sess, len, span).results()[0];
     let end = water.closure_window().end().nanoseconds();
     let total =
         start[0] + start[1] + f64::from(1 << 20) * (end.saturating_sub(from) as f64 / (span - from) as f64);
-    let place = ((total.to_bits() >> 52) - 105) << 52;
-    assert!(
-        total >= 2_048.0,
-        "the worst window closes on {total}, past the first window's binade"
-    );
+    assert!(total >= 2_048.0);
     assert_eq!(
         water.closure_place().bits()[0],
-        place,
-        "the place of {total} at {end} ns"
+        ((total.to_bits() >> 52) - 105) << 52
     );
 }
 
 fn two_pool_body() -> (CompiledBody, [SiteId; 2]) {
-    let origin = || Position::new(measure(0.0), measure(0.0), measure(0.0));
+    let origin = || Position::new(m(0.0), m(0.0), m(0.0));
     let mut map = AnatomyBuilder::new();
     let root = map.site::<TissueSite>("body", origin());
     let first = map.site::<VesselSegment>("first", origin());
     let second = map.site::<VesselSegment>("second", origin());
     map.contain(root.id(), first.id());
     map.contain(root.id(), second.id());
-    let mut schema = Schema::new(map.finish().expect("an anatomy")).expect("a schema");
-    schema
-        .boundary::<Water>("first-in", BoundaryDirection::IntoBody, first.id(), Space::Lumen)
-        .expect("a boundary");
-    schema
-        .boundary::<Water>(
-            "second-in",
-            BoundaryDirection::IntoBody,
-            second.id(),
-            Space::Lumen,
-        )
-        .expect("a boundary");
+    let mut schema = Schema::new(map.finish().expect("anat")).expect("schema");
+    for (n, s) in [("first-in", first.id()), ("second-in", second.id())] {
+        schema
+            .boundary::<Water>(n, BoundaryDirection::IntoBody, s, Space::Lumen)
+            .expect("b");
+    }
     let body = assemble(schema, |mut body| {
         let (mut laws, ports) = body.boundary()?.parts();
         let class = RateClass::new(RateBand::Wave, 3_600 * SECOND)?;
-        for name in ["first-in", "second-in"] {
-            let BoundaryRoute { route, drive } = ports.route::<Water>(name)?;
+        for n in ["first-in", "second-in"] {
+            let BoundaryRoute { route, drive } = ports.route::<Water>(n)?;
             let rate = laws.kernel(|mut k| {
-                let value = k.read(&drive);
-                k.finish(value, laws.every_mode(), class)
+                let v = k.read(&drive);
+                k.finish(v, laws.every_mode(), class)
             });
             laws.transfer(Transfer::new(&route, rate));
         }
@@ -298,138 +253,99 @@ fn two_pool_body() -> (CompiledBody, [SiteId; 2]) {
 }
 
 fn water_event(boundary: &'static str, id: &[u8], from: u64, to: u64, amount: f64) -> BoundaryEvent {
+    let w = WaterDelivery {
+        boundary,
+        amount: m(amount),
+        ends: SimTime::from_ns(to),
+    };
     BoundaryEvent::new(
         InputId::new(Digest::of_canonical(id)),
         SimTime::from_ns(from),
-        BoundaryInput::Water(WaterDelivery {
-            boundary,
-            amount: measure(amount),
-            ends: SimTime::from_ns(to),
-        }),
+        BoundaryInput::Water(w),
     )
 }
 
 #[test]
 fn among_windows_judged_together_a_later_closure_outranks_an_earlier_drift_and_an_earlier_closure_wins() {
     let (body, [first, second]) = two_pool_body();
-    let held = 1e18;
-    let tiny = held * PAIR_PRECISION / 4.0;
-    let step = 60 * SECOND;
-    let span = HOUR + step;
-    let at = SimTime::from_ns;
-    let window = |from, to| Some(Interval::new(at(from), at(to)).expect("a window"));
+    let (held, step) = (1e18, 60 * SECOND);
+    let (tiny, span) = (held * PAIR_PRECISION / 4.0, HOUR + step);
+    let win = |a, b| Some(Interval::new(SimTime::from_ns(a), SimTime::from_ns(b)).expect("win"));
     let lumen = |site| RowKind::Amount {
         site,
         space: Space::Lumen,
         species: Species::Water,
     };
-    let quantity_of = |site: SiteId| {
-        let wanted = lumen(site);
+    let qty_of = |site: SiteId| {
         body.conserved_basis()
             .combinations()
             .iter()
-            .find(|combination| {
-                combination
-                    .terms()
+            .find(|c| {
+                c.terms()
                     .iter()
-                    .any(|&(row, _)| body.rows()[row.index()].kind() == wanted)
+                    .any(|&(r, _)| body.rows()[r.index()].kind() == lumen(site))
             })
-            .expect("in basis")
+            .expect("basis")
             .id()
     };
-    let (first_qty, second_qty) = (quantity_of(first), quantity_of(second));
-    assert!(
-        first_qty.index() < second_qty.index(),
-        "basis order is first then second"
-    );
+    let (fq, sq) = (qty_of(first), qty_of(second));
+    assert!(fq.index() < sq.index());
+
+    let run_pools = |starts: [f64; 2], evs: Vec<BoundaryEvent>, specs: &[(f64, f64, f64)]| {
+        let mut p = ParameterPacket::new();
+        p.start(lumen(first), m::<Water>(starts[0]), "synthetic")
+            .expect("once");
+        p.start(lumen(second), m::<Water>(starts[1]), "synthetic")
+            .expect("once");
+        let (core, store) = (ReferenceIntegrator::new(step), MemoryStore::default());
+        let port = BoundaryPort::new(evs).expect("port");
+        let sess = to(
+            admit_fixture(&body, p, port, &core, &store).expect("adm"),
+            SimTime::from_ns(span),
+        );
+        let view = sess.conservation();
+        specs
+            .iter()
+            .map(|&(abs, rel, sc)| {
+                let e =
+                    certified(&view, &Ledger::sliding(view.basis(), HOUR, span, abs, rel, sc)).unwrap_err();
+                (e.check(), e.quantity(), e.window())
+            })
+            .collect::<Vec<_>>()
+    };
 
     for first_opens in [true, false] {
-        let mut packet = ParameterPacket::new();
-        let (first_start, second_start) = if first_opens {
-            (held, 1_000.0)
+        let starts = if first_opens {
+            [held, 1_000.0]
         } else {
-            (1_000.0, held)
+            [1_000.0, held]
         };
-        packet
-            .start(lumen(first), measure::<Water>(first_start), "synthetic")
-            .expect("once");
-        packet
-            .start(lumen(second), measure::<Water>(second_start), "synthetic")
-            .expect("once");
-        let (open_in, drift_in, open_qty, drift_qty) = if first_opens {
-            ("first-in", "second-in", first_qty, second_qty)
+        let (oi, di, oq, dq) = if first_opens {
+            ("first-in", "second-in", fq, sq)
         } else {
-            ("second-in", "first-in", second_qty, first_qty)
+            ("second-in", "first-in", sq, fq)
         };
-        let events = vec![
-            water_event(open_in, b"fill", 0, step, 10.0),
-            water_event(open_in, b"tiny", HOUR, span, tiny),
-            water_event(drift_in, b"drift", 0, HOUR, 600.0),
+        let evs = vec![
+            water_event(oi, b"fill", 0, step, 10.0),
+            water_event(oi, b"tiny", HOUR, span, tiny),
+            water_event(di, b"drift", 0, HOUR, 600.0),
         ];
-        let (core, store) = (ReferenceIntegrator::new(step), MemoryStore::default());
-        let port = BoundaryPort::new(events).expect("a port");
-        let session = to(
-            admit_fixture(&body, packet, port, &core, &store).expect("admitted"),
-            at(span),
-        );
-        let view = session.conservation();
-        let drifted = certified(
-            &view,
-            &Ledger::sliding(view.basis(), HOUR, span, 1e300, 1e-9, 100.0),
-        )
-        .expect_err("drifts at admission");
+        let got = run_pools(starts, evs, &[(1e300, 1e-9, 100.0), (1e-24, 1e-9, 100.0)]);
+        assert_eq!(got[0], (CertificateCheck::Drift, Some(dq), win(0, HOUR)));
         assert_eq!(
-            (drifted.check(), drifted.quantity(), drifted.window()),
-            (CertificateCheck::Drift, Some(drift_qty), window(0, HOUR)),
-            "first_opens={first_opens}: the admission window drifts when closure holds"
-        );
-        let opened = certified(
-            &view,
-            &Ledger::sliding(view.basis(), HOUR, span, 1e-24, 1e-9, 100.0),
-        )
-        .expect_err("closure fails one step later");
-        assert_eq!(
-            (opened.check(), opened.quantity(), opened.window()),
-            (
-                CertificateCheck::Closure,
-                Some(open_qty),
-                window(step, HOUR + step)
-            ),
-            "first_opens={first_opens}: later closure in the same pair outranks earlier drift"
+            got[1],
+            (CertificateCheck::Closure, Some(oq), win(step, HOUR + step))
         );
     }
 
-    let mut packet = ParameterPacket::new();
-    packet
-        .start(lumen(first), measure::<Water>(held), "synthetic")
-        .expect("once");
-    packet
-        .start(lumen(second), measure::<Water>(held), "synthetic")
-        .expect("once");
-    let events = vec![
+    let evs = vec![
         water_event("first-in", b"f-fill", 0, step, 10.0),
         water_event("first-in", b"f-tiny", HOUR, span, tiny),
         water_event("second-in", b"s-fill", 0, step, 10.0),
         water_event("second-in", b"s-tiny", step, HOUR, tiny),
     ];
-    let (core, store) = (ReferenceIntegrator::new(step), MemoryStore::default());
-    let session = to(
-        admit_fixture(
-            &body,
-            packet,
-            BoundaryPort::new(events).expect("a port"),
-            &core,
-            &store,
-        )
-        .expect("admitted"),
-        at(span),
-    );
-    let view = session.conservation();
-    let opened = certified(&view, &Ledger::sliding(view.basis(), HOUR, span, 1e-24, 0.0, 1e9))
-        .expect_err("both open in the first pair");
     assert_eq!(
-        (opened.check(), opened.quantity(), opened.window()),
-        (CertificateCheck::Closure, Some(second_qty), window(0, HOUR)),
-        "earliest closure wins over a later closure on an earlier quantity"
+        run_pools([held, held], evs, &[(1e-24, 0.0, 1e9)])[0],
+        (CertificateCheck::Closure, Some(sq), win(0, HOUR))
     );
 }

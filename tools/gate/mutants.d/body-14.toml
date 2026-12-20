@@ -1,0 +1,298 @@
+[[mutant]]
+name = "liver-crossing-doubled"
+path = "crates/ng-hepatic/src/lib.rs"
+old = '''        let product = k.multiply(open, difference);'''
+new = '''        let product = k.multiply(open, difference);
+        let product = k.add(product, product);'''
+test = "-p ng-validate --test liver_laws each_fuel_crosses_the_liver_cell_membrane_on_its_own_conductance"
+
+[[mutant]]
+name = "liver-crossing-adds-its-two-sides"
+path = "crates/ng-hepatic/src/lib.rs"
+old = '''        let difference = k.subtract(outside, inside);'''
+new = '''        let difference = k.add(outside, inside);'''
+test = "-p ng-validate --test liver_laws no_fuel_crosses_out_of_an_interstitium_or_a_liver_cell_that_holds_none"
+
+[[mutant]]
+name = "liver-glycogen-made-ignores-insulin"
+path = "crates/ng-hepatic/src/lib.rs"
+old = '''        let driven = k.scale(plain, effect);'''
+new = '''        let _ = effect;
+        let driven = plain;'''
+test = "-p ng-validate --test liver_laws glycogen_is_made_at_research_13s_form_with_the_held_insulin_effect"
+
+# Keeps the room's two parameters read: admission refuses a parameter no law reads, before the test reads a rate.
+[[mutant]]
+name = "liver-glycogen-room-reversed"
+path = "crates/ng-hepatic/src/lib.rs"
+old = '''        let room = k.subtract(most, store);'''
+new = '''        let room = k.subtract(store, most);'''
+test = "-p ng-validate --test liver_laws glycogen_is_made_at_research_13s_form_with_the_held_insulin_effect"
+
+# Keeps the insulin gain read: admission refuses a parameter no law reads, before the test reads a rate.
+[[mutant]]
+name = "liver-breakdown-ignores-insulin"
+path = "crates/ng-hepatic/src/lib.rs"
+old = '''        let cut = k.scale(cut, effect);'''
+new = '''        let _ = effect;'''
+test = "-p ng-validate --test liver_laws glycogen_is_broken_down_at_research_13s_form_with_both_held_effects"
+
+# Keeps the glucagon gain read: admission refuses a parameter no law reads, before the test reads a rate.
+[[mutant]]
+name = "liver-breakdown-ignores-glucagon"
+path = "crates/ng-hepatic/src/lib.rs"
+old = '''        let raised = k.scale(kept, gain);
+        let raised = k.scale(raised, effect);'''
+new = '''        let raised = k.scale(kept, gain);
+        let _ = effect;'''
+test = "-p ng-validate --test liver_laws glycogen_is_broken_down_at_research_13s_form_with_both_held_effects"
+
+# Keeps the half-point read: admission refuses a parameter no law reads, before the test reads a rate.
+[[mutant]]
+name = "liver-breakdown-runs-on-an-empty-store"
+path = "crates/ng-hepatic/src/lib.rs"
+old = '''        let share = k.divide(store, reach);'''
+new = '''        let share = k.divide(half, reach);'''
+test = "-p ng-validate --test liver_laws no_glycogen_is_broken_down_in_a_cell_that_holds_none"
+
+# Keeps both glucagon gains read: admission refuses a parameter no law reads, before the test reads a rate.
+[[mutant]]
+name = "liver-glucose-made-ignores-glucagon"
+path = "crates/ng-hepatic/src/lib.rs"
+old = '''        let raised = k.scale(plain, gain);
+        let raised = k.scale(raised, effect);'''
+new = '''        let raised = k.scale(plain, gain);
+        let _ = effect;'''
+test = "-p ng-validate --test liver_laws glucose_is_made_from_lactate_and_from_glycerol_each_at_research_13s_form"
+
+[[mutant]]
+name = "liver-amino-acids-used-doubled"
+path = "crates/ng-hepatic/src/lib.rs"
+old = '''        let plain = k.as_dimension::<_, Rate<AminoAcids>>(product);'''
+new = '''        let plain = k.as_dimension::<_, Rate<AminoAcids>>(product);
+        let plain = k.add(plain, plain);'''
+test = "-p ng-validate --test liver_laws amino_acids_become_urea_and_glucose_at_research_13s_form"
+
+[[mutant]]
+name = "liver-urea-count-loses-nitrogen"
+path = "crates/ng-hepatic/src/lib.rs"
+old = '''                    .makes::<Urea, 4>(at)'''
+new = '''                    .makes::<Urea, 3>(at)'''
+test = "-p ng-validate --test liver_laws the_urea_reaction_closes_nitrogen"
+
+[[mutant]]
+name = "liver-oxygen-share-unbounded"
+path = "crates/ng-hepatic/src/lib.rs"
+old = '''        let below = k.add(half, oxygen);'''
+new = '''        let below = half;'''
+test = "-p ng-validate --test liver_laws each_burning_reaction_slows_as_the_cells_oxygen_runs_out"
+
+[[mutant]]
+name = "liver-oxygen-share-inverted"
+path = "crates/ng-hepatic/src/lib.rs"
+old = '''        let share = k.divide(oxygen, below);'''
+new = '''        let share = k.divide(half, below);'''
+test = "-p ng-validate --test liver_laws a_liver_cell_gives_up_nothing_it_does_not_hold"
+
+[[mutant]]
+name = "liver-glycogen-made-without-oxygen"
+path = "crates/ng-hepatic/src/lib.rs"
+old = '''        let value = k.scale(stored, share);'''
+new = '''        let _ = share;
+        let value = stored;'''
+test = "-p ng-validate --test liver_laws no_glycogen_is_made_in_a_cell_with_no_glucose_or_no_oxygen"
+
+[[mutant]]
+name = "liver-glucose-made-without-oxygen"
+path = "crates/ng-hepatic/src/lib.rs"
+old = '''        let value = k.scale(made, share);'''
+new = '''        let _ = share;
+        let value = made;'''
+test = "-p ng-validate --test liver_laws no_glucose_is_made_from_lactate_or_glycerol_in_a_cell_with_none_or_with_no_oxygen"
+
+[[mutant]]
+name = "liver-amino-acids-used-without-oxygen"
+path = "crates/ng-hepatic/src/lib.rs"
+old = '''        let value = k.scale(plain, share);'''
+new = '''        let _ = share;
+        let value = plain;'''
+test = "-p ng-validate --test liver_laws no_amino_acids_are_used_in_a_cell_with_none_or_with_no_oxygen"
+
+[[mutant]]
+name = "liver-insulin-effect-unbounded"
+path = "crates/ng-hepatic/src/lib.rs"
+old = '''            insulin: laws.parameter(key("hp.insulin-effect-held"), Admissible::unit_interval()),'''
+new = '''            insulin: laws.parameter(key("hp.insulin-effect-held"), Admissible::nonnegative()),'''
+test = "-p ng-validate --test liver_laws a_held_effect_or_the_insulin_gain_above_one_is_refused"
+
+[[mutant]]
+name = "wall-glycerol-exchange-dropped"
+path = "crates/ng-fluids/src/whole_body.rs"
+old = '''    across_the_wall::<Glycerol>(fl, ports, water, wall, class);'''
+new = '''    let _ = class;'''
+test = "-p ng-validate --test liver_laws the_wall_exchanges_each_of_the_five_solutes_on_the_one_conductance"
+
+[[mutant]]
+name = "wall-exchange-adds-its-two-sides"
+path = "crates/ng-fluids/src/shared.rs"
+old = '''        let difference = k.subtract(inside, outside);'''
+new = '''        let difference = k.add(inside, outside);'''
+test = "-p ng-validate --test liver_laws the_wall_draws_no_solute_from_a_plasma_or_an_interstitium_that_holds_none"
+
+[[mutant]]
+name = "liver-urea-crossing-reversed"
+path = "crates/ng-fluids/src/whole_body.rs"
+old = '''        let difference = k.subtract(outside, inside);'''
+new = '''        let difference = k.subtract(inside, outside);'''
+test = "-p ng-validate --test liver_laws urea_crosses_the_liver_cell_membrane_on_its_own_conductance"
+
+[[mutant]]
+name = "liver-urea-crossing-adds-its-two-sides"
+path = "crates/ng-fluids/src/whole_body.rs"
+old = '''        let difference = k.subtract(outside, inside);'''
+new = '''        let difference = k.add(outside, inside);'''
+test = "-p ng-validate --test liver_laws urea_crosses_out_of_no_interstitium_or_liver_cell_that_holds_none"
+
+[[mutant]]
+name = "reclaim-urea-exponent-not-complemented"
+path = "crates/ng-renal/src/reclaim_urea.rs"
+old = '''        let below = k.divide(ratio, root);
+        let below = k.as_dimension::<_, Dimensionless>(below);'''
+new = '''        let below = root;'''
+test = "-p ng-validate --test liver_laws the_kidney_reclaims_urea_at_its_clearance_on_both_branches_of_each_segment"
+
+# Keeps the most share read: admission refuses a parameter no law reads, before the test reads a rate.
+[[mutant]]
+name = "reclaim-urea-passes-every-share"
+path = "crates/ng-renal/src/reclaim_urea.rs"
+old = '''        let scale = k.as_dimension::<_, Rate<Water>>(scale);'''
+new = '''        let scale = k.as_dimension::<_, Rate<Water>>(scale);
+        let scale = k.scale(scale, most);'''
+test = "-p ng-validate --test liver_laws a_steady_duct_passes_research_13s_share_of_the_urea_that_reaches_it"
+
+[[mutant]]
+name = "reclaim-urea-runs-backward"
+path = "crates/ng-renal/src/reclaim_urea.rs"
+old = '''        let clearance = k.subtract(arriving, through);'''
+new = '''        let clearance = k.subtract(through, arriving);'''
+test = "-p ng-validate --test liver_laws the_kidney_reclaims_no_urea_from_a_lumen_that_holds_none"
+
+[[mutant]]
+name = "reclaim-urea-share-unbounded"
+path = "crates/ng-renal/src/reclaim_urea.rs"
+old = '''        key("rn.urea-passed-most"),
+        Admissible::unit_interval(),'''
+new = '''        key("rn.urea-passed-most"),
+        Admissible::positive(),'''
+test = "-p ng-validate --test liver_laws a_share_of_urea_passed_above_one_or_of_none_is_refused"
+
+[[mutant]]
+name = "body-14-held-pool-put-back"
+path = "crates/ng-validate/src/body/holds/hp.rs"
+old = '''        .pool::<Ketones, Beds<Liver>>(Space::Cells)'''
+new = '''        .pool::<Glycogen, Beds<Liver>>(Space::Cells)
+        .pool::<Ketones, Beds<Liver>>(Space::Cells)'''
+test = "-p ng-validate --test body the_hold_table_is_the_compiled_bodys_coverage_manifest_row_for_row"
+
+[[mutant]]
+name = "body-14-urea-kept-back-at-the-filter"
+path = "crates/ng-renal/src/filtration.rs"
+old = '''    filtration.keeps_back::<Ketones>(rn);'''
+new = '''    filtration.keeps_back::<Ketones>(rn);
+    filtration.keeps_back::<Urea>(rn);'''
+test = "-p ng-validate --test body five_solutes_cross_every_wall_and_urea_alone_passes_the_filter_and_crosses_the_livers_cells_by_fl"
+
+[[mutant]]
+name = "body-14-glucose-passes-the-filter"
+path = "crates/ng-renal/src/filtration.rs"
+old = '''    filtration.keeps_back::<Glucose>(rn);
+'''
+new = ''''''
+test = "-p ng-validate --test body five_solutes_cross_every_wall_and_urea_alone_passes_the_filter_and_crosses_the_livers_cells_by_fl"
+
+[[mutant]]
+name = "body-14-urea-exchange-dropped"
+path = "crates/ng-fluids/src/whole_body.rs"
+old = '''    across_the_wall::<Urea>(fl, ports, water, wall, class);
+'''
+new = ''''''
+test = "-p ng-validate --test body five_solutes_cross_every_wall_and_urea_alone_passes_the_filter_and_crosses_the_livers_cells_by_fl"
+
+[[mutant]]
+name = "body-14-urea-reclaim-dropped"
+path = "crates/ng-renal/src/lib.rs"
+old = '''    if whole_body {
+        reclaim_urea::declare(&mut rn, &ports, &water_share, class);
+    }
+'''
+new = ''''''
+test = "-p ng-validate --test body five_solutes_cross_every_wall_and_urea_alone_passes_the_filter_and_crosses_the_livers_cells_by_fl"
+
+[[mutant]]
+name = "body-14-glycogen-made-takes-less-water"
+path = "crates/ng-hepatic/src/lib.rs"
+old = '''                    .makes::<Water, 25>(at)'''
+new = '''                    .makes::<Water, 24>(at)'''
+test = "-p ng-validate --test body the_liver_bed_takes_heat_from_the_four_burns_and_the_livers_five_reactions_each_once"
+
+[[mutant]]
+name = "body-14-glucose-from-glycerol-dropped"
+path = "crates/ng-hepatic/src/lib.rs"
+old = '''    glucose_from::<Glycerol>(
+        laws,
+        &reactions.from_glycerol,
+        &held,
+        "hp.glucose-from-glycerol",
+        "hp.glycerol-glucagon-gain",
+    );
+'''
+new = ''''''
+test = "-p ng-validate --test body the_liver_bed_takes_heat_from_the_four_burns_and_the_livers_five_reactions_each_once"
+
+[[mutant]]
+name = "body-14-liver-hydrogen-bound-loosened"
+path = "crates/ng-validate/src/body/packet.rs"
+old = '''const LIVER_HYDROGEN: (f64, f64, f64) = (7e-2, 6e-3, 2e-5);'''
+new = '''const LIVER_HYDROGEN: (f64, f64, f64) = (1.4e-1, 6e-3, 2e-5);'''
+test = "-p ng-validate --test body the_bodys_own_drift_bounds_are_its_stated_ones"
+
+[[mutant]]
+name = "body-14-liver-hydrogen-takes-the-beds-bound"
+path = "crates/ng-validate/src/body/packet.rs"
+old = '''        if element == Element::Hydrogen && at.iter().any(|site| site.key() == LIVER) {
+            return Some(LIVER_HYDROGEN);
+        }
+'''
+new = ''''''
+test = "-p ng-validate --test body the_bodys_own_drift_bounds_are_its_stated_ones"
+
+[[mutant]]
+name = "body-14-liver-hydrogen-edge-rate-loosened"
+path = "crates/ng-validate/src/body/packet.rs"
+old = '''const LIVER_HYDROGEN: (f64, f64, f64) = (7e-2, 6e-3, 2e-5);'''
+new = '''const LIVER_HYDROGEN: (f64, f64, f64) = (7e-2, 1.2e-2, 2e-5);'''
+test = "-p ng-validate --test body_policy each_figure_of_rule_is_the_bodys_policy_bit_for_bit"
+
+[[mutant]]
+name = "body-14-held-insulin-effect-nil"
+path = "crates/ng-validate/src/body/packet.rs"
+old = '''        ("hp.insulin-effect-held", 0.5),'''
+new = '''        ("hp.insulin-effect-held", 0.0),'''
+test = "-p ng-validate --test body_liver a_meal_with_more_glucose_than_the_blood_raises_the_livers_glycogen"
+budget = 1000
+
+[[mutant]]
+name = "body-14-liver-uses-no-amino-acids-against-the-digests"
+path = "crates/ng-hepatic/src/lib.rs"
+old = '''        let plain = k.as_dimension::<_, Rate<AminoAcids>>(product);'''
+new = '''        let plain = k.as_dimension::<_, Rate<AminoAcids>>(product);
+        let plain = k.subtract(plain, plain);'''
+test = "-p ng-validate --test body the_whole_body_holds_its_rows_columns_and_digests"
+
+[[mutant]]
+name = "body-14-liver-uses-no-amino-acids-against-the-law-test"
+path = "crates/ng-hepatic/src/lib.rs"
+old = '''        let plain = k.as_dimension::<_, Rate<AminoAcids>>(product);'''
+new = '''        let plain = k.as_dimension::<_, Rate<AminoAcids>>(product);
+        let plain = k.subtract(plain, plain);'''
+test = "-p ng-validate --test liver_laws amino_acids_become_urea_and_glucose_at_research_13s_form"

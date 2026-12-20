@@ -138,6 +138,11 @@ const CELL_LACTATE_AT_REST: f64 = 0.0;
 const ALVEOLAR_CARBON_DIOXIDE: f64 = 30.0;
 const CARBON_DIOXIDE_HEAD: f64 = 1.0;
 const VENOUS_CARBON_DIOXIDE_GUESS: f64 = 35.0;
+/// `hp.oxygen-half`, about a four-hundredth of the liver cells' oxygen over their water at rest.
+const LIVER_OXYGEN_HALF: f64 = 1e-4;
+/// Near where the liver's glycogen admits, where its breakdown meets its making. The standing intake carries no
+/// lactate, glycerol or amino acids, so the blood admits with none of them and none of the urea they make.
+const LIVER_GLYCOGEN_GUESS: f64 = 130.0;
 
 fn site<C: SiteClass>(key: &'static str) -> Result<SiteId, AdmissionError> {
     Ok(AnatomyBuilder::new().site::<C>(key, at(0.0)?).id())
@@ -331,6 +336,16 @@ fn start_guess(row: RowKind) -> f64 {
                     | Species::Iron,
                     Space::Lumen,
                 ) if matches!(site.key(), "stomach" | "small intestine") => 0.0,
+                (Species::Glycogen, Space::Cells) if site.key() == "liver bed" => LIVER_GLYCOGEN_GUESS,
+                (
+                    Species::Lactate | Species::Glycerol | Species::Urea | Species::AminoAcids,
+                    Space::Plasma | Space::Lumen | Space::Interstitium,
+                ) => 0.0,
+                (Species::Glycerol | Species::Urea | Species::AminoAcids, Space::Cells)
+                    if site.key() == "liver bed" =>
+                {
+                    0.0
+                }
                 _ => 0.5,
             }
         }
@@ -750,6 +765,7 @@ fn packet_of(
     skin_bed(&mut packet)?;
     sweat(&mut packet)?;
     gut(&mut packet)?;
+    liver(&mut packet)?;
     zero_stand_ins(&mut packet, body)?;
     packet.start_rest(body, start_guess, NOTE)?;
     for row in body.rows() {
@@ -1343,6 +1359,55 @@ fn gut(packet: &mut ParameterPacket<SyntheticFixture>) -> Result<(), AdmissionEr
     set::<Quotient<Energy, AminoAcids>>(packet, "gi.energy-amino-acids", body, 1e5)
 }
 
+/// The liver's values, the wall's urea crossing at its bed and the kidney's urea reclaim, each synthetic with no cited
+/// source. The two held effects are insulin's and glucagon's until body ticket 15 reads them. The oxygen half-point
+/// sits far below the liver cells' oxygen at rest, so the share it sets is within one part in a hundred of one there
+/// and falls to zero only as the cells' oxygen does. The tubule passes on all the urea that reaches it, and the
+/// collecting duct, whose flow is the urine's, holds research 13's share.
+fn liver(packet: &mut ParameterPacket<SyntheticFixture>) -> Result<(), AdmissionError> {
+    let body = Binding::Body;
+    for (key, value) in [
+        ("hp.glucose-crossing", 12.0),
+        ("hp.lactate-crossing", 10.0),
+        ("hp.glycerol-crossing", 8.0),
+        ("hp.amino-acid-crossing", 9.0),
+        ("hp.glycogen-made-clearance", 0.02),
+        ("hp.amino-acid-clearance", 0.05),
+    ] {
+        set::<Rate<Water>>(packet, key, body, value)?;
+    }
+    for (key, value) in [
+        ("hp.insulin-effect-held", 0.5),
+        ("hp.glucagon-effect-held", 0.25),
+        ("hp.glycogen-width", 0.01),
+        ("hp.breakdown-insulin-gain", 0.4),
+        ("hp.breakdown-glucagon-gain", 1.5),
+        ("hp.lactate-glucagon-gain", 0.8),
+        ("hp.glycerol-glucagon-gain", 1.2),
+    ] {
+        set::<Dimensionless>(packet, key, body, value)?;
+    }
+    set::<Quotient<Oxygen, Water>>(packet, "hp.oxygen-half", body, LIVER_OXYGEN_HALF)?;
+    set::<Glycogen>(packet, "hp.glycogen-most", body, 1_000.0)?;
+    set::<Rate<Glycogen>>(packet, "hp.glycogen-breakdown-most", body, 0.04)?;
+    set::<Glycogen>(packet, "hp.glycogen-breakdown-half", body, 100.0)?;
+    type Made<X> = Quotient<Rate<Glucose>, Quotient<X, Water>>;
+    set::<Made<Lactate>>(packet, "hp.glucose-from-lactate", body, 0.01)?;
+    set::<Made<Glycerol>>(packet, "hp.glucose-from-glycerol", body, 0.015)?;
+
+    let liver = Binding::Site(site::<CapillaryBed>("liver bed")?);
+    set::<Rate<Water>>(packet, "fl.urea-crossing", liver, 7.0)?;
+    let peritubular = site::<CapillaryBed>("peritubular bed")?;
+    for (from, most, limit) in [("renal tubule", 1.0, 1e-4), ("collecting duct", 0.6, 0.02)] {
+        let at = edge(site::<VesselSegment>(from)?, peritubular);
+        set::<Dimensionless>(packet, "rn.urea-passed-most", at, most)?;
+        set::<Rate<Water>>(packet, "rn.urea-flow-limit", at, limit)?;
+        set::<Dimensionless>(packet, "rn.urea-flow-power", at, 0.5)?;
+        set::<Dimensionless>(packet, "rn.urea-width", at, 0.01)?;
+    }
+    Ok(())
+}
+
 /// The debt's oxygen to each lactate is the lactate burn's own counts, read from the compiled body.
 fn oxygen_per_lactate(
     packet: &mut ParameterPacket<SyntheticFixture>,
@@ -1444,7 +1509,14 @@ fn carbon_dioxide(packet: &mut ParameterPacket<SyntheticFixture>) -> Result<(), 
 /// Energy's figures are sized by native-contract 85's rule from the reference run, which includes the airway's latent
 /// heat (body ticket 12), and are sized again when body tickets 13 to 16 land. The payers of the stroke work and of the
 /// work of breathing take a hydrogen bound of their own, since their cells settle as their works do, and each is judged
-/// on its own. Oxygen and carbon dioxide as species keep only held pools that never move, so the slice's bound for an
+/// on its own. So does the liver's: its cells trade their fuels with the blood (body ticket 14), so their hydrogen is
+/// one quantity with the blood's fuels, which with no meal only the held feeds and the held water drain at the liver's
+/// cells move (`holds/mt.rs`). The liver's cell membrane joins the glucose outside the cells, which follows the body's
+/// water as evaporation's forcing leaves the mean that admission holds it at, to its cells' glucose, which the held
+/// glucose feed answers. So the figure is taken in the reference run's last windows, where it is still growing, and a
+/// longer run leaves the bound as it leaves the salts' (body tickets 16 and 17). Nitrogen keeps the slice's
+/// bound for an element, since the body's own intake carries no amino acids and the reference run moves none to size
+/// one on. Oxygen and carbon dioxide as species keep only held pools that never move, so the slice's bound for an
 /// unmoved species holds them.
 const ELEMENT_BOUNDS: [(Element, f64, f64, f64); 3] = [
     (Element::Carbon, 7e2, 3e1, 1e1),
@@ -1453,6 +1525,8 @@ const ELEMENT_BOUNDS: [(Element, f64, f64, f64); 3] = [
 ];
 const PAYER_HYDROGEN: (f64, f64, f64) = (0.4, 4e-2, 2e-2);
 const PAYERS: [&str; 2] = [STROKE_PAYER, BREATH_PAYER];
+const LIVER_HYDROGEN: (f64, f64, f64) = (7e-2, 6e-3, 2e-5);
+const LIVER: &str = "liver bed";
 const SPECIES_BOUNDS: [(Species, f64, f64, f64); 7] = [
     (Species::Energy, 2e6, 2e5, 8e4),
     (Species::Water, 1e-1, 6e-3, 4e-3),
@@ -1475,6 +1549,9 @@ impl BodyDrifts {
     fn of_element(element: Element, at: &[SiteId]) -> Option<(f64, f64, f64)> {
         if element == Element::Hydrogen && at.iter().all(|site| PAYERS.contains(&site.key())) {
             return Some(PAYER_HYDROGEN);
+        }
+        if element == Element::Hydrogen && at.iter().any(|site| site.key() == LIVER) {
+            return Some(LIVER_HYDROGEN);
         }
         let named = ELEMENT_BOUNDS.iter().find(|(named, ..)| *named == element);
         named.map(|&(_, drift, settled, settling)| (drift, settled, settling))

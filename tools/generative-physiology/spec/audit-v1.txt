@@ -39,18 +39,20 @@ event at-ms 330000 stand
 event at-ms 400000 flat
 ramp at-ms 420000 every-ms 500 events 21 trunk 0 to 1000 legs horizontal to seated from-event 11
 event at-ms 480000 head-down
-event at-ms 510000 stand
+ramp at-ms 510000 every-ms 500 events 21 trunk -200 to 1000 legs horizontal to standing from-event 1
 event at-ms 700000 flat
 
 run B2
 end-ms 900000
-events of B1 except-at-ms 510000
-event at-ms 510000 sit
+events of B1 before-ms 510000
+ramp at-ms 510000 every-ms 500 events 21 trunk -200 to 1000 legs horizontal to seated from-event 1
+event at-ms 700000 flat
 
 run B3
 end-ms 900000
-events of B1 except-at-ms 510000
-event at-ms 540000 stand
+events of B1 before-ms 510000
+ramp at-ms 540000 every-ms 500 events 21 trunk -200 to 1000 legs horizontal to standing from-event 1
+event at-ms 700000 flat
 
 run B4
 end-ms 900000

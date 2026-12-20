@@ -58,6 +58,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "ng-hepatic"
+version = "0.0.0"
+dependencies = [
+ "ng-contract",
+]
+
+[[package]]
 name = "ng-metabolism"
 version = "0.0.0"
 dependencies = [
@@ -132,6 +139,7 @@ dependencies = [
  "ng-fluids",
  "ng-gastrointestinal",
  "ng-hematology",
+ "ng-hepatic",
  "ng-metabolism",
  "ng-musculoskeletal",
  "ng-nervous",

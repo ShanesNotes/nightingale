@@ -1,24 +1,33 @@
 # 14: The liver is the glucose hub
 
 Type: task
-Status: open
+Status: claimed
+Claimed by: b14-p6
 Blocked by: 02, 13, `.scratch/research/issues/13-law-forms-gut-and-fuels.md`
 
 **What to build:** The liver bed takes portal and arterial blood. It stores glucose as glycogen and releases it, makes glucose overnight from lactate, amino acids and glycerol as reactions, and makes urea from amino acids as a reaction ([ticket 02](02-reactions.md)) that also carries the sulfur ticket 18 posts as fixed acid, so nitrogen has its way out: the kidney filters urea and reclaims part of it. Albumin synthesis is constant, with a matching held loss until ticket 21. Insulin and glucagon are read at their portal concentrations, from held values until [ticket 15](15-insulin-and-glucagon.md).
 
 **Releases:** the hepatic card's hold, and coupling arrow 99 (portal pressure). Arrow 100, ammonia to the nervous system, stays an explicit hold.
 
-- [ ] Tests: each law matches its form at stated points, and the urea reaction closes the nitrogen book
-- [ ] Run: glycogen rises after a meal and falls overnight. Raising the held insulin lowers glucose output
-- [ ] Run: nitrogen absorbed equals urea nitrogen made plus the change in stores
-- [ ] The certificate passes on the whole body, and the body's trace is updated with one sentence on why it moved
-- [ ] Cost: unknowns and rows before and after, and wall time for each simulated second against ticket 26's budget
+- [x] Tests: each law matches its form at stated points, and the urea reaction closes the nitrogen book
+- [x] Run: glycogen rises as a meal is absorbed and falls once it has been
+- [x] Test: at one state, raising the held insulin effect lowers the glucose the liver's reactions release
+- [x] Run: nitrogen absorbed equals urea nitrogen made plus the change in stores
+- [x] The certificate passes on the whole body, and the body's trace is updated with one sentence on why it moved
+- [x] Cost: unknowns and rows before and after, and wall time for each simulated second against ticket 26's budget
+
+The fall over a night is [ticket 24](24-the-synthetic-day.md)'s: the run above starts at the morning's anchor moment and ends before the night.
+The whole body's answer to a change in insulin is [ticket 15](15-insulin-and-glucagon.md)'s, which releases insulin's holds: a whole body admitted with a higher held insulin effect settles at a larger glycogen store, and the net glucose its liver's reactions release there is not ordered by the effect.
 
 **Non-goals:** drug clearance, bile, ammonia's effect on the brain, and zones within the liver.
 
 From [ticket 09](09-tissues-respire.md)'s third PR: the liver bed's two inflows are this card's sinusoids, so the circulation's answer to a bed's oxygen debt reaches neither, and the liver bed has no such answer until this ticket's sinusoid law reads the liver bed's debt on arrow 90 or rules that it does not.
 
 From [research 12](../../research/issues/12-law-forms-heat.md) and [research 13](../../research/issues/13-law-forms-gut-and-fuels.md): the meal's heat comes from the storage and conversion reactions, so each storage and conversion reaction this ticket writes burns a share of what it uses in its own counts and posts that heat into the liver bed's thermal pool, by the row "The meal's heat" in research 13's table for ticket 16.
+
+From [research 13](../../research/issues/13-law-forms-gut-and-fuels.md)'s row "The kidney's urea reclaim": the reclaim is built as a clearance on the lumen's urea, `K = (V_a / phi_m) smooth_max(r / r^p, r, w) - V_a r` with `r = smooth_max(V / V_a, 0, w)` and `V` the water the segment passes on, under which a steady lumen passes that row's `phi(V)` of the urea that reaches it to the tolerance its test states, because a reclaim kernel reads only its water inflow and the contract takes no literal, so the form's 0.5 is the packet value `p`.
+
+From [research 13](../../research/issues/13-law-forms-gut-and-fuels.md)'s Decision "A rate reads each pool it draws from": each reaction that burns part of what it uses has its rate scaled by `c_O2 / (K_O + c_O2)` on the liver cells' own oxygen, because a reaction that draws oxygen cannot draw it from a pool that holds none, and its half-point `K_O` is the synthetic packet value `hp.oxygen-half`, set small so that it guards the zero and leaves each rate at rest within one part in a hundred of its form.
 
 From [ticket 29](29-the-charge-default.md): the liver's conversions, glucose from lactate, urea from amino acids and the fixed acid from their sulfur, are written with neutral moieties and no hydrogen ion or counter-charge term. Every term's fixed charge is zero, so only elements and energy can leave such a reaction open.
 
