@@ -7,71 +7,97 @@ use ng_validate::*;
 
 const SECOND: u64 = 1_000_000_000;
 const SEED: [u64; 4] = [5, 6, 7, 8];
-const SYNTHETIC_SD: f64 = 2.0;
+const SD: f64 = 2.0;
+const RAW_DIGEST_END: usize = 40;
+const LAST_FLAG: usize = 32;
+const WINDOW: usize = LAST_FLAG + 40;
+const SUM: usize = WINDOW + 8;
+const SEEN: usize = SUM + 16;
+const COUNT: usize = SEEN + 8;
+const QUEUE: usize = COUNT + 8;
+const HELD_BYTES: usize = 24;
 
 fn seed() -> ObservationSeed {
     ObservationSeed::new(SEED)
 }
-
-fn count(value: u64) -> NonZeroU64 {
-    NonZeroU64::new(value).expect("not zero")
+fn count(v: u64) -> NonZeroU64 {
+    NonZeroU64::new(v).expect("nz")
 }
-
-fn at(seconds: u64) -> SimTime {
-    SimTime::from_ns(seconds * SECOND)
+fn at(s: u64) -> SimTime {
+    SimTime::from_ns(s * SECOND)
 }
-
-fn measure<U>(value: f64) -> Measure<U> {
-    Measure::new(value).expect("finite")
+fn m<U>(v: f64) -> Measure<U> {
+    Measure::new(v).expect("finite")
 }
-
 fn reference() -> ReferenceIntegrator {
     ReferenceIntegrator::new(8 * SECOND)
 }
 
 fn water_case() -> TwoReservoirs {
-    let start = [measure(500_500.0), measure(499_500.0)];
-    let delivery = Delivery {
+    let d = Delivery {
         id: b"input",
         from: at(40),
         to: at(60),
-        amount: measure(100.0),
+        amount: m(100.0),
     };
-    let case = TwoReservoirs::delivering(start, vec![delivery]).expect("a body");
-    case.until(at(200))
+    TwoReservoirs::delivering([m(500_500.0), m(499_500.0)], vec![d])
+        .unwrap()
+        .until(at(200))
 }
-
+fn huge() -> TwoReservoirs {
+    TwoReservoirs::delivering([m(8e307), m(8e307)], Vec::new())
+        .unwrap()
+        .until(at(40))
+}
 fn kind(body: &CompiledBody, row: RowId) -> RowKind {
     body.rows()[row.index()].kind()
 }
-
 fn bare(case: &TwoReservoirs) -> [ChannelSpec; 2] {
     case.rows()
-        .map(|row| ChannelSpec::new("a synthetic method", kind(case.body(), row)))
+        .map(|r| ChannelSpec::new("a synthetic method", kind(case.body(), r)))
+}
+fn lens(body: &CompiledBody, chs: Vec<ChannelSpec>, p: u64) -> ObservationLens {
+    body.lens(chs, count(p)).expect("lens")
+}
+fn lab(case: &TwoReservoirs) -> ObservationLens {
+    let [a, b] = bare(case);
+    lens(
+        case.body(),
+        vec![
+            a.averaged(count(5)).erring(m::<Water>(SD)),
+            b.delayed(30 * SECOND),
+        ],
+        3 * SECOND,
+    )
 }
 
-fn lens(body: &CompiledBody, channels: Vec<ChannelSpec>, period_ns: u64) -> ObservationLens {
-    body.lens(channels, count(period_ns)).expect("a lens")
-}
-
-fn step<'m>(session: Session<'m, Running>) -> (Session<'m, Running>, StepReceipt) {
-    let mut attempt = session.step();
+fn step(s: Session<'_, Running>) -> (Session<'_, Running>, StepReceipt) {
+    let mut a = s.step();
     loop {
-        attempt = match attempt {
-            Step::Accepted(session, receipt) => return (session, receipt),
-            Step::Refused(session) => session.retry(),
-            Step::Faulted(stopped) => panic!("{:?}", stopped.fault()),
+        a = match a {
+            Step::Accepted(ns, r) => return (ns, r),
+            Step::Refused(r) => r.retry(),
+            Step::Faulted(f) => panic!("{:?}", f.fault()),
         };
     }
 }
 
-fn read(
-    observer: &mut Observer<'_>,
-    session: &Session<'_, Running>,
-    lens: &ObservationLens,
-) -> Vec<Observation> {
-    let view = session.observation(lens).expect("this body's lens");
-    observer.advance(&view).expect("the next revision")
+fn read(obs: &mut Observer<'_>, s: &Session<'_, Running>, l: &ObservationLens) -> Vec<Observation> {
+    obs.advance(&s.observation(l).unwrap()).unwrap()
+}
+
+fn water_cmd(id: &[u8], from: SimTime) -> AuthorizedInput {
+    let w = WaterDelivery {
+        boundary: "exterior",
+        amount: m(100.0),
+        ends: SimTime::from_ns(from.nanoseconds() + 5 * SECOND),
+    };
+    let ev = BoundaryEvent::new(
+        InputId::new(Digest::of_canonical(id)),
+        from,
+        BoundaryInput::Water(w),
+    );
+    AuthorizedInput::from_command_receipt(Digest::of_canonical(b"a command"), ev)
 }
 
 struct Watched {
@@ -84,65 +110,41 @@ struct Watched {
 fn watched(
     case: &dyn ReplayCase,
     core: &dyn CoupledSolver,
-    lens: Option<(&ObservationLens, ObservationSeed)>,
+    cfg: Option<(&ObservationLens, ObservationSeed)>,
 ) -> Watched {
     let store = MemoryStore::default();
-    let mut session = case.admit(core, &store).expect("admitted");
-    let mut observer = lens.map(|(lens, seed)| (lens, Observer::new(lens, seed)));
-    let mut seals = vec![session.record().seal()];
-    let (mut fired, mut observations) = (Vec::new(), Vec::new());
-    if let Some((lens, observer)) = &mut observer {
-        observations.extend(read(observer, &session, lens));
+    let mut s = case.admit(core, &store).unwrap();
+    let mut obs = cfg.map(|(l, sd)| (l, Observer::new(l, sd)));
+    let (mut seals, mut fired, mut observations) = (vec![s.record().seal()], Vec::new(), Vec::new());
+    if let Some((l, o)) = &mut obs {
+        observations.extend(read(o, &s, l));
     }
-    while session.record().accepted().time() < case.end() {
-        let (next, receipt) = step(session);
-        session = next;
-        seals.push(session.record().seal());
-        fired.extend_from_slice(receipt.fired());
-        if let Some((lens, observer)) = &mut observer {
-            observations.extend(read(observer, &session, lens));
+    while s.record().accepted().time() < case.end() {
+        let (next, r) = step(s);
+        s = next;
+        seals.push(s.record().seal());
+        fired.extend_from_slice(r.fired());
+        if let Some((l, o)) = &mut obs {
+            observations.extend(read(o, &s, l));
         }
     }
-    let digests = session.record().digests();
     Watched {
         seals,
-        digests,
+        digests: s.record().digests(),
         fired,
         observations,
     }
 }
 
-fn same_run(first: &Watched, second: &Watched) {
-    assert_eq!(first.seals, second.seals);
-    assert_eq!(first.digests, second.digests);
-    assert_eq!(first.fired, second.fired);
+fn same_run(a: &Watched, b: &Watched) {
+    assert_eq!((&a.seals, &a.digests, &a.fired), (&b.seals, &b.digests, &b.fired));
 }
 
-#[test]
-fn a_new_lens_on_a_finished_replay_gives_the_same_physiology_and_new_observations() {
-    let case = water_case();
-    let core = reference();
-    let [a, b] = bare(&case);
-    let first = lens(case.body(), vec![a], 4 * SECOND);
-    let second = lens(case.body(), vec![b.averaged(count(3))], 5 * SECOND);
-    assert_ne!(first.digest(), second.digest());
-    let detached = watched(&case, &core, None);
-    let one = watched(&case, &core, Some((&first, seed())));
-    let other = watched(&case, &core, Some((&second, seed())));
-    same_run(&detached, &one);
-    same_run(&detached, &other);
-    assert!(!one.observations.is_empty());
-    assert!(!other.observations.is_empty());
-    assert_ne!(one.observations, other.observations);
-}
-
-struct Clock {
-    next: Cell<u64>,
-}
+struct Clock(Cell<u64>);
 impl WallClock for Clock {
     fn elapsed_ns(&self) -> Option<u64> {
-        self.next.set(self.next.get() + 1);
-        Some(self.next.get() * 16 * SECOND)
+        self.0.set(self.0.get() + 1);
+        Some(self.0.get() * 16 * SECOND)
     }
     fn source(&self) -> ClockSource {
         ClockSource::Scripted
@@ -159,1022 +161,53 @@ fn plan(clock: &Clock) -> ReplayPlan<'_> {
     }
 }
 
-#[test]
-fn physiology_is_identical_with_observers_attached_detached_and_changed() {
-    let clock = Clock { next: Cell::new(0) };
-    let case = water_case();
-    let evidence =
-        replay_gate(ReplayGate::NonPerturbation, &case, &reference, &plan(&clock)).expect("the gate");
-    assert_eq!(evidence.runs().len(), 3);
-    assert!(evidence.runs().iter().all(|run| *run == evidence.runs()[0]));
-    assert_eq!(evidence.observed().len(), 2);
-    assert_ne!(evidence.observed()[0], evidence.observed()[1]);
-    let chance = ChanceCase::ectopy().expect("a body");
-    let evidence =
-        replay_gate(ReplayGate::NonPerturbation, &chance, &reference, &plan(&clock)).expect("the gate");
-    assert!(!evidence.fired().is_empty());
-    assert!(evidence.runs().iter().all(|run| *run == evidence.runs()[0]));
-}
-
-struct CutAtTheGrid {
-    inner: ReferenceIntegrator,
-    period_ns: u64,
-}
+struct CutAtTheGrid(ReferenceIntegrator, u64);
 impl CoupledSolver for CutAtTheGrid {
     fn resolution(&self) -> DeclaredResolution {
-        self.inner.resolution()
+        self.0.resolution()
     }
-    fn next_step(&self, accepted: AcceptedStateView<'_>) -> u64 {
-        let reached = accepted.time().nanoseconds() % self.period_ns;
-        self.inner.next_step(accepted).min(self.period_ns - reached)
+    fn next_step(&self, a: AcceptedStateView<'_>) -> u64 {
+        self.0.next_step(a).min(self.1 - a.time().nanoseconds() % self.1)
     }
-    fn solve(&self, problem: &CoupledProblem<'_>, ticket: &StepTicket) -> Result<StepProposal, TrialFailure> {
-        self.inner.solve(problem, ticket)
+    fn solve(&self, p: &CoupledProblem<'_>, t: &StepTicket) -> Result<StepProposal, TrialFailure> {
+        self.0.solve(p, t)
     }
 }
 
-#[test]
-fn a_core_told_the_grid_only_in_a_watched_run_fails_the_gate() {
-    let clock = Clock { next: Cell::new(0) };
-    let case = water_case();
-    let calls = Cell::new(0);
-    let cores = || {
-        calls.set(calls.get() + 1);
-        CutAtTheGrid {
-            inner: reference(),
-            period_ns: if calls.get() == 1 { u64::MAX } else { 3 * SECOND },
-        }
-    };
-    let failure = replay_gate(ReplayGate::NonPerturbation, &case, &cores, &plan(&clock));
-    assert!(
-        matches!(
-            failure,
-            Err(ReplayFailure::Diverged {
-                gate: ReplayGate::NonPerturbation,
-                ..
-            })
-        ),
-        "{failure:?}"
-    );
-    let same = || CutAtTheGrid {
-        inner: reference(),
-        period_ns: 3 * SECOND,
-    };
-    replay_gate(ReplayGate::NonPerturbation, &case, &same, &plan(&clock))
-        .expect("one caller's times in every run");
-}
-
-#[test]
-fn a_run_too_short_for_a_reading_to_result_is_missing_evidence() {
-    let clock = Clock { next: Cell::new(0) };
-    let case = water_case().until(at(8));
-    let failure = replay_gate(ReplayGate::NonPerturbation, &case, &reference, &plan(&clock));
-    assert_eq!(
-        failure.err(),
-        Some(ReplayFailure::MissingEvidence {
-            gate: ReplayGate::NonPerturbation
-        })
-    );
-}
-
-#[test]
-fn an_observer_refuses_a_skipped_revision() {
-    let store = MemoryStore::default();
-    let case = water_case();
-    let core = reference();
-    let [a, _] = bare(&case);
-    let lens = lens(case.body(), vec![a], SECOND);
-    let session = case.admit(&core, &store).expect("admitted");
-    let mut observer = Observer::new(&lens, seed());
-    let expected = session.observation(&lens).expect("a view").seal();
-    read(&mut observer, &session, &lens);
-    let (session, _) = step(session);
-    let (session, _) = step(session);
-    let view = session.observation(&lens).expect("a view");
-    assert_eq!(
-        observer.advance(&view).err(),
-        Some(ObservationRefusal::Gap {
-            expected,
-            found: view.previous()
-        })
-    );
-}
-
-#[test]
-fn an_observer_refuses_a_repeated_revision_and_a_refused_read_changes_nothing() {
-    let store = MemoryStore::default();
-    let case = water_case();
-    let core = reference();
-    let [a, _] = bare(&case);
-    let lens = lens(case.body(), vec![a], SECOND);
-    let session = case.admit(&core, &store).expect("admitted");
-    let mut observer = Observer::new(&lens, seed());
-    read(&mut observer, &session, &lens);
-    let (session, _) = step(session);
-    read(&mut observer, &session, &lens);
-    let before = observer.checkpoint();
-    let view = session.observation(&lens).expect("a view");
-    assert!(matches!(
-        observer.advance(&view),
-        Err(ObservationRefusal::Gap { .. })
-    ));
-    assert_eq!(observer.checkpoint().as_bytes(), before.as_bytes());
-}
-
-fn water(id: &[u8], from: SimTime) -> AuthorizedInput {
-    let event = BoundaryEvent::new(
-        InputId::new(Digest::of_canonical(id)),
-        from,
-        BoundaryInput::Water(WaterDelivery {
-            boundary: "exterior",
-            amount: measure(100.0),
-            ends: SimTime::from_ns(from.nanoseconds() + 5 * SECOND),
-        }),
-    );
-    AuthorizedInput::from_command_receipt(Digest::of_canonical(b"a command"), event)
-}
-
-#[test]
-fn an_observer_refuses_the_next_revision_of_another_course() {
-    let case = water_case();
-    let core = reference();
-    let [a, _] = bare(&case);
-    let lens = lens(case.body(), vec![a], SECOND);
-    let store = MemoryStore::default();
-    let mut session = case.admit(&core, &store).expect("admitted");
-    let mut observer = Observer::new(&lens, seed());
-    read(&mut observer, &session, &lens);
-    (session, _) = step(session);
-    let saved = session.checkpoint().expect("a checkpoint");
-    let fork = |name: &[u8]| {
-        session
-            .rewind(&saved, BranchId::new(Digest::of_canonical(name)))
-            .expect("a fork")
-    };
-    let (mut first, mut second) = (fork(b"first"), fork(b"second"));
-    second
-        .enqueue(water(b"only here", session.record().earliest_stamp()))
-        .expect("taken");
-    read(&mut observer, &first, &lens);
-    (first, _) = step(first);
-    (second, _) = step(second);
-    (second, _) = step(second);
-    read(&mut observer, &first, &lens);
-    let view = second.observation(&lens).expect("a view");
-    assert_eq!(first.record().revision(), 2);
-    assert_eq!(second.record().revision(), 3);
-    assert!(matches!(
-        observer.advance(&view),
-        Err(ObservationRefusal::Gap { .. })
-    ));
-}
-
-#[test]
-fn each_grid_instant_appears_in_exactly_one_step() {
-    let store = MemoryStore::default();
-    let case = water_case();
-    let core = reference();
-    let [a, b] = bare(&case);
-    let period_ns = 3 * SECOND;
-    let lens = lens(case.body(), vec![a, b], period_ns);
-    let mut session = case.admit(&core, &store).expect("admitted");
-    let mut instants = Vec::new();
-    loop {
-        let view = session.observation(&lens).expect("a view");
-        instants.extend(view.samples().into_iter().map(|(at, values)| {
-            assert_eq!(values.len(), 2);
-            at.nanoseconds()
-        }));
-        if session.record().accepted().time() >= case.end() {
-            break;
-        }
-        (session, _) = step(session);
-    }
-    let head = session.record().accepted().time().nanoseconds();
-    let expected: Vec<u64> = (0..=head / period_ns).map(|index| index * period_ns).collect();
-    assert_eq!(
-        instants, expected,
-        "from the admission instant to the end, each once"
-    );
-}
-
-struct RefusesSome {
-    inner: ReferenceIntegrator,
-    refused: Cell<u64>,
-}
+struct RefusesSome(ReferenceIntegrator, Cell<u64>);
 impl CoupledSolver for RefusesSome {
     fn resolution(&self) -> DeclaredResolution {
-        self.inner.resolution()
+        self.0.resolution()
     }
-    fn next_step(&self, accepted: AcceptedStateView<'_>) -> u64 {
-        self.inner.next_step(accepted)
+    fn next_step(&self, a: AcceptedStateView<'_>) -> u64 {
+        self.0.next_step(a)
     }
-    fn solve(&self, problem: &CoupledProblem<'_>, ticket: &StepTicket) -> Result<StepProposal, TrialFailure> {
-        let length = ticket.length_ns().to_be_bytes();
-        if Digest::of_canonical(&length).as_bytes()[0].is_multiple_of(3) {
-            self.refused.set(self.refused.get() + 1);
-            return Err(ticket.refuse(NumericalRefusal::IterationLimit));
+    fn solve(&self, p: &CoupledProblem<'_>, t: &StepTicket) -> Result<StepProposal, TrialFailure> {
+        if Digest::of_canonical(&t.length_ns().to_be_bytes()).as_bytes()[0].is_multiple_of(3) {
+            self.1.set(self.1.get() + 1);
+            return Err(t.refuse(NumericalRefusal::IterationLimit));
         }
-        self.inner.solve(problem, ticket)
+        self.0.solve(p, t)
     }
 }
 
-/// The grid lands on the firing, so the instant a reset could show twice or not at all is one a window reads.
-#[test]
-fn each_grid_instant_reaches_an_observer_once_across_refusals_and_a_firing() {
-    let case = ChanceCase::ectopy().expect("a body").until(at(120));
-    let core = RefusesSome {
-        inner: reference(),
-        refused: Cell::new(0),
-    };
-    let plain = watched(&case, &core, None);
-    assert!(core.refused.get() > 0, "a run with no refusal presses nothing");
-    let firing = plain.fired.first().expect("a firing");
-    let period_ns = firing.at().nanoseconds();
-    let row = case.memory("onset-hazard").expect("the integral");
-    let channel = ChannelSpec::new("a synthetic method", kind(case.body(), row));
-    let lens = lens(case.body(), vec![channel], period_ns);
-    let seen = watched(&case, &core, Some((&lens, seed())));
-    same_run(&plain, &seen);
-    let collected: Vec<u64> = (seen.observations.iter())
-        .map(|observation| observation.collected().nanoseconds())
-        .collect();
-    let head = seen.digests.time.nanoseconds();
-    let expected: Vec<u64> = (0..=head / period_ns).map(|index| index * period_ns).collect();
-    assert!(expected.len() > 2, "the grid holds more than the firing");
-    assert_eq!(collected, expected);
-    let reset = (seen.observations.iter()).find(|observation| observation.collected() == firing.at());
-    assert_eq!(
-        reset.map(|observation| observation.value()),
-        Some(ObservedValue::Present(Compensated::ZERO))
-    );
-}
-
-#[test]
-fn an_input_admitted_between_reads_leaves_no_gap() {
-    let store = MemoryStore::default();
-    let case = water_case();
-    let core = reference();
-    let [a, _] = bare(&case);
-    let lens = lens(case.body(), vec![a], SECOND);
-    let mut session = case.admit(&core, &store).expect("admitted");
-    let mut observer = Observer::new(&lens, seed());
-    read(&mut observer, &session, &lens);
-    let seal = session.observation(&lens).expect("a view").seal();
-    let stamp = session.record().earliest_stamp();
-    session.enqueue(water(b"between reads", stamp)).expect("taken");
-    assert_eq!(session.observation(&lens).expect("a view").seal(), seal);
-    (session, _) = step(session);
-    assert_eq!(session.observation(&lens).expect("a view").previous(), Some(seal));
-    read(&mut observer, &session, &lens);
-}
-
-#[test]
-fn an_observer_may_attach_to_a_run_under_way_and_reads_from_there() {
-    let store = MemoryStore::default();
-    let case = water_case();
-    let core = reference();
-    let [a, _] = bare(&case);
-    let lens = lens(case.body(), vec![a.averaged(count(12))], SECOND);
-    let mut session = case.admit(&core, &store).expect("admitted");
-    (session, _) = step(session);
-    (session, _) = step(session);
-    (session, _) = step(session);
-    let mut observer = Observer::new(&lens, seed());
-    let observed = read(&mut observer, &session, &lens);
-    assert_eq!(observed.len(), 1);
-    assert_eq!(
-        observed[0].value(),
-        ObservedValue::NotCollected,
-        "it saw 8 of the 12 instants"
-    );
-    assert_eq!(observed[0].collected(), at(24));
-    (session, _) = step(session);
-    assert!(read(&mut observer, &session, &lens).is_empty());
-    (session, _) = step(session);
-    let observed = read(&mut observer, &session, &lens);
-    assert_eq!(observed[0].collected(), at(36));
-    assert!(matches!(observed[0].value(), ObservedValue::Present(_)));
-}
-
-fn lab(case: &TwoReservoirs) -> ObservationLens {
-    let [a, b] = bare(case);
-    let sd = measure::<Water>(SYNTHETIC_SD);
-    lens(
-        case.body(),
-        vec![a.averaged(count(5)).erring(sd), b.delayed(30 * SECOND)],
-        3 * SECOND,
-    )
-}
-
-#[test]
-fn an_observer_checkpoint_restores_its_observations_after_a_resume() {
-    let case = water_case();
-    let lens = lab(&case);
-    let core = reference();
-    let whole = watched(&case, &core, Some((&lens, seed())));
-    let store = MemoryStore::default();
-    let mut session = case.admit(&core, &store).expect("admitted");
-    let mut observer = Observer::new(&lens, seed());
-    let mut observed = read(&mut observer, &session, &lens);
-    let mut pending = 0;
-    while session.record().accepted().time() < at(100) {
-        (session, _) = step(session);
-        observed.extend(read(&mut observer, &session, &lens));
-        pending += 1;
-        let record = Checkpoint::from_bytes(session.checkpoint().expect("saved").as_bytes().to_vec());
-        let bytes = observer.checkpoint().as_bytes().to_vec();
-        let stored = ObserverCheckpoint::from_bytes(bytes);
-        let fresh = reference();
-        let mut session = Session::resume(&record, session.record().identity(), case.body(), &fresh, &store)
-            .expect("resumed");
-        let mut observer = Observer::resume(&lens, seed(), &stored).expect("resumed");
-        let mut rest = observed.clone();
-        while session.record().accepted().time() < case.end() {
-            (session, _) = step(session);
-            rest.extend(read(&mut observer, &session, &lens));
-        }
-        assert_eq!(rest, whole.observations, "resumed after {pending} steps");
-    }
-}
-
-#[test]
-fn an_observer_checkpoint_stays_valid_across_a_rewind() {
-    let case = water_case();
-    let lens = lab(&case);
-    let core = reference();
-    let whole = watched(&case, &core, Some((&lens, seed())));
-    let store = MemoryStore::default();
-    let mut session = case.admit(&core, &store).expect("admitted");
-    let mut observer = Observer::new(&lens, seed());
-    let mut observed = read(&mut observer, &session, &lens);
-    for _ in 0..6 {
-        (session, _) = step(session);
-        observed.extend(read(&mut observer, &session, &lens));
-    }
-    let saved = session.checkpoint().expect("saved");
-    let kept = observer.checkpoint();
-    let mut parent = session;
-    while parent.record().accepted().time() < at(150) {
-        (parent, _) = step(parent);
-        read(&mut observer, &parent, &lens);
-    }
-    let mut fork = parent
-        .rewind(&saved, BranchId::new(Digest::of_canonical(b"a fork")))
-        .expect("a fork");
-    let mut forked = Observer::resume(&lens, seed(), &kept).expect("resumed");
-    while fork.record().accepted().time() < case.end() {
-        (fork, _) = step(fork);
-        observed.extend(read(&mut forked, &fork, &lens));
-    }
-    assert_eq!(observed, whole.observations);
-}
-
-#[test]
-fn a_resumed_observer_refuses_a_record_it_does_not_stand_beside() {
-    let store = MemoryStore::default();
-    let case = water_case();
-    let lens = lab(&case);
-    let core = reference();
-    let mut session = case.admit(&core, &store).expect("admitted");
-    let mut observer = Observer::new(&lens, seed());
-    read(&mut observer, &session, &lens);
-    let saved = observer.checkpoint();
-    (session, _) = step(session);
-    (session, _) = step(session);
-    let mut resumed = Observer::resume(&lens, seed(), &saved).expect("the bytes are good");
-    let view = session.observation(&lens).expect("a view");
-    assert!(matches!(
-        resumed.advance(&view),
-        Err(ObservationRefusal::Gap { .. })
-    ));
-}
-
-#[test]
-fn a_checkpoint_before_the_first_read_is_a_new_observer() {
-    let store = MemoryStore::default();
-    let case = water_case();
-    let lens = lab(&case);
-    let core = reference();
-    let saved = Observer::new(&lens, seed()).checkpoint();
-    let mut resumed = Observer::resume(&lens, seed(), &saved).expect("resumed");
-    let session = case.admit(&core, &store).expect("admitted");
-    let (session, _) = step(session);
-    let mut new = Observer::new(&lens, seed());
-    assert_eq!(
-        read(&mut resumed, &session, &lens),
-        read(&mut new, &session, &lens)
-    );
-}
-
-#[test]
-fn measurement_error_leaves_physiology_draws_unchanged() {
-    let case = ChanceCase::ectopy().expect("a body").until(at(120));
-    let core = reference();
-    let [a, b] = case
-        .rows()
-        .map(|row| ChannelSpec::new("a synthetic method", kind(case.body(), row)));
-    let sd = || measure::<Water>(SYNTHETIC_SD);
-    let one = lens(case.body(), vec![a.erring(sd())], SECOND);
-    let [a, _] = case
-        .rows()
-        .map(|row| ChannelSpec::new("a synthetic method", kind(case.body(), row)));
-    let two = lens(case.body(), vec![b.erring(sd()), a.erring(sd())], SECOND);
-    let detached = watched(&case, &core, None);
-    let first = watched(&case, &core, Some((&one, seed())));
-    let second = watched(&case, &core, Some((&two, seed())));
-    let reseeded = watched(&case, &core, Some((&one, ObservationSeed::new([9, 9, 9, 9]))));
-    assert!(!detached.fired.is_empty());
-    same_run(&detached, &first);
-    same_run(&detached, &second);
-    same_run(&detached, &reseeded);
-    assert_ne!(first.observations, reseeded.observations);
-    let shared: Vec<ObservedValue> = (second.observations.iter())
-        .filter(|observation| observation.channel() == 1)
-        .map(|observation| observation.value())
-        .collect();
-    let alone: Vec<ObservedValue> = first
-        .observations
-        .iter()
-        .map(|observation| observation.value())
-        .collect();
-    assert_eq!(alone, shared, "adding a channel moves no other channel's error");
-}
-
-#[test]
-fn measurement_error_is_a_function_of_seed_channel_and_instant_with_mean_zero_and_its_declared_spread() {
-    const COUNT: u64 = 200_000;
-    let case = water_case();
-    let [a, b] = bare(&case);
-    let sd = measure::<Water>(SYNTHETIC_SD);
-    let lens = lens(
-        case.body(),
-        vec![a.erring(measure::<Water>(SYNTHETIC_SD)), b.erring(sd)],
-        SECOND,
-    );
-    let [first, second] = lens.channels() else {
-        panic!("two channels");
-    };
-    let error = |channel: &Channel, index| channel.error(seed(), SimTime::from_ns(index * SECOND));
-    assert_eq!(error(first, 3), error(first, 3));
-    assert_ne!(error(first, 3), error(first, 4));
-    assert_ne!(error(first, 3), error(second, 3));
-    assert_ne!(
-        first.error(ObservationSeed::new([1, 2, 3, 4]), at(3)),
-        error(first, 3)
-    );
-    let (mut sum, mut square) = (0.0, 0.0);
-    for index in 0..COUNT {
-        let draw = f64::from_bits(error(first, index).bits()[0]) / SYNTHETIC_SD;
-        assert!(draw.abs() < 6.0);
-        sum += draw;
-        square += draw * draw;
-    }
-    let count = COUNT as f64;
-    assert!((sum / count).abs() < 4.0 / count.sqrt(), "mean {}", sum / count);
-    assert!((square / count - 1.0).abs() < 0.02, "variance {}", square / count);
-}
-
-#[test]
-fn a_channel_reads_what_a_firing_left_at_its_instant() {
-    let store = MemoryStore::default();
-    let case = ChanceCase::ectopy().expect("a body").until(at(120));
-    let core = reference();
-    let fired = watched(&case, &core, None).fired;
-    let firing = fired.first().expect("a firing");
-    let row = case.memory("onset-hazard").expect("the integral");
-    let lens = lens(
-        case.body(),
-        vec![ChannelSpec::new("a synthetic method", kind(case.body(), row))],
-        firing.at().nanoseconds(),
-    );
-    let mut session = case.admit(&core, &store).expect("admitted");
-    while session.record().accepted().time() < firing.at() {
-        (session, _) = step(session);
-    }
-    let accepted = session.record().accepted();
-    assert_eq!(accepted.time(), firing.at());
-    assert_eq!(accepted.value(row), Compensated::ZERO);
-    let left = accepted
-        .last_segment()
-        .sample(row, firing.at())
-        .expect("the segment's end");
-    assert!(
-        firing.threshold().at_most(left),
-        "the left limit reached the draw"
-    );
-    let view = session.observation(&lens).expect("a view");
-    assert_eq!(view.samples(), vec![(firing.at(), vec![Compensated::ZERO])]);
-}
-
-/// The mean's reference comes straight from the view, so a rounding anywhere past the view moves a bit of it.
-#[test]
-fn a_window_keeps_every_low_part() {
-    let store = MemoryStore::default();
-    let case = water_case();
-    let core = reference();
-    let [a, _] = bare(&case);
-    let window = 4;
-    let lens = lens(case.body(), vec![a.averaged(count(window))], SECOND);
-    let mut session = case.admit(&core, &store).expect("admitted");
-    let mut observer = Observer::new(&lens, seed());
-    let (mut read_from_view, mut windows) = (Vec::new(), Vec::new());
-    loop {
-        let view = session.observation(&lens).expect("a view");
-        read_from_view.extend(view.samples().into_iter().map(|(at, values)| (at, values[0])));
-        windows.extend(observer.advance(&view).expect("the next revision"));
-        if session.record().accepted().time() >= case.end() {
-            break;
-        }
-        (session, _) = step(session);
-    }
-    assert!(
-        (read_from_view.iter()).any(|(_, value)| value.bits()[1] != 0),
-        "no low part to lose"
-    );
-    assert_eq!(windows[0].value(), ObservedValue::NotCollected);
-    for observation in &windows[1..] {
-        let ObservedValue::Present(mean) = observation.value() else {
-            panic!("{observation:?}");
-        };
-        let end = (read_from_view.iter())
-            .position(|(at, _)| *at == observation.collected())
-            .expect("one instant");
-        let sum = (read_from_view[end + 1 - window as usize..=end].iter())
-            .fold(Compensated::ZERO, |sum, (_, value)| sum.plus(*value));
-        assert_eq!(
-            mean.bits(),
-            Compensated::between(Compensated::ZERO, sum, 1, window).bits()
-        );
-    }
-}
-
-#[test]
-fn a_window_that_did_not_fill_reports_not_collected_never_a_partial_mean() {
-    let case = water_case();
-    let core = reference();
-    let [a, _] = bare(&case);
-    let lens = lens(case.body(), vec![a.averaged(count(4))], SECOND);
-    let observations = watched(&case, &core, Some((&lens, seed()))).observations;
-    assert_eq!(observations[0].collected(), at(0));
-    assert_eq!(observations[0].value(), ObservedValue::NotCollected);
-    assert_eq!(observations[1].collected(), at(4));
-    assert!(matches!(observations[1].value(), ObservedValue::Present(_)));
-}
-
-#[test]
-fn a_delayed_reading_is_pending_until_the_step_that_reaches_its_exact_instant() {
-    let store = MemoryStore::default();
-    let case = water_case();
-    let core = reference();
-    let [a, _] = bare(&case);
-    let delay = 11 * SECOND + 1;
-    let lens = lens(case.body(), vec![a.delayed(delay)], 2 * SECOND);
-    let mut session = case.admit(&core, &store).expect("admitted");
-    let mut observer = Observer::new(&lens, seed());
-    let mut steps = vec![read(&mut observer, &session, &lens)];
-    let mut heads = vec![session.record().accepted().time()];
-    while session.record().accepted().time() < at(40) {
-        (session, _) = step(session);
-        heads.push(session.record().accepted().time());
-        steps.push(read(&mut observer, &session, &lens));
-    }
-    let instant = at(2);
-    let shown: Vec<(usize, Observation)> = (0..steps.len())
-        .flat_map(|index| steps[index].iter().map(move |observation| (index, *observation)))
-        .filter(|(_, observation)| observation.collected() == instant)
-        .collect();
-    let [(held, pending), (released, result)] = shown[..] else {
-        panic!("{shown:?}");
-    };
-    assert_eq!(pending.value(), ObservedValue::Pending);
-    assert_eq!(pending.available(), result.available());
-    assert_eq!(result.available(), SimTime::from_ns(2 * SECOND + delay));
-    assert!(matches!(result.value(), ObservedValue::Present(_)));
-    assert!(heads[held] < result.available(), "never early");
-    assert!(heads[released - 1] < result.available() && result.available() <= heads[released]);
-}
-
-#[test]
-fn a_reading_that_results_past_the_clock_is_an_invalid_signal() {
-    let case = water_case();
-    let core = reference();
-    let [a, _] = bare(&case);
-    let lens = lens(case.body(), vec![a.delayed(u64::MAX)], SECOND);
-    let observations = watched(&case, &core, Some((&lens, seed()))).observations;
-    assert_eq!(observations[0].value(), ObservedValue::Pending);
-    assert_eq!(observations[0].available(), SimTime::from_ns(u64::MAX));
-    assert_eq!(observations[1].collected(), at(1));
-    assert_eq!(observations[1].available(), at(1));
-    assert_eq!(observations[1].value(), ObservedValue::InvalidSignal);
-}
-
-#[test]
-fn a_window_closes_on_its_own_multiples_whatever_its_length() {
-    let case = water_case();
-    let [a, b] = bare(&case);
-    let lens = lens(
-        case.body(),
-        vec![a.averaged(count(4)), b.averaged(count(u64::MAX))],
-        3,
-    );
-    let [short, long] = lens.channels() else {
-        panic!("two channels");
-    };
-    let closes = |channel: &Channel, ns| channel.closes(SimTime::from_ns(ns));
-    assert!(closes(short, 12) && closes(short, 24));
-    assert!(!closes(short, 9) && !closes(short, 15));
-    assert!(closes(long, 0));
-    assert!(!closes(long, 3) && !closes(long, u64::MAX));
-}
-
-#[test]
-fn a_reading_due_at_a_head_is_released_at_that_head() {
-    let store = MemoryStore::default();
-    let case = water_case();
-    let core = reference();
-    let [a, _] = bare(&case);
-    let lens = lens(case.body(), vec![a.delayed(6 * SECOND)], 2 * SECOND);
-    let mut session = case.admit(&core, &store).expect("admitted");
-    let mut observer = Observer::new(&lens, seed());
-    read(&mut observer, &session, &lens);
-    (session, _) = step(session);
-    assert_eq!(session.record().accepted().time(), at(8));
-    let released: Vec<SimTime> = (read(&mut observer, &session, &lens).iter())
-        .filter(|observation| matches!(observation.value(), ObservedValue::Present(_)))
-        .map(Observation::available)
-        .collect();
-    assert_eq!(released, vec![at(6), at(8)]);
-}
-
-fn huge() -> TwoReservoirs {
-    let start = [measure(8e307), measure(8e307)];
-    TwoReservoirs::delivering(start, Vec::new())
-        .expect("a body")
-        .until(at(40))
-}
-
-#[test]
-fn a_sum_past_the_finite_range_is_an_invalid_signal_and_survives_a_checkpoint() {
-    let store = MemoryStore::default();
-    let case = huge();
-    let core = reference();
-    let [a, _] = bare(&case);
-    let lens = lens(case.body(), vec![a.averaged(count(20))], SECOND);
-    let mut session = case.admit(&core, &store).expect("admitted");
-    let mut observer = Observer::new(&lens, seed());
-    let mut observed = read(&mut observer, &session, &lens);
-    for _ in 0..3 {
-        (session, _) = step(session);
-        observed.extend(read(&mut observer, &session, &lens));
-        observer = Observer::resume(&lens, seed(), &observer.checkpoint()).expect("resumed");
-    }
-    assert_eq!(observed.last().map(Observation::collected), Some(at(20)));
-    assert_eq!(
-        observed.last().map(Observation::value),
-        Some(ObservedValue::InvalidSignal)
-    );
-}
-
-#[test]
-fn an_error_past_the_finite_range_is_an_invalid_signal() {
-    let case = huge();
-    let core = reference();
-    let [a, _] = bare(&case);
-    let sd = measure::<Water>(1.7e308);
-    let lens = lens(case.body(), vec![a.erring(sd)], SECOND);
-    let values: Vec<ObservedValue> = (watched(&case, &core, Some((&lens, seed()))).observations.iter())
-        .map(|observation| observation.value())
-        .collect();
-    assert!(values.contains(&ObservedValue::InvalidSignal));
-    assert!(values.iter().all(|value| match value {
-        ObservedValue::Present(value) => AdmissibleSet::Finite.holds(*value),
-        other => *other == ObservedValue::InvalidSignal,
-    }));
-}
-
-#[test]
-fn the_stock_lenses_name_heart_rate_pressure_and_filtration() -> Result<(), AdmissionError> {
-    use CanonicalUnit::{MillimetreOfMercury, MolePerSecond, PerSecond};
-    let slice = arena_body()?;
-    for lens in [arena_lens(&slice)?, body_lens(&whole_body()?)?] {
-        let [rate, pressure, filtration] = lens.channels() else {
-            panic!("three stock channels")
-        };
-        let units = [rate, pressure, filtration].map(Channel::unit);
-        assert_eq!(
-            units,
-            [Some(PerSecond), Some(MillimetreOfMercury), Some(MolePerSecond)]
-        );
-        assert_eq!(
-            units.map(|unit| unit.map(CanonicalUnit::symbol)),
-            [Some("1/s"), Some("mmHg"), Some("mol/s")]
-        );
-    }
-    let power = LawName {
-        owner: Cardiovascular::CARD,
-        local: "wall power",
-    };
-    let lens = slice.lens(
-        vec![ChannelSpec::new(
-            "synthetic monitor",
-            RowKind::Algebraic(power.into()),
-        )],
-        count(SECOND),
-    )?;
-    assert_eq!(lens.channels()[0].unit(), None);
-    Ok(())
-}
-
-#[test]
-fn a_delayed_reading_keeps_its_rows_unit_across_a_refused_view() {
-    use CanonicalUnit::{MillimetreOfMercury, MolePerSecond, PerSecond};
-    let case = SliceCase::new().expect("a solved slice");
-    let stock = arena_lens(case.body()).expect("the stock lens");
-    let [rate, pressure, flow] = stock.channels() else {
-        panic!("three stock channels")
-    };
-    let channel = |row| ChannelSpec::new("synthetic monitor", kind(case.body(), row));
-    let lens = lens(
-        case.body(),
-        vec![
-            channel(flow.row()).delayed(1),
-            channel(pressure.row()).averaged(count(2)),
-            channel(rate.row()),
-        ],
-        SECOND,
-    );
-    let core = ng_solver::Core::new(10_000_000);
-    let store = MemoryStore::default();
-    let session = case.admit(&core, &store).expect("admitted");
-    let head = session.record().accepted();
-    let instant = head.time();
-    let flow_value = head.value(flow.row());
-    let describe = |seen: &Observation| {
-        let channel = &lens.channels()[seen.channel()];
-        (channel.row(), channel.unit(), seen.value())
-    };
-    let mut observer = Observer::new(&lens, seed());
-    let readings = read(&mut observer, &session, &lens);
-    assert_eq!(
-        readings.iter().map(describe).collect::<Vec<_>>(),
-        [
-            (flow.row(), Some(MolePerSecond), ObservedValue::Pending),
-            (
-                pressure.row(),
-                Some(MillimetreOfMercury),
-                ObservedValue::NotCollected
-            ),
-            (
-                rate.row(),
-                Some(PerSecond),
-                ObservedValue::Present(head.value(rate.row()))
-            ),
-        ]
-    );
-    assert!(readings.iter().all(|seen| seen.collected() == instant));
-    let due = instant.plus_ns(1).expect("within the clock");
-    assert_eq!(readings[0].available(), due);
-
-    let (session, _) = step(session);
-    let other = session.observation(&stock).expect("the same body");
-    assert_eq!(
-        observer.advance(&other).err(),
-        Some(ObservationRefusal::OtherLens)
-    );
-    let readings = read(&mut observer, &session, &lens);
-    let [released] = readings.as_slice() else {
-        panic!("one reading due before the next grid instant")
-    };
-    assert_eq!(
-        describe(released),
-        (
-            flow.row(),
-            Some(MolePerSecond),
-            ObservedValue::Present(flow_value)
-        )
-    );
-    assert_eq!((released.collected(), released.available()), (instant, due));
-}
-
-#[test]
-fn a_lens_digest_covers_its_body_its_grid_and_each_channel() {
-    let (case, other) = (water_case(), TwoReservoirs::closed().expect("a body"));
-    let row = |case: &TwoReservoirs| kind(case.body(), case.rows()[0]);
-    let channel = |case: &TwoReservoirs| ChannelSpec::new("a synthetic method", row(case));
-    let digest = |channel, period_ns| lens(case.body(), vec![channel], period_ns).digest();
-    let base = digest(channel(&case), SECOND);
-    assert_eq!(base, digest(channel(&case), SECOND));
-    assert_ne!(base, digest(channel(&case), 2 * SECOND));
-    assert_ne!(base, digest(channel(&case).averaged(count(2)), SECOND));
-    assert_ne!(base, digest(channel(&case).delayed(1), SECOND));
-    assert_ne!(base, digest(channel(&case).erring(measure::<Water>(1.0)), SECOND));
-    assert_ne!(
-        base,
-        digest(ChannelSpec::new("another method", row(&case)), SECOND)
-    );
-    assert_ne!(base, lens(other.body(), vec![channel(&other)], SECOND).digest());
-}
-
-#[test]
-fn a_lens_refuses_a_row_the_body_does_not_hold() {
-    let case = water_case();
-    let row = RowKind::Memory(
-        LawName {
-            owner: "CV",
-            local: "no such slot",
-        }
-        .into(),
-    );
-    let refused = case
-        .body()
-        .lens(vec![ChannelSpec::new("a synthetic method", row)], count(SECOND));
-    assert_eq!(refused.err(), Some(AdmissionError::UnknownChannel { row }));
-}
-
-#[test]
-fn a_lens_refuses_an_error_in_another_dimension() {
-    let case = water_case();
-    let [a, _] = bare(&case);
-    let row = kind(case.body(), case.rows()[0]);
-    let refused = case
-        .body()
-        .lens(vec![a.erring(measure::<Pressure>(1.0))], count(SECOND));
-    assert_eq!(refused.err(), Some(AdmissionError::ChannelDimension { row }));
-}
-
-#[test]
-fn a_lens_refuses_a_negative_error() {
-    let case = water_case();
-    let [a, b] = bare(&case);
-    let row = kind(case.body(), case.rows()[0]);
-    let refused = case
-        .body()
-        .lens(vec![a.erring(measure::<Water>(-1.0))], count(SECOND));
-    assert_eq!(refused.err(), Some(AdmissionError::NegativeChannelError { row }));
-    assert!(
-        case.body()
-            .lens(vec![b.erring(measure::<Water>(0.0))], count(SECOND))
-            .is_ok()
-    );
-}
-
-#[test]
-fn a_lens_refuses_two_channels_that_read_the_same_way() {
-    let case = water_case();
-    let [a, _] = bare(&case);
-    let [same, _] = bare(&case);
-    let row = kind(case.body(), case.rows()[0]);
-    let refused = case.body().lens(vec![a, same], count(SECOND));
-    assert_eq!(refused.err(), Some(AdmissionError::DuplicateChannel { row }));
-    let [a, _] = bare(&case);
-    let [windowed, _] = bare(&case);
-    let legal = vec![a, windowed.averaged(count(2))];
-    assert!(case.body().lens(legal, count(SECOND)).is_ok());
-}
-
-#[test]
-fn a_method_names_a_channel_and_keeps_its_draws_apart() {
-    let case = water_case();
-    let row = kind(case.body(), case.rows()[0]);
-    let device = |method| ChannelSpec::new(method, row).erring(measure::<Water>(SYNTHETIC_SD));
-    let lens = lens(
-        case.body(),
-        vec![device("left device"), device("right device")],
-        SECOND,
-    );
-    let [left, right] = lens.channels() else {
-        panic!("two channels");
-    };
-    assert_eq!((left.method(), right.method()), ("left device", "right device"));
-    assert_eq!(left.row(), case.rows()[0]);
-    assert_ne!(left.error(seed(), at(3)), right.error(seed(), at(3)));
-}
-
-#[test]
-fn a_lens_for_another_body_is_refused() {
-    let store = MemoryStore::default();
-    let (case, other) = (water_case(), TwoReservoirs::closed().expect("a body"));
-    let core = reference();
-    let [a, _] = bare(&other);
-    let foreign = lens(other.body(), vec![a], SECOND);
-    let session = case.admit(&core, &store).expect("admitted");
-    assert_eq!(
-        session.observation(&foreign).err(),
-        Some(ObservationRefusal::OtherLens)
-    );
-}
-
-struct StopsFrom {
-    inner: ReferenceIntegrator,
-    from: SimTime,
-}
+struct StopsFrom(ReferenceIntegrator, SimTime);
 impl CoupledSolver for StopsFrom {
     fn resolution(&self) -> DeclaredResolution {
-        self.inner.resolution()
+        self.0.resolution()
     }
-    fn next_step(&self, accepted: AcceptedStateView<'_>) -> u64 {
-        self.inner.next_step(accepted)
+    fn next_step(&self, a: AcceptedStateView<'_>) -> u64 {
+        self.0.next_step(a)
     }
-    fn solve(&self, problem: &CoupledProblem<'_>, ticket: &StepTicket) -> Result<StepProposal, TrialFailure> {
-        if ticket.interval().start() < self.from {
-            return self.inner.solve(problem, ticket);
+    fn solve(&self, p: &CoupledProblem<'_>, t: &StepTicket) -> Result<StepProposal, TrialFailure> {
+        if t.interval().start() < self.1 {
+            return self.0.solve(p, t);
         }
-        if ticket.attempt() == 0 {
-            return Err(ticket.refuse(NumericalRefusal::IterationLimit));
+        if t.attempt() == 0 {
+            Err(t.refuse(NumericalRefusal::IterationLimit))
+        } else {
+            Err(t.mismatch().into())
         }
-        Err(ticket.mismatch().into())
-    }
-}
-
-#[test]
-fn a_view_reads_the_last_accepted_revision_during_a_retry_and_after_a_fault() {
-    let store = MemoryStore::default();
-    let case = water_case();
-    let core = StopsFrom {
-        inner: reference(),
-        from: at(8),
-    };
-    let [a, _] = bare(&case);
-    let lens = lens(case.body(), vec![a], SECOND);
-    let (session, _) = step(case.admit(&core, &store).expect("admitted"));
-    let head = session.record().seal().digest();
-    let samples = session.observation(&lens).expect("a view").samples();
-    assert_eq!(samples.len(), 8);
-    let Step::Refused(retrying) = session.step() else {
-        panic!("the first attempt is refused");
-    };
-    let view = retrying.observation(&lens).expect("a view");
-    assert_eq!((view.seal(), view.samples()), (head, samples.clone()));
-    let Step::Faulted(stopped) = retrying.retry() else {
-        panic!("the retry faults");
-    };
-    let view = stopped.observation(&lens).expect("a view");
-    assert_eq!((view.seal(), view.samples()), (head, samples));
-}
-
-#[test]
-fn a_view_through_another_lens_is_refused() {
-    let store = MemoryStore::default();
-    let case = water_case();
-    let core = reference();
-    let [a, b] = bare(&case);
-    let (own, other) = (
-        lens(case.body(), vec![a], SECOND),
-        lens(case.body(), vec![b], SECOND),
-    );
-    let session = case.admit(&core, &store).expect("admitted");
-    let view = session.observation(&other).expect("a view");
-    let mut observer = Observer::new(&own, seed());
-    assert_eq!(observer.advance(&view).err(), Some(ObservationRefusal::OtherLens));
-}
-
-#[test]
-fn resume_refuses_another_lens_and_another_seed() {
-    let case = water_case();
-    let [a, b] = bare(&case);
-    let (own, other) = (
-        lens(case.body(), vec![a], SECOND),
-        lens(case.body(), vec![b], SECOND),
-    );
-    let saved = Observer::new(&own, seed()).checkpoint();
-    let refused = |result: Result<Observer<'_>, ObservationRefusal>| result.err();
-    assert_eq!(
-        refused(Observer::resume(&other, seed(), &saved)),
-        Some(ObservationRefusal::OtherLens)
-    );
-    let reseeded = ObservationSeed::new([9, 9, 9, 9]);
-    assert_eq!(
-        refused(Observer::resume(&own, reseeded, &saved)),
-        Some(ObservationRefusal::OtherLens)
-    );
-}
-
-#[test]
-fn any_change_to_checkpoint_bytes_is_refused_and_never_panics() {
-    let store = MemoryStore::default();
-    let case = water_case();
-    let lens = lab(&case);
-    let core = reference();
-    let mut session = case.admit(&core, &store).expect("admitted");
-    let mut observer = Observer::new(&lens, seed());
-    read(&mut observer, &session, &lens);
-    for _ in 0..3 {
-        (session, _) = step(session);
-        read(&mut observer, &session, &lens);
-    }
-    let bytes = observer.checkpoint().as_bytes().to_vec();
-    assert!(bytes.len() > 100, "held readings and windows are in the bytes");
-    for at in 0..bytes.len() {
-        let mut flipped = bytes.clone();
-        flipped[at] ^= 1;
-        let resumed = Observer::resume(&lens, seed(), &ObserverCheckpoint::from_bytes(flipped));
-        assert_eq!(resumed.err(), Some(ObservationRefusal::Malformed), "byte {at}");
-        let cut = ObserverCheckpoint::from_bytes(bytes[..at].to_vec());
-        assert_eq!(
-            Observer::resume(&lens, seed(), &cut).err(),
-            Some(ObservationRefusal::Malformed)
-        );
     }
 }
 
@@ -1191,105 +224,829 @@ fn word_at(body: &mut [u8], at: usize, word: u64) {
     body[at..at + 8].copy_from_slice(&word.to_be_bytes());
 }
 
-const RAW_DIGEST_END: usize = 40;
-const LAST_FLAG: usize = 32;
-const WINDOW: usize = LAST_FLAG + 8 + 32;
-const SUM: usize = WINDOW + 8;
-const SEEN: usize = SUM + 16;
-const COUNT: usize = SEEN + 8;
-const QUEUE: usize = COUNT + 8;
-const HELD_BYTES: usize = 24;
+#[test]
+fn non_perturbation_grid_sampling_and_gap_refusal_tables() {
+    let (case, core) = (water_case(), reference());
+    let [a, b] = bare(&case);
+    let (l1, l2) = (
+        lens(case.body(), vec![a], 4 * SECOND),
+        lens(case.body(), vec![b.averaged(count(3))], 5 * SECOND),
+    );
+    assert_ne!(l1.digest(), l2.digest());
+    let (det, w1, w2) = (
+        watched(&case, &core, None),
+        watched(&case, &core, Some((&l1, seed()))),
+        watched(&case, &core, Some((&l2, seed()))),
+    );
+    same_run(&det, &w1);
+    same_run(&det, &w2);
+    assert!(!w1.observations.is_empty() && !w2.observations.is_empty() && w1.observations != w2.observations);
 
-fn saved_after_reads(case: &TwoReservoirs, lens: &ObservationLens) -> ObserverCheckpoint {
+    let clock = Clock(Cell::new(0));
+    let ev = replay_gate(ReplayGate::NonPerturbation, &case, &reference, &plan(&clock)).unwrap();
+    assert_eq!((ev.runs().len(), ev.observed().len()), (3, 2));
+    assert!(ev.runs().iter().all(|r| *r == ev.runs()[0]) && ev.observed()[0] != ev.observed()[1]);
+    let ch_ev = replay_gate(
+        ReplayGate::NonPerturbation,
+        &ChanceCase::ectopy().unwrap(),
+        &reference,
+        &plan(&clock),
+    )
+    .unwrap();
+    assert!(!ch_ev.fired().is_empty() && ch_ev.runs().iter().all(|r| *r == ch_ev.runs()[0]));
+
+    let calls = Cell::new(0);
+    let bad = || {
+        calls.set(calls.get() + 1);
+        CutAtTheGrid(reference(), if calls.get() == 1 { u64::MAX } else { 3 * SECOND })
+    };
+    assert!(matches!(
+        replay_gate(ReplayGate::NonPerturbation, &case, &bad, &plan(&clock)),
+        Err(ReplayFailure::Diverged {
+            gate: ReplayGate::NonPerturbation,
+            ..
+        })
+    ));
+    replay_gate(
+        ReplayGate::NonPerturbation,
+        &case,
+        &|| CutAtTheGrid(reference(), 3 * SECOND),
+        &plan(&clock),
+    )
+    .unwrap();
+    assert_eq!(
+        replay_gate(
+            ReplayGate::NonPerturbation,
+            &water_case().until(at(8)),
+            &reference,
+            &plan(&clock)
+        )
+        .err(),
+        Some(ReplayFailure::MissingEvidence {
+            gate: ReplayGate::NonPerturbation
+        })
+    );
+
     let store = MemoryStore::default();
-    let core = reference();
-    let mut session = case.admit(&core, &store).expect("admitted");
-    let mut observer = Observer::new(lens, seed());
-    read(&mut observer, &session, lens);
-    for _ in 0..2 {
-        (session, _) = step(session);
-        read(&mut observer, &session, lens);
+    let [ca, _] = bare(&case);
+    let l1s = lens(case.body(), vec![ca], SECOND);
+    let s0 = case.admit(&core, &store).unwrap();
+    let (mut obs, exp_seal) = (Observer::new(&l1s, seed()), s0.observation(&l1s).unwrap().seal());
+    read(&mut obs, &s0, &l1s);
+    let (s2, _) = step(step(s0).0);
+    let v2 = s2.observation(&l1s).unwrap();
+    assert_eq!(
+        obs.advance(&v2).err(),
+        Some(ObservationRefusal::Gap {
+            expected: exp_seal,
+            found: v2.previous()
+        })
+    );
+
+    let s0 = case.admit(&core, &store).unwrap();
+    let mut obs = Observer::new(&l1s, seed());
+    read(&mut obs, &s0, &l1s);
+    let (s1, _) = step(s0);
+    read(&mut obs, &s1, &l1s);
+    let cp = obs.checkpoint();
+    assert!(matches!(
+        obs.advance(&s1.observation(&l1s).unwrap()),
+        Err(ObservationRefusal::Gap { .. })
+    ));
+    assert_eq!(obs.checkpoint().as_bytes(), cp.as_bytes());
+
+    let (mut sf, mut obsf) = (case.admit(&core, &store).unwrap(), Observer::new(&l1s, seed()));
+    read(&mut obsf, &sf, &l1s);
+    (sf, _) = step(sf);
+    let saved = sf.checkpoint().unwrap();
+    let (mut fk1, mut fk2) = (
+        sf.rewind(&saved, BranchId::new(Digest::of_canonical(b"1")))
+            .unwrap(),
+        sf.rewind(&saved, BranchId::new(Digest::of_canonical(b"2")))
+            .unwrap(),
+    );
+    fk2.enqueue(water_cmd(b"only here", sf.record().earliest_stamp()))
+        .unwrap();
+    read(&mut obsf, &fk1, &l1s);
+    (fk1, _) = step(fk1);
+    (fk2, _) = step(step(fk2).0);
+    read(&mut obsf, &fk1, &l1s);
+    assert_eq!((fk1.record().revision(), fk2.record().revision()), (2, 3));
+    assert!(matches!(
+        obsf.advance(&fk2.observation(&l1s).unwrap()),
+        Err(ObservationRefusal::Gap { .. })
+    ));
+
+    let [ga, gb] = bare(&case);
+    let lg = lens(case.body(), vec![ga, gb], 3 * SECOND);
+    let (mut sg, mut instants) = (case.admit(&core, &store).unwrap(), Vec::new());
+    loop {
+        for (t, vals) in sg.observation(&lg).unwrap().samples() {
+            assert_eq!(vals.len(), 2);
+            instants.push(t.nanoseconds());
+        }
+        if sg.record().accepted().time() >= case.end() {
+            break;
+        }
+        (sg, _) = step(sg);
     }
-    observer.checkpoint()
+    let head_ns = sg.record().accepted().time().nanoseconds();
+    assert_eq!(
+        instants,
+        (0..=head_ns / (3 * SECOND))
+            .map(|i| i * 3 * SECOND)
+            .collect::<Vec<_>>()
+    );
+
+    let (ec120, rs_core) = (
+        ChanceCase::ectopy().unwrap().until(at(120)),
+        RefusesSome(reference(), Cell::new(0)),
+    );
+    let plain = watched(&ec120, &rs_core, None);
+    assert!(rs_core.1.get() > 0);
+    let (f0, hz_row) = (
+        plain.fired.first().unwrap(),
+        ec120.memory("onset-hazard").unwrap(),
+    );
+    let hz_lens = lens(
+        ec120.body(),
+        vec![ChannelSpec::new("m", kind(ec120.body(), hz_row))],
+        f0.at().nanoseconds(),
+    );
+    let seen = watched(&ec120, &rs_core, Some((&hz_lens, seed())));
+    same_run(&plain, &seen);
+    let exp_grid: Vec<u64> = (0..=seen.digests.time.nanoseconds() / f0.at().nanoseconds())
+        .map(|i| i * f0.at().nanoseconds())
+        .collect();
+    assert!(exp_grid.len() > 2);
+    assert_eq!(
+        seen.observations
+            .iter()
+            .map(|o| o.collected().nanoseconds())
+            .collect::<Vec<_>>(),
+        exp_grid
+    );
+    assert_eq!(
+        seen.observations
+            .iter()
+            .find(|o| o.collected() == f0.at())
+            .map(Observation::value),
+        Some(ObservedValue::Present(Compensated::ZERO))
+    );
+
+    let (mut se, mut obse) = (case.admit(&core, &store).unwrap(), Observer::new(&l1s, seed()));
+    read(&mut obse, &se, &l1s);
+    let sl = se.observation(&l1s).unwrap().seal();
+    let stp = se.record().earliest_stamp();
+    se.enqueue(water_cmd(b"between", stp)).unwrap();
+    assert_eq!(se.observation(&l1s).unwrap().seal(), sl);
+    (se, _) = step(se);
+    assert_eq!(se.observation(&l1s).unwrap().previous(), Some(sl));
+    read(&mut obse, &se, &l1s);
+
+    let [aa, _] = bare(&case);
+    let la12 = lens(case.body(), vec![aa.averaged(count(12))], SECOND);
+    let mut sa = case.admit(&core, &store).unwrap();
+    for _ in 0..3 {
+        (sa, _) = step(sa);
+    }
+    let mut obsa = Observer::new(&la12, seed());
+    let o1 = read(&mut obsa, &sa, &la12);
+    assert_eq!(
+        (o1.len(), o1[0].value(), o1[0].collected()),
+        (1, ObservedValue::NotCollected, at(24))
+    );
+    (sa, _) = step(sa);
+    assert!(read(&mut obsa, &sa, &la12).is_empty());
+    (sa, _) = step(sa);
+    let o2 = read(&mut obsa, &sa, &la12);
+    assert!(o2[0].collected() == at(36) && matches!(o2[0].value(), ObservedValue::Present(_)));
 }
 
 #[test]
-fn a_resealed_window_is_held_to_what_an_observer_can_leave() {
-    let case = water_case();
+fn observer_checkpoint_error_windows_and_delays_tables() {
+    let (case, core, store) = (water_case(), reference(), MemoryStore::default());
+    let l_lab = lab(&case);
+    let whole = watched(&case, &core, Some((&l_lab, seed())));
+    let (mut s, mut obs) = (case.admit(&core, &store).unwrap(), Observer::new(&l_lab, seed()));
+    let mut acc_obs = read(&mut obs, &s, &l_lab);
+    while s.record().accepted().time() < at(100) {
+        (s, _) = step(s);
+        acc_obs.extend(read(&mut obs, &s, &l_lab));
+        let rec_cp = Checkpoint::from_bytes(s.checkpoint().unwrap().as_bytes().to_vec());
+        let obs_cp = ObserverCheckpoint::from_bytes(obs.checkpoint().as_bytes().to_vec());
+        let fresh = reference();
+        let mut rs = Session::resume(&rec_cp, s.record().identity(), case.body(), &fresh, &store).unwrap();
+        let (mut robs, mut rest) = (
+            Observer::resume(&l_lab, seed(), &obs_cp).unwrap(),
+            acc_obs.clone(),
+        );
+        while rs.record().accepted().time() < case.end() {
+            (rs, _) = step(rs);
+            rest.extend(read(&mut robs, &rs, &l_lab));
+        }
+        assert_eq!(rest, whole.observations);
+    }
+
+    let (mut sr, mut obsr) = (case.admit(&core, &store).unwrap(), Observer::new(&l_lab, seed()));
+    let mut obsr_out = read(&mut obsr, &sr, &l_lab);
+    for _ in 0..6 {
+        (sr, _) = step(sr);
+        obsr_out.extend(read(&mut obsr, &sr, &l_lab));
+    }
+    let (saved_s, kept_o) = (sr.checkpoint().unwrap(), obsr.checkpoint());
+    while sr.record().accepted().time() < at(150) {
+        (sr, _) = step(sr);
+        read(&mut obsr, &sr, &l_lab);
+    }
+    let (mut fork, mut forked_o) = (
+        sr.rewind(&saved_s, BranchId::new(Digest::of_canonical(b"fk")))
+            .unwrap(),
+        Observer::resume(&l_lab, seed(), &kept_o).unwrap(),
+    );
+    while fork.record().accepted().time() < case.end() {
+        (fork, _) = step(fork);
+        obsr_out.extend(read(&mut forked_o, &fork, &l_lab));
+    }
+    assert_eq!(obsr_out, whole.observations);
+
+    let (mut sg, mut obsg) = (case.admit(&core, &store).unwrap(), Observer::new(&l_lab, seed()));
+    read(&mut obsg, &sg, &l_lab);
+    let saved_g = obsg.checkpoint();
+    (sg, _) = step(step(sg).0);
+    assert!(matches!(
+        Observer::resume(&l_lab, seed(), &saved_g)
+            .unwrap()
+            .advance(&sg.observation(&l_lab).unwrap()),
+        Err(ObservationRefusal::Gap { .. })
+    ));
+
+    let fresh_cp = Observer::new(&l_lab, seed()).checkpoint();
+    let mut res_new = Observer::resume(&l_lab, seed(), &fresh_cp).unwrap();
+    let (s_new, _) = step(case.admit(&core, &store).unwrap());
+    assert_eq!(
+        read(&mut res_new, &s_new, &l_lab),
+        read(&mut Observer::new(&l_lab, seed()), &s_new, &l_lab)
+    );
+
+    let ec = ChanceCase::ectopy().unwrap().until(at(120));
+    let [ea, eb] = ec.rows().map(|r| ChannelSpec::new("m", kind(ec.body(), r)));
+    let [ea2, _] = ec.rows().map(|r| ChannelSpec::new("m", kind(ec.body(), r)));
+    let (lo1, lo2) = (
+        lens(ec.body(), vec![ea.erring(m::<Water>(SD))], SECOND),
+        lens(
+            ec.body(),
+            vec![eb.erring(m::<Water>(SD)), ea2.erring(m::<Water>(SD))],
+            SECOND,
+        ),
+    );
+    let (edet, ef1, ef2, eres) = (
+        watched(&ec, &core, None),
+        watched(&ec, &core, Some((&lo1, seed()))),
+        watched(&ec, &core, Some((&lo2, seed()))),
+        watched(&ec, &core, Some((&lo1, ObservationSeed::new([9; 4])))),
+    );
+    assert!(!edet.fired.is_empty());
+    for w in [&ef1, &ef2, &eres] {
+        same_run(&edet, w);
+    }
+    assert_ne!(ef1.observations, eres.observations);
+    assert_eq!(
+        ef1.observations
+            .iter()
+            .map(Observation::value)
+            .collect::<Vec<_>>(),
+        ef2.observations
+            .iter()
+            .filter(|o| o.channel() == 1)
+            .map(Observation::value)
+            .collect::<Vec<_>>()
+    );
+
+    let [ba, bb] = bare(&case);
+    let l_err = lens(
+        case.body(),
+        vec![ba.erring(m::<Water>(SD)), bb.erring(m::<Water>(SD))],
+        SECOND,
+    );
+    let [ch1, ch2] = l_err.channels() else { panic!("2") };
+    let err_at = |ch: &Channel, idx| ch.error(seed(), SimTime::from_ns(idx * SECOND));
+    assert!(
+        err_at(ch1, 3) == err_at(ch1, 3)
+            && err_at(ch1, 3) != err_at(ch1, 4)
+            && err_at(ch1, 3) != err_at(ch2, 3)
+    );
+    assert_ne!(
+        ch1.error(ObservationSeed::new([1, 2, 3, 4]), at(3)),
+        err_at(ch1, 3)
+    );
+    let (mut sum, mut sq) = (0.0, 0.0);
+    for idx in 0..200_000_u64 {
+        let dr = f64::from_bits(err_at(ch1, idx).bits()[0]) / SD;
+        assert!(dr.abs() < 6.0);
+        sum += dr;
+        sq += dr * dr;
+    }
+    assert!((sum / 2e5).abs() < 4.0 / 2e5_f64.sqrt() && (sq / 2e5 - 1.0).abs() < 0.02);
+
+    let (f0, hz_row) = (edet.fired.first().unwrap(), ec.memory("onset-hazard").unwrap());
+    let l_hz = lens(
+        ec.body(),
+        vec![ChannelSpec::new("m", kind(ec.body(), hz_row))],
+        f0.at().nanoseconds(),
+    );
+    let mut s_hz = ec.admit(&core, &store).unwrap();
+    while s_hz.record().accepted().time() < f0.at() {
+        (s_hz, _) = step(s_hz);
+    }
+    let acc_hz = s_hz.record().accepted();
+    assert_eq!(
+        (acc_hz.time(), acc_hz.value(hz_row)),
+        (f0.at(), Compensated::ZERO)
+    );
+    assert!(
+        f0.threshold()
+            .at_most(acc_hz.last_segment().sample(hz_row, f0.at()).unwrap())
+    );
+    assert_eq!(
+        s_hz.observation(&l_hz).unwrap().samples(),
+        vec![(f0.at(), vec![Compensated::ZERO])]
+    );
+
+    let [wa, _] = bare(&case);
+    let lw4 = lens(case.body(), vec![wa.averaged(count(4))], SECOND);
+    let (mut sw, mut obsw, mut raw_v, mut wins) = (
+        case.admit(&core, &store).unwrap(),
+        Observer::new(&lw4, seed()),
+        Vec::new(),
+        Vec::new(),
+    );
+    loop {
+        let vw = sw.observation(&lw4).unwrap();
+        raw_v.extend(vw.samples().into_iter().map(|(t, v)| (t, v[0])));
+        wins.extend(obsw.advance(&vw).unwrap());
+        if sw.record().accepted().time() >= case.end() {
+            break;
+        }
+        (sw, _) = step(sw);
+    }
+    assert!(raw_v.iter().any(|(_, v)| v.bits()[1] != 0));
+    assert_eq!(
+        (wins[0].collected(), wins[0].value(), wins[1].collected()),
+        (at(0), ObservedValue::NotCollected, at(4))
+    );
+    for o in &wins[1..] {
+        let ObservedValue::Present(mean) = o.value() else {
+            panic!("{o:?}")
+        };
+        let end = raw_v.iter().position(|(t, _)| *t == o.collected()).unwrap();
+        let s_val = raw_v[end - 3..=end]
+            .iter()
+            .fold(Compensated::ZERO, |ac, (_, v)| ac.plus(*v));
+        assert_eq!(
+            mean.bits(),
+            Compensated::between(Compensated::ZERO, s_val, 1, 4).bits()
+        );
+    }
+
+    let delay = 11 * SECOND + 1;
+    let [da, _] = bare(&case);
+    let ld = lens(case.body(), vec![da.delayed(delay)], 2 * SECOND);
+    let (mut sd_s, mut obsd) = (case.admit(&core, &store).unwrap(), Observer::new(&ld, seed()));
+    let (mut d_steps, mut d_heads) = (
+        vec![read(&mut obsd, &sd_s, &ld)],
+        vec![sd_s.record().accepted().time()],
+    );
+    while sd_s.record().accepted().time() < at(40) {
+        (sd_s, _) = step(sd_s);
+        d_heads.push(sd_s.record().accepted().time());
+        d_steps.push(read(&mut obsd, &sd_s, &ld));
+    }
+    let shown: Vec<_> = (0..d_steps.len())
+        .flat_map(|i| d_steps[i].iter().map(move |o| (i, *o)))
+        .filter(|(_, o)| o.collected() == at(2))
+        .collect();
+    let [(hi, pend), (ri, res_o)] = shown[..] else {
+        panic!("{shown:?}")
+    };
+    assert_eq!(
+        (pend.value(), pend.available(), res_o.available()),
+        (
+            ObservedValue::Pending,
+            res_o.available(),
+            SimTime::from_ns(2 * SECOND + delay)
+        )
+    );
+    assert!(
+        matches!(res_o.value(), ObservedValue::Present(_))
+            && d_heads[hi] < res_o.available()
+            && d_heads[ri - 1] < res_o.available()
+            && res_o.available() <= d_heads[ri]
+    );
+
+    let [mx_a, _] = bare(&case);
+    let mx_obs = watched(
+        &case,
+        &core,
+        Some((&lens(case.body(), vec![mx_a.delayed(u64::MAX)], SECOND), seed())),
+    )
+    .observations;
+    assert_eq!(
+        (mx_obs[0].value(), mx_obs[0].available()),
+        (ObservedValue::Pending, SimTime::from_ns(u64::MAX))
+    );
+    assert_eq!(
+        (mx_obs[1].collected(), mx_obs[1].available(), mx_obs[1].value()),
+        (at(1), at(1), ObservedValue::InvalidSignal)
+    );
+
+    let [ca1, cb1] = bare(&case);
+    let lc = lens(
+        case.body(),
+        vec![ca1.averaged(count(4)), cb1.averaged(count(u64::MAX))],
+        3,
+    );
+    let [sh_c, lg_c] = lc.channels() else { panic!("2") };
+    assert!(
+        sh_c.closes(SimTime::from_ns(12))
+            && sh_c.closes(SimTime::from_ns(24))
+            && !sh_c.closes(SimTime::from_ns(9))
+            && !sh_c.closes(SimTime::from_ns(15))
+    );
+    assert!(
+        lg_c.closes(SimTime::from_ns(0))
+            && !lg_c.closes(SimTime::from_ns(3))
+            && !lg_c.closes(SimTime::from_ns(u64::MAX))
+    );
+
+    let [due_a, _] = bare(&case);
+    let l_due = lens(case.body(), vec![due_a.delayed(6 * SECOND)], 2 * SECOND);
+    let (mut s_due, mut obs_due) = (case.admit(&core, &store).unwrap(), Observer::new(&l_due, seed()));
+    read(&mut obs_due, &s_due, &l_due);
+    (s_due, _) = step(s_due);
+    assert_eq!(s_due.record().accepted().time(), at(8));
+    let rel_t: Vec<_> = read(&mut obs_due, &s_due, &l_due)
+        .iter()
+        .filter(|o| matches!(o.value(), ObservedValue::Present(_)))
+        .map(Observation::available)
+        .collect();
+    assert_eq!(rel_t, vec![at(6), at(8)]);
+
+    let h_case = huge();
+    let [ha, _] = bare(&h_case);
+    let lh = lens(h_case.body(), vec![ha.averaged(count(20))], SECOND);
+    let (mut sh, mut obsh) = (h_case.admit(&core, &store).unwrap(), Observer::new(&lh, seed()));
+    let mut h_obs = read(&mut obsh, &sh, &lh);
+    for _ in 0..3 {
+        (sh, _) = step(sh);
+        h_obs.extend(read(&mut obsh, &sh, &lh));
+        obsh = Observer::resume(&lh, seed(), &obsh.checkpoint()).unwrap();
+    }
+    assert_eq!(
+        (
+            h_obs.last().map(Observation::collected),
+            h_obs.last().map(Observation::value)
+        ),
+        (Some(at(20)), Some(ObservedValue::InvalidSignal))
+    );
+
+    let [he_a, _] = bare(&h_case);
+    let he_vals: Vec<_> = watched(
+        &h_case,
+        &core,
+        Some((
+            &lens(h_case.body(), vec![he_a.erring(m::<Water>(1.7e308))], SECOND),
+            seed(),
+        )),
+    )
+    .observations
+    .iter()
+    .map(Observation::value)
+    .collect();
+    assert!(he_vals.contains(&ObservedValue::InvalidSignal));
+    assert!(he_vals.iter().all(|v| match v {
+        ObservedValue::Present(x) => AdmissibleSet::Finite.holds(*x),
+        other => *other == ObservedValue::InvalidSignal,
+    }));
+}
+
+#[test]
+fn lens_units_validation_and_checkpoint_tampering_tables() -> Result<(), AdmissionError> {
+    use CanonicalUnit::{MillimetreOfMercury, MolePerSecond, PerSecond};
+    let slice = arena_body()?;
+    for l in [arena_lens(&slice)?, body_lens(&whole_body()?)?] {
+        let [r, p, f] = l.channels() else { panic!("3") };
+        let units = [r, p, f].map(Channel::unit);
+        assert_eq!(
+            units,
+            [Some(PerSecond), Some(MillimetreOfMercury), Some(MolePerSecond)]
+        );
+        assert_eq!(
+            units.map(|u| u.map(CanonicalUnit::symbol)),
+            [Some("1/s"), Some("mmHg"), Some("mol/s")]
+        );
+    }
+    let pwr = RowKind::Algebraic(
+        LawName {
+            owner: Cardiovascular::CARD,
+            local: "wall power",
+        }
+        .into(),
+    );
+    assert_eq!(
+        slice
+            .lens(vec![ChannelSpec::new("m", pwr)], count(SECOND))?
+            .channels()[0]
+            .unit(),
+        None
+    );
+
+    let sc = SliceCase::new().unwrap();
+    let stock = arena_lens(sc.body())?;
+    let [rate, pressure, flow] = stock.channels() else {
+        panic!("3")
+    };
+    let ch_of = |r| ChannelSpec::new("m", kind(sc.body(), r));
+    let l_sl = lens(
+        sc.body(),
+        vec![
+            ch_of(flow.row()).delayed(1),
+            ch_of(pressure.row()).averaged(count(2)),
+            ch_of(rate.row()),
+        ],
+        SECOND,
+    );
+    let (store, sl_core) = (MemoryStore::default(), ng_solver::Core::new(10_000_000));
+    let s_sl = sc.admit(&sl_core, &store).unwrap();
+    let (inst, fl_val, rt_val) = (
+        s_sl.record().accepted().time(),
+        s_sl.record().accepted().value(flow.row()),
+        s_sl.record().accepted().value(rate.row()),
+    );
+    let desc = |o: &Observation| {
+        (
+            l_sl.channels()[o.channel()].row(),
+            l_sl.channels()[o.channel()].unit(),
+            o.value(),
+        )
+    };
+    let mut obs_sl = Observer::new(&l_sl, seed());
+    let rds = read(&mut obs_sl, &s_sl, &l_sl);
+    assert_eq!(
+        rds.iter().map(desc).collect::<Vec<_>>(),
+        [
+            (flow.row(), Some(MolePerSecond), ObservedValue::Pending),
+            (
+                pressure.row(),
+                Some(MillimetreOfMercury),
+                ObservedValue::NotCollected
+            ),
+            (rate.row(), Some(PerSecond), ObservedValue::Present(rt_val))
+        ]
+    );
+    let due = inst.plus_ns(1).unwrap();
+    assert!(rds.iter().all(|o| o.collected() == inst) && rds[0].available() == due);
+    let (s_sl, _) = step(s_sl);
+    assert_eq!(
+        obs_sl.advance(&s_sl.observation(&stock).unwrap()).err(),
+        Some(ObservationRefusal::OtherLens)
+    );
+    let rds2 = read(&mut obs_sl, &s_sl, &l_sl);
+    assert_eq!(
+        (
+            rds2.len(),
+            desc(&rds2[0]),
+            rds2[0].collected(),
+            rds2[0].available()
+        ),
+        (
+            1,
+            (flow.row(), Some(MolePerSecond), ObservedValue::Present(fl_val)),
+            inst,
+            due
+        )
+    );
+
+    let (case, other_c) = (water_case(), TwoReservoirs::closed().unwrap());
+    let r0 = kind(case.body(), case.rows()[0]);
+    let mk_ch = || ChannelSpec::new("m", r0);
+    let dg = |ch, p| lens(case.body(), vec![ch], p).digest();
+    let base = dg(mk_ch(), SECOND);
+    assert_eq!(base, dg(mk_ch(), SECOND));
+    for d in [
+        dg(mk_ch(), 2 * SECOND),
+        dg(mk_ch().averaged(count(2)), SECOND),
+        dg(mk_ch().delayed(1), SECOND),
+        dg(mk_ch().erring(m::<Water>(1.0)), SECOND),
+        dg(ChannelSpec::new("other", r0), SECOND),
+        lens(
+            other_c.body(),
+            vec![ChannelSpec::new("m", kind(other_c.body(), other_c.rows()[0]))],
+            SECOND,
+        )
+        .digest(),
+    ] {
+        assert_ne!(base, d);
+    }
+
+    let bad_row = RowKind::Memory(
+        LawName {
+            owner: "CV",
+            local: "no such slot",
+        }
+        .into(),
+    );
+    assert_eq!(
+        case.body()
+            .lens(vec![ChannelSpec::new("m", bad_row)], count(SECOND))
+            .err(),
+        Some(AdmissionError::UnknownChannel { row: bad_row })
+    );
+    let [a, b] = bare(&case);
+    assert_eq!(
+        case.body()
+            .lens(vec![a.erring(m::<Pressure>(1.0))], count(SECOND))
+            .err(),
+        Some(AdmissionError::ChannelDimension { row: r0 })
+    );
     let [a, _] = bare(&case);
-    let lens = lens(case.body(), vec![a.averaged(count(7))], SECOND);
-    let saved = saved_after_reads(&case, &lens);
-    let resumed =
-        |edit: &dyn Fn(&mut Vec<u8>)| Observer::resume(&lens, seed(), &resealed(&saved, edit)).err();
-    let malformed = Some(ObservationRefusal::Malformed);
-    assert_eq!(resumed(&|_| ()), None, "the same bytes, resealed, are good");
     assert_eq!(
-        resumed(&|body| word_at(body, SEEN, 6)),
-        None,
-        "one short of closing"
+        case.body()
+            .lens(vec![a.erring(m::<Water>(-1.0))], count(SECOND))
+            .err(),
+        Some(AdmissionError::NegativeChannelError { row: r0 })
     );
-    assert_eq!(resumed(&|body| word_at(body, SEEN, 7)), malformed);
+    assert!(
+        case.body()
+            .lens(vec![b.erring(m::<Water>(0.0))], count(SECOND))
+            .is_ok()
+    );
+    let ([a1, _], [a2, _]) = (bare(&case), bare(&case));
     assert_eq!(
-        resumed(&|body| word_at(body, SEEN, u64::MAX)),
-        malformed,
-        "it would overflow"
+        case.body().lens(vec![a1, a2], count(SECOND)).err(),
+        Some(AdmissionError::DuplicateChannel { row: r0 })
     );
-    let infinite = f64::INFINITY.to_bits();
-    assert_eq!(resumed(&|body| word_at(body, SUM, infinite)), malformed);
-    assert_eq!(resumed(&|body| word_at(body, WINDOW, 2)), malformed);
-    assert_eq!(resumed(&|body| word_at(body, LAST_FLAG, 2)), malformed);
-    assert_eq!(resumed(&|body| body.push(0)), malformed);
-}
+    let ([a1, _], [a2, _]) = (bare(&case), bare(&case));
+    assert!(
+        case.body()
+            .lens(vec![a1, a2.averaged(count(2))], count(SECOND))
+            .is_ok()
+    );
 
-#[test]
-fn a_resealed_count_short_of_a_huge_window_cannot_overflow() {
-    let store = MemoryStore::default();
-    let case = water_case();
+    let l_dev = lens(
+        case.body(),
+        vec![
+            ChannelSpec::new("left", r0).erring(m::<Water>(SD)),
+            ChannelSpec::new("right", r0).erring(m::<Water>(SD)),
+        ],
+        SECOND,
+    );
+    let [dl, dr] = l_dev.channels() else { panic!("2") };
+    assert_eq!(
+        (dl.method(), dr.method(), dl.row()),
+        ("left", "right", case.rows()[0])
+    );
+    assert_ne!(dl.error(seed(), at(3)), dr.error(seed(), at(3)));
+
     let core = reference();
-    let [a, _] = bare(&case);
-    let lens = lens(case.body(), vec![a.averaged(count(u64::MAX))], SECOND);
-    let session = case.admit(&core, &store).expect("admitted");
-    let mut observer = Observer::new(&lens, seed());
-    read(&mut observer, &session, &lens);
-    let forged = resealed(&observer.checkpoint(), |body| word_at(body, SEEN, u64::MAX - 1));
-    let mut resumed = Observer::resume(&lens, seed(), &forged).expect("a count below the window");
-    let (session, _) = step(session);
-    assert_eq!(read(&mut resumed, &session, &lens), Vec::new());
-}
+    let [oa, _] = bare(&other_c);
+    let s_own = case.admit(&core, &store).unwrap();
+    assert_eq!(
+        s_own.observation(&lens(other_c.body(), vec![oa], SECOND)).err(),
+        Some(ObservationRefusal::OtherLens)
+    );
 
-#[test]
-fn a_resealed_queue_is_held_to_what_an_observer_can_leave() {
-    let case = water_case();
-    let [a, _] = bare(&case);
-    let lens = lens(case.body(), vec![a.delayed(30 * SECOND)], 3 * SECOND);
-    let saved = saved_after_reads(&case, &lens);
-    let resumed =
-        |edit: &dyn Fn(&mut Vec<u8>)| Observer::resume(&lens, seed(), &resealed(&saved, edit)).err();
-    let malformed = Some(ObservationRefusal::Malformed);
-    let body = &saved.as_bytes()[RAW_DIGEST_END..];
-    let count = body[COUNT..].first_chunk().expect("eight bytes");
-    let held = u64::from_be_bytes(*count) as usize;
-    assert!(held > 1, "two held readings");
-    let last = QUEUE + (held - 1) * HELD_BYTES;
-    assert_eq!(resumed(&|_| ()), None, "the same bytes, resealed, are good");
-    assert_eq!(resumed(&|body| word_at(body, last, 0)), malformed, "out of order");
-    let before = body[last - HELD_BYTES..].first_chunk().expect("eight bytes");
-    let before = u64::from_be_bytes(*before);
-    assert_eq!(
-        resumed(&|body| word_at(body, last, before)),
-        malformed,
-        "one instant twice"
+    let [sa, sb] = bare(&case);
+    let (l_own, l_oth) = (
+        lens(case.body(), vec![sa], SECOND),
+        lens(case.body(), vec![sb], SECOND),
     );
     assert_eq!(
-        resumed(&|body| word_at(body, last, u64::MAX)),
-        malformed,
-        "past the clock"
+        Observer::new(&l_own, seed())
+            .advance(&s_own.observation(&l_oth).unwrap())
+            .err(),
+        Some(ObservationRefusal::OtherLens)
     );
-    let infinite = f64::INFINITY.to_bits();
-    assert_eq!(resumed(&|body| word_at(body, QUEUE + 8, infinite)), malformed);
+    let cp_own = Observer::new(&l_own, seed()).checkpoint();
     assert_eq!(
-        resumed(&|body| word_at(body, COUNT, u64::MAX)),
-        malformed,
-        "more than the bytes hold"
+        Observer::resume(&l_oth, seed(), &cp_own).err(),
+        Some(ObservationRefusal::OtherLens)
     );
+    assert_eq!(
+        Observer::resume(&l_own, ObservationSeed::new([9; 4]), &cp_own).err(),
+        Some(ObservationRefusal::OtherLens)
+    );
+
+    let st_core = StopsFrom(reference(), at(8));
+    let (s_st, _) = step(case.admit(&st_core, &store).unwrap());
+    let (hd_st, smp_st) = (
+        s_st.record().seal().digest(),
+        s_st.observation(&l_own).unwrap().samples(),
+    );
+    assert_eq!(smp_st.len(), 8);
+    let Step::Refused(ret) = s_st.step() else {
+        panic!("refused")
+    };
+    assert_eq!(
+        (
+            ret.observation(&l_own).unwrap().seal(),
+            ret.observation(&l_own).unwrap().samples()
+        ),
+        (hd_st, smp_st.clone())
+    );
+    let Step::Faulted(flt) = ret.retry() else {
+        panic!("fault")
+    };
+    assert_eq!(
+        (
+            flt.observation(&l_own).unwrap().seal(),
+            flt.observation(&l_own).unwrap().samples()
+        ),
+        (hd_st, smp_st)
+    );
+
+    let l_lab = lab(&case);
+    let (mut s_tp, mut o_tp) = (case.admit(&core, &store).unwrap(), Observer::new(&l_lab, seed()));
+    read(&mut o_tp, &s_tp, &l_lab);
+    for _ in 0..3 {
+        (s_tp, _) = step(s_tp);
+        read(&mut o_tp, &s_tp, &l_lab);
+    }
+    let bytes = o_tp.checkpoint().as_bytes().to_vec();
+    assert!(bytes.len() > 100);
+    let malf = Some(ObservationRefusal::Malformed);
+    for idx in 0..bytes.len() {
+        let mut flp = bytes.clone();
+        flp[idx] ^= 1;
+        assert_eq!(
+            Observer::resume(&l_lab, seed(), &ObserverCheckpoint::from_bytes(flp)).err(),
+            malf
+        );
+        assert_eq!(
+            Observer::resume(
+                &l_lab,
+                seed(),
+                &ObserverCheckpoint::from_bytes(bytes[..idx].to_vec())
+            )
+            .err(),
+            malf
+        );
+    }
+
+    let saved_after = |l: &ObservationLens| {
+        let (mut s, mut o) = (case.admit(&core, &store).unwrap(), Observer::new(l, seed()));
+        read(&mut o, &s, l);
+        for _ in 0..2 {
+            (s, _) = step(s);
+            read(&mut o, &s, l);
+        }
+        o.checkpoint()
+    };
+    let [wa, _] = bare(&case);
+    let lw7 = lens(case.body(), vec![wa.averaged(count(7))], SECOND);
+    let sv7 = saved_after(&lw7);
+    let res7 = |ed: &dyn Fn(&mut Vec<u8>)| Observer::resume(&lw7, seed(), &resealed(&sv7, ed)).err();
+    assert_eq!((res7(&|_| ()), res7(&|b| word_at(b, SEEN, 6))), (None, None));
+    for bad in [
+        (&|b: &mut Vec<u8>| word_at(b, SEEN, 7)) as &dyn Fn(&mut Vec<u8>),
+        &|b| word_at(b, SEEN, u64::MAX),
+        &|b| word_at(b, SUM, f64::INFINITY.to_bits()),
+        &|b| word_at(b, WINDOW, 2),
+        &|b| word_at(b, LAST_FLAG, 2),
+        &|b| b.push(0),
+    ] {
+        assert_eq!(res7(bad), malf);
+    }
+
+    let [ha, _] = bare(&case);
+    let l_max = lens(case.body(), vec![ha.averaged(count(u64::MAX))], SECOND);
+    let (s_mx, mut o_mx) = (case.admit(&core, &store).unwrap(), Observer::new(&l_max, seed()));
+    read(&mut o_mx, &s_mx, &l_max);
+    let mut r_mx = Observer::resume(
+        &l_max,
+        seed(),
+        &resealed(&o_mx.checkpoint(), |b| word_at(b, SEEN, u64::MAX - 1)),
+    )
+    .unwrap();
+    assert_eq!(read(&mut r_mx, &step(s_mx).0, &l_max), Vec::new());
+
+    let [qa, _] = bare(&case);
+    let lq = lens(case.body(), vec![qa.delayed(30 * SECOND)], 3 * SECOND);
+    let svq = saved_after(&lq);
+    let resq = |ed: &dyn Fn(&mut Vec<u8>)| Observer::resume(&lq, seed(), &resealed(&svq, ed)).err();
+    let q_body = &svq.as_bytes()[RAW_DIGEST_END..];
+    let held_n = u64::from_be_bytes(*q_body[COUNT..].first_chunk().unwrap()) as usize;
+    assert!(held_n > 1 && resq(&|_| ()).is_none());
+    let last_pos = QUEUE + (held_n - 1) * HELD_BYTES;
+    let prev_t = u64::from_be_bytes(*q_body[last_pos - HELD_BYTES..].first_chunk().unwrap());
+    for bad in [
+        (&|b: &mut Vec<u8>| word_at(b, last_pos, 0)) as &dyn Fn(&mut Vec<u8>),
+        &|b| word_at(b, last_pos, prev_t),
+        &|b| word_at(b, last_pos, u64::MAX),
+        &|b| word_at(b, QUEUE + 8, f64::INFINITY.to_bits()),
+        &|b| word_at(b, COUNT, u64::MAX),
+    ] {
+        assert_eq!(resq(bad), malf);
+    }
+    Ok(())
 }

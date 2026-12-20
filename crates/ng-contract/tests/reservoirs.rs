@@ -7,6 +7,9 @@ fn at() -> Result<Position, AdmissionError> {
         Measure::new(0.0)?,
     ))
 }
+fn law(owner: &'static str, local: &'static str) -> LawName {
+    LawName { owner, local }
+}
 
 #[derive(Clone, Copy, PartialEq)]
 enum Defect {
@@ -20,21 +23,17 @@ enum Defect {
     LumenLeftOut,
 }
 
-struct Reservoirs {
-    a: SiteId,
-    b: SiteId,
-    compiled: Result<CompiledBody, AdmissionError>,
-}
-
-fn reservoirs(defect: Defect) -> Result<Reservoirs, AdmissionError> {
+fn reservoirs(defect: Defect) -> Result<(SiteId, SiteId, CompiledBody), AdmissionError> {
     let mut map = AnatomyBuilder::new();
-    let root = map.site::<TissueSite>("body", at()?);
-    let a = map.site::<VesselSegment>("a", at()?);
-    let b = map.site::<VesselSegment>("b", at()?);
+    let (root, a, b) = (
+        map.site::<TissueSite>("body", at()?),
+        map.site::<VesselSegment>("a", at()?),
+        map.site::<VesselSegment>("b", at()?),
+    );
     map.contain(root.id(), a.id());
     map.contain(root.id(), b.id());
     map.connect(Network::Vascular, a.id(), b.id());
-    let mut schema = Schema::new(map.finish()?)?;
+    let mut sc = Schema::new(map.finish()?)?;
     let (site, space) = match defect {
         Defect::InflowIntoCells => (a.id(), Space::Cells),
         Defect::InflowAtUndeclaredSite => (
@@ -43,303 +42,238 @@ fn reservoirs(defect: Defect) -> Result<Reservoirs, AdmissionError> {
         ),
         _ => (a.id(), Space::Lumen),
     };
-    schema.boundary::<Water>("inflow", BoundaryDirection::IntoBody, site, space)?;
+    sc.boundary::<Water>("inflow", BoundaryDirection::IntoBody, site, space)?;
     if defect == Defect::InflowNamedTwice {
-        schema.boundary::<Water>("inflow", BoundaryDirection::OutOfBody, b.id(), Space::Lumen)?;
+        sc.boundary::<Water>("inflow", BoundaryDirection::OutOfBody, b.id(), Space::Lumen)?;
     }
     if defect == Defect::LumenLeftOut {
-        schema.leave_out(Space::Lumen, "a defect: the inflow and the circulation move it");
+        sc.leave_out(Space::Lumen, "defect");
     }
-    schema.partial_volume(Measure::new(1.0)?)?;
-    let compiled = assemble(schema, |mut body| {
-        let (mut laws, ports) = body.cardiovascular()?.parts();
-        let route = ports.circulation(&mut laws);
-        let e = laws.end_parameter::<Elastance>(ParameterKey::new("cv.e"), Admissible::positive());
-        let g = laws
-            .edge_parameter::<_, Conductance<Water>>(ParameterKey::new("cv.g"), Admissible::nonnegative());
+    sc.partial_volume(Measure::new(1.0)?)?;
+    let body = assemble(sc, |mut b| {
         let wave = RateClass::new(RateBand::Wave, 3_600_000_000_000)?;
-        let flow = laws.edge_kernel(|mut k| {
-            let upstream = k.at_edge(&route.from_amount());
-            let downstream = k.at_edge(&route.to_amount());
-            let upstream = k.volume(upstream);
-            let downstream = k.volume(downstream);
-            let upstream_elastance = k.upstream_parameter(&e);
-            let downstream_elastance = k.downstream_parameter(&e);
-            let upstream = k.multiply(upstream_elastance, upstream);
-            let downstream = k.multiply(downstream_elastance, downstream);
-            let upstream = k.as_dimension::<_, Pressure>(upstream);
-            let downstream = k.as_dimension::<_, Pressure>(downstream);
-            let head = k.subtract(upstream, downstream);
-            let conductance = k.edge_parameter(&g);
-            let flow = k.conductance_flow(conductance, head);
-            k.finish(flow, laws.every_mode(), wave)
+        let (mut cv, ports) = b.cardiovascular()?.parts();
+        let route = ports.circulation(&mut cv);
+        let e = cv.end_parameter::<Elastance>(ParameterKey::new("cv.e"), Admissible::positive());
+        let g =
+            cv.edge_parameter::<_, Conductance<Water>>(ParameterKey::new("cv.g"), Admissible::nonnegative());
+        let flow = cv.edge_kernel(|mut k| {
+            let (up, dn) = (k.at_edge(&route.from_amount()), k.at_edge(&route.to_amount()));
+            let (up, dn, ue, de) = (
+                k.volume(up),
+                k.volume(dn),
+                k.upstream_parameter(&e),
+                k.downstream_parameter(&e),
+            );
+            let (up, dn) = (k.multiply(ue, up), k.multiply(de, dn));
+            let (up, dn) = (
+                k.as_dimension::<_, Pressure>(up),
+                k.as_dimension::<_, Pressure>(dn),
+            );
+            let (hd, cond) = (k.subtract(up, dn), k.edge_parameter(&g));
+            let f = k.conductance_flow(cond, hd);
+            k.finish(f, cv.every_mode(), wave)
         });
-        laws.transfer_along(&route, flow);
-        body.add(laws.finish());
+        cv.transfer_along(&route, flow);
+        b.add(cv.finish());
         if defect != Defect::NoBoundaryScope {
-            let (mut laws, ports) = body.boundary()?.parts();
-            let name = if defect == Defect::UnknownBoundaryName {
+            let (mut bd, ports) = b.boundary()?.parts();
+            let nm = if defect == Defect::UnknownBoundaryName {
                 "outflow"
             } else {
                 "inflow"
             };
-            let BoundaryRoute { route: pair, drive } = ports.route::<Water>(name)?;
+            let BoundaryRoute { route: pair, drive } = ports.route::<Water>(nm)?;
             if defect == Defect::BoundarySlotNamedLikeInflow {
-                laws.state::<Dimensionless>("inflow", Admissible::finite());
+                bd.state::<Dimensionless>("inflow", Admissible::finite());
             }
-            let rate = laws.kernel(|mut k| {
-                let value = k.read(&drive);
-                k.finish(value, laws.every_mode(), wave)
+            let rate = bd.kernel(|mut k| {
+                let v = k.read(&drive);
+                k.finish(v, bd.every_mode(), wave)
             });
-            laws.transfer(Transfer::new(&pair, rate));
-            body.add(laws.finish());
+            bd.transfer(Transfer::new(&pair, rate));
+            b.add(bd.finish());
         }
-        body.compile()
-    });
-    Ok(Reservoirs {
-        a: a.id(),
-        b: b.id(),
-        compiled,
-    })
+        b.compile()
+    })?;
+    Ok((a.id(), b.id(), body))
 }
 
-fn refusal(defect: Defect) -> AdmissionError {
-    match reservoirs(defect) {
-        Ok(Reservoirs {
-            compiled: Ok(compiled),
-            ..
-        }) => panic!("compiled to {:?}", compiled.model_hash()),
-        Ok(Reservoirs {
-            compiled: Err(refused),
-            ..
-        })
-        | Err(refused) => refused,
-    }
-}
-
-fn law(owner: &'static str, local: &'static str) -> LawName {
-    LawName { owner, local }
-}
-
-fn column(compiled: &CompiledBody, origin: LawName) -> &Column {
-    let found = compiled.columns().iter().find(|column| column.origin() == origin);
-    found.unwrap_or_else(|| panic!("no column of {origin:?}"))
-}
-
-fn coefficients(column: &Column, rows: usize) -> Vec<i64> {
-    (0..rows)
-        .map(|row| {
-            let term = column.terms().iter().find(|term| term.0.index() == row);
-            term.map_or(0, |term| term.1)
-        })
-        .collect()
+fn one_end(upstream: bool) -> Result<(SiteId, SiteId, CompiledBody), AdmissionError> {
+    let mut map = AnatomyBuilder::new();
+    let (root, a, b) = (
+        map.site::<TissueSite>("body", at()?),
+        map.site::<VesselSegment>("a", at()?),
+        map.site::<VesselSegment>("b", at()?),
+    );
+    map.contain(root.id(), a.id());
+    map.contain(root.id(), b.id());
+    map.connect(Network::Vascular, a.id(), b.id());
+    let mut sc = Schema::new(map.finish()?)?;
+    sc.partial_volume(Measure::new(1.0)?)?;
+    let body = assemble(sc, |mut b| {
+        let (mut cv, ports) = b.cardiovascular()?.parts();
+        let route = ports.circulation(&mut cv);
+        let e = cv.end_parameter::<Elastance>(ParameterKey::new("cv.e"), Admissible::positive());
+        let g =
+            cv.edge_parameter::<_, Conductance<Water>>(ParameterKey::new("cv.g"), Admissible::nonnegative());
+        let wave = RateClass::new(RateBand::Wave, 3_600_000_000_000)?;
+        let flow = cv.edge_kernel(|mut k| {
+            let el = if upstream {
+                k.upstream_parameter(&e)
+            } else {
+                k.downstream_parameter(&e)
+            };
+            let amt = k.at_edge(&route.from_amount());
+            let vol = k.volume(amt);
+            let pr = k.multiply(el, vol);
+            let (hd, cond) = (k.as_dimension::<_, Pressure>(pr), k.edge_parameter(&g));
+            let f = k.conductance_flow(cond, hd);
+            k.finish(f, cv.every_mode(), wave)
+        });
+        cv.transfer_along(&route, flow);
+        b.add(cv.finish());
+        b.compile()
+    })?;
+    Ok((a.id(), b.id(), body))
 }
 
 #[test]
-fn the_two_reservoir_body_has_the_hand_derived_incidence_and_basis() -> Result<(), AdmissionError> {
-    let Reservoirs { a, b, compiled } = reservoirs(Defect::None)?;
-    let compiled = compiled?;
-    let lumen = |site| RowKind::Amount {
+fn two_reservoir_incidence_elastance_bindings_sparsity_and_boundary_defects() -> Result<(), AdmissionError> {
+    let (a, b, body) = reservoirs(Defect::None)?;
+    let lum = |site| RowKind::Amount {
         site,
         space: Space::Lumen,
         species: Species::Water,
     };
-    let kinds: Vec<RowKind> = compiled.rows().iter().map(Row::kind).collect();
-    assert_eq!(kinds, [lumen(a), lumen(b)]);
-    assert_eq!(compiled.columns().len(), 2);
-    let circulation = column(&compiled, law("CV", "circulation"));
-    assert_eq!(circulation.context(), Context::Edge { from: a, to: b });
-    assert_eq!(coefficients(circulation, 2), [-1, 1]);
-    assert_eq!(circulation.receipt(), None);
-    let inflow = column(&compiled, law("Boundary", "inflow"));
-    assert_eq!(inflow.context(), Context::Body);
-    assert_eq!(coefficients(inflow, 2), [1, 0]);
-    let receipt = inflow
-        .receipt()
-        .map(|receipt| (receipt.boundary(), receipt.coefficient()));
-    assert_eq!(receipt, Some(("inflow", -1)));
-    let basis: Vec<(Book, Vec<(usize, i64)>)> = (compiled.conserved_basis().combinations().iter())
-        .map(|combination| {
-            let terms = combination
-                .terms()
-                .iter()
-                .map(|term| (term.0.index(), term.1))
-                .collect();
-            (combination.book(), terms)
+    assert_eq!(
+        body.rows().iter().map(Row::kind).collect::<Vec<_>>(),
+        [lum(a), lum(b)]
+    );
+    assert_eq!(body.columns().len(), 2);
+    let col = |orig| body.columns().iter().find(|c| c.origin() == orig).unwrap();
+    let coeffs = |c: &Column| {
+        (0..2)
+            .map(|r| c.terms().iter().find(|t| t.0.index() == r).map_or(0, |t| t.1))
+            .collect::<Vec<_>>()
+    };
+    let circ = col(law("CV", "circulation"));
+    assert_eq!(
+        (circ.context(), coeffs(circ), circ.receipt()),
+        (Context::Edge { from: a, to: b }, vec![-1, 1], None)
+    );
+    let inf = col(law("Boundary", "inflow"));
+    assert_eq!(
+        (
+            inf.context(),
+            coeffs(inf),
+            inf.receipt().map(|r| (r.boundary(), r.coefficient()))
+        ),
+        (Context::Body, vec![1, 0], Some(("inflow", -1)))
+    );
+    let basis: Vec<_> = body
+        .conserved_basis()
+        .combinations()
+        .iter()
+        .map(|c| {
+            (
+                c.book(),
+                c.terms().iter().map(|t| (t.0.index(), t.1)).collect::<Vec<_>>(),
+            )
         })
         .collect();
     assert_eq!(basis, [(Book::Of(Species::Water), vec![(0, 1), (1, 1)])]);
-    Ok(())
-}
 
-#[test]
-fn one_edge_law_reads_each_ends_own_elastance() -> Result<(), AdmissionError> {
-    let Reservoirs { a, b, compiled } = reservoirs(Defect::None)?;
-    let compiled = compiled?;
-    let slots: Vec<(ParameterKey, Binding, Option<Binding>)> = (compiled.parameters().iter())
-        .map(|slot| (slot.key(), slot.binding(), slot.default_binding()))
-        .collect();
-    let network = Some(Binding::Network(Network::Vascular));
-    let (e, g) = (ParameterKey::new("cv.e"), ParameterKey::new("cv.g"));
+    let net = Some(Binding::Network(Network::Vascular));
+    let (ek, gk) = (ParameterKey::new("cv.e"), ParameterKey::new("cv.g"));
+    let slots = |c: &CompiledBody| -> Vec<_> {
+        c.parameters()
+            .iter()
+            .map(|s| (s.key(), s.binding(), s.default_binding()))
+            .collect()
+    };
     assert_eq!(
-        slots,
+        slots(&body),
         [
-            (e, Binding::Site(a), network),
-            (e, Binding::Site(b), network),
-            (g, Binding::Edge { from: a, to: b }, network),
+            (ek, Binding::Site(a), net),
+            (ek, Binding::Site(b), net),
+            (gk, Binding::Edge { from: a, to: b }, net)
         ]
     );
-    let flow = (compiled.instances().iter())
-        .find(|instance| instance.context() == Context::Edge { from: a, to: b })
-        .unwrap_or_else(|| panic!("no instance along the edge"));
-    let mut read: Vec<usize> = flow.parameters().iter().map(|id| id.index()).collect();
-    read.sort_unstable();
-    assert_eq!(read, [0, 1, 2]);
-    Ok(())
-}
-
-#[test]
-fn both_reservoirs_form_one_block_through_the_flow_between_them() -> Result<(), AdmissionError> {
-    let compiled = reservoirs(Defect::None)?.compiled?;
-    let sparsity = compiled.sparsity();
-    assert_eq!(sparsity.row_offsets(), [0, 2, 4]);
-    let unknowns: Vec<usize> = sparsity
-        .unknowns()
+    let fl_inst = body
+        .instances()
         .iter()
-        .map(|unknown| unknown.index())
-        .collect();
-    assert_eq!(unknowns, [0, 1, 0, 1]);
-    let blocks: Vec<(Vec<usize>, RateBand, u64)> = (compiled.blocks().iter())
-        .map(|block| {
-            let rows = block.rows().iter().map(|row| row.index()).collect();
-            (rows, block.rate_class().band(), block.rate_class().maximum_ns())
+        .find(|i| i.context() == Context::Edge { from: a, to: b })
+        .unwrap();
+    let mut read_p: Vec<usize> = fl_inst.parameters().iter().map(|id| id.index()).collect();
+    read_p.sort_unstable();
+    assert_eq!(read_p, [0, 1, 2]);
+
+    let sp = body.sparsity();
+    assert_eq!(sp.row_offsets(), [0, 2, 4]);
+    assert_eq!(
+        sp.unknowns().iter().map(|u| u.index()).collect::<Vec<_>>(),
+        [0, 1, 0, 1]
+    );
+    let blocks: Vec<_> = body
+        .blocks()
+        .iter()
+        .map(|bl| {
+            (
+                bl.rows().iter().map(|r| r.index()).collect::<Vec<_>>(),
+                bl.rate_class().band(),
+                bl.rate_class().maximum_ns(),
+            )
         })
         .collect();
     assert_eq!(blocks, [(vec![0, 1], RateBand::Wave, 3_600_000_000_000)]);
-    Ok(())
-}
 
-#[test]
-fn a_declared_boundary_with_no_law_is_an_omitted_law() {
-    assert_eq!(
-        refusal(Defect::NoBoundaryScope),
-        AdmissionError::Compile(CompileDefect::OmittedLaw {
-            law: law("Boundary", "inflow")
-        })
-    );
-}
-
-#[test]
-fn a_boundary_at_a_space_its_site_does_not_have_is_refused() {
-    let refused = AdmissionError::Compile(CompileDefect::BoundaryEndpoint {
+    let ep = AdmissionError::Compile(CompileDefect::BoundaryEndpoint {
         law: law("Boundary", "inflow"),
     });
-    assert_eq!(refusal(Defect::InflowIntoCells), refused);
-    assert_eq!(refusal(Defect::InflowAtUndeclaredSite), refused);
-}
+    for (d, want) in [
+        (
+            Defect::NoBoundaryScope,
+            AdmissionError::Compile(CompileDefect::OmittedLaw {
+                law: law("Boundary", "inflow"),
+            }),
+        ),
+        (Defect::InflowIntoCells, ep),
+        (Defect::InflowAtUndeclaredSite, ep),
+        (
+            Defect::InflowNamedTwice,
+            AdmissionError::BoundaryNamedTwice { name: "inflow" },
+        ),
+        (
+            Defect::UnknownBoundaryName,
+            AdmissionError::UnknownBoundary { name: "outflow" },
+        ),
+        (
+            Defect::BoundarySlotNamedLikeInflow,
+            AdmissionError::Compile(CompileDefect::NamedTwice {
+                law: law("Boundary", "inflow"),
+            }),
+        ),
+        (
+            Defect::LumenLeftOut,
+            AdmissionError::Compile(CompileDefect::LeftOutTouched {
+                law: law("Boundary", "inflow"),
+                site: a,
+                space: Space::Lumen,
+            }),
+        ),
+    ] {
+        assert_eq!(reservoirs(d).err(), Some(want));
+    }
 
-#[test]
-fn a_boundary_name_is_declared_once() {
-    assert_eq!(
-        refusal(Defect::InflowNamedTwice),
-        AdmissionError::BoundaryNamedTwice { name: "inflow" }
-    );
-}
-
-#[test]
-fn a_boundary_port_names_only_a_declared_boundary() {
-    assert_eq!(
-        refusal(Defect::UnknownBoundaryName),
-        AdmissionError::UnknownBoundary { name: "outflow" }
-    );
-}
-
-#[test]
-fn a_boundary_slot_under_a_boundarys_name_is_named_twice() {
-    assert_eq!(
-        refusal(Defect::BoundarySlotNamedLikeInflow),
-        AdmissionError::Compile(CompileDefect::NamedTwice {
-            law: law("Boundary", "inflow")
-        })
-    );
-}
-
-#[test]
-fn a_boundary_transfer_into_a_left_out_pool_is_refused() -> Result<(), AdmissionError> {
-    let Reservoirs { a, .. } = reservoirs(Defect::None)?;
-    assert_eq!(
-        refusal(Defect::LumenLeftOut),
-        AdmissionError::Compile(CompileDefect::LeftOutTouched {
-            law: law("Boundary", "inflow"),
-            site: a,
-            space: Space::Lumen,
-        })
-    );
-    Ok(())
-}
-
-#[derive(Clone, Copy)]
-enum Reads {
-    Upstream,
-    Downstream,
-}
-
-fn one_end(reads: Reads) -> Result<(SiteId, SiteId, CompiledBody), AdmissionError> {
-    let mut map = AnatomyBuilder::new();
-    let root = map.site::<TissueSite>("body", at()?);
-    let a = map.site::<VesselSegment>("a", at()?);
-    let b = map.site::<VesselSegment>("b", at()?);
-    map.contain(root.id(), a.id());
-    map.contain(root.id(), b.id());
-    map.connect(Network::Vascular, a.id(), b.id());
-    let mut schema = Schema::new(map.finish()?)?;
-    schema.partial_volume(Measure::new(1.0)?)?;
-    let compiled = assemble(schema, |mut body| {
-        let (mut laws, ports) = body.cardiovascular()?.parts();
-        let route = ports.circulation(&mut laws);
-        let e = laws.end_parameter::<Elastance>(ParameterKey::new("cv.e"), Admissible::positive());
-        let g = laws
-            .edge_parameter::<_, Conductance<Water>>(ParameterKey::new("cv.g"), Admissible::nonnegative());
-        let wave = RateClass::new(RateBand::Wave, 3_600_000_000_000)?;
-        let flow = laws.edge_kernel(|mut k| {
-            let elastance = match reads {
-                Reads::Upstream => k.upstream_parameter(&e),
-                Reads::Downstream => k.downstream_parameter(&e),
-            };
-            let amount = k.at_edge(&route.from_amount());
-            let volume = k.volume(amount);
-            let pressure = k.multiply(elastance, volume);
-            let head = k.as_dimension::<_, Pressure>(pressure);
-            let conductance = k.edge_parameter(&g);
-            let flow = k.conductance_flow(conductance, head);
-            k.finish(flow, laws.every_mode(), wave)
-        });
-        laws.transfer_along(&route, flow);
-        body.add(laws.finish());
-        body.compile()
-    })?;
-    Ok((a.id(), b.id(), compiled))
-}
-
-#[test]
-fn the_upstream_parameter_binds_at_the_edges_upstream_site_and_the_downstream_at_its_downstream()
--> Result<(), AdmissionError> {
-    let network = Some(Binding::Network(Network::Vascular));
-    let (e, g) = (ParameterKey::new("cv.e"), ParameterKey::new("cv.g"));
-    for reads in [Reads::Upstream, Reads::Downstream] {
-        let (a, b, compiled) = one_end(reads)?;
-        let site = match reads {
-            Reads::Upstream => a,
-            Reads::Downstream => b,
-        };
-        let slots: Vec<(ParameterKey, Binding, Option<Binding>)> = (compiled.parameters().iter())
-            .map(|slot| (slot.key(), slot.binding(), slot.default_binding()))
-            .collect();
+    for up in [true, false] {
+        let (oa, ob, obody) = one_end(up)?;
+        let st = if up { oa } else { ob };
         assert_eq!(
-            slots,
+            slots(&obody),
             [
-                (e, Binding::Site(site), network),
-                (g, Binding::Edge { from: a, to: b }, network),
+                (ek, Binding::Site(st), net),
+                (gk, Binding::Edge { from: oa, to: ob }, net)
             ]
         );
     }
