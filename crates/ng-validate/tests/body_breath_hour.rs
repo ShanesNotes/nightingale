@@ -1,7 +1,7 @@
 #[allow(dead_code)]
 mod body_common;
 
-use body_common::{MILLISECOND, SECOND, holds, lead};
+use body_common::{MILLISECOND, SECOND, lead};
 use core::fmt::Write;
 use expect_test::expect;
 use ng_contract::*;
@@ -74,12 +74,11 @@ struct EdgeSample {
     scale: f64,
     peak: f64,
     vent_scale: f64,
-    paco2: f64,
-    pao2: f64,
+    alveolar_co2: f64,
+    alveolar_o2: f64,
     wet_share: f64,
 }
 
-#[derive(Default)]
 struct WindowStats {
     breaths: usize,
     period_sum: f64,
@@ -92,29 +91,49 @@ struct WindowStats {
     peak_min: f64,
     peak_max: f64,
     vent_scale_sum: f64,
-    paco2_sum: f64,
-    pao2_sum: f64,
+    alveolar_co2_sum: f64,
+    alveolar_o2_sum: f64,
     wet_share_sum: f64,
-    first_paco2: Option<f64>,
-    last_paco2: f64,
-    book_start: Option<Vec<f64>>,
-    book_end: Vec<f64>,
+    alveolar_co2_ref: f64,
+    last_alveolar_co2: f64,
+    book_ref: Vec<f64>,
+    book_last: Vec<f64>,
+    book_worst: [f64; 7],
 }
 
 impl WindowStats {
-    fn reset(&mut self) {
-        *self = Self {
+    fn new(alveolar_co2_ref: f64, book_ref: Vec<f64>) -> Self {
+        let book_last = book_ref.clone();
+        Self {
+            breaths: 0,
+            period_sum: 0.0,
             period_min: f64::INFINITY,
             period_max: f64::NEG_INFINITY,
+            scale_sum: 0.0,
             scale_min: f64::INFINITY,
             scale_max: f64::NEG_INFINITY,
+            peak_sum: 0.0,
             peak_min: f64::INFINITY,
             peak_max: f64::NEG_INFINITY,
-            ..Self::default()
-        };
+            vent_scale_sum: 0.0,
+            alveolar_co2_sum: 0.0,
+            alveolar_o2_sum: 0.0,
+            wet_share_sum: 0.0,
+            alveolar_co2_ref,
+            last_alveolar_co2: alveolar_co2_ref,
+            book_ref,
+            book_last,
+            book_worst: [0.0; 7],
+        }
     }
 
-    fn record_edge(&mut self, sample: EdgeSample, inventories: &[f64]) {
+    fn reset_from_last(&mut self) {
+        let alveolar_co2_ref = self.last_alveolar_co2;
+        let book_ref = self.book_last.clone();
+        *self = Self::new(alveolar_co2_ref, book_ref);
+    }
+
+    fn record_edge(&mut self, sample: EdgeSample, inventories: &[f64], combo_books: &[usize]) {
         self.breaths += 1;
         self.period_sum += sample.period;
         self.period_min = smaller(self.period_min, sample.period);
@@ -126,38 +145,27 @@ impl WindowStats {
         self.peak_min = smaller(self.peak_min, sample.peak);
         self.peak_max = larger(self.peak_max, sample.peak);
         self.vent_scale_sum += sample.vent_scale;
-        self.paco2_sum += sample.paco2;
-        self.pao2_sum += sample.pao2;
+        self.alveolar_co2_sum += sample.alveolar_co2;
+        self.alveolar_o2_sum += sample.alveolar_o2;
         self.wet_share_sum += sample.wet_share;
-        if self.first_paco2.is_none() {
-            self.first_paco2 = Some(sample.paco2);
+        self.last_alveolar_co2 = sample.alveolar_co2;
+        for (i, &bi) in combo_books.iter().enumerate() {
+            let delta = (inventories[i] - self.book_ref[i]).abs();
+            self.book_worst[bi] = larger(self.book_worst[bi], delta);
         }
-        self.last_paco2 = sample.paco2;
-        if self.book_start.is_none() {
-            self.book_start = Some(inventories.to_vec());
-        }
-        self.book_end.clear();
-        self.book_end.extend_from_slice(inventories);
+        self.book_last.clear();
+        self.book_last.extend_from_slice(inventories);
     }
 
-    fn write_to(&self, out: &mut String, label: &str, combo_books: &[usize]) {
+    fn write_to(&self, out: &mut String, label: &str) {
         if self.breaths == 0 {
             writeln!(out, "{label}: 0 breaths").expect("a string takes it");
             return;
         }
         let n = self.breaths as f64;
-        let first = self.first_paco2.unwrap_or(self.last_paco2);
-        let start = self.book_start.as_deref().unwrap_or(&self.book_end);
-        let mut worst = [0.0f64; 7];
-        for (i, &bi) in combo_books.iter().enumerate() {
-            let delta = (self.book_end[i] - start[i]).abs();
-            if delta > worst[bi] {
-                worst[bi] = delta;
-            }
-        }
         writeln!(
             out,
-            "{label}: breaths={} period={:.4} ({:.4}..{:.4}) scale={:.6} ({:.6}..{:.6}) peak={:.6} ({:.6}..{:.6}) vent_scale={:.6} paco2={:.4} ({:+.4}) pao2={:.4} h2o_sat={:.6}",
+            "{label}: breaths={} period={:.4} ({:.4}..{:.4}) scale={:.6} ({:.6}..{:.6}) peak={:.6} ({:.6}..{:.6}) vent_scale={:.6} alveolar_co2={:.4} ({:+.4}) alveolar_o2={:.4} h2o_sat={:.6}",
             self.breaths,
             self.period_sum / n,
             self.period_min,
@@ -169,16 +177,22 @@ impl WindowStats {
             self.peak_min,
             self.peak_max,
             self.vent_scale_sum / n,
-            self.paco2_sum / n,
-            self.last_paco2 - first,
-            self.pao2_sum / n,
+            self.alveolar_co2_sum / n,
+            self.last_alveolar_co2 - self.alveolar_co2_ref,
+            self.alveolar_o2_sum / n,
             self.wet_share_sum / n,
         )
         .expect("a string takes it");
         writeln!(
             out,
-            "  books worst |delta|: Energy={:.4e} C={:.4e} O={:.4e} H={:.4e} N2={:.4e} H2O={:.4e} AVP={:.4e}",
-            worst[0], worst[1], worst[2], worst[3], worst[4], worst[5], worst[6],
+            "  books max |delta| over all edges: Energy={:.4e} C={:.4e} O={:.4e} H={:.4e} N2={:.4e} H2O={:.4e} AVP={:.4e}",
+            self.book_worst[0],
+            self.book_worst[1],
+            self.book_worst[2],
+            self.book_worst[3],
+            self.book_worst[4],
+            self.book_worst[5],
+            self.book_worst[6],
         )
         .expect("a string takes it");
     }
@@ -230,29 +244,23 @@ fn the_whole_body_holds_its_breathing_books_over_one_hour() {
 
     let mut tracked_combos: Vec<(usize, Vec<(RowId, i64)>)> = Vec::new();
     for combination in body.conserved_basis().combinations() {
-        if let Some(bi) = BREATHING_BOOKS.iter().position(|&b| b == combination.book())
-            && holds(
-                &body,
-                (combination.book(), body_common::Sits::Anywhere),
-                combination.id(),
-            )
-        {
+        if let Some(bi) = BREATHING_BOOKS.iter().position(|&b| b == combination.book()) {
             tracked_combos.push((bi, combination.terms().to_vec()));
         }
     }
     let combo_books: Vec<usize> = tracked_combos.iter().map(|(bi, _)| *bi).collect();
     let mut inventories = vec![0.0; tracked_combos.len()];
+    let mut edge_inventories: Vec<(f64, Vec<f64>)> = Vec::new();
 
     let anchor = anchor_moment().nanoseconds();
     let end = anchor + ONE_HOUR * SECOND;
     let mut prev_phase = lead(session.record().accepted().value(phase_row));
     let mut last_edge_ns: Option<u64> = None;
     let mut block_end = BLOCK_SECONDS;
-    let mut stats = WindowStats::default();
-    stats.reset();
+    let mut stats: Option<WindowStats> = None;
     let mut total_breaths = 0usize;
     let mut refused = 0u64;
-    let mut global_paco2 = (f64::INFINITY, f64::NEG_INFINITY);
+    let mut global_alveolar_co2 = (f64::INFINITY, f64::NEG_INFINITY);
     let mut global_scale = (f64::INFINITY, f64::NEG_INFINITY);
     let mut global_period = (f64::INFINITY, f64::NEG_INFINITY);
     let mut report = String::new();
@@ -267,8 +275,8 @@ fn the_whole_body_holds_its_breathing_books_over_one_hour() {
             let [o2, co2, n2] = lung.map(|r| lead(view.value(r)));
             let dry = o2 + co2 + n2;
             let water = lead(view.value(lung_water_row));
-            let pao2 = DRY_PRESSURE * o2 / dry;
-            let paco2 = DRY_PRESSURE * co2 / dry;
+            let alveolar_o2 = DRY_PRESSURE * o2 / dry;
+            let alveolar_co2 = DRY_PRESSURE * co2 / dry;
             let wet_share = (WATER_VOLUME * water / dry) / SATURATED_VAPOUR_SHARE;
             let scale = lead(view.value(scale_row));
             let peak = lead(view.value(peak_row));
@@ -286,10 +294,25 @@ fn the_whole_body_holds_its_breathing_books_over_one_hour() {
                 "latched drive peak invalid at {elapsed_s:.3} s: {peak}\n{report}"
             );
             assert!(
-                paco2.is_finite() && (15.0..=50.0).contains(&paco2),
-                "alveolar PCO2 out of bounds at {elapsed_s:.3} s: {paco2}\n{report}"
+                alveolar_co2.is_finite() && (15.0..=50.0).contains(&alveolar_co2),
+                "alveolar CO2 out of bounds at {elapsed_s:.3} s: {alveolar_co2}\n{report}"
             );
-            global_paco2 = (smaller(global_paco2.0, paco2), larger(global_paco2.1, paco2));
+            for (slot, (_, terms)) in inventories.iter_mut().zip(&tracked_combos) {
+                let value: f64 = terms
+                    .iter()
+                    .map(|(row, coeff)| *coeff as f64 * lead(view.value(*row)))
+                    .sum();
+                assert!(
+                    value.is_finite(),
+                    "non-finite conserved quantity at {elapsed_s:.3} s\n{report}"
+                );
+                *slot = value;
+            }
+            edge_inventories.push((elapsed_s, inventories.clone()));
+            global_alveolar_co2 = (
+                smaller(global_alveolar_co2.0, alveolar_co2),
+                larger(global_alveolar_co2.1, alveolar_co2),
+            );
             global_scale = (smaller(global_scale.0, scale), larger(global_scale.1, scale));
 
             if let Some(prev_edge) = last_edge_ns {
@@ -299,58 +322,64 @@ fn the_whole_body_holds_its_breathing_books_over_one_hour() {
                     "breath period out of bounds at {elapsed_s:.3} s: {period}\n{report}"
                 );
                 global_period = (smaller(global_period.0, period), larger(global_period.1, period));
-                for (slot, (_, terms)) in inventories.iter_mut().zip(&tracked_combos) {
-                    *slot = terms
-                        .iter()
-                        .map(|(row, coeff)| *coeff as f64 * lead(view.value(*row)))
-                        .sum();
-                }
-                stats.record_edge(
+                stats.as_mut().expect("initialized at first edge").record_edge(
                     EdgeSample {
                         period,
                         scale,
                         peak,
                         vent_scale,
-                        paco2,
-                        pao2,
+                        alveolar_co2,
+                        alveolar_o2,
                         wet_share,
                     },
                     &inventories,
+                    &combo_books,
                 );
                 total_breaths += 1;
+            } else {
+                stats = Some(WindowStats::new(alveolar_co2, inventories.clone()));
             }
             last_edge_ns = Some(now_ns);
         }
         prev_phase = phase;
 
         if now_ns >= anchor + block_end * SECOND {
-            stats.write_to(
-                &mut report,
-                &format!("{:4}..{:4} s", block_end - BLOCK_SECONDS, block_end),
-                &combo_books,
-            );
-            stats.reset();
+            if let Some(window) = stats.as_mut() {
+                window.write_to(
+                    &mut report,
+                    &format!("{:4}..{:4} s", block_end - BLOCK_SECONDS, block_end),
+                );
+                window.reset_from_last();
+            }
             block_end += BLOCK_SECONDS;
         }
     }
 
-    if stats.breaths > 0 {
-        stats.write_to(
+    if let Some(window) = stats.as_ref()
+        && window.breaths > 0
+    {
+        window.write_to(
             &mut report,
             &format!("{:4}..{:4} s", block_end - BLOCK_SECONDS, ONE_HOUR),
-            &combo_books,
         );
     }
+    assert_eq!(
+        edge_inventories.len(),
+        total_breaths + 1,
+        "every breath edge must retain its inventory snapshot"
+    );
     writeln!(
         report,
-        "SUMMARY: accepted={} refused={refused} breaths={total_breaths} period={:.4}..{:.4} s scale={:.6}..{:.6} paco2={:.4}..{:.4}",
+        "SUMMARY: accepted={} refused={refused} breaths={total_breaths} edges_kept={} combos={} period={:.4}..{:.4} s scale={:.6}..{:.6} alveolar_co2={:.4}..{:.4}",
         session.record().revision(),
+        edge_inventories.len(),
+        tracked_combos.len(),
         global_period.0,
         global_period.1,
         global_scale.0,
         global_scale.1,
-        global_paco2.0,
-        global_paco2.1,
+        global_alveolar_co2.0,
+        global_alveolar_co2.1,
     )
     .expect("a string takes it");
     assert!(
@@ -358,18 +387,18 @@ fn the_whole_body_holds_its_breathing_books_over_one_hour() {
         "too few breaths in one hour: {total_breaths}\n{report}"
     );
     expect![[r#"
-           0.. 600 s: breaths=118 period=5.0000 (5.0000..5.0001) scale=1.006077 (0.996208..1.010003) peak=1.006077 (0.996208..1.010003) vent_scale=1.006061 paco2=29.8120 (+0.2034) pao2=98.5005 h2o_sat=1.002568
-          books worst |delta|: Energy=2.1899e7 C=2.8359e2 O=3.3485e2 H=5.4116e-5 N2=7.0013e1 H2O=1.2176e0 AVP=9.4640e-1
-         600..1200 s: breaths=120 period=5.0000 (5.0000..5.0001) scale=1.009397 (1.005944..1.012754) peak=1.009397 (1.005944..1.012754) vent_scale=1.009339 paco2=29.8841 (-0.0213) pao2=98.3563 h2o_sat=1.002474
-          books worst |delta|: Energy=8.8365e5 C=1.1727e2 O=2.9243e2 H=3.1826e-5 N2=1.2005e1 H2O=1.4722e-1 AVP=1.4155e0
-        1200..1800 s: breaths=120 period=5.0000 (5.0000..5.0001) scale=1.011631 (1.007085..1.014788) peak=1.011631 (1.007085..1.014788) vent_scale=1.011679 paco2=29.8213 (+0.0064) pao2=98.6887 h2o_sat=1.002501
-          books worst |delta|: Energy=2.5250e6 C=3.2984e0 O=2.3575e1 H=1.3607e-5 N2=6.2561e-1 H2O=2.0742e-1 AVP=1.3070e0
-        1800..2400 s: breaths=120 period=5.0000 (5.0000..5.0001) scale=1.009508 (1.007028..1.012849) peak=1.009508 (1.007028..1.012849) vent_scale=1.009459 paco2=29.8944 (+0.0144) pao2=98.3565 h2o_sat=1.002516
-          books worst |delta|: Energy=1.0091e7 C=7.8798e1 O=1.9359e2 H=1.8768e-5 N2=7.2763e-2 H2O=7.0919e-1 AVP=2.2161e0
-        2400..3000 s: breaths=120 period=5.0000 (5.0000..5.0000) scale=1.012202 (1.007473..1.015601) peak=1.012202 (1.007473..1.015601) vent_scale=1.012247 paco2=29.8347 (-0.0024) pao2=98.6837 h2o_sat=1.002501
-          books worst |delta|: Energy=7.5835e6 C=3.6055e1 O=9.5895e1 H=1.4385e-5 N2=8.5114e-1 H2O=3.5714e-1 AVP=1.3809e0
-        3000..3600 s: breaths=120 period=5.0000 (5.0000..5.0000) scale=1.010689 (1.007480..1.014338) peak=1.010689 (1.007480..1.014338) vent_scale=1.010632 paco2=29.8924 (-0.0218) pao2=98.4167 h2o_sat=1.002495
-          books worst |delta|: Energy=1.3611e7 C=2.8356e1 O=1.0409e2 H=2.0855e-5 N2=5.9336e0 H2O=8.0645e-1 AVP=2.1591e0
-        SUMMARY: accepted=699528 refused=41047 breaths=718 period=5.0000..5.0001 s scale=0.996208..1.015601 paco2=29.5656..29.9082
+           0.. 600 s: breaths=118 period=5.0000 (5.0000..5.0001) scale=1.006077 (0.996208..1.010003) peak=1.006077 (0.996208..1.010003) vent_scale=1.006061 alveolar_co2=29.8120 (+0.3126) alveolar_o2=98.5005 h2o_sat=1.002568
+          books max |delta| over all edges: Energy=2.2336e7 C=2.8871e2 O=3.1567e2 H=3.1047e0 N2=7.2262e1 H2O=1.2273e0 AVP=9.4607e-1
+         600..1200 s: breaths=120 period=5.0000 (5.0000..5.0001) scale=1.009397 (1.005944..1.012754) peak=1.009397 (1.005944..1.012754) vent_scale=1.009339 alveolar_co2=29.8841 (-0.0206) alveolar_o2=98.3563 h2o_sat=1.002474
+          books max |delta| over all edges: Energy=1.6961e6 C=1.2015e2 O=2.9689e2 H=8.8019e0 N2=1.1955e1 H2O=1.4786e-1 AVP=1.4285e0
+        1200..1800 s: breaths=120 period=5.0000 (5.0000..5.0001) scale=1.011631 (1.007085..1.014788) peak=1.011631 (1.007085..1.014788) vent_scale=1.011679 alveolar_co2=29.8213 (+0.0055) alveolar_o2=98.6887 h2o_sat=1.002501
+          books max |delta| over all edges: Energy=2.5116e6 C=4.8836e1 O=7.9356e1 H=7.9345e0 N2=1.5973e1 H2O=2.0795e-1 AVP=1.3189e0
+        1800..2400 s: breaths=120 period=5.0000 (5.0000..5.0001) scale=1.009508 (1.007028..1.012849) peak=1.009508 (1.007028..1.012849) vent_scale=1.009459 alveolar_co2=29.8944 (+0.0159) alveolar_o2=98.3565 h2o_sat=1.002516
+          books max |delta| over all edges: Energy=1.5228e7 C=8.3979e1 O=1.9621e2 H=1.0100e1 N2=7.2641e0 H2O=8.7650e-1 AVP=2.2285e0
+        2400..3000 s: breaths=120 period=5.0000 (5.0000..5.0000) scale=1.012202 (1.007473..1.015601) peak=1.012202 (1.007473..1.015601) vent_scale=1.012247 alveolar_co2=29.8347 (-0.0033) alveolar_o2=98.6837 h2o_sat=1.002501
+          books max |delta| over all edges: Energy=1.3171e7 C=7.4904e1 O=1.3104e2 H=9.1982e0 N2=1.9145e1 H2O=5.9815e-1 AVP=1.3997e0
+        3000..3600 s: breaths=120 period=5.0000 (5.0000..5.0000) scale=1.010689 (1.007480..1.014338) peak=1.010689 (1.007480..1.014338) vent_scale=1.010632 alveolar_co2=29.8924 (-0.0203) alveolar_o2=98.4167 h2o_sat=1.002495
+          books max |delta| over all edges: Energy=1.3811e7 C=5.1079e1 O=1.2335e2 H=8.0978e0 N2=7.1045e0 H2O=8.1573e-1 AVP=2.1713e0
+        SUMMARY: accepted=699528 refused=41047 breaths=718 edges_kept=719 combos=19 period=5.0000..5.0001 s scale=0.996208..1.015601 alveolar_co2=29.5656..29.9082
     "#]].assert_eq(&report);
 }
