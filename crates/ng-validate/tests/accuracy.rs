@@ -335,7 +335,11 @@ fn reference_order_adversarial_cores_and_policy_identities() {
         (1.0, 0.5)
     );
     assert_eq!(osc.reference_step_ns(), 500 * MS);
-    assert!((3_600 * MS..3_700 * MS).contains(&osc.damping_step_ns()) && 6 * SECOND > osc.damping_step_ns());
+    assert!(
+        osc.damping_step_ns() > 3_600 * MS
+            && osc.damping_step_ns() < 3_700 * MS
+            && 6 * SECOND > osc.damping_step_ns()
+    );
     for c in [
         &ReferenceIntegrator::new(500 * MS) as &dyn CoupledSolver,
         &Core::new(500 * MS),

@@ -183,6 +183,9 @@ fn made() -> f64 {
 fn close(m: f64, e: f64, rel: f64) -> bool {
     (m - e).abs() <= rel * e.abs()
 }
+fn close_measured(m: f64, e: f64, rel: f64) -> bool {
+    (m - e).abs() <= rel * m.abs()
+}
 fn law(owner: &'static str, local: &'static str) -> LawName {
     LawName { owner, local }
 }
@@ -1371,9 +1374,9 @@ fn the_bed_settles_where_the_fick_identity_puts_it() -> Result<(), Initializatio
         1e-6
     ));
     let got = fields(&body, &s)?;
-    assert!(close(got.oxygen_pressure, ven.oxygen_pressure, 1e-6));
+    assert!(close_measured(got.oxygen_pressure, ven.oxygen_pressure, 1e-6));
     assert!((got.acidity - ven.acidity).abs() <= 1e-6);
-    assert!(close(got.bicarbonate, ven.bicarbonate, 1e-6));
+    assert!(close_measured(got.bicarbonate, ven.bicarbonate, 1e-6));
     let pl_co2 = ven.carbon_dioxide_pressure;
     for (sp, space, idx, div, exp) in [
         (
@@ -1410,6 +1413,12 @@ fn the_bed_settles_where_the_fick_identity_puts_it() -> Result<(), Initializatio
     }
 
     // Oxygen and CO2 close to the ledger floor through speciation.
+    for q in body.conserved_basis().ids() {
+        match q.book() {
+            Book::Of(_) | Book::Charge => {}
+            other => panic!("no element or energy in this fixture: {other:?}"),
+        }
+    }
     let cert = every_quantity_closes(&body, &s, SETTLED_S);
     for sp in [Species::Oxygen, Species::CarbonDioxide] {
         assert!(cert.results().iter().any(|r| r.quantity().book() == Book::Of(sp)));
@@ -1533,7 +1542,7 @@ fn a_saturation_outside_zero_to_one_is_refused_before_carbamino_reads_it() -> Re
     let held_o2 = value(&body, &cs, amount(Species::Oxygen, Space::Plasma)?) / WATER[0];
     let exp_pl = solved_both(set_o2, speciated(VENOUS).carbon_dioxide_total);
     assert!(close(held_o2, set_o2, 1e-6));
-    assert!(close(
+    assert!(close_measured(
         fields(&body, &cs)?.oxygen_pressure,
         exp_pl.oxygen_pressure,
         1e-6
@@ -1867,6 +1876,18 @@ fn glycolysis_lactates_burn_and_the_debt_meet_their_forms_and_their_zeros()
             (Species::Oxygen, -3),
             (Species::Water, 3),
         ]
+    );
+    let per = |species| {
+        lb.iter()
+            .find(|(of, _)| *of == species)
+            .map(|(_, count)| *count as f64)
+    };
+    assert_eq!(
+        per(Species::Oxygen)
+            .zip(per(Species::Lactate))
+            .map(|(o, l)| o / l),
+        Some(OXYGEN_PER_LACTATE),
+        "the debt's oxygen to each lactate is the burn's own"
     );
 
     let base = settled(&body)?;
