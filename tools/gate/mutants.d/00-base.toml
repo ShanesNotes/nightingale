@@ -2913,7 +2913,9 @@ test = "-p ng-validate --test body fl_crosses_each_wall_with_only_the_species_bo
 [[mutant]]
 name = "body-hold-release-swap"
 path = "crates/ng-validate/src/body/table.rs"
-old = '''    pool::<Glycogen, Beds<Liver>>(HP, Cells, UNCROSSED, Ticket(14, HP), "01:FU-03, 01:RL-14"),
+old = '''        Ticket(18, HP),
+        "01:FA-01, 01:HP-04",
+    ),
     pool::<Ketones, Beds<Liver>>(
         HP,
         Cells,
@@ -2921,12 +2923,14 @@ old = '''    pool::<Glycogen, Beds<Liver>>(HP, Cells, UNCROSSED, Ticket(14, HP),
         Ticket(16, HP),
         "01:RD-07, 01:FU-16..FU-17, 01:RL-16",
     ),'''
-new = '''    pool::<Glycogen, Beds<Liver>>(HP, Cells, UNCROSSED, Ticket(16, HP), "01:FU-03, 01:RL-14"),
+new = '''        Ticket(16, HP),
+        "01:FA-01, 01:HP-04",
+    ),
     pool::<Ketones, Beds<Liver>>(
         HP,
         Cells,
         UNCROSSED,
-        Ticket(14, HP),
+        Ticket(18, HP),
         "01:RD-07, 01:FU-16..FU-17, 01:RL-16",
     ),'''
 test = "-p ng-validate --test body each_hold_names_the_ticket_that_releases_it_and_its_body_01_line"
@@ -2934,10 +2938,10 @@ test = "-p ng-validate --test body each_hold_names_the_ticket_that_releases_it_a
 [[mutant]]
 name = "body-keep-back-release-swap"
 path = "crates/ng-validate/src/body/keep_back.rs"
-old = '''    line::<Glucose>(Starling, Ticket(9, FL)),
-    line::<Triglyceride>(Starling, Kept),'''
-new = '''    line::<Glucose>(Starling, Kept),
-    line::<Triglyceride>(Starling, Ticket(9, FL)),'''
+old = '''    line::<Triglyceride>(Starling, Kept),
+    line::<FattyAcids>(Starling, Ticket(9, FL)),'''
+new = '''    line::<Triglyceride>(Starling, Ticket(9, FL)),
+    line::<FattyAcids>(Starling, Kept),'''
 test = "-p ng-validate --test keep_back each_keep_back_line_names_the_ticket_that_releases_it"
 
 [[mutant]]
