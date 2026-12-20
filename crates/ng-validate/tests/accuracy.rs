@@ -5,87 +5,90 @@ use ng_record::Step;
 use ng_solver::Core;
 use ng_validate::*;
 
-const MILLISECOND: u64 = 1_000_000;
-const SECOND: u64 = 1_000 * MILLISECOND;
-const INTERVAL_NS: u64 = 500 * MILLISECOND;
+const MS: u64 = 1_000_000;
+const SECOND: u64 = 1_000 * MS;
+const INTERVAL_NS: u64 = 500 * MS;
 const NEWTON_LIMIT: u32 = 64;
 const NEWTON_STOP: f64 = 8.0 * f64::EPSILON;
-const NANOSECONDS_PER_SECOND: f64 = 1e9;
 
-fn measure<U>(value: f64) -> Measure<U> {
-    Measure::new(value).expect("finite")
+fn m<U>(v: f64) -> Measure<U> {
+    Measure::new(v).expect("finite")
 }
-
+fn high(v: Compensated) -> f64 {
+    f64::from_bits(v.bits()[0])
+}
 fn reference() -> ReferenceIntegrator {
     ReferenceIntegrator::new(INTERVAL_NS)
 }
 
 fn resolution(tag: &[u8]) -> DeclaredResolution {
-    let scales = ErrorScales::uniform(measure(1.0), measure(1e-5)).expect("positive");
+    let scales = ErrorScales::uniform(m(1.0), m(1e-5)).expect("positive");
+    let floor = NonZeroU64::new(1_000_000).expect("floor");
+    let scheme = StageScheme::backward_euler_doubled();
     DeclaredResolution::new(
         Digest::of_canonical(tag),
-        NonZeroU64::new(1_000_000).expect("a floor"),
+        floor,
         12,
         ArithmeticProfile::contract_v1(),
-        StageScheme::backward_euler_doubled(),
+        scheme,
         scales,
     )
 }
 
-fn amount_slots(problem: &CoupledProblem<'_>) -> Vec<usize> {
-    let rows = problem.body().rows().iter().enumerate();
-    rows.filter(|(_, row)| matches!(row.kind(), RowKind::Amount { .. }))
-        .map(|(slot, _)| slot)
+fn amount_slots(p: &CoupledProblem<'_>) -> Vec<usize> {
+    p.body()
+        .rows()
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| matches!(r.kind(), RowKind::Amount { .. }))
+        .map(|(i, _)| i)
         .collect()
 }
 
-struct RefusesNearEmpty {
-    inner: ReferenceIntegrator,
-}
+struct RefusesNearEmpty(ReferenceIntegrator);
 impl CoupledSolver for RefusesNearEmpty {
     fn resolution(&self) -> DeclaredResolution {
         resolution(b"refuses near empty")
     }
-    fn next_step(&self, accepted: AcceptedStateView<'_>) -> u64 {
-        self.inner.next_step(accepted)
+    fn next_step(&self, acc: AcceptedStateView<'_>) -> u64 {
+        self.0.next_step(acc)
     }
-    fn solve(&self, problem: &CoupledProblem<'_>, ticket: &StepTicket) -> Result<StepProposal, TrialFailure> {
-        let held: Vec<Compensated> = (amount_slots(problem).into_iter())
-            .filter_map(|slot| problem.row(slot))
-            .map(|row| problem.accepted().value(row))
+    fn solve(&self, p: &CoupledProblem<'_>, t: &StepTicket) -> Result<StepProposal, TrialFailure> {
+        let held: Vec<_> = amount_slots(p)
+            .into_iter()
+            .filter_map(|s| p.row(s))
+            .map(|r| p.accepted().value(r))
             .collect();
-        let tenfold = |amount: &Compensated| amount.times(&measure(10.0));
-        let near_empty = held
+        if held
             .iter()
-            .any(|low| held.iter().any(|high| !high.at_most(tenfold(low))));
-        if near_empty {
-            return Err(ticket.refuse(NumericalRefusal::IterationLimit));
+            .any(|lo| held.iter().any(|hi| !hi.at_most(lo.times(&m(10.0)))))
+        {
+            return Err(t.refuse(NumericalRefusal::IterationLimit));
         }
-        self.inner.solve(problem, ticket)
+        self.0.solve(p, t)
     }
 }
 
-struct LeakGuard {
-    inner: ReferenceIntegrator,
-}
+struct LeakGuard(ReferenceIntegrator);
 impl CoupledSolver for LeakGuard {
     fn resolution(&self) -> DeclaredResolution {
         resolution(b"leak guard")
     }
-    fn next_step(&self, accepted: AcceptedStateView<'_>) -> u64 {
-        self.inner.next_step(accepted)
+    fn next_step(&self, acc: AcceptedStateView<'_>) -> u64 {
+        self.0.next_step(acc)
     }
-    fn solve(&self, problem: &CoupledProblem<'_>, ticket: &StepTicket) -> Result<StepProposal, TrialFailure> {
-        let workspace = problem.workspace();
-        let head = problem.evaluate(&workspace.point(ticket.at(0)?))?;
-        let total_rate: f64 = amount_slots(problem)
+    fn solve(&self, p: &CoupledProblem<'_>, t: &StepTicket) -> Result<StepProposal, TrialFailure> {
+        let ws = p.workspace();
+        let head = p.evaluate(&ws.point(t.at(0)?))?;
+        if amount_slots(p)
             .into_iter()
-            .map(|slot| -head.residuals()[slot])
-            .sum();
-        if total_rate < 0.0 {
-            return Err(ticket.refuse(NumericalRefusal::IterationLimit));
+            .map(|s| -head.residuals()[s])
+            .sum::<f64>()
+            < 0.0
+        {
+            return Err(t.refuse(NumericalRefusal::IterationLimit));
         }
-        self.inner.solve(problem, ticket)
+        self.0.solve(p, t)
     }
 }
 
@@ -97,83 +100,72 @@ enum Stop {
 
 struct Newton {
     stop: Stop,
-    remembers_refusal: bool,
+    remembers: bool,
     damping: Cell<f64>,
 }
+
 impl Newton {
-    fn relative_stop() -> Self {
+    fn new(stop: Stop, remembers: bool) -> Self {
         Self {
-            stop: Stop::RatioToFirst,
-            remembers_refusal: false,
+            stop,
+            remembers,
             damping: Cell::new(1.0),
         }
     }
-    fn remembering_refusals() -> Self {
-        Self {
-            stop: Stop::Rounding,
-            remembers_refusal: true,
-            damping: Cell::new(1.0),
-        }
-    }
-    fn refused<T>(&self, outcome: Result<T, TrialFailure>) -> Result<T, TrialFailure> {
-        if outcome.is_err() && self.remembers_refusal {
+    fn refused<T>(&self, out: Result<T, TrialFailure>) -> Result<T, TrialFailure> {
+        if out.is_err() && self.remembers {
             self.damping.set(0.5);
         }
-        outcome
+        out
     }
     fn stage(
         &self,
-        problem: &CoupledProblem<'_>,
-        workspace: &mut SolveWorkspace,
-        ticket: &StepTicket,
-        offset_ns: u64,
-        span_ns: u64,
+        p: &CoupledProblem<'_>,
+        ws: &mut SolveWorkspace,
+        t: &StepTicket,
+        off: u64,
+        span: u64,
     ) -> Result<StageEvaluation, TrialFailure> {
-        let time = ticket.at(offset_ns)?;
-        let shift = ticket.shift(span_ns)?;
-        let per_second = NANOSECONDS_PER_SECOND / span_ns as f64;
-        let start = workspace.unknowns_mut().to_vec();
-        let mut first = None;
-        let mut settled = false;
+        let (time, shift, rate) = (t.at(off)?, t.shift(span)?, 1e9 / span as f64);
+        let start = ws.unknowns_mut().to_vec();
+        let (mut first, mut settled) = (None, false);
         for _ in 0..NEWTON_LIMIT {
-            let unknowns = workspace.unknowns_mut().to_vec();
-            for ((tangent, now), then) in workspace.derivative_mut().iter_mut().zip(&unknowns).zip(&start) {
-                *tangent = (now - then) * per_second;
+            let u = ws.unknowns_mut().to_vec();
+            for ((tan, now), then) in ws.derivative_mut().iter_mut().zip(&u).zip(&start) {
+                *tan = (now - then) * rate;
             }
-            let point = workspace.point(time);
-            let stage = self.refused(problem.evaluate(&point))?;
-            let size =
-                (stage.residuals().iter()).fold(
-                    0.0,
-                    |most, value| {
-                        if value.abs() > most { value.abs() } else { most }
-                    },
-                );
-            let first = *first.get_or_insert(size);
-            let reduction = size / first;
-            settled |= matches!(self.stop, Stop::RatioToFirst) && reduction <= 1e-3;
+            let pt = ws.point(time);
+            let stg = self.refused(p.evaluate(&pt))?;
+            let sz = stg
+                .residuals()
+                .iter()
+                .fold(0.0, |mx, v| if v.abs() > mx { v.abs() } else { mx });
+            let f0 = *first.get_or_insert(sz);
+            settled |= matches!(self.stop, Stop::RatioToFirst) && sz / f0 <= 1e-3;
             if settled {
-                return Ok(stage);
+                return Ok(stg);
             }
-            let jacobian = self.refused(problem.linearize(&point, shift))?;
-            let factors = (problem.body().factor(&jacobian))
-                .map_err(|_| ticket.refuse(NumericalRefusal::IterationLimit))?;
-            let mut update = stage.residuals().to_vec();
-            factors.solve(&mut update);
-            let damping = self.damping.get();
-            let moved = (update.iter().zip(&unknowns).enumerate())
-                .map(|(slot, (change, unknown))| {
-                    damping * change.abs() / (problem.row_size(slot) + unknown.abs())
-                })
-                .fold(0.0, |most, share| if share > most { share } else { most });
-            settled = matches!(self.stop, Stop::Rounding) && moved <= NEWTON_STOP;
-            for (unknown, change) in workspace.unknowns_mut().iter_mut().zip(update) {
-                *unknown -= damping * change;
+            let jac = self.refused(p.linearize(&pt, shift))?;
+            let fac = p
+                .body()
+                .factor(&jac)
+                .map_err(|_| t.refuse(NumericalRefusal::IterationLimit))?;
+            let mut upd = stg.residuals().to_vec();
+            fac.solve(&mut upd);
+            let dmp = self.damping.get();
+            let mv = upd.iter().zip(&u).enumerate().fold(0.0, |mx, (s, (ch, uk))| {
+                let sh = dmp * ch.abs() / (p.row_size(s) + uk.abs());
+                if sh > mx { sh } else { mx }
+            });
+            settled = matches!(self.stop, Stop::Rounding) && mv <= NEWTON_STOP;
+            for (uk, ch) in ws.unknowns_mut().iter_mut().zip(upd) {
+                *uk -= dmp * ch;
             }
         }
-        Err(ticket.refuse(NumericalRefusal::IterationLimit))
+        Err(t.refuse(NumericalRefusal::IterationLimit))
     }
 }
+
 impl CoupledSolver for Newton {
     fn resolution(&self) -> DeclaredResolution {
         match self.stop {
@@ -181,256 +173,42 @@ impl CoupledSolver for Newton {
             Stop::RatioToFirst => resolution(b"relative stop"),
         }
     }
-    fn next_step(&self, _accepted: AcceptedStateView<'_>) -> u64 {
+    fn next_step(&self, _: AcceptedStateView<'_>) -> u64 {
         INTERVAL_NS
     }
-    fn solve(&self, problem: &CoupledProblem<'_>, ticket: &StepTicket) -> Result<StepProposal, TrialFailure> {
-        let length = ticket.length_ns();
-        let half = length / 2;
-        let mut quadrature = problem.quadrature(ticket);
-        let whole = self.stage(problem, &mut problem.workspace(), ticket, length, length)?;
-        quadrature.add(&whole, Ratio::ZERO)?;
-        let mut workspace = problem.workspace();
-        let first = self.stage(problem, &mut workspace, ticket, half, half)?;
-        quadrature.add(&first, ticket.fraction(half))?;
-        let second = self.stage(problem, &mut workspace, ticket, length, length - half)?;
-        quadrature.add(&second, ticket.fraction(length - half))?;
-        let schema = problem.accepted().method_history().schema();
-        let history = MethodHistory::new(schema, ticket.interval().start(), Vec::new());
-        Ok(problem.propose(ticket, quadrature.finish()?, &workspace, history))
+    fn solve(&self, p: &CoupledProblem<'_>, t: &StepTicket) -> Result<StepProposal, TrialFailure> {
+        let (len, half) = (t.length_ns(), t.length_ns() / 2);
+        let mut q = p.quadrature(t);
+        q.add(&self.stage(p, &mut p.workspace(), t, len, len)?, Ratio::ZERO)?;
+        let mut ws = p.workspace();
+        q.add(&self.stage(p, &mut ws, t, half, half)?, t.fraction(half))?;
+        q.add(
+            &self.stage(p, &mut ws, t, len, len - half)?,
+            t.fraction(len - half),
+        )?;
+        let hist = MethodHistory::new(
+            p.accepted().method_history().schema(),
+            t.interval().start(),
+            Vec::new(),
+        );
+        Ok(p.propose(t, q.finish()?, &ws, hist))
     }
 }
 
-struct RefusesBeforeEvaluating {
-    inner: ReferenceIntegrator,
-}
+struct RefusesBeforeEvaluating(ReferenceIntegrator);
 impl CoupledSolver for RefusesBeforeEvaluating {
     fn resolution(&self) -> DeclaredResolution {
-        self.inner.resolution()
+        self.0.resolution()
     }
-    fn next_step(&self, accepted: AcceptedStateView<'_>) -> u64 {
-        self.inner.next_step(accepted)
+    fn next_step(&self, acc: AcceptedStateView<'_>) -> u64 {
+        self.0.next_step(acc)
     }
-    fn solve(&self, problem: &CoupledProblem<'_>, ticket: &StepTicket) -> Result<StepProposal, TrialFailure> {
-        if ticket.interval().start() == SimTime::from_ns(0) && ticket.attempt() == 0 {
-            return Err(ticket.refuse(NumericalRefusal::IterationLimit));
+    fn solve(&self, p: &CoupledProblem<'_>, t: &StepTicket) -> Result<StepProposal, TrialFailure> {
+        if t.interval().start() == SimTime::from_ns(0) && t.attempt() == 0 {
+            return Err(t.refuse(NumericalRefusal::IterationLimit));
         }
-        self.inner.solve(problem, ticket)
+        self.0.solve(p, t)
     }
-}
-
-fn manufactured() -> Vec<AccuracyCase> {
-    AccuracyCase::manufactured().expect("every case builds")
-}
-
-fn alone(case: AccuracyCase) -> AccuracyPolicy {
-    AccuracyPolicy::new(vec![case], measure(5.0), measure(0.0), 100 * SECOND).expect("a policy")
-}
-
-fn verdict(core: &dyn CoupledSolver, case: AccuracyCase) -> &'static str {
-    match accuracy(core, &alone(case)) {
-        Ok(_) => "pass",
-        Err(AccuracyFailure::Exceeded { .. }) => "exceeded",
-        Err(AccuracyFailure::Faulted(fault)) if fault.kind() == EngineFaultKind::NoAdmissibleStep => {
-            "no step"
-        }
-        Err(AccuracyFailure::Dependent { .. }) => "dependent",
-        Err(AccuracyFailure::NothingRefused { .. }) => "nothing refused",
-        Err(other) => panic!("{other:?}"),
-    }
-}
-
-#[test]
-fn the_reference_passes_every_manufactured_case_at_first_order() {
-    let policy = AccuracyPolicy::manufactured().expect("the model default");
-    let cases = manufactured();
-    assert_eq!(cases.len(), 6);
-    let combined =
-        accuracy(&ReferenceIntegrator::new(500 * MILLISECOND), &policy).expect("within the policy");
-    assert_eq!(combined.worst().len(), 6);
-    let expected_tolerance = Compensated::of(&Oscillation::self_sustained().expect("a body").tolerance());
-    assert_eq!(combined.amplitude_tolerance(), Some(expected_tolerance));
-
-    let reservoirs = AccuracyPolicy::new(
-        cases
-            .into_iter()
-            .filter(|case| !matches!(case, AccuracyCase::SelfSustainedOscillation))
-            .collect(),
-        measure(5.0),
-        measure(0.0),
-        100 * SECOND,
-    )
-    .expect("a policy");
-    let reservoir_error =
-        |interval| accuracy(&ReferenceIntegrator::new(interval), &reservoirs).expect("within the policy");
-    let (coarse, medium, fine) = (
-        reservoir_error(16 * SECOND),
-        reservoir_error(8 * SECOND),
-        reservoir_error(4 * SECOND),
-    );
-    observed_order([&coarse, &medium, &fine], measure(1.9), measure(2.1)).expect("first order");
-
-    let oscillation = alone(AccuracyCase::SelfSustainedOscillation);
-    let osc_error =
-        |interval| accuracy(&ReferenceIntegrator::new(interval), &oscillation).expect("within the policy");
-    let (coarse, medium, fine) = (
-        osc_error(500 * MILLISECOND),
-        osc_error(250 * MILLISECOND),
-        osc_error(125 * MILLISECOND),
-    );
-    observed_order([&coarse, &medium, &fine], measure(1.9), measure(2.1)).expect("first order");
-}
-
-#[test]
-fn each_case_rejects_the_core_built_to_fail_it_and_the_stepped_inflow_passes_them_all() {
-    let cores: [(&str, &dyn CoupledSolver, [&str; 6]); 7] = [
-        ("reference", &reference(), ["pass"; 6]),
-        (
-            "refuses near empty",
-            &RefusesNearEmpty { inner: reference() },
-            ["pass", "no step", "pass", "pass", "pass", "pass"],
-        ),
-        (
-            "leak guard",
-            &LeakGuard { inner: reference() },
-            ["pass", "no step", "pass", "no step", "pass", "pass"],
-        ),
-        (
-            "relative stop",
-            &Newton::relative_stop(),
-            ["pass", "pass", "no step", "pass", "pass", "pass"],
-        ),
-        (
-            "keeps its damping",
-            &Newton::remembering_refusals(),
-            ["pass", "pass", "pass", "pass", "dependent", "pass"],
-        ),
-        (
-            "reference past damping bound",
-            &ReferenceIntegrator::new(6 * SECOND),
-            ["pass", "pass", "pass", "pass", "pass", "exceeded"],
-        ),
-        (
-            "halved step past damping bound",
-            &Core::new(6 * SECOND),
-            ["pass", "pass", "pass", "pass", "pass", "exceeded"],
-        ),
-    ];
-    for (name, core, expected) in cores {
-        let seen: Vec<&str> = manufactured()
-            .into_iter()
-            .map(|case| verdict(core, case))
-            .collect();
-        assert_eq!(seen, expected, "{name}");
-    }
-}
-
-fn high(value: Compensated) -> f64 {
-    f64::from_bits(value.bits()[0])
-}
-
-#[test]
-fn an_honest_core_past_four_growth_over_omega_squared_closes_every_ledger_and_fails_only_the_oscillation_case()
- {
-    let case = Oscillation::self_sustained().expect("a body");
-    let cap = 6 * SECOND;
-    let cores: [&dyn CoupledSolver; 2] = [&Core::new(cap), &ReferenceIntegrator::new(cap)];
-    let others: Vec<AccuracyCase> = manufactured()
-        .into_iter()
-        .filter(|case| !matches!(case, AccuracyCase::SelfSustainedOscillation))
-        .collect();
-    let without_oscillation =
-        AccuracyPolicy::new(others, measure(5.0), measure(0.0), 100 * SECOND).expect("a policy");
-    let full = AccuracyPolicy::manufactured().expect("the model default");
-
-    for core in cores {
-        let store = MemoryStore::default();
-        let mut session = case.admit(core, &store).expect("admitted");
-        let mut refusals = 0_u64;
-        while session.record().accepted().time() < case.end() {
-            let mut step = session.step();
-            loop {
-                match step {
-                    Step::Accepted(next, _) => {
-                        session = next;
-                        break;
-                    }
-                    Step::Refused(retry) => {
-                        refusals += 1;
-                        step = retry.retry();
-                    }
-                    Step::Faulted(stopped) => panic!("unexpected fault: {:?}", stopped.fault()),
-                }
-            }
-        }
-        assert_eq!(refusals, 0, "every step passes verify without refusal");
-
-        let view = session.conservation();
-        let basis = view.basis();
-        let quantities = basis
-            .ids()
-            .map(|quantity| {
-                QuantityPolicy::new(quantity, measure::<Water>(1e-24), measure(1e-9), measure(1e-9))
-            })
-            .collect::<Result<Vec<_>, _>>()
-            .expect("water ledger policy");
-        let window = NonZeroU64::new(case.end().nanoseconds()).expect("a positive end");
-        let windows = SlidingWindows::new(window, case.end().nanoseconds()).expect("one full window");
-        let certificate_policy =
-            CertificatePolicy::new(basis, quantities, ExpectedDrift::Zero, windows).expect("a policy");
-        let certificate = certify(&view, &certificate_policy).expect("every ledger closes");
-        assert_eq!(certificate.results().len(), 1);
-        assert_eq!(certificate.results()[0].worst_closure(), Compensated::ZERO);
-
-        accuracy(core, &without_oscillation).expect("every other manufactured case passes");
-        let failure = accuracy(core, &full);
-        assert!(
-            matches!(failure, Err(AccuracyFailure::Exceeded { case: 5, .. })),
-            "refused by the oscillation case alone: {failure:?}"
-        );
-
-        let [x_row, y_row] = case.rows();
-        let accepted = session.record().accepted();
-        let (x, y) = (high(accepted.value(x_row)), high(accepted.value(y_row)));
-        let radius = (x * x + y * y).sqrt();
-        let exact = high(Compensated::of(&case.exact_amplitude(accepted.time())));
-        assert!(exact > 0.999, "exact amplitude reaches 1: {exact}");
-        assert!(radius < 1e-3, "oscillation decayed under damping: {radius}");
-    }
-}
-
-#[test]
-fn oscillation_tolerance_and_reference_step_bound_the_damping() {
-    let case = Oscillation::self_sustained().expect("a body");
-    assert_eq!(high(Compensated::of(&case.period())), 60.0);
-    assert_eq!(high(Compensated::of(&case.growth())), 0.01);
-    assert_eq!(high(Compensated::of(&case.amplitude())), 1.0);
-    assert_eq!(
-        high(Compensated::of(&case.exact_amplitude(SimTime::from_ns(0)))),
-        0.5
-    );
-    assert_eq!(case.reference_step_ns(), 500 * MILLISECOND);
-    assert!(case.damping_step_ns() > 3_600 * MILLISECOND && case.damping_step_ns() < 3_700 * MILLISECOND);
-    assert!(6 * SECOND > case.damping_step_ns());
-
-    let policy = alone(AccuracyCase::SelfSustainedOscillation);
-    let tolerance = Compensated::of(&case.tolerance());
-    for passing in [
-        &ReferenceIntegrator::new(case.reference_step_ns()) as &dyn CoupledSolver,
-        &Core::new(case.reference_step_ns()),
-    ] {
-        let evidence = accuracy(passing, &policy).expect("passes at the stated reference step");
-        assert!(
-            evidence.worst()[0].at_most(tolerance),
-            "worst amplitude error {:?}",
-            evidence.worst()[0]
-        );
-    }
-    let damped = accuracy(&Core::new(SECOND), &policy);
-    assert!(
-        matches!(damped, Err(AccuracyFailure::Exceeded { case: 0, .. })),
-        "1 s damps the steady amplitude by 0.148, past 0.1: {damped:?}"
-    );
 }
 
 struct OvershootsEnd {
@@ -442,80 +220,243 @@ impl CoupledSolver for OvershootsEnd {
     fn resolution(&self) -> DeclaredResolution {
         resolution(b"overshoots end")
     }
-    fn next_step(&self, accepted: AcceptedStateView<'_>) -> u64 {
-        if accepted.time() >= self.switch_at {
+    fn next_step(&self, acc: AcceptedStateView<'_>) -> u64 {
+        if acc.time() >= self.switch_at {
             self.tail_ns
         } else {
-            self.inner.next_step(accepted)
+            self.inner.next_step(acc)
         }
     }
-    fn solve(&self, problem: &CoupledProblem<'_>, ticket: &StepTicket) -> Result<StepProposal, TrialFailure> {
-        self.inner.solve(problem, ticket)
+    fn solve(&self, p: &CoupledProblem<'_>, t: &StepTicket) -> Result<StepProposal, TrialFailure> {
+        self.inner.solve(p, t)
+    }
+}
+
+fn manufactured() -> Vec<AccuracyCase> {
+    AccuracyCase::manufactured().expect("cases")
+}
+fn alone(case: AccuracyCase) -> AccuracyPolicy {
+    AccuracyPolicy::new(vec![case], m(5.0), m(0.0), 100 * SECOND).expect("policy")
+}
+
+fn verdict(core: &dyn CoupledSolver, case: AccuracyCase) -> &'static str {
+    match accuracy(core, &alone(case)) {
+        Ok(_) => "pass",
+        Err(AccuracyFailure::Exceeded { .. }) => "exceeded",
+        Err(AccuracyFailure::Faulted(f)) if f.kind() == EngineFaultKind::NoAdmissibleStep => "no step",
+        Err(AccuracyFailure::Dependent { .. }) => "dependent",
+        Err(AccuracyFailure::NothingRefused { .. }) => "nothing refused",
+        Err(other) => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn reference_order_adversarial_cores_and_policy_identities() {
+    let policy = AccuracyPolicy::manufactured().expect("default");
+    let cases = manufactured();
+    let comb = accuracy(&ReferenceIntegrator::new(500 * MS), &policy).expect("ok");
+    let tol = Compensated::of(&Oscillation::self_sustained().expect("body").tolerance());
+    assert_eq!(
+        (cases.len(), comb.worst().len(), comb.amplitude_tolerance()),
+        (6, 6, Some(tol))
+    );
+
+    let without_osc: Vec<_> = cases
+        .into_iter()
+        .filter(|c| !matches!(c, AccuracyCase::SelfSustainedOscillation))
+        .collect();
+    let res_pol = AccuracyPolicy::new(without_osc, m(5.0), m(0.0), 100 * SECOND).expect("policy");
+    let run_p = |pol: &AccuracyPolicy, dt| accuracy(&ReferenceIntegrator::new(dt), pol).expect("ok");
+    let (r1, r2, r3) = (
+        run_p(&res_pol, 16 * SECOND),
+        run_p(&res_pol, 8 * SECOND),
+        run_p(&res_pol, 4 * SECOND),
+    );
+    observed_order([&r1, &r2, &r3], m(1.9), m(2.1)).expect("order");
+    let osc_pol = alone(AccuracyCase::SelfSustainedOscillation);
+    let (o1, o2, o3) = (
+        run_p(&osc_pol, 500 * MS),
+        run_p(&osc_pol, 250 * MS),
+        run_p(&osc_pol, 125 * MS),
+    );
+    observed_order([&o1, &o2, &o3], m(1.9), m(2.1)).expect("order");
+
+    let cores: [(&str, &dyn CoupledSolver, [&str; 6]); 7] = [
+        ("ref", &reference(), ["pass"; 6]),
+        (
+            "empty",
+            &RefusesNearEmpty(reference()),
+            ["pass", "no step", "pass", "pass", "pass", "pass"],
+        ),
+        (
+            "leak",
+            &LeakGuard(reference()),
+            ["pass", "no step", "pass", "no step", "pass", "pass"],
+        ),
+        (
+            "rel",
+            &Newton::new(Stop::RatioToFirst, false),
+            ["pass", "pass", "no step", "pass", "pass", "pass"],
+        ),
+        (
+            "damp",
+            &Newton::new(Stop::Rounding, true),
+            ["pass", "pass", "pass", "pass", "dependent", "pass"],
+        ),
+        (
+            "ref6",
+            &ReferenceIntegrator::new(6 * SECOND),
+            ["pass", "pass", "pass", "pass", "pass", "exceeded"],
+        ),
+        (
+            "core6",
+            &Core::new(6 * SECOND),
+            ["pass", "pass", "pass", "pass", "pass", "exceeded"],
+        ),
+    ];
+    for (name, core, exp) in cores {
+        let seen: Vec<_> = manufactured().into_iter().map(|c| verdict(core, c)).collect();
+        assert_eq!(seen, exp, "{name}");
+    }
+
+    let osc = Oscillation::self_sustained().expect("body");
+    assert_eq!(
+        (
+            high(Compensated::of(&osc.period())),
+            high(Compensated::of(&osc.growth()))
+        ),
+        (60.0, 0.01)
+    );
+    assert_eq!(
+        (
+            high(Compensated::of(&osc.amplitude())),
+            high(Compensated::of(&osc.exact_amplitude(SimTime::from_ns(0))))
+        ),
+        (1.0, 0.5)
+    );
+    assert_eq!(osc.reference_step_ns(), 500 * MS);
+    assert!(
+        osc.damping_step_ns() > 3_600 * MS
+            && osc.damping_step_ns() < 3_700 * MS
+            && 6 * SECOND > osc.damping_step_ns()
+    );
+    for c in [
+        &ReferenceIntegrator::new(500 * MS) as &dyn CoupledSolver,
+        &Core::new(500 * MS),
+    ] {
+        assert!(accuracy(c, &osc_pol).expect("ok").worst()[0].at_most(tol));
+    }
+    assert!(matches!(
+        accuracy(&Core::new(SECOND), &osc_pol),
+        Err(AccuracyFailure::Exceeded { case: 0, .. })
+    ));
+
+    let closed = || {
+        AccuracyCase::TwoReservoir(Box::new(
+            TwoReservoirs::closed()
+                .expect("b")
+                .until(SimTime::from_ns(2_000 * SECOND)),
+        ))
+    };
+    let rem = Newton::new(Stop::Rounding, true);
+    accuracy(&rem, &alone(closed())).expect("ok");
+    assert!(matches!(
+        accuracy(&rem, &alone(AccuracyCase::EvaluationIndependence)),
+        Err(AccuracyFailure::Dependent { case: 0 })
+    ));
+    assert_eq!(
+        verdict(
+            &reference().with_floor(NonZeroU64::new(INTERVAL_NS).unwrap()),
+            AccuracyCase::EvaluationIndependence
+        ),
+        "pass"
+    );
+    let pre = RefusesBeforeEvaluating(reference());
+    accuracy(&pre, &alone(closed())).expect("ok");
+    assert_eq!(
+        verdict(&pre, AccuracyCase::EvaluationIndependence),
+        "nothing refused"
+    );
+
+    let digests: Vec<_> = manufactured().into_iter().map(|c| alone(c).digest()).collect();
+    for (i, d) in digests.iter().enumerate() {
+        assert!(!digests[..i].contains(d));
+    }
+    assert_ne!(
+        alone(closed()).digest(),
+        alone(AccuracyCase::EvaluationIndependence).digest()
+    );
+}
+
+#[test]
+fn an_honest_core_past_four_growth_over_omega_squared_closes_every_ledger_and_fails_only_the_oscillation_case()
+ {
+    let case = Oscillation::self_sustained().expect("a body");
+    let cap = 6 * SECOND;
+    let cores: [&dyn CoupledSolver; 2] = [&Core::new(cap), &ReferenceIntegrator::new(cap)];
+    let others: Vec<_> = manufactured()
+        .into_iter()
+        .filter(|c| !matches!(c, AccuracyCase::SelfSustainedOscillation))
+        .collect();
+    let without_osc = AccuracyPolicy::new(others, m(5.0), m(0.0), 100 * SECOND).expect("policy");
+    let full = AccuracyPolicy::manufactured().expect("default");
+
+    for core in cores {
+        let store = MemoryStore::default();
+        let mut sess = case.admit(core, &store).expect("admitted");
+        let mut refusals = 0_u64;
+        while sess.record().accepted().time() < case.end() {
+            let mut st = sess.step();
+            sess = loop {
+                match st {
+                    Step::Accepted(next, _) => break next,
+                    Step::Refused(r) => {
+                        refusals += 1;
+                        st = r.retry();
+                    }
+                    Step::Faulted(s) => panic!("{:?}", s.fault()),
+                }
+            };
+        }
+        assert_eq!(refusals, 0);
+        let view = sess.conservation();
+        let qs = view
+            .basis()
+            .ids()
+            .map(|q| QuantityPolicy::new(q, m::<Water>(1e-24), m(1e-9), m(1e-9)))
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        let end_ns = case.end().nanoseconds();
+        let wins = SlidingWindows::new(NonZeroU64::new(end_ns).unwrap(), end_ns).unwrap();
+        let cert = certify(
+            &view,
+            &CertificatePolicy::new(view.basis(), qs, ExpectedDrift::Zero, wins).unwrap(),
+        )
+        .expect("closes");
+        assert_eq!(
+            (cert.results().len(), cert.results()[0].worst_closure()),
+            (1, Compensated::ZERO)
+        );
+        accuracy(core, &without_osc).expect("others pass");
+        assert!(matches!(
+            accuracy(core, &full),
+            Err(AccuracyFailure::Exceeded { case: 5, .. })
+        ));
+        let [xr, yr] = case.rows();
+        let acc = sess.record().accepted();
+        let (x, y) = (high(acc.value(xr)), high(acc.value(yr)));
+        assert!(
+            high(Compensated::of(&case.exact_amplitude(acc.time()))) > 0.999 && (x * x + y * y).sqrt() < 1e-3
+        );
     }
 }
 
 #[test]
 fn oscillation_scoring_clips_at_case_end() {
     let core = OvershootsEnd {
-        inner: ReferenceIntegrator::new(500 * MILLISECOND),
-        switch_at: SimTime::from_ns(1_199 * SECOND + 500 * MILLISECOND),
+        inner: ReferenceIntegrator::new(500 * MS),
+        switch_at: SimTime::from_ns(1_199 * SECOND + 500 * MS),
         tail_ns: 6 * SECOND,
     };
-    accuracy(&core, &alone(AccuracyCase::SelfSustainedOscillation))
-        .expect("amplitude at 1200 s is within tolerance even when the final step ends past it");
-}
-
-#[test]
-fn a_core_that_remembers_a_refusal_still_meets_the_closed_form() {
-    let core = Newton::remembering_refusals();
-    let closed = TwoReservoirs::closed()
-        .expect("a body")
-        .until(SimTime::from_ns(2_000 * SECOND));
-    accuracy(&core, &alone(AccuracyCase::TwoReservoir(Box::new(closed)))).expect("within the policy");
-    let failure = accuracy(&core, &alone(AccuracyCase::EvaluationIndependence));
-    assert!(
-        matches!(failure, Err(AccuracyFailure::Dependent { case: 0 })),
-        "{failure:?}"
-    );
-}
-
-#[test]
-fn a_domain_refusal_at_the_floor_still_counts_as_refused() {
-    let floor = NonZeroU64::new(INTERVAL_NS).expect("a floor");
-    let core = reference().with_floor(floor);
-    assert_eq!(verdict(&core, AccuracyCase::EvaluationIndependence), "pass");
-}
-
-#[test]
-fn an_independence_case_whose_core_evaluated_nothing_tested_nothing() {
-    let core = RefusesBeforeEvaluating { inner: reference() };
-    let closed = TwoReservoirs::closed()
-        .expect("a body")
-        .until(SimTime::from_ns(2_000 * SECOND));
-    accuracy(&core, &alone(AccuracyCase::TwoReservoir(Box::new(closed)))).expect("within the policy");
-    assert_eq!(
-        verdict(&core, AccuracyCase::EvaluationIndependence),
-        "nothing refused"
-    );
-}
-
-#[test]
-fn each_case_has_its_own_identity_in_the_policy() {
-    let digests: Vec<Digest> = (manufactured().into_iter())
-        .map(|case| alone(case).digest())
-        .collect();
-    for (index, digest) in digests.iter().enumerate() {
-        assert!(!digests[..index].contains(digest), "case {index}");
-    }
-    let closed = || {
-        TwoReservoirs::closed()
-            .expect("a body")
-            .until(SimTime::from_ns(2_000 * SECOND))
-    };
-    let plain = alone(AccuracyCase::TwoReservoir(Box::new(closed()))).digest();
-    assert_ne!(
-        plain,
-        alone(AccuracyCase::EvaluationIndependence).digest(),
-        "the identity it checks"
-    );
+    accuracy(&core, &alone(AccuracyCase::SelfSustainedOscillation)).expect("within tolerance");
 }

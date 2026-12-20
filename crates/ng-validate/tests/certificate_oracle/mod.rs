@@ -3,11 +3,18 @@ use ng_contract::*;
 use ng_record::{ConservationView, Curve, HistorySegment};
 use ng_validate::*;
 
-fn limits(quantity: QuantityId, absolute: f64, relative: f64, drift: f64) -> QuantityPolicy {
-    fn of<U: Substance>(quantity: QuantityId, absolute: f64, relative: f64, drift: f64) -> QuantityPolicy {
-        let measure = |value| Measure::<U>::new(value).expect("finite");
-        let ratio = Measure::<Dimensionless>::new(relative).expect("finite");
-        QuantityPolicy::new(quantity, measure(absolute), ratio, measure(drift)).expect("its own dimension")
+const SECOND: u64 = 1_000_000_000;
+const EXPONENT_BITS: u64 = 0x7ff << 52;
+const TWO_TO_MINUS_105: f64 = f64::from_bits((1023 - 105) << 52);
+const SMALLEST_FLOAT: f64 = f64::from_bits(1);
+
+fn m<U>(v: f64) -> Measure<U> {
+    Measure::new(v).unwrap()
+}
+
+fn limits(q: QuantityId, abs: f64, rel: f64, drift: f64) -> QuantityPolicy {
+    fn of<U: Substance>(q: QuantityId, abs: f64, rel: f64, drift: f64) -> QuantityPolicy {
+        QuantityPolicy::new(q, m::<U>(abs), m(rel), m::<U>(drift)).unwrap()
     }
     struct Build;
     impl Visit for Build {
@@ -16,28 +23,17 @@ fn limits(quantity: QuantityId, absolute: f64, relative: f64, drift: f64) -> Qua
             of::<Q>
         }
     }
-    let build = match quantity.book() {
-        Book::Of(Species::Energy) | Book::Energy => of::<Energy>,
-        Book::Of(species) => species.visit(Build),
-        Book::Element(_) => {
-            let measure = |value| Measure::<Atoms>::new(value).expect("finite");
-            let ratio = Measure::<Dimensionless>::new(relative).expect("finite");
-            return QuantityPolicy::element(quantity, measure(absolute), ratio, measure(drift))
-                .expect("atoms");
-        }
-        Book::Charge => {
-            let floor = Measure::<Charge>::new(absolute).expect("finite");
-            let ratio = Measure::<Dimensionless>::new(relative).expect("finite");
-            return QuantityPolicy::charge(quantity, floor, ratio).expect("charge");
-        }
-    };
-    build(quantity, absolute, relative, drift)
+    match q.book() {
+        Book::Of(Species::Energy) | Book::Energy => of::<Energy>(q, abs, rel, drift),
+        Book::Of(sp) => (sp.visit(Build))(q, abs, rel, drift),
+        Book::Element(_) => QuantityPolicy::element(q, m::<Atoms>(abs), m(rel), m::<Atoms>(drift)).unwrap(),
+        Book::Charge => QuantityPolicy::charge(q, m::<Charge>(abs), m(rel)).unwrap(),
+    }
 }
 
-fn edge_rate(quantity: QuantityId, settled: f64, settling: Option<f64>) -> EdgeRate {
-    fn of<U: Substance>(quantity: QuantityId, settled: f64, settling: Option<f64>) -> EdgeRate {
-        let rate = |value| Measure::<Rate<U>>::new(value).expect("finite");
-        EdgeRate::new(quantity, rate(settled), settling.map(rate)).expect("its own dimension")
+fn edge_rate(q: QuantityId, settled: f64, settling: Option<f64>) -> EdgeRate {
+    fn of<U: Substance>(q: QuantityId, s: f64, st: Option<f64>) -> EdgeRate {
+        EdgeRate::new(q, m::<Rate<U>>(s), st.map(m::<Rate<U>>)).unwrap()
     }
     struct Build;
     impl Visit for Build {
@@ -46,19 +42,15 @@ fn edge_rate(quantity: QuantityId, settled: f64, settling: Option<f64>) -> EdgeR
             of::<Q>
         }
     }
-    let build = match quantity.book() {
-        Book::Of(Species::Energy) | Book::Energy => of::<Energy>,
-        Book::Of(species) => species.visit(Build),
+    match q.book() {
+        Book::Of(Species::Energy) | Book::Energy => of::<Energy>(q, settled, settling),
+        Book::Of(sp) => (sp.visit(Build))(q, settled, settling),
         Book::Element(_) => {
-            let rate = |value| Measure::<Rate<Atoms>>::new(value).expect("finite");
-            return EdgeRate::element(quantity, rate(settled), settling.map(rate)).expect("atoms");
+            EdgeRate::element(q, m::<Rate<Atoms>>(settled), settling.map(m::<Rate<Atoms>>)).unwrap()
         }
-        Book::Charge => panic!("charge holds to its closure bound and has no rate between edges"),
-    };
-    build(quantity, settled, settling)
+        Book::Charge => panic!("no charge edge rate"),
+    }
 }
-
-const SECOND: u64 = 1_000_000_000;
 
 struct EdgeLedger {
     clock: Slot,
@@ -85,24 +77,20 @@ impl Ledger {
         basis: &ConservedBasis,
         window_ns: u64,
         coverage_ns: u64,
-        absolute: f64,
-        relative: f64,
+        abs: f64,
+        rel: f64,
         drift: f64,
     ) -> Self {
-        let quantities = (basis.ids())
-            .map(|quantity| limits(quantity, absolute, relative, drift))
-            .collect();
-        let window = NonZeroU64::new(window_ns).expect("positive");
-        let windows = SlidingWindows::new(window, coverage_ns).expect("a coverage");
-        let plain = |value| Compensated::of(&Measure::<Water>::new(value).expect("finite"));
+        let qs = basis.ids().map(|q| limits(q, abs, rel, drift)).collect();
+        let wins = SlidingWindows::new(NonZeroU64::new(window_ns).unwrap(), coverage_ns).unwrap();
+        let plain = |v| Compensated::of(&m::<Water>(v));
         Self {
-            policy: CertificatePolicy::new(basis, quantities, ExpectedDrift::Zero, windows)
-                .expect("a policy"),
+            policy: CertificatePolicy::new(basis, qs, ExpectedDrift::Zero, wins).unwrap(),
             basis: basis.digest(),
             window_ns,
             coverage_ns,
-            absolute: plain(absolute),
-            relative: Measure::<Dimensionless>::new(relative).expect("finite"),
+            absolute: plain(abs),
+            relative: m(rel),
             drift: plain(drift),
             per_update: 0,
             updates_a_step: vec![0; basis.combinations().len()],
@@ -115,26 +103,22 @@ impl Ledger {
         (settling_ns, length_ns, widest_ns): (u64, u64, u64),
         rates: &[(QuantityId, f64, Option<f64>)],
     ) -> Self {
-        let length = NonZeroU64::new(length_ns).expect("positive");
-        let windows = EdgeWindows::new(clock, settling_ns, length, widest_ns);
-        let typed = (rates.iter())
-            .map(|&(quantity, settled, settling)| edge_rate(quantity, settled, settling))
+        let wins = EdgeWindows::new(clock, settling_ns, NonZeroU64::new(length_ns).unwrap(), widest_ns);
+        let typed = rates.iter().map(|&(q, s, st)| edge_rate(q, s, st)).collect();
+        let plain = |v| Compensated::of(&m::<Rate<Water>>(v));
+        let rates = rates
+            .iter()
+            .map(|&(q, s, st)| (q, plain(s), st.map(plain)))
             .collect();
-        let policy = self.policy.between_edges(windows, typed).expect("a policy");
-        let plain = |value| Compensated::of(&Measure::<Rate<Water>>::new(value).expect("finite"));
-        let rates = (rates.iter())
-            .map(|&(quantity, settled, settling)| (quantity, plain(settled), settling.map(plain)))
-            .collect();
-        let edges = Some(EdgeLedger {
-            clock,
-            settling_ns,
-            length_ns,
-            widest_ns,
-            rates,
-        });
         Self {
-            policy,
-            edges,
+            policy: self.policy.between_edges(wins, typed).unwrap(),
+            edges: Some(EdgeLedger {
+                clock,
+                settling_ns,
+                length_ns,
+                widest_ns,
+                rates,
+            }),
             ..self
         }
     }
@@ -142,564 +126,524 @@ impl Ledger {
         self.policy.digest()
     }
     pub fn admit_row_rounding(&mut self, body: &CompiledBody, per_update: u64) {
-        let combinations = body.conserved_basis().combinations();
-        let column_terms = || body.columns().iter().flat_map(|column| column.terms());
-        let updates = |combination: &Combination| {
-            let member = |row: &RowId| combination.terms().iter().any(|(held, _)| held == row);
-            column_terms().filter(|(row, _)| member(row)).count() as u64
-        };
-        self.updates_a_step = combinations.iter().map(updates).collect();
+        self.updates_a_step = body
+            .conserved_basis()
+            .combinations()
+            .iter()
+            .map(|comb| {
+                body.columns()
+                    .iter()
+                    .flat_map(|c| c.terms())
+                    .filter(|(r, _)| comb.terms().iter().any(|(h, _)| h == r))
+                    .count() as u64
+            })
+            .collect();
         self.per_update = per_update;
     }
 }
 
-const EXPONENT_BITS: u64 = 0x7ff << 52;
-const TWO_TO_MINUS_105: f64 = f64::from_bits((1023 - 105) << 52);
-const SMALLEST_FLOAT: f64 = f64::from_bits(1);
-
 fn last_place(total: Compensated) -> Compensated {
     let larger = f64::from_bits(total.bits()[0]);
-    let place = if larger.is_finite() {
-        let power = f64::from_bits(larger.to_bits() & EXPONENT_BITS);
-        let scaled = power * TWO_TO_MINUS_105;
-        if scaled > 0.0 { scaled } else { SMALLEST_FLOAT }
+    let pl = if larger.is_finite() {
+        let sc = f64::from_bits(larger.to_bits() & EXPONENT_BITS) * TWO_TO_MINUS_105;
+        if sc > 0.0 { sc } else { SMALLEST_FLOAT }
     } else {
         0.0
     };
-    Compensated::of(&Measure::<Dimensionless>::new(place).expect("finite"))
+    Compensated::of(&m::<Dimensionless>(pl))
 }
 
 #[derive(Debug, PartialEq)]
-struct Worst {
-    quantity: QuantityId,
-    closure: [u64; 2],
-    closure_window: Interval,
-    closure_last_places: u64,
-    closure_place: [u64; 2],
-    drift: [u64; 2],
-    drift_window: Interval,
-}
-
+struct Worst(QuantityId, [u64; 2], Interval, u64, [u64; 2], [u64; 2], Interval);
 #[derive(Debug, PartialEq)]
-struct Most {
-    route: HeldRoute,
-    inflow: [u64; 2],
-    inflow_window: Interval,
-    outflow: [u64; 2],
-    outflow_window: Interval,
-}
-
+struct Most(HeldRoute, [u64; 2], Interval, [u64; 2], Interval);
 #[derive(Debug, PartialEq)]
-struct Failed {
-    check: CertificateCheck,
-    quantity: Option<QuantityId>,
-    window: Option<Interval>,
-    residual: [u64; 2],
-    allowance: Option<[u64; 2]>,
-}
-
+struct Failed(
+    CertificateCheck,
+    Option<QuantityId>,
+    Option<Interval>,
+    [u64; 2],
+    Option<[u64; 2]>,
+);
 #[derive(Debug, PartialEq)]
-struct Rhythmic {
-    clock: Slot,
-    settling_ns: u64,
-    length_ns: u64,
-    widest_ns: u64,
-    judged: u64,
-    results: Vec<(QuantityId, [u64; 2], [u64; 2], Interval)>,
-    widest: Interval,
-    last_close: Option<SimTime>,
+struct Rhythmic(
+    Slot,
+    u64,
+    u64,
+    u64,
+    u64,
+    Vec<(QuantityId, [u64; 2], [u64; 2], Interval)>,
+    Interval,
+    Option<SimTime>,
+);
+type Walked = (Vec<Worst>, Vec<Most>, u64, Option<Rhythmic>);
+
+fn failed(c: CertificateCheck) -> Failed {
+    Failed(c, None, None, Compensated::ZERO.bits(), None)
 }
 
 pub fn certified(view: &ConservationView<'_>, ledger: &Ledger) -> Result<Certificate, CertificateFailure> {
     let walked = certify(view, &ledger.policy);
-    let seen = walked.as_ref().map(|certificate| {
-        assert_eq!(certificate.seal(), view.seal());
-        assert_eq!(certificate.basis(), ledger.basis);
-        assert_eq!(certificate.policy(), ledger.digest());
-        assert_eq!(Some(certificate.span()), view.span());
-        assert_eq!(certificate.coverage(), view.basis().coverage());
-        let worst = (certificate.results().iter()).map(|result| Worst {
-            quantity: result.quantity(),
-            closure: result.worst_closure().bits(),
-            closure_window: result.closure_window(),
-            closure_last_places: result.closure_last_places(),
-            closure_place: result.closure_place().bits(),
-            drift: result.worst_drift().bits(),
-            drift_window: result.drift_window(),
-        });
-        let most = (certificate.support().iter()).map(|support| Most {
-            route: support.route(),
-            inflow: support.most_inflow().bits(),
-            inflow_window: support.inflow_window(),
-            outflow: support.most_outflow().bits(),
-            outflow_window: support.outflow_window(),
-        });
-        let rhythm = certificate.rhythm().map(|rhythm| {
-            let windows = rhythm.windows();
-            let results = (rhythm.results().iter()).map(|result| {
-                let (change, allowance) = (result.change().bits(), result.allowance().bits());
-                (result.quantity(), change, allowance, result.window())
+    let seen = walked
+        .as_ref()
+        .map(|c| {
+            assert_eq!(
+                (c.seal(), c.basis(), c.policy(), Some(c.span()), c.coverage()),
+                (
+                    view.seal(),
+                    ledger.basis,
+                    ledger.digest(),
+                    view.span(),
+                    view.basis().coverage()
+                )
+            );
+            let worst = c
+                .results()
+                .iter()
+                .map(|r| {
+                    Worst(
+                        r.quantity(),
+                        r.worst_closure().bits(),
+                        r.closure_window(),
+                        r.closure_last_places(),
+                        r.closure_place().bits(),
+                        r.worst_drift().bits(),
+                        r.drift_window(),
+                    )
+                })
+                .collect();
+            let most = c
+                .support()
+                .iter()
+                .map(|s| {
+                    Most(
+                        s.route(),
+                        s.most_inflow().bits(),
+                        s.inflow_window(),
+                        s.most_outflow().bits(),
+                        s.outflow_window(),
+                    )
+                })
+                .collect();
+            let rhythm = c.rhythm().map(|rh| {
+                let w = rh.windows();
+                let res = rh
+                    .results()
+                    .iter()
+                    .map(|r| (r.quantity(), r.change().bits(), r.allowance().bits(), r.window()))
+                    .collect();
+                Rhythmic(
+                    w.clock(),
+                    w.settling_ns(),
+                    w.length_ns().get(),
+                    w.widest_ns(),
+                    rh.judged(),
+                    res,
+                    rh.widest(),
+                    rh.last_close(),
+                )
             });
-            Rhythmic {
-                clock: windows.clock(),
-                settling_ns: windows.settling_ns(),
-                length_ns: windows.length_ns().get(),
-                widest_ns: windows.widest_ns(),
-                judged: rhythm.judged(),
-                results: results.collect(),
-                widest: rhythm.widest(),
-                last_close: rhythm.last_close(),
-            }
+            (worst, most, c.pieces(), rhythm)
+        })
+        .map_err(|f| {
+            Failed(
+                f.check(),
+                f.quantity(),
+                f.window(),
+                f.residual().bits(),
+                f.allowance().map(|a| a.bits()),
+            )
         });
-        (worst.collect(), most.collect(), certificate.pieces(), rhythm)
-    });
-    let seen = seen.map_err(|failure| Failed {
-        check: failure.check(),
-        quantity: failure.quantity(),
-        window: failure.window(),
-        residual: failure.residual().bits(),
-        allowance: failure.allowance().map(|allowance| allowance.bits()),
-    });
-    assert_eq!(
-        seen,
-        in_time_order(view, ledger),
-        "newest first, then in time order"
-    );
+    assert_eq!(seen, in_time_order(view, ledger));
     walked
 }
 
-fn failed(check: CertificateCheck) -> Failed {
-    Failed {
-        check,
-        quantity: None,
-        window: None,
-        residual: Compensated::ZERO.bits(),
-        allowance: None,
-    }
-}
-
-fn window_starts(segments: &[HistorySegment], first: u64, last: u64, length: u64) -> Vec<u64> {
-    let mut boundaries = vec![first];
-    boundaries.extend(
-        segments
-            .iter()
-            .map(|segment| segment.interval().end().nanoseconds()),
-    );
-    let (mut direct, mut shifted) = (0, 0);
-    let mut starts: Vec<u64> = Vec::with_capacity(boundaries.len());
+fn window_starts(segments: &[HistorySegment], first: u64, last: u64, len: u64) -> Vec<u64> {
+    let mut bounds = vec![first];
+    bounds.extend(segments.iter().map(|s| s.interval().end().nanoseconds()));
+    let (mut dir, mut sh, mut starts) = (0, 0, Vec::with_capacity(bounds.len()));
     loop {
-        let plain = boundaries.get(direct).copied();
-        let moved = (boundaries.get(shifted)).map(|boundary| boundary.saturating_sub(length));
-        let next = match (plain, moved) {
-            (Some(plain), Some(moved)) if plain <= moved => {
-                direct += 1;
-                plain
+        let (pl, mv) = (
+            bounds.get(dir).copied(),
+            bounds.get(sh).map(|b| b.saturating_sub(len)),
+        );
+        let nx = match (pl, mv) {
+            (Some(p), Some(m)) if p <= m => {
+                dir += 1;
+                p
             }
-            (_, Some(moved)) => {
-                shifted += 1;
-                moved
+            (_, Some(m)) => {
+                sh += 1;
+                m
             }
-            (Some(plain), None) => {
-                direct += 1;
-                plain
+            (Some(p), None) => {
+                dir += 1;
+                p
             }
             (None, None) => break,
         };
-        if (first..=last).contains(&next) && starts.last() != Some(&next) {
-            starts.push(next);
+        if (first..=last).contains(&nx) && starts.last() != Some(&nx) {
+            starts.push(nx);
         }
     }
     starts
 }
 
-fn differences(
+fn diffs(
     later: &Curve<'_>,
     late: Interval,
     earlier: &Curve<'_>,
     early: Interval,
 ) -> Option<Vec<Compensated>> {
-    let (later, earlier) = (later.on(late)?, earlier.on(early)?);
     Some(
         later
+            .on(late)?
             .iter()
-            .zip(&earlier)
-            .map(|(later, earlier)| later.minus(*earlier))
+            .zip(earlier.on(early)?)
+            .map(|(l, e)| l.minus(e))
             .collect(),
     )
 }
 
-type Walked = (Vec<Worst>, Vec<Most>, u64, Option<Rhythmic>);
-
-/// Every window between edges, found by scanning forward from each opening for its close, then judged in order of
-/// close and opening; every stretch with no edge, the tail from the last close.
 fn between_edges(
-    segments: &[HistorySegment],
+    segs: &[HistorySegment],
     span: Interval,
     edges: &EdgeLedger,
     rhythm: RhythmId,
 ) -> Result<Rhythmic, Failed> {
-    let at = SimTime::from_ns;
-    let start = span.start().nanoseconds();
-    let marks: Vec<(u64, Vec<Compensated>)> = (segments.iter())
-        .filter(|segment| segment.ends_on_edge(rhythm))
-        .map(|segment| {
-            let interval = segment.interval();
-            let values = (edges.rates.iter())
-                .map(|&(quantity, _, _)| segment.inventory(quantity).on(interval).expect("its own")[1])
-                .collect();
-            (interval.end().nanoseconds(), values)
+    let (at, start) = (SimTime::from_ns, span.start().nanoseconds());
+    let marks: Vec<(u64, Vec<Compensated>)> = segs
+        .iter()
+        .filter(|s| s.ends_on_edge(rhythm))
+        .map(|s| {
+            let iv = s.interval();
+            (
+                iv.end().nanoseconds(),
+                edges
+                    .rates
+                    .iter()
+                    .map(|&(q, _, _)| s.inventory(q).on(iv).unwrap()[1])
+                    .collect(),
+            )
         })
         .collect();
-    let early = edges.rates.iter().any(|(_, _, settling)| settling.is_some());
-    let mut windows = Vec::new();
-    for (open, &(opened, _)) in marks.iter().enumerate() {
-        if opened - start < edges.settling_ns && !early {
-            continue;
+    let early = edges.rates.iter().any(|(_, _, st)| st.is_some());
+    let mut wins = Vec::new();
+    for (op, &(opened, _)) in marks.iter().enumerate() {
+        if opened - start >= edges.settling_ns || early {
+            wins.extend(
+                (op + 1..marks.len())
+                    .find(|&cl| marks[cl].0 - opened >= edges.length_ns)
+                    .map(|cl| (cl, op)),
+            );
         }
-        let close = (open + 1..marks.len()).find(|&close| marks[close].0 - opened >= edges.length_ns);
-        windows.extend(close.map(|close| (close, open)));
     }
-    windows.sort_unstable();
-    let allowed = |per_second: Compensated, ns: u64| {
-        let whole = i64::try_from(ns / SECOND).expect("seconds");
-        let part = Compensated::between(Compensated::ZERO, per_second, ns % SECOND, SECOND);
-        per_second.scaled(whole).plus(part)
+    wins.sort_unstable();
+    let allowed = |ps: Compensated, ns: u64| {
+        ps.scaled(i64::try_from(ns / SECOND).unwrap())
+            .plus(Compensated::between(Compensated::ZERO, ps, ns % SECOND, SECOND))
     };
-    let mut drifted = None;
-    let mut worst: Vec<Option<(Compensated, Compensated, Interval)>> = vec![None; edges.rates.len()];
-    for &(close, open) in &windows {
-        let ((opened, before), (closed, after)) = (&marks[open], &marks[close]);
-        let window = Interval::new(at(*opened), at(*closed)).expect("a later edge");
+    let (mut drifted, mut worst) = (None, vec![None; edges.rates.len()]);
+    for &(cl, op) in &wins {
+        let ((opened, b4), (closed, aft)) = (&marks[op], &marks[cl]);
+        let win = Interval::new(at(*opened), at(*closed)).unwrap();
         let settled = opened - start >= edges.settling_ns;
-        for (index, &(quantity, rate, settling)) in edges.rates.iter().enumerate() {
-            let per_second = if settled {
-                rate
-            } else {
-                settling.expect("every rate states one")
-            };
-            let allowance = allowed(per_second, closed - opened);
-            let change = after[index].minus(before[index]).abs();
-            if !change.at_most(allowance) && drifted.is_none() {
-                drifted = Some(Failed {
-                    check: CertificateCheck::EdgeDrift,
-                    quantity: Some(quantity),
-                    window: Some(window),
-                    residual: change.bits(),
-                    allowance: Some(allowance.bits()),
-                });
+        for (i, &(q, rate, st)) in edges.rates.iter().enumerate() {
+            let allow = allowed(if settled { rate } else { st.unwrap() }, closed - opened);
+            let ch = aft[i].minus(b4[i]).abs();
+            if !ch.at_most(allow) && drifted.is_none() {
+                drifted = Some(Failed(
+                    CertificateCheck::EdgeDrift,
+                    Some(q),
+                    Some(win),
+                    ch.bits(),
+                    Some(allow.bits()),
+                ));
             }
-            let held = worst[index].get_or_insert((change, allowance, window));
-            if !change.minus(allowance).at_most(held.0.minus(held.1)) {
-                *held = (change, allowance, window);
+            let h = worst[i].get_or_insert((ch, allow, win));
+            if !ch.minus(allow).at_most(h.0.minus(h.1)) {
+                *h = (ch, allow, win);
             }
         }
     }
-    let last_close = windows.last().map(|&(close, _)| marks[close].0);
-    let ends = (marks.iter().map(|&(edge, _)| edge)).chain([span.end().nanoseconds()]);
-    let starts = [start].into_iter().chain(marks.iter().map(|&(edge, _)| edge));
-    let mut stretches: Vec<(u64, u64)> = starts.zip(ends).collect();
-    stretches.pop();
-    stretches.push((last_close.unwrap_or(start), span.end().nanoseconds()));
-    let stretches: Vec<Interval> = (stretches.into_iter())
-        .filter_map(|(from, to)| Interval::new(at(from), at(to)))
+    let last_cl = wins.last().map(|&(cl, _)| marks[cl].0);
+    let mut stretches: Vec<(u64, u64)> = [start]
+        .into_iter()
+        .chain(marks.iter().map(|&(e, _)| e))
+        .zip(marks.iter().map(|&(e, _)| e).chain([span.end().nanoseconds()]))
         .collect();
-    if let Some(&stopped) = (stretches.iter()).find(|stretch| stretch.length_ns() > edges.widest_ns) {
-        return Err(Failed {
-            check: CertificateCheck::RhythmStopped,
-            quantity: None,
-            window: Some(stopped),
-            residual: Compensated::ZERO.bits(),
-            allowance: None,
-        });
+    stretches.pop();
+    stretches.push((last_cl.unwrap_or(start), span.end().nanoseconds()));
+    let stretches: Vec<Interval> = stretches
+        .into_iter()
+        .filter_map(|(f, t)| Interval::new(at(f), at(t)))
+        .collect();
+    if let Some(&st) = stretches.iter().find(|s| s.length_ns() > edges.widest_ns) {
+        return Err(Failed(
+            CertificateCheck::RhythmStopped,
+            None,
+            Some(st),
+            Compensated::ZERO.bits(),
+            None,
+        ));
     }
-    if let Some(failure) = drifted {
-        return Err(failure);
+    if let Some(f) = drifted {
+        return Err(f);
     }
     let widest = stretches
         .iter()
-        .fold(None, |held: Option<Interval>, &stretch| match held {
-            Some(held) if stretch.length_ns() <= held.length_ns() => Some(held),
-            _ => Some(stretch),
-        });
-    let results = (edges.rates.iter().zip(worst))
-        .filter_map(|(&(quantity, _, _), held)| {
-            let (change, allowance, window) = held?;
-            Some((quantity, change.bits(), allowance.bits(), window))
+        .fold(None, |h: Option<Interval>, &s| match h {
+            Some(h) if s.length_ns() <= h.length_ns() => Some(h),
+            _ => Some(s),
         })
+        .ok_or_else(|| failed(CertificateCheck::Coverage))?;
+    let res = edges
+        .rates
+        .iter()
+        .zip(worst)
+        .filter_map(|(&(q, _, _), h)| h.map(|(c, a, w)| (q, c.bits(), a.bits(), w)))
         .collect();
-    Ok(Rhythmic {
-        clock: edges.clock,
-        settling_ns: edges.settling_ns,
-        length_ns: edges.length_ns,
-        widest_ns: edges.widest_ns,
-        judged: windows.len() as u64,
-        results,
-        widest: widest.ok_or_else(|| failed(CertificateCheck::Coverage))?,
-        last_close: last_close.map(at),
-    })
+    Ok(Rhythmic(
+        edges.clock,
+        edges.settling_ns,
+        edges.length_ns,
+        edges.widest_ns,
+        wins.len() as u64,
+        res,
+        widest,
+        last_cl.map(at),
+    ))
 }
 
 #[derive(Clone)]
-struct Held {
-    closure: Compensated,
-    closure_window: Interval,
-    last_places: u64,
-    place: Compensated,
-    drift: Compensated,
-    drift_window: Interval,
-}
+struct Held(Compensated, Interval, u64, Compensated, Compensated, Interval);
 
 fn in_time_order(view: &ConservationView<'_>, ledger: &Ledger) -> Result<Walked, Failed> {
-    let coverage = || failed(CertificateCheck::Coverage);
+    let cov = || failed(CertificateCheck::Coverage);
     if ledger.basis != view.basis().digest() {
-        return Err(coverage());
+        return Err(cov());
     }
     let rhythm = match &ledger.edges {
-        Some(edges) => {
-            let declared = view.rhythms().find(|&(_, phase)| phase == edges.clock);
-            let undeclared = || failed(CertificateCheck::UndeclaredRhythm);
-            Some((edges, declared.ok_or_else(undeclared)?.0))
-        }
+        Some(e) => Some((
+            e,
+            view.rhythms()
+                .find(|&(_, p)| p == e.clock)
+                .ok_or_else(|| failed(CertificateCheck::UndeclaredRhythm))?
+                .0,
+        )),
         None => None,
     };
-    let span = view.span().ok_or_else(coverage)?;
+    let span = view.span().ok_or_else(cov)?;
     if span.length_ns() < ledger.coverage_ns {
-        return Err(coverage());
+        return Err(cov());
     }
-    let length = ledger.window_ns;
-    let mut segments = (view.newest_first().collect::<Result<Vec<_>, _>>())
-        .map_err(|error| failed(CertificateCheck::History(error)))?;
-    segments.reverse();
+    let len = ledger.window_ns;
+    let mut segs = view
+        .newest_first()
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| failed(CertificateCheck::History(e)))?;
+    segs.reverse();
     let first = span.start().nanoseconds();
-    let last = if ledger.coverage_ns == length {
+    let last = if ledger.coverage_ns == len {
         first
     } else {
-        span.end().nanoseconds() - length
+        span.end().nanoseconds() - len
     };
-    let starts = window_starts(&segments, first, last, length);
-    let quantities: Vec<QuantityId> = view.basis().ids().collect();
+    let starts = window_starts(&segs, first, last, len);
+    let qs: Vec<QuantityId> = view.basis().ids().collect();
     let routes = view.basis().coverage().held_routes();
-    let mut worst: Vec<Option<Held>> = vec![None; quantities.len()];
-    let mut most: Vec<Option<(Compensated, Interval, Compensated, Interval)>> = vec![None; routes.len()];
-    let mut drifted: Option<Failed> = None;
-    let (mut trail, mut lead) = (0, 0);
-    let mut pieces = 0;
-    let stretches: Vec<&[u64]> = match starts.len() {
-        1 => vec![&starts[..]],
-        _ => starts.windows(2).collect(),
+    let (mut worst, mut most) = (vec![None::<Held>; qs.len()], vec![None; routes.len()]);
+    let (mut drifted, mut trail, mut lead, mut pieces) = (None, 0, 0, 0);
+    let stretches: Vec<&[u64]> = if starts.len() == 1 {
+        vec![&starts[..]]
+    } else {
+        starts.windows(2).collect()
     };
     for pair in stretches {
-        let (trailing, leading, pieces_of, steps) = match *pair {
-            [from, to] => {
-                let early =
-                    Interval::new(SimTime::from_ns(from), SimTime::from_ns(to)).ok_or_else(coverage)?;
-                let late = Interval::new(SimTime::from_ns(from + length), SimTime::from_ns(to + length))
-                    .ok_or_else(coverage)?;
-                while segments[trail].interval().end() <= early.start() {
+        let (tr, ld, pcs, steps) = match *pair {
+            [f, t] => {
+                let early = Interval::new(SimTime::from_ns(f), SimTime::from_ns(t)).ok_or_else(cov)?;
+                let late =
+                    Interval::new(SimTime::from_ns(f + len), SimTime::from_ns(t + len)).ok_or_else(cov)?;
+                while segs[trail].interval().end() <= early.start() {
                     trail += 1;
                 }
-                while segments[lead].interval().end() <= late.start() {
+                while segs[lead].interval().end() <= late.start() {
                     lead += 1;
                 }
-                let steps = (lead - trail + 1) as u64;
-                (&segments[trail], &segments[lead], Some((early, late)), steps)
+                (
+                    &segs[trail],
+                    &segs[lead],
+                    Some((early, late)),
+                    (lead - trail + 1) as u64,
+                )
             }
             _ => {
-                let end = SimTime::from_ns(first + length);
-                let leading = segments
+                let end = SimTime::from_ns(first + len);
+                let l = segs
                     .iter()
-                    .position(|segment| segment.interval().end() >= end);
-                let leading = leading.ok_or_else(coverage)?;
-                (&segments[0], &segments[leading], None, leading as u64 + 1)
+                    .position(|s| s.interval().end() >= end)
+                    .ok_or_else(cov)?;
+                (&segs[0], &segs[l], None, l as u64 + 1)
             }
         };
-        let closing = |later: &Curve<'_>| match pieces_of {
-            Some((_, late)) => later.on(late),
-            None => {
-                let end = SimTime::from_ns(first + length);
-                let end = later.on(Interval::new(leading.interval().start(), end)?)?;
-                Some(vec![*end.last()?])
-            }
+        let closing = |later: &Curve<'_>| match pcs {
+            Some((_, lt)) => later.on(lt),
+            None => Some(vec![
+                *later
+                    .on(Interval::new(
+                        ld.interval().start(),
+                        SimTime::from_ns(first + len),
+                    )?)?
+                    .last()?,
+            ]),
         };
-        let differences = |later: &Curve<'_>, earlier: &Curve<'_>| match pieces_of {
-            Some((early, late)) => differences(later, late, earlier, early),
+        let diff_c = |later: &Curve<'_>, earlier: &Curve<'_>| match pcs {
+            Some((er, lt)) => diffs(later, lt, earlier, er),
             None => {
-                let end = SimTime::from_ns(first + length);
-                let end = later.on(Interval::new(leading.interval().start(), end)?)?;
-                let start = earlier.on(trailing.interval())?;
-                Some(vec![end.last()?.minus(*start.first()?)])
+                let end = later.on(Interval::new(
+                    ld.interval().start(),
+                    SimTime::from_ns(first + len),
+                )?)?;
+                Some(vec![end.last()?.minus(*earlier.on(tr.interval())?.first()?)])
             }
         };
         pieces += 1;
-        for (index, &start) in pair.iter().enumerate() {
-            let window = Interval::new(SimTime::from_ns(start), SimTime::from_ns(start + length))
-                .ok_or_else(coverage)?;
-            for ((&quantity, held), updates) in quantities.iter().zip(&mut worst).zip(&ledger.updates_a_step)
-            {
-                let pick = |curve: fn(&HistorySegment, QuantityId) -> Curve<'_>| {
-                    differences(&curve(leading, quantity), &curve(trailing, quantity))
-                };
-                let change = pick(HistorySegment::inventory).ok_or_else(coverage)?;
-                let inflow = pick(HistorySegment::inflow).ok_or_else(coverage)?;
-                let outflow = pick(HistorySegment::outflow).ok_or_else(coverage)?;
-                let closing = closing(&leading.inventory(quantity)).ok_or_else(coverage)?;
-                let last_places = [*updates, steps]
+        for (idx, &st) in pair.iter().enumerate() {
+            let win = Interval::new(SimTime::from_ns(st), SimTime::from_ns(st + len)).ok_or_else(cov)?;
+            for ((&q, held), &upd) in qs.iter().zip(&mut worst).zip(&ledger.updates_a_step) {
+                let pick = |f: fn(&HistorySegment, QuantityId) -> Curve<'_>| diff_c(&f(ld, q), &f(tr, q));
+                let (ch, inf, outf) = (
+                    pick(HistorySegment::inventory).ok_or_else(cov)?,
+                    pick(HistorySegment::inflow).ok_or_else(cov)?,
+                    pick(HistorySegment::outflow).ok_or_else(cov)?,
+                );
+                let cls_v = closing(&ld.inventory(q)).ok_or_else(cov)?;
+                let lps = [upd, steps]
                     .into_iter()
                     .try_fold(ledger.per_update, u64::checked_mul)
                     .unwrap_or(u64::MAX);
-                let rounding = i64::try_from(last_places).unwrap_or(i64::MAX);
-                let closure = change[index].minus(inflow[index].minus(outflow[index])).abs();
-                let gross = inflow[index].plus(outflow[index]);
-                let place = last_place(closing[index]);
-                let allowed =
-                    (ledger.absolute.plus(gross.times(&ledger.relative))).plus(place.scaled(rounding));
-                if !closure.at_most(allowed) {
-                    return Err(Failed {
-                        check: CertificateCheck::Closure,
-                        quantity: Some(quantity),
-                        window: Some(window),
-                        residual: closure.bits(),
-                        allowance: None,
-                    });
+                let closure = ch[idx].minus(inf[idx].minus(outf[idx])).abs();
+                let pl = last_place(cls_v[idx]);
+                let allow = ledger
+                    .absolute
+                    .plus(inf[idx].plus(outf[idx]).times(&ledger.relative))
+                    .plus(pl.scaled(i64::try_from(lps).unwrap_or(i64::MAX)));
+                if !closure.at_most(allow) {
+                    return Err(Failed(
+                        CertificateCheck::Closure,
+                        Some(q),
+                        Some(win),
+                        closure.bits(),
+                        None,
+                    ));
                 }
-                let drift = change[index].abs();
-                let bound = match quantity.book() {
-                    Book::Charge => allowed,
-                    Book::Of(_) | Book::Element(_) | Book::Energy => ledger.drift,
+                let drift = ch[idx].abs();
+                let bnd = if matches!(q.book(), Book::Charge) {
+                    allow
+                } else {
+                    ledger.drift
                 };
-                if !drift.at_most(bound) && drifted.is_none() {
-                    drifted = Some(Failed {
-                        check: CertificateCheck::Drift,
-                        quantity: Some(quantity),
-                        window: Some(window),
-                        residual: drift.bits(),
-                        allowance: None,
-                    });
+                if !drift.at_most(bnd) && drifted.is_none() {
+                    drifted = Some(Failed(
+                        CertificateCheck::Drift,
+                        Some(q),
+                        Some(win),
+                        drift.bits(),
+                        None,
+                    ));
                 }
-                let held = held.get_or_insert(Held {
-                    closure,
-                    closure_window: window,
-                    last_places,
-                    place,
-                    drift,
-                    drift_window: window,
-                });
-                if !closure.at_most(held.closure) {
-                    (held.closure, held.closure_window) = (closure, window);
-                    (held.last_places, held.place) = (last_places, place);
+                let h = held.get_or_insert(Held(closure, win, lps, pl, drift, win));
+                if !closure.at_most(h.0) {
+                    (h.0, h.1, h.2, h.3) = (closure, win, lps, pl);
                 }
-                if !drift.at_most(held.drift) {
-                    (held.drift, held.drift_window) = (drift, window);
+                if !drift.at_most(h.4) {
+                    (h.4, h.5) = (drift, win);
                 }
             }
         }
-        for (route, held) in routes.iter().zip(&mut most) {
-            let ((forward, reverse), (forward_before, reverse_before)) = (
-                leading.exchange(route.column()),
-                trailing.exchange(route.column()),
+        for (rt, held) in routes.iter().zip(&mut most) {
+            let ((fw, rv), (fw0, rv0)) = (ld.exchange(rt.column()), tr.exchange(rt.column()));
+            let (fw, rv) = (
+                diff_c(&fw, &fw0).ok_or_else(cov)?,
+                diff_c(&rv, &rv0).ok_or_else(cov)?,
             );
-            let forward = differences(&forward, &forward_before).ok_or_else(coverage)?;
-            let reverse = differences(&reverse, &reverse_before).ok_or_else(coverage)?;
-            let (inflow, outflow) = match route.forward() {
-                BoundaryDirection::IntoBody => (forward, reverse),
-                BoundaryDirection::OutOfBody => (reverse, forward),
+            let (inf, outf) = match rt.forward() {
+                BoundaryDirection::IntoBody => (fw, rv),
+                BoundaryDirection::OutOfBody => (rv, fw),
             };
-            for (index, &start) in pair.iter().enumerate() {
-                let window = Interval::new(SimTime::from_ns(start), SimTime::from_ns(start + length))
-                    .ok_or_else(coverage)?;
-                let (into, out_of) = (inflow[index], outflow[index]);
-                let (most_in, in_window, most_out, out_window) =
-                    held.get_or_insert((into, window, out_of, window));
-                if !into.at_most(*most_in) {
-                    (*most_in, *in_window) = (into, window);
+            for (idx, &st) in pair.iter().enumerate() {
+                let win = Interval::new(SimTime::from_ns(st), SimTime::from_ns(st + len)).ok_or_else(cov)?;
+                let (into, out_of) = (inf[idx], outf[idx]);
+                let (mi, iw, mo, ow) = held.get_or_insert((into, win, out_of, win));
+                if !into.at_most(*mi) {
+                    (*mi, *iw) = (into, win);
                 }
-                if !out_of.at_most(*most_out) {
-                    (*most_out, *out_window) = (out_of, window);
+                if !out_of.at_most(*mo) {
+                    (*mo, *ow) = (out_of, win);
                 }
             }
         }
     }
-    if let Some(failure) = drifted {
-        return Err(failure);
+    if let Some(f) = drifted {
+        return Err(f);
     }
-    let results = (quantities.iter().zip(worst))
-        .map(|(&quantity, held)| {
-            let held = held?;
-            Some(Worst {
-                quantity,
-                closure: held.closure.bits(),
-                closure_window: held.closure_window,
-                closure_last_places: held.last_places,
-                closure_place: held.place.bits(),
-                drift: held.drift.bits(),
-                drift_window: held.drift_window,
-            })
-        })
+    let res = qs
+        .iter()
+        .zip(worst)
+        .map(|(&q, h)| h.map(|h| Worst(q, h.0.bits(), h.1, h.2, h.3.bits(), h.4.bits(), h.5)))
         .collect::<Option<Vec<_>>>()
-        .ok_or_else(coverage)?;
-    let support = (routes.iter().zip(most))
-        .map(|(&route, held)| {
-            let (inflow, inflow_window, outflow, outflow_window) = held?;
-            Some(Most {
-                route,
-                inflow: inflow.bits(),
-                inflow_window,
-                outflow: outflow.bits(),
-                outflow_window,
-            })
-        })
+        .ok_or_else(cov)?;
+    let sup = routes
+        .iter()
+        .zip(most)
+        .map(|(&rt, h)| h.map(|(i, iw, o, ow)| Most(rt, i.bits(), iw, o.bits(), ow)))
         .collect::<Option<Vec<_>>>()
-        .ok_or_else(coverage)?;
-    let rhythm = (rhythm.map(|(edges, rhythm)| between_edges(&segments, span, edges, rhythm))).transpose()?;
-    Ok((results, support, pieces, rhythm))
+        .ok_or_else(cov)?;
+    let rh = rhythm
+        .map(|(e, r)| between_edges(&segs, span, e, r))
+        .transpose()?;
+    Ok((res, sup, pieces, rh))
 }
 
 #[test]
 fn the_forward_oracle_accepts_the_same_row_rounding_as_certify() {
-    let end = SimTime::from_ns(6 * 3_600 * 1_000_000_000);
-    let start = [600.0, 424.0].map(|amount| Measure::new(amount).expect("a start"));
-    let case = TwoReservoirs::delivering(start, Vec::new())
-        .expect("a body")
+    let end = SimTime::from_ns(6 * 3_600 * SECOND);
+    let case = TwoReservoirs::delivering([600.0, 424.0].map(m), Vec::new())
+        .unwrap()
         .until(end);
     let (store, core) = (MemoryStore::default(), ng_solver::Core::new(100_000_000));
-    let session = case.admit(&core, &store).expect("admitted");
-    let Ok(session) = run_until(session, case.end()) else {
-        panic!("the run faulted");
-    };
-    let view = session.conservation();
-    let span = end.nanoseconds();
+    let s = run_until(case.admit(&core, &store).unwrap(), case.end()).unwrap_or_else(|_| panic!());
+    let (view, span) = (s.conservation(), end.nanoseconds());
     let mut ledger = Ledger::sliding(view.basis(), span / 2, span, 0.0, 1e-12, 1e9);
-    ledger.policy = ledger
-        .policy
-        .admitting_row_rounding(case.body(), 7)
-        .expect("a policy");
+    ledger.policy = ledger.policy.admitting_row_rounding(case.body(), 7).unwrap();
     ledger.admit_row_rounding(case.body(), 7);
-    let passed = certify(&view, &ledger.policy).expect("within seven last places per row update");
-    assert_eq!(passed.results()[0].closure_last_places(), 2_268_021);
-    let oracle = in_time_order(&view, &ledger)
-        .map(|_| ())
-        .map_err(|failure| failure.check);
-    assert_eq!(oracle, Ok(()), "the forward oracle must accept the same policy");
+    assert_eq!(
+        certify(&view, &ledger.policy).unwrap().results()[0].closure_last_places(),
+        2_268_021
+    );
+    assert_eq!(in_time_order(&view, &ledger).map(|_| ()).map_err(|f| f.0), Ok(()));
 }
 
 #[test]
 fn the_forward_oracle_refuses_a_clock_the_body_declares_no_rhythm_of_before_any_step_as_certify_does() {
-    let start = [600.0, 424.0].map(|amount| Measure::new(amount).expect("a start"));
-    let case = TwoReservoirs::delivering(start, Vec::new()).expect("a body");
+    let case = TwoReservoirs::delivering([600.0, 424.0].map(m), Vec::new()).unwrap();
     let (store, core) = (MemoryStore::default(), ng_solver::Core::new(100_000_000));
-    let session = case.admit(&core, &store).expect("admitted");
-    let view = session.conservation();
-    assert_eq!(view.span(), None, "no step, so no span to check");
-    let clock = Slot::from(LawName {
+    let s = case.admit(&core, &store).unwrap();
+    let view = s.conservation();
+    assert_eq!(view.span(), None);
+    let clk = Slot::from(LawName {
         owner: "NS",
         local: "phase",
     });
-    let water = view.basis().ids().next().expect("a quantity");
-    let ledger = Ledger::sliding(view.basis(), SECOND, SECOND, 0.0, 1e-12, 1e9).between_edges(
-        clock,
+    let water = view.basis().ids().next().unwrap();
+    let ldg = Ledger::sliding(view.basis(), SECOND, SECOND, 0.0, 1e-12, 1e9).between_edges(
+        clk,
         (0, SECOND, SECOND),
         &[(water, 1.0, None)],
     );
-    let refused = certified(&view, &ledger).expect_err("no rhythm of that clock");
-    assert_eq!(refused.check(), CertificateCheck::UndeclaredRhythm);
+    assert_eq!(
+        certified(&view, &ldg).unwrap_err().check(),
+        CertificateCheck::UndeclaredRhythm
+    );
 }

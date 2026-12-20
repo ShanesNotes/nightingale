@@ -1,24 +1,20 @@
 use core::num::{NonZeroU32, NonZeroU64};
 use ng_contract::*;
 
-fn measure<U>(value: f64) -> Measure<U> {
-    Measure::new(value).expect("finite synthetic value")
+fn measure<U>(v: f64) -> Measure<U> {
+    Measure::new(v).unwrap()
 }
-
 fn origin() -> Position {
     Position::new(measure(0.0), measure(0.0), measure(0.0))
 }
-
 fn schema() -> Schema {
     let mut map = AnatomyBuilder::new();
     map.site::<TissueSite>("body", origin());
-    Schema::new(map.finish().expect("an anatomy")).expect("a schema")
+    Schema::new(map.finish().unwrap()).unwrap()
 }
-
 fn rate_class() -> RateClass {
-    RateClass::new(RateBand::Wave, 1_000_000_000).expect("a class")
+    RateClass::new(RateBand::Wave, 1_000_000_000).unwrap()
 }
-
 fn history() -> MethodHistory {
     MethodHistory::new(
         Digest::of_canonical(b"review synthetic start"),
@@ -27,255 +23,214 @@ fn history() -> MethodHistory {
     )
 }
 
-#[test]
-fn a_one_point_cycle_with_a_total_nothing_regulates_has_no_rank() {
+fn heat_schema() -> (SiteId, Schema) {
     let site = AnatomyBuilder::new().site::<TissueSite>("body", origin()).id();
-    let mut schema = schema();
-    schema.pool::<Energy>(site, Space::Thermal).expect("a pool");
-    schema
-        .boundary::<Energy>("heat", BoundaryDirection::OutOfBody, site, Space::Thermal)
-        .expect("a boundary");
-    let body = assemble(schema, |mut body| {
-        let (mut laws, ports) = body.boundary()?.parts();
+    let mut sc = schema();
+    sc.pool::<Energy>(site, Space::Thermal).unwrap();
+    sc.boundary::<Energy>("heat", BoundaryDirection::OutOfBody, site, Space::Thermal)
+        .unwrap();
+    (site, sc)
+}
+
+#[test]
+fn rank_deficiencies_and_instant_memory_stage() -> Result<(), InitializationFailure> {
+    let (site, sc1) = heat_schema();
+    let b1 = assemble(sc1, |mut b| {
+        let (mut laws, ports) = b.boundary()?.parts();
         let route = ports.route::<Energy>("heat")?.route;
-        let speed =
-            laws.parameter::<Rate<Dimensionless>>(ParameterKey::new("bd.speed"), Admissible::finite());
+        let spd = laws.parameter::<Rate<Dimensionless>>(ParameterKey::new("bd.speed"), Admissible::finite());
         let rate = laws.kernel(|mut k| {
-            let one = k.read(&route.amount::<Energy>());
-            let other = k.read(&route.amount::<Energy>());
-            let speed = k.parameter(&speed);
-            let zero = k.relax(one, other, speed);
-            k.finish(zero, laws.every_mode(), rate_class())
+            let (o, oth, s) = (
+                k.read(&route.amount::<Energy>()),
+                k.read(&route.amount::<Energy>()),
+                k.parameter(&spd),
+            );
+            let z = k.relax(o, oth, s);
+            k.finish(z, laws.every_mode(), rate_class())
         });
         laws.transfer(Transfer::new(&route, rate));
-        body.add(laws.finish());
-        body.compile()
-    })
-    .expect("compiled");
-    let cycle = Cycle::new(
+        b.add(laws.finish());
+        b.compile()
+    })?;
+    let mut p1 = ParameterPacket::periodic(Cycle::new(
         NonZeroU64::new(1_000_000_000).unwrap(),
         NonZeroU32::new(1).unwrap(),
-    )
-    .expect("a one-point cycle");
-    let mut packet = ParameterPacket::periodic(cycle);
-    packet
-        .synthetic(
-            ParameterKey::new("bd.speed"),
-            Binding::Body,
-            measure::<Rate<Dimensionless>>(1.0),
-            "synthetic",
-        )
-        .expect("a parameter");
-    let row = RowKind::Amount {
+    )?);
+    p1.synthetic(
+        ParameterKey::new("bd.speed"),
+        Binding::Body,
+        measure::<Rate<Dimensionless>>(1.0),
+        "s",
+    )?;
+    let therm_row = RowKind::Amount {
         site,
         space: Space::Thermal,
         species: Species::Energy,
     };
-    packet
-        .start(row, measure::<Energy>(1.0), "synthetic")
-        .expect("a start");
-    let parameters = body.bind(packet).expect("bound");
-    let system = body
-        .initialization(
-            parameters,
-            BoundaryPort::new(Vec::new()).unwrap(),
-            InitializationRequest::at(SimTime::from_ns(0)),
-        )
-        .expect("a system");
-    let mut proposed = system.workspace();
-    proposed.unknowns_mut().fill(7.0);
-    let error = system.admit(proposed, history()).err();
-    assert!(
-        matches!(error, Some(InitializationFailure::NoRank { .. })),
-        "an arbitrary free total must not be admitted"
-    );
-}
+    p1.start(therm_row, measure::<Energy>(1.0), "s")?;
+    let sys1 = b1.initialization(
+        b1.bind(p1)?,
+        BoundaryPort::new(Vec::new())?,
+        InitializationRequest::at(SimTime::from_ns(0)),
+    )?;
+    let mut ws1 = sys1.workspace();
+    ws1.unknowns_mut().fill(7.0);
+    assert!(matches!(
+        sys1.admit(ws1, history()).err(),
+        Some(InitializationFailure::NoRank { .. })
+    ));
 
-#[test]
-fn two_proportional_rows_gain_no_rank_from_rounding() {
-    let body = assemble(schema(), |mut body| {
-        let (mut laws, _) = body.nervous()?.parts();
-        let x = laws.algebraic::<Dimensionless>("x", Admissible::finite());
-        let y = laws.algebraic::<Dimensionless>("y", Admissible::finite());
-        let a = laws.parameter::<Dimensionless>(ParameterKey::new("ns.a"), Admissible::finite());
-        let b = laws.parameter::<Dimensionless>(ParameterKey::new("ns.b"), Admissible::finite());
-        let c = laws.parameter::<Dimensionless>(ParameterKey::new("ns.c"), Admissible::finite());
+    let b2 = assemble(schema(), |mut b| {
+        let (mut laws, _) = b.nervous()?.parts();
+        let (x, y) = (
+            laws.algebraic::<Dimensionless>("x", Admissible::finite()),
+            laws.algebraic::<Dimensionless>("y", Admissible::finite()),
+        );
+        let (ap, bp, cp) = (
+            laws.parameter::<Dimensionless>(ParameterKey::new("ns.a"), Admissible::finite()),
+            laws.parameter::<Dimensionless>(ParameterKey::new("ns.b"), Admissible::finite()),
+            laws.parameter::<Dimensionless>(ParameterKey::new("ns.c"), Admissible::finite()),
+        );
         for (row, scaled) in [(&x, false), (&y, true)] {
-            let residual = laws.kernel(|mut k| {
-                let xv = k.algebraic(&x);
-                let yv = k.algebraic(&y);
-                let av = k.parameter(&a);
-                let bv = k.parameter(&b);
-                let ax = k.scale(xv, av);
-                let by = k.scale(yv, bv);
-                let sum = k.add(ax, by);
-                let value = if scaled {
-                    let cv = k.parameter(&c);
-                    k.scale(sum, cv)
+            let res = laws.kernel(|mut k| {
+                let (xv, yv, av, bv) = (
+                    k.algebraic(&x),
+                    k.algebraic(&y),
+                    k.parameter(&ap),
+                    k.parameter(&bp),
+                );
+                let (ax, by) = (k.scale(xv, av), k.scale(yv, bv));
+                let sm = k.add(ax, by);
+                let v = if scaled {
+                    let cv = k.parameter(&cp);
+                    k.scale(sm, cv)
                 } else {
-                    sum
+                    sm
                 };
-                k.finish(value, laws.every_mode(), rate_class())
+                k.finish(v, laws.every_mode(), rate_class())
             });
-            laws.residual(row, residual);
+            laws.residual(row, res);
         }
-        body.add(laws.finish());
-        body.compile()
-    })
-    .expect("compiled");
-    let mut packet = ParameterPacket::new();
-    for (key, value) in [("ns.a", 3.0), ("ns.b", 7.0), ("ns.c", 0.1)] {
-        packet
-            .synthetic(
-                ParameterKey::new(key),
-                Binding::Body,
-                measure::<Dimensionless>(value),
-                "synthetic",
-            )
-            .expect("a parameter");
+        b.add(laws.finish());
+        b.compile()
+    })?;
+    let mut p2 = ParameterPacket::new();
+    for (k, v) in [("ns.a", 3.0), ("ns.b", 7.0), ("ns.c", 0.1)] {
+        p2.synthetic(
+            ParameterKey::new(k),
+            Binding::Body,
+            measure::<Dimensionless>(v),
+            "s",
+        )?;
     }
-    for (local, value) in [("x", 7.0), ("y", -3.0)] {
-        packet
-            .start(
-                RowKind::Algebraic(LawName { owner: "NS", local }.into()),
-                measure::<Dimensionless>(value),
-                "synthetic",
-            )
-            .expect("a start");
+    for (l, v) in [("x", 7.0), ("y", -3.0)] {
+        p2.start(
+            RowKind::Algebraic(
+                LawName {
+                    owner: "NS",
+                    local: l,
+                }
+                .into(),
+            ),
+            measure::<Dimensionless>(v),
+            "s",
+        )?;
     }
-    let parameters = body.bind(packet).expect("bound");
-    let system = body
-        .initialization(
-            parameters,
-            BoundaryPort::new(Vec::new()).unwrap(),
-            InitializationRequest::at(SimTime::from_ns(0)),
-        )
-        .expect("a system");
-    let proposed = system.workspace();
-    let error = system.admit(proposed, history()).err();
-    assert!(
-        matches!(error, Some(InitializationFailure::NoRank { .. })),
-        "0.1 times the same equation leaves one free level"
-    );
-}
+    let sys2 = b2.initialization(
+        b2.bind(p2)?,
+        BoundaryPort::new(Vec::new())?,
+        InitializationRequest::at(SimTime::from_ns(0)),
+    )?;
+    let ws2 = sys2.workspace();
+    assert!(matches!(
+        sys2.admit(ws2, history()).err(),
+        Some(InitializationFailure::NoRank { .. })
+    ));
 
-#[test]
-fn two_fits_of_one_anchors_worth_of_information_have_no_rank() {
-    let site = AnatomyBuilder::new().site::<TissueSite>("body", origin()).id();
-    let mut schema = schema();
-    schema.pool::<Energy>(site, Space::Thermal).expect("a pool");
-    schema
-        .boundary::<Energy>("heat", BoundaryDirection::OutOfBody, site, Space::Thermal)
-        .expect("a boundary");
-    let body = assemble(schema, |mut body| {
-        let (mut laws, ports) = body.boundary()?.parts();
+    let (_, sc3) = heat_schema();
+    let b3 = assemble(sc3, |mut b| {
+        let (mut laws, ports) = b.boundary()?.parts();
         let route = ports.route::<Energy>("heat")?.route;
-        let reading = laws.algebraic::<Energy>("reading", Admissible::finite());
-        let a = laws.parameter::<Energy>(ParameterKey::new("bd.a"), Admissible::finite());
-        let b = laws.parameter::<Energy>(ParameterKey::new("bd.b"), Admissible::finite());
-        let class = RateClass::new(RateBand::Reflex, 1_000_000_000)?;
+        let rdg = laws.algebraic::<Energy>("reading", Admissible::finite());
+        let (ap, bp) = (
+            laws.parameter::<Energy>(ParameterKey::new("bd.a"), Admissible::finite()),
+            laws.parameter::<Energy>(ParameterKey::new("bd.b"), Admissible::finite()),
+        );
+        let cls = RateClass::new(RateBand::Reflex, 1_000_000_000)?;
         let rate = laws.kernel(|mut k| {
-            let zero = k.zero();
-            k.finish(zero, laws.every_mode(), class)
+            let z = k.zero();
+            k.finish(z, laws.every_mode(), cls)
         });
         laws.transfer(Transfer::new(&route, rate));
-        let residual = laws.kernel(|mut k| {
-            let amount = k.read(&route.amount::<Energy>());
-            let av = k.parameter(&a);
-            let bv = k.parameter(&b);
-            let sum = k.add(av, bv);
-            let target = k.add(amount, sum);
-            let read = k.algebraic(&reading);
-            let value = k.subtract(read, target);
-            k.finish(value, laws.every_mode(), class)
+        let res = laws.kernel(|mut k| {
+            let (amt, av, bv, rd) = (
+                k.read(&route.amount::<Energy>()),
+                k.parameter(&ap),
+                k.parameter(&bp),
+                k.algebraic(&rdg),
+            );
+            let sm = k.add(av, bv);
+            let tgt = k.add(amt, sm);
+            let v = k.subtract(rd, tgt);
+            k.finish(v, laws.every_mode(), cls)
         });
-        laws.residual(&reading, residual);
-        body.add(laws.finish());
-        body.compile()
-    })
-    .expect("compiled");
-    let mut packet = ParameterPacket::new();
-    let amount = RowKind::Amount {
-        site,
-        space: Space::Thermal,
-        species: Species::Energy,
-    };
-    let reading = RowKind::Algebraic(
+        laws.residual(&rdg, res);
+        b.add(laws.finish());
+        b.compile()
+    })?;
+    let mut p3 = ParameterPacket::new();
+    let rdg_k = RowKind::Algebraic(
         LawName {
             owner: "Boundary",
             local: "reading",
         }
         .into(),
     );
-    packet
-        .start(amount, measure::<Energy>(1.0), "synthetic")
-        .expect("a start");
-    packet
-        .start(reading, measure::<Energy>(6.0), "synthetic")
-        .expect("a start");
-    for (key, anchor, guess) in [("bd.a", "anchor-a", 2.0), ("bd.b", "anchor-b", 3.0)] {
-        let anchor = AnchorId::new(anchor);
-        packet
-            .anchor(Synthetic::new(
-                anchor,
-                Snapshot::new(reading, "gauge", AnchorStatistic::Instant, measure::<Energy>(6.0)),
-                "synthetic",
-            ))
-            .expect("an anchor");
-        packet
-            .calibrated(
-                ParameterKey::new(key),
-                Binding::Body,
-                measure::<Energy>(guess),
-                anchor,
-            )
-            .expect("a fit");
+    p3.start(therm_row, measure::<Energy>(1.0), "s")?;
+    p3.start(rdg_k, measure::<Energy>(6.0), "s")?;
+    for (k, anch, g) in [("bd.a", "anchor-a", 2.0), ("bd.b", "anchor-b", 3.0)] {
+        let aid = AnchorId::new(anch);
+        p3.anchor(Synthetic::new(
+            aid,
+            Snapshot::new(rdg_k, "gauge", AnchorStatistic::Instant, measure::<Energy>(6.0)),
+            "s",
+        ))?;
+        p3.calibrated(ParameterKey::new(k), Binding::Body, measure::<Energy>(g), aid)?;
     }
-    let lens = body
-        .lens(
-            vec![ChannelSpec::new("gauge", reading)],
-            NonZeroU64::new(1_000_000_000).unwrap(),
-        )
-        .expect("a lens");
-    let parameters = body.bind(packet).expect("bound");
-    let system = body
-        .initialization(
-            parameters,
-            BoundaryPort::new(Vec::new()).unwrap(),
-            InitializationRequest::at(SimTime::from_ns(0)).reading(&lens),
-        )
-        .expect("a system");
-    let proposed = system.workspace();
-    let error = system.admit(proposed, history()).err();
-    assert!(
-        matches!(error, Some(InitializationFailure::NoRank { .. })),
-        "two copies of one reading cannot determine two parameters"
-    );
-}
+    let lens3 = b3.lens(
+        vec![ChannelSpec::new("gauge", rdg_k)],
+        NonZeroU64::new(1_000_000_000).unwrap(),
+    )?;
+    let sys3 = b3.initialization(
+        b3.bind(p3)?,
+        BoundaryPort::new(Vec::new())?,
+        InitializationRequest::at(SimTime::from_ns(0)).reading(&lens3),
+    )?;
+    let ws3 = sys3.workspace();
+    assert!(matches!(
+        sys3.admit(ws3, history()).err(),
+        Some(InitializationFailure::NoRank { .. })
+    ));
 
-/// At an instant a memory's row is its value less its start, so its slope on itself is one, whatever its rate. A slope of
-/// the rate would read as no rank on a row that has one.
-#[test]
-fn an_instants_stage_reads_the_row_it_returns() -> Result<(), InitializationFailure> {
-    let body = assemble(schema(), |mut body| {
-        let (mut ns, _) = body.nervous()?.parts();
+    let b4 = assemble(schema(), |mut b| {
+        let (mut ns, _) = b.nervous()?.parts();
         let held = ns.state::<Dimensionless>("held", Admissible::finite());
-        let class = rate_class();
-        let still = ns.kernel(|mut k| {
-            let zero = k.zero::<Rate<Dimensionless>>();
-            k.finish(zero, ns.every_mode(), class)
+        let st = ns.kernel(|mut k| {
+            let z = k.zero::<Rate<Dimensionless>>();
+            k.finish(z, ns.every_mode(), rate_class())
         });
-        ns.memory_rate(&held, still);
-        body.add(ns.finish());
-        body.compile()
+        ns.memory_rate(&held, st);
+        b.add(ns.finish());
+        b.compile()
     })?;
-    let mut packet = ParameterPacket::new();
-    packet.start_rest(&body, |_| 1.0, "synthetic")?;
-    let parameters = body.bind(packet)?;
-    let request = InitializationRequest::at(SimTime::from_ns(0));
-    let system = body.initialization(parameters, BoundaryPort::new(Vec::new())?, request)?;
-    let workspace = system.workspace();
-    let (_, stage) = system.stage(&workspace, workspace.legs_of(0)[0])?;
-    assert_eq!(stage.view().values()[0], 1.0);
+    let mut p4 = ParameterPacket::new();
+    p4.start_rest(&b4, |_| 1.0, "s")?;
+    let sys4 = b4.initialization(
+        b4.bind(p4)?,
+        BoundaryPort::new(Vec::new())?,
+        InitializationRequest::at(SimTime::from_ns(0)),
+    )?;
+    let ws4 = sys4.workspace();
+    assert_eq!(sys4.stage(&ws4, ws4.legs_of(0)[0])?.1.view().values()[0], 1.0);
     Ok(())
 }

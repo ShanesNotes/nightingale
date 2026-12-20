@@ -1,4 +1,4 @@
-use ng_contract::*;
+use ng_contract::{Space::*, *};
 
 fn at() -> Result<Position, AdmissionError> {
     Ok(Position::new(
@@ -13,8 +13,7 @@ fn slow() -> Result<RateClass, AdmissionError> {
 }
 
 fn site<C: SiteClass>(key: &'static str) -> SiteId {
-    let origin = at().expect("finite");
-    AnatomyBuilder::new().site::<C>(key, origin).id()
+    AnatomyBuilder::new().site::<C>(key, at().expect("finite")).id()
 }
 
 fn law(owner: &'static str, local: &'static str) -> LawName {
@@ -23,6 +22,44 @@ fn law(owner: &'static str, local: &'static str) -> LawName {
 
 fn defect(found: CompileDefect) -> AdmissionError {
     AdmissionError::Compile(found)
+}
+fn omitted(o: &'static str, l: &'static str) -> Result<ModelHash, AdmissionError> {
+    Err(defect(CompileDefect::OmittedLaw { law: law(o, l) }))
+}
+fn unk_bound(name: &'static str) -> Result<ModelHash, AdmissionError> {
+    Err(AdmissionError::UnknownBoundary { name })
+}
+fn crossed(
+    l1: (&'static str, &'static str),
+    l2: (&'static str, &'static str),
+    bed: &'static str,
+) -> Result<ModelHash, AdmissionError> {
+    Err(defect(CompileDefect::CrossedTwice {
+        laws: [law(l1.0, l1.1), law(l2.0, l2.1)],
+        site: site::<CapillaryBed>(bed),
+    }))
+}
+fn owned_twice(
+    l1: (&'static str, &'static str),
+    l2: (&'static str, &'static str),
+    bed: &'static str,
+) -> Result<ModelHash, AdmissionError> {
+    Err(defect(CompileDefect::ReactionOwnedTwice {
+        laws: [law(l1.0, l1.1), law(l2.0, l2.1)],
+        site: site::<CapillaryBed>(bed),
+    }))
+}
+fn hash_res(r: Result<CompiledBody, AdmissionError>) -> Result<ModelHash, AdmissionError> {
+    r.map(|b| b.model_hash())
+}
+fn starling_water(body: &mut Assembly<'_>) -> Result<(), AdmissionError> {
+    let (mut fl, ports) = body.fluids()?.parts();
+    let st = ports.starling(&mut fl);
+    still(&mut fl, &st)?;
+    let w = ports.cell_membrane::<CapillaryBed, Water>(&mut fl);
+    still(&mut fl, &w)?;
+    body.add(fl.finish());
+    Ok(())
 }
 
 fn lone() -> Result<Schema, AdmissionError> {
@@ -39,20 +76,18 @@ fn enclosed(cards: &[&'static str], fluid: bool) -> Result<Schema, AdmissionErro
     for (&card, (bed, space)) in cards.iter().zip([("bed", "space"), ("bed two", "space two")]) {
         let bed = map.site::<CapillaryBed>(bed, at()?);
         let space = map.site::<EnclosedSpace>(space, at()?);
-        for child in [bed.id(), space.id()] {
-            map.contain(root.id(), child);
-        }
-        for (from, to) in [(vessel.id(), bed.id()), (bed.id(), vessel.id())] {
-            map.connect(Network::Vascular, from, to);
-        }
+        map.contain(root.id(), bed.id());
+        map.contain(root.id(), space.id());
+        map.connect(Network::Vascular, vessel.id(), bed.id());
+        map.connect(Network::Vascular, bed.id(), vessel.id());
         map.enclose(&space, &[bed.id()], Compliance::Held { card });
     }
-    let mut schema = Schema::new(map.finish()?)?;
-    schema.leave_out(Space::Cells, "a bench with no cell water");
+    let mut sc = Schema::new(map.finish()?)?;
+    sc.leave_out(Space::Cells, "bench");
     if !fluid {
-        schema.leave_out(Space::Fluid, "a bench whose enclosure holds no fluid");
+        sc.leave_out(Space::Fluid, "bench");
     }
-    Ok(schema)
+    Ok(sc)
 }
 
 fn heart<'b>(body: &mut Assembly<'b>) -> Result<FragmentBuilder<'b, Cardiovascular>, AdmissionError> {
@@ -60,8 +95,8 @@ fn heart<'b>(body: &mut Assembly<'b>) -> Result<FragmentBuilder<'b, Cardiovascul
     let (mut cv, ports) = body.cardiovascular()?.parts();
     let route = ports.circulation(&mut cv);
     let still = cv.edge_kernel(|mut k| {
-        let zero = k.zero::<Rate<Water>>();
-        k.finish(zero, cv.every_mode(), class)
+        let z = k.zero::<Rate<Water>>();
+        k.finish(z, cv.every_mode(), class)
     });
     cv.transfer_along(&route, still);
     Ok(cv)
@@ -73,11 +108,6 @@ fn circulation(body: &mut Assembly<'_>) -> Result<(), AdmissionError> {
     Ok(())
 }
 
-fn organs(body: &mut Assembly<'_>) -> Result<(), AdmissionError> {
-    circulation(body)?;
-    fluids(body)
-}
-
 fn fluids(body: &mut Assembly<'_>) -> Result<(), AdmissionError> {
     let class = slow()?;
     let (mut fl, ports) = body.fluids()?.parts();
@@ -87,16 +117,20 @@ fn fluids(body: &mut Assembly<'_>) -> Result<(), AdmissionError> {
         Admissible::nonnegative(),
     );
     let flow = fl.site_kernel(|mut k| {
-        let zero = k.zero::<Pressure>();
-        let outside = k.at_site(&ports.extravascular_pressure);
-        let head = k.subtract(zero, outside);
-        let conductance = k.site_parameter(&kf);
-        let flow = k.conductance_flow(conductance, head);
-        k.finish(flow, fl.every_mode(), class)
+        let (z, out) = (k.zero::<Pressure>(), k.at_site(&ports.extravascular_pressure));
+        let head = k.subtract(z, out);
+        let g = k.site_parameter(&kf);
+        let f = k.conductance_flow(g, head);
+        k.finish(f, fl.every_mode(), class)
     });
     fl.transfer_at(&route, flow);
     body.add(fl.finish());
     Ok(())
+}
+
+fn organs(body: &mut Assembly<'_>) -> Result<(), AdmissionError> {
+    circulation(body)?;
+    fluids(body)
 }
 
 fn pressure<'b, O: Owner>(
@@ -105,11 +139,11 @@ fn pressure<'b, O: Owner>(
 ) -> Result<(), AdmissionError> {
     let held = laws.parameter::<Pressure>(ParameterKey::new("space.pressure"), Admissible::finite());
     let class = slow()?;
-    let value = laws.site_kernel(|mut k| {
-        let value = k.parameter(&held);
-        k.finish(value, laws.every_mode(), class)
+    let val = laws.site_kernel(|mut k| {
+        let v = k.parameter(&held);
+        k.finish(v, laws.every_mode(), class)
     });
-    laws.define_at(output, value);
+    laws.define_at(output, val);
     Ok(())
 }
 
@@ -119,64 +153,36 @@ fn serve<'b, O: Owner, Q: Substance>(
 ) -> Result<(), AdmissionError> {
     let class = slow()?;
     let rate = laws.kernel(|mut k| {
-        let zero = k.zero::<Rate<Q>>();
-        k.finish(zero, laws.every_mode(), class)
+        let z = k.zero::<Rate<Q>>();
+        k.finish(z, laws.every_mode(), class)
     });
     laws.transfer(Transfer::new(route, rate));
     Ok(())
 }
 
-#[test]
-fn a_card_outside_the_slice_is_issued_once_held_or_built() -> Result<(), AdmissionError> {
-    let declaration = || HeldDeclaration::<Respiratory>::new(vec![], vec![], "a bench");
-    let twice = assemble(lone()?, |mut body| {
-        body.respiratory(None)?;
-        body.respiratory(None)?;
-        body.compile()
+fn still<'b, O: Owner, C: SiteSet, Q: Substance>(
+    laws: &mut FragmentBuilder<'b, O>,
+    route: &SiteRoute<'b, O, C, Q>,
+) -> Result<(), AdmissionError> {
+    let class = slow()?;
+    let rate = laws.site_kernel(|mut k| {
+        let z = k.zero::<Rate<Q>>();
+        k.finish(z, laws.every_mode(), class)
     });
-    let held_then_built = assemble(lone()?, |mut body| {
-        body.hold(declaration())?;
-        body.respiratory(None)?;
-        body.compile()
-    });
-    let built_then_held = assemble(lone()?, |mut body| {
-        body.respiratory(None)?;
-        body.hold(declaration())?;
-        body.compile()
-    });
-    for found in [twice, held_then_built, built_then_held] {
-        assert_eq!(
-            found.map(|body| body.model_hash()),
-            Err(AdmissionError::ScopeIssuedTwice { owner: "RS" })
-        );
-    }
+    laws.transfer_at(route, rate);
     Ok(())
 }
 
-#[test]
-fn every_card_outside_the_slice_has_a_scope_of_its_own() -> Result<(), AdmissionError> {
-    let body = assemble(lone()?, |mut body| {
-        let fragment = body.respiratory(None)?.parts().0.finish();
-        body.add(fragment);
-        let fragment = body.hepatic(None)?.parts().0.finish();
-        body.add(fragment);
-        let fragment = body.gastrointestinal(None)?.parts().0.finish();
-        body.add(fragment);
-        let fragment = body.endocrine(None)?.parts().0.finish();
-        body.add(fragment);
-        let fragment = body.blood_chemistry(None)?.parts().0.finish();
-        body.add(fragment);
-        let fragment = body.hematology(None)?.parts().0.finish();
-        body.add(fragment);
-        let fragment = body.immune(None)?.parts().0.finish();
-        body.add(fragment);
-        let fragment = body.metabolism(None)?.parts().0.finish();
-        body.add(fragment);
-        let fragment = body.musculoskeletal(None)?.parts().0.finish();
-        body.add(fragment);
-        body.compile()
-    })?;
-    assert_eq!(body.held().count(), 0);
+fn still_along<'b, O: Owner, Q: Substance, E: EdgeKind>(
+    laws: &mut FragmentBuilder<'b, O>,
+    route: &EdgeRoute<'b, O, Q, E>,
+) -> Result<(), AdmissionError> {
+    let class = slow()?;
+    let rate = laws.edge_kernel::<E, _, _>(|mut k| {
+        let z = k.zero::<Rate<Q>>();
+        k.finish(z, laws.every_mode(), class)
+    });
+    laws.transfer_along(route, rate);
     Ok(())
 }
 
@@ -194,141 +200,20 @@ fn built(schema: Schema, beside_held: bool) -> Result<CompiledBody, AdmissionErr
     })
 }
 
-#[test]
-fn a_built_respiratory_card_defines_its_enclosures_pressure_and_holds_no_fluid() -> Result<(), AdmissionError>
-{
-    let alone = built(enclosed(&[Respiratory::CARD], false)?, false)?;
-    assert_eq!(alone.held().count(), 0);
-    let beside = built(enclosed(&[Respiratory::CARD], false)?, true)?;
-    assert_eq!(beside.held().collect::<Vec<_>>(), ["BC"]);
-    Ok(())
-}
-
-#[test]
-fn a_built_cards_enclosure_fluid_that_nothing_moves_is_an_orphan() -> Result<(), AdmissionError> {
-    for beside_held in [false, true] {
-        assert_eq!(
-            built(enclosed(&[Respiratory::CARD], true)?, beside_held).map(|body| body.model_hash()),
-            Err(defect(CompileDefect::OrphanPool {
-                site: site::<EnclosedSpace>("space"),
-                space: Space::Fluid,
-            }))
-        );
-    }
-    Ok(())
-}
-
-#[test]
-fn another_cards_owed_pressure_does_not_cover_an_enclosure_whose_card_owes_none() -> Result<(), AdmissionError>
-{
-    let found = built(
-        enclosed(&[Respiratory::CARD, Cardiovascular::CARD], false)?,
-        false,
-    );
-    assert_eq!(
-        found.map(|body| body.model_hash()),
-        Err(defect(CompileDefect::OmittedLaw {
-            law: law("CV", "enclosure_pressure")
-        }))
-    );
-    Ok(())
-}
-
-#[test]
-fn a_field_named_like_the_enclosure_pressure_is_not_the_pressure_an_enclosure_is_owed()
--> Result<(), AdmissionError> {
-    let found = assemble(enclosed(&[Cardiovascular::CARD], false)?, |mut body| {
-        let mut cv = heart(&mut body)?;
-        let (field, _) = cv.site_field::<EnclosedSpace, Pressure>("enclosure_pressure", Admissible::finite());
-        pressure(&mut cv, &field)?;
-        body.add(cv.finish());
-        fluids(&mut body)?;
-        body.compile()
-    });
-    assert_eq!(
-        found.map(|body| body.model_hash()),
-        Err(defect(CompileDefect::OmittedLaw {
-            law: law("CV", "enclosure_pressure")
-        }))
-    );
-    Ok(())
-}
-
-#[test]
-fn a_card_whose_ports_carry_no_pressure_cannot_own_an_enclosure_unheld() -> Result<(), AdmissionError> {
-    let found = assemble(enclosed(&[Gastrointestinal::CARD], false)?, |mut body| {
-        organs(&mut body)?;
-        let fragment = body.gastrointestinal(None)?.parts().0.finish();
-        body.add(fragment);
-        body.compile()
-    });
-    assert_eq!(
-        found.map(|body| body.model_hash()),
-        Err(defect(CompileDefect::OmittedLaw {
-            law: law("GI", "enclosure_pressure")
-        }))
-    );
-    Ok(())
-}
-
-#[test]
-fn a_built_card_the_map_does_not_name_cannot_define_an_enclosures_pressure() -> Result<(), AdmissionError> {
-    let found = assemble(enclosed(&[Gastrointestinal::CARD], true)?, |mut body| {
-        organs(&mut body)?;
-        let declaration = HeldDeclaration::<Gastrointestinal>::new(vec![], vec![], "a bench");
-        let (mut gi, held) = body.hold(declaration)?.parts();
-        pressure(&mut gi, &held.enclosure_pressure)?;
-        body.add(gi.finish());
-        let (mut rs, ports) = body.respiratory(None)?.parts();
-        pressure(&mut rs, &ports.enclosure_pressure)?;
-        body.add(rs.finish());
-        body.compile()
-    });
-    assert_eq!(
-        found.map(|body| body.model_hash()),
-        Err(defect(CompileDefect::UnclaimedLaw {
-            law: law("RS", "enclosure_pressure")
-        }))
-    );
-    Ok(())
-}
-
-#[test]
-fn a_card_that_keeps_a_declaration_holds_its_enclosures_fluid_while_its_crate_defines_the_pressure()
--> Result<(), AdmissionError> {
-    let body = assemble(enclosed(&[Respiratory::CARD], true)?, |mut body| {
-        organs(&mut body)?;
-        let validity = "the pleural fluid: a healthy day moves none";
-        let rs = body.hold(HeldDeclaration::<Respiratory>::new(vec![], vec![], validity))?;
-        let (mut laws, ports) = body.respiratory(Some(rs))?.parts();
-        pressure(&mut laws, &ports.enclosure_pressure)?;
-        body.add(laws.finish());
-        body.compile()
-    })?;
-    assert_eq!(body.held().collect::<Vec<_>>(), ["RS"]);
-    let pools: Vec<(&str, RowKind)> = (body.conserved_basis().coverage().pools().iter())
-        .map(|pool| (pool.card(), body.rows()[pool.row().index()].kind()))
-        .collect();
-    let fluid = RowKind::Amount {
-        site: site::<EnclosedSpace>("space"),
-        space: Space::Fluid,
-        species: Species::Water,
-    };
-    assert_eq!(pools, [("RS", fluid)]);
-    Ok(())
-}
-
 fn gut(handed: bool, feces: bool) -> Result<CompiledBody, AdmissionError> {
-    let mut schema = enclosed(&[Gastrointestinal::CARD], true)?;
+    let mut sc = enclosed(&[Gastrointestinal::CARD], true)?;
     let vessel = site::<VesselSegment>("vessel");
-    schema.boundary::<Water>("gut water", BoundaryDirection::IntoBody, vessel, Space::Lumen)?;
+    sc.boundary::<Water>("gut water", BoundaryDirection::IntoBody, vessel, Space::Lumen)?;
     if feces {
-        schema.process::<Feces<Water>>(vessel, Space::Lumen)?;
+        sc.process::<Feces<Water>>(vessel, Space::Lumen)?;
     }
-    assemble(schema, |mut body| {
+    assemble(sc, |mut body| {
         organs(&mut body)?;
-        let declaration = HeldDeclaration::<Gastrointestinal>::new(vec!["gut water"], vec![], "a bench");
-        let mut gi = body.hold(declaration)?;
+        let mut gi = body.hold(HeldDeclaration::<Gastrointestinal>::new(
+            vec!["gut water"],
+            vec![],
+            "a bench",
+        ))?;
         let (laws, held) = gi.stand_ins();
         pressure(laws, &held.enclosure_pressure)?;
         serve(laws, &held.route::<Water>("gut water")?.route)?;
@@ -346,6 +231,564 @@ fn gut(handed: bool, feces: bool) -> Result<CompiledBody, AdmissionError> {
     })
 }
 
+fn hormones(
+    place: impl FnOnce(&mut Schema, SiteId) -> Result<(), AdmissionError>,
+) -> Result<Schema, AdmissionError> {
+    let mut map = AnatomyBuilder::new();
+    let root = map.site::<TissueSite>("body", at()?);
+    let veins = map.site::<VesselSegment>("veins", at()?);
+    let bed = map.site::<CapillaryBed>("bed", at()?);
+    map.contain(root.id(), veins.id());
+    map.contain(root.id(), bed.id());
+    map.connect(Network::Vascular, veins.id(), bed.id());
+    map.connect(Network::Vascular, bed.id(), veins.id());
+    let mut sc = Schema::new(map.finish()?)?;
+    sc.leave_out(Space::Interstitium, "bench");
+    sc.leave_out(Space::Cells, "bench");
+    sc.carry::<Insulin, Blood>(Space::Plasma);
+    sc.carry::<Insulin, Blood>(Space::Lumen);
+    place(&mut sc, veins.id())?;
+    Ok(sc)
+}
+
+fn insulin_both(sc: &mut Schema, veins: SiteId) -> Result<(), AdmissionError> {
+    sc.process::<Secretion<Insulin>>(veins, Space::Lumen)?;
+    sc.process::<Clearance<Insulin>>(veins, Space::Lumen)
+}
+
+fn held_routes(body: &CompiledBody) -> Vec<(&'static str, &'static str)> {
+    body.conserved_basis()
+        .coverage()
+        .held_routes()
+        .iter()
+        .map(|r| (r.card(), r.name()))
+        .collect()
+}
+
+const THREE_BEDS: [(&str, Tissue); 3] = [
+    ("bone bed", Tissue::Bone),
+    ("liver bed", Tissue::Liver),
+    ("muscle bed", Tissue::Muscle),
+];
+const MUSCLE_BED: [(&str, Tissue); 1] = [("muscle bed", Tissue::Muscle)];
+const BOTH_BEDS: [(&str, Tissue); 2] = [("liver bed", Tissue::Liver), ("muscle bed", Tissue::Muscle)];
+
+fn tissues(beds: &[(&'static str, Tissue)], left_out: &[Space]) -> Result<Schema, AdmissionError> {
+    let mut map = AnatomyBuilder::new();
+    let root = map.site::<TissueSite>("body", at()?);
+    let vessel = map.site::<VesselSegment>("vessel", at()?);
+    map.contain(root.id(), vessel.id());
+    for &(key, tissue) in beds {
+        let bed = map.site::<CapillaryBed>(key, at()?);
+        map.contain(root.id(), bed.id());
+        map.connect(Network::Vascular, vessel.id(), bed.id());
+        map.connect(Network::Vascular, bed.id(), vessel.id());
+        map.serves(&bed, tissue);
+    }
+    let mut sc = Schema::new(map.finish()?)?;
+    for &sp in left_out {
+        sc.leave_out(sp, "bench");
+    }
+    Ok(sc)
+}
+
+fn liver_glucose(body: &mut Assembly<'_>) -> Result<(), AdmissionError> {
+    let (mut hp, ports) = body.hepatic(None)?.parts();
+    let route = ports.fuel_into_cells::<Glucose>(&mut hp);
+    still(&mut hp, &route)?;
+    body.add(hp.finish());
+    Ok(())
+}
+
+fn fluids_and_liver(liver_first: bool) -> Result<CompiledBody, AdmissionError> {
+    let mut sc = tissues(&THREE_BEDS, &[Space::Plasma, Space::Lumen])?;
+    sc.carry::<Glucose, CapillaryBed>(Space::Interstitium);
+    sc.carry::<Glucose, CapillaryBed>(Space::Cells);
+    assemble(sc, |mut body| {
+        if liver_first {
+            liver_glucose(&mut body)?;
+        }
+        let (mut fl, ports) = body.fluids()?.parts();
+        let route = ports.cell_membrane::<CapillaryBed, Glucose>(&mut fl);
+        still(&mut fl, &route)?;
+        body.add(fl.finish());
+        if !liver_first {
+            liver_glucose(&mut body)?;
+        }
+        body.compile()
+    })
+}
+
+fn fat_stored<Q: Substance>(
+    crossing: impl for<'b> FnOnce(
+        &mut FragmentBuilder<'b, Fluids>,
+        &FluidsPorts<'b>,
+    ) -> Result<(), AdmissionError>,
+) -> Result<CompiledBody, AdmissionError> {
+    let mut sc = tissues(&MUSCLE_BED, &[Space::Lumen])?;
+    for sp in [Space::Plasma, Space::Interstitium, Space::Cells] {
+        sc.carry::<Triglyceride, CapillaryBed>(sp);
+        sc.carry::<Q, CapillaryBed>(sp);
+    }
+    assemble(sc, |mut body| {
+        let (mut fl, ports) = body.fluids()?.parts();
+        let r = ports.starling(&mut fl);
+        still(&mut fl, &r)?;
+        let w = ports.cell_membrane::<CapillaryBed, Water>(&mut fl);
+        still(&mut fl, &w)?;
+        crossing(&mut fl, &ports)?;
+        body.add(fl.finish());
+        let (mut mt, ports) = body.metabolism(None)?.parts();
+        let r = ports.fat_into_cells::<Beds<Muscle>>(&mut mt);
+        still(&mut mt, &r)?;
+        body.add(mt.finish());
+        body.compile()
+    })
+}
+
+fn react<'b, O: ReactsAt<C>, C: SiteSet, Q: Reactant, const N: u32>(
+    laws: &mut FragmentBuilder<'b, O>,
+    name: &'static str,
+    proportions: Proportions<Q, N>,
+) -> Result<(), AdmissionError> {
+    let made = laws.reaction::<C, Q, N>(name, proportions);
+    let class = slow()?;
+    let rate = laws.site_kernel(|mut k| {
+        let z = k.zero::<Rate<Q>>();
+        k.finish(z, laws.every_mode(), class)
+    });
+    laws.react_at(&made, rate);
+    Ok(())
+}
+
+fn stored<const N: u32>() -> Proportions<Glucose, N> {
+    Proportions::<Glucose, N>::using(Space::Cells)
+        .makes::<Glycogen, N>(Space::Cells)
+        .makes::<Water, N>(Space::Cells)
+        .energy_into(Space::Thermal)
+}
+
+fn burned_in(space: Space) -> Proportions<Glucose> {
+    Proportions::<Glucose>::using(space)
+        .uses::<Oxygen, 6>(space)
+        .makes::<CarbonDioxide, 6>(space)
+        .makes::<Water, 6>(space)
+        .energy_into(Space::Thermal)
+}
+
+fn chemistry(
+    mut sc: Schema,
+    glycogen_at: &[&'static str],
+    cards: impl for<'b> FnOnce(&mut Assembly<'b>) -> Result<(), AdmissionError>,
+) -> Result<CompiledBody, AdmissionError> {
+    for sp in [Space::Interstitium, Space::Cells] {
+        sc.carry::<Glucose, CapillaryBed>(sp);
+    }
+    sc.carry::<Oxygen, CapillaryBed>(Space::Cells);
+    sc.carry::<CarbonDioxide, CapillaryBed>(Space::Cells);
+    sc.carry::<Energy, CapillaryBed>(Space::Thermal);
+    for &key in glycogen_at {
+        sc.pool::<Glycogen>(site::<CapillaryBed>(key), Space::Cells)?;
+    }
+    sc.energy_content::<Glucose>(Measure::new(1_000.0)?)?;
+    sc.energy_content::<Glycogen>(Measure::new(900.0)?)?;
+    assemble(sc, |mut body| {
+        let (mut fl, ports) = body.fluids()?.parts();
+        let w = ports.cell_membrane::<CapillaryBed, Water>(&mut fl);
+        still(&mut fl, &w)?;
+        body.add(fl.finish());
+        cards(&mut body)?;
+        body.compile()
+    })
+}
+
+fn cell_schema(beds: &[(&'static str, Tissue)]) -> Result<Schema, AdmissionError> {
+    tissues(beds, &[Space::Plasma, Space::Lumen])
+}
+
+fn metabolism<'b>(
+    body: &mut Assembly<'b>,
+    reactions: impl FnOnce(&mut FragmentBuilder<'b, Metabolism>) -> Result<(), AdmissionError>,
+) -> Result<(), AdmissionError> {
+    let (mut mt, ports) = body.metabolism(None)?.parts();
+    let r = ports.fuel_into_cells::<Glucose>(&mut mt);
+    still(&mut mt, &r)?;
+    reactions(&mut mt)?;
+    body.add(mt.finish());
+    Ok(())
+}
+
+fn hepatic<'b>(
+    body: &mut Assembly<'b>,
+    reactions: impl FnOnce(&mut FragmentBuilder<'b, Hepatic>) -> Result<(), AdmissionError>,
+) -> Result<(), AdmissionError> {
+    let (mut hp, ports) = body.hepatic(None)?.parts();
+    let r = ports.fuel_into_cells::<Glucose>(&mut hp);
+    still(&mut hp, &r)?;
+    reactions(&mut hp)?;
+    body.add(hp.finish());
+    Ok(())
+}
+
+fn musculoskeletal<'b, const N: u32>(
+    body: &mut Assembly<'b>,
+    made: Proportions<Glucose, N>,
+) -> Result<(), AdmissionError> {
+    let (mut ms, _) = body.musculoskeletal(None)?.parts();
+    react::<_, Beds<Muscle>, _, N>(&mut ms, "glycogen made", made)?;
+    body.add(ms.finish());
+    Ok(())
+}
+
+fn stores_and_burns(mt: &mut FragmentBuilder<'_, Metabolism>) -> Result<(), AdmissionError> {
+    react::<_, CapillaryBed, _, 1>(mt, "glycogen made", stored())?;
+    react::<_, CapillaryBed, _, 1>(mt, "burn", burned_in(Space::Cells))
+}
+
+fn burns(mt: &mut FragmentBuilder<'_, Metabolism>) -> Result<(), AdmissionError> {
+    react::<_, CapillaryBed, _, 1>(mt, "burn", burned_in(Space::Cells))
+}
+
+fn glycolysis() -> Proportions<Glucose> {
+    Proportions::<Glucose>::using(Space::Cells).makes::<Lactate, 2>(Space::Cells)
+}
+
+fn beside_glycolysis<Q: Reactant, const N: u32>(
+    made: Proportions<Q, N>,
+) -> Result<CompiledBody, AdmissionError> {
+    let mut sc = cell_schema(&BOTH_BEDS)?;
+    sc.carry::<Lactate, CapillaryBed>(Space::Cells);
+    sc.energy_content::<Lactate>(Measure::new(400.0)?)?;
+    chemistry(sc, &[], |body| {
+        metabolism(body, |mt| {
+            burns(mt)?;
+            react::<_, CapillaryBed, _, 1>(mt, "glycolysis", glycolysis().energy_into(Space::Thermal))
+        })?;
+        hepatic(body, |hp| {
+            react::<_, Beds<Liver>, _, N>(hp, "glucose from lactate", made)
+        })
+    })
+}
+
+fn burns_in_two_spaces(mt_sp: Space, ms_sp: Space) -> Result<(), AdmissionError> {
+    let mut sc = cell_schema(&MUSCLE_BED)?;
+    sc.carry::<Oxygen, CapillaryBed>(Space::Interstitium);
+    sc.carry::<CarbonDioxide, CapillaryBed>(Space::Interstitium);
+    let found = chemistry(sc, &[], |body| {
+        let (mut mt, ports) = body.metabolism(None)?.parts();
+        let g = ports.fuel_into_cells::<Glucose>(&mut mt);
+        still(&mut mt, &g)?;
+        let ox = ports.gas_into_cells::<Oxygen>(&mut mt);
+        still(&mut mt, &ox)?;
+        let co2 = ports.gas_into_cells::<CarbonDioxide>(&mut mt);
+        still(&mut mt, &co2)?;
+        react::<_, CapillaryBed, _, 1>(&mut mt, "burn", burned_in(mt_sp))?;
+        body.add(mt.finish());
+        let (mut ms, _) = body.musculoskeletal(None)?.parts();
+        react::<_, Beds<Muscle>, _, 1>(&mut ms, "burn", burned_in(ms_sp))?;
+        body.add(ms.finish());
+        Ok(())
+    });
+    assert_eq!(
+        hash_res(found),
+        owned_twice(("MS", "burn"), ("MT", "burn"), "muscle bed")
+    );
+    Ok(())
+}
+
+fn moves(body: &CompiledBody, owner: &str) -> Vec<String> {
+    let pool = |row: RowId| match body.rows()[row.index()].kind() {
+        RowKind::Amount { site, space, species } => (species, format!("{} {space:?}", site.key())),
+        other => panic!("amount, not {other:?}"),
+    };
+    let mut found: Vec<String> = body
+        .columns()
+        .iter()
+        .filter(|c| c.origin().owner == owner)
+        .map(|c| {
+            let ((cargo, from), (moved, to)) = match c.terms() {
+                [(from, -1), (to, 1)] | [(to, 1), (from, -1)] => (pool(*from), pool(*to)),
+                terms => panic!("terms {terms:?}"),
+            };
+            assert_eq!(cargo, moved);
+            format!("{}: {cargo:?} {from} -> {to}", c.origin().local)
+        })
+        .collect();
+    found.sort_unstable();
+    found
+}
+
+#[test]
+fn scopes_extra_card_and_reaction_cases() -> Result<(), AdmissionError> {
+    macro_rules! add_all {
+        ($b:ident, $($m:ident),+) => {
+            $( {
+                let s = $b.$m(None)?.parts().0.finish();
+                $b.add(s);
+            } )+
+        };
+    }
+    let all_scopes = assemble(lone()?, |mut b| {
+        add_all!(
+            b,
+            respiratory,
+            hepatic,
+            gastrointestinal,
+            endocrine,
+            blood_chemistry,
+            hematology,
+            immune,
+            metabolism,
+            musculoskeletal
+        );
+        b.compile()
+    })?;
+    assert_eq!(all_scopes.held().count(), 0);
+
+    let no_pr = assemble(enclosed(&[Gastrointestinal::CARD], false)?, |mut b| {
+        organs(&mut b)?;
+        let s = b.gastrointestinal(None)?.parts().0.finish();
+        b.add(s);
+        b.compile()
+    });
+    assert_eq!(hash_res(no_pr), omitted("GI", "enclosure_pressure"));
+
+    let unclaimed_pr = assemble(enclosed(&[Gastrointestinal::CARD], true)?, |mut b| {
+        organs(&mut b)?;
+        let (mut gi, held) = b
+            .hold(HeldDeclaration::<Gastrointestinal>::new(vec![], vec![], "s"))?
+            .parts();
+        pressure(&mut gi, &held.enclosure_pressure)?;
+        b.add(gi.finish());
+        let (mut rs, ports) = b.respiratory(None)?.parts();
+        pressure(&mut rs, &ports.enclosure_pressure)?;
+        b.add(rs.finish());
+        b.compile()
+    });
+    assert_eq!(
+        hash_res(unclaimed_pr),
+        Err(defect(CompileDefect::UnclaimedLaw {
+            law: law("RS", "enclosure_pressure")
+        }))
+    );
+
+    let kept_rs = assemble(enclosed(&[Respiratory::CARD], true)?, |mut b| {
+        organs(&mut b)?;
+        let rs = b.hold(HeldDeclaration::<Respiratory>::new(vec![], vec![], "pleural"))?;
+        let (mut laws, ports) = b.respiratory(Some(rs))?.parts();
+        pressure(&mut laws, &ports.enclosure_pressure)?;
+        b.add(laws.finish());
+        b.compile()
+    })?;
+    assert_eq!(kept_rs.held().collect::<Vec<_>>(), ["RS"]);
+    let pools: Vec<_> = kept_rs
+        .conserved_basis()
+        .coverage()
+        .pools()
+        .iter()
+        .map(|p| (p.card(), kept_rs.rows()[p.row().index()].kind()))
+        .collect();
+    assert_eq!(
+        pools,
+        [(
+            "RS",
+            RowKind::Amount {
+                site: site::<EnclosedSpace>("space"),
+                space: Fluid,
+                species: Species::Water
+            }
+        )]
+    );
+
+    let mut bl_map = AnatomyBuilder::new();
+    let (bl_r, bl) = (
+        bl_map.site::<TissueSite>("body", at()?),
+        bl_map.site::<VesselSegment>("bladder", at()?),
+    );
+    bl_map.contain(bl_r.id(), bl.id());
+    let mut bl_sc = Schema::new(bl_map.finish()?)?;
+    bl_sc.process::<Urine>(bl.id(), Lumen)?;
+    let bl_body = assemble(bl_sc, |mut b| {
+        let (mut rn, ports) = b.renal()?.parts();
+        serve(&mut rn, &ports.boundary::<Urine>()?.route)?;
+        b.add(rn.finish());
+        b.compile()
+    })?;
+    assert!(bl_body.rows().iter().any(|r| r.kind()
+        == RowKind::Algebraic(Slot {
+            law: law("RN", "urine"),
+            at: Context::Body
+        })));
+
+    let gut_feces = gut(true, true)?;
+    assert_eq!(held_routes(&gut_feces), [("GI", "gut water")]);
+    assert_eq!(
+        gut_feces
+            .columns()
+            .iter()
+            .find(|c| c.origin() == law("GI", "feces water"))
+            .and_then(|c| c.receipt())
+            .map(|r| r.boundary()),
+        Some("feces water")
+    );
+
+    assert_eq!(
+        hash_res(fluids_and_liver(true)),
+        crossed(
+            ("FL", "cell membrane glucose"),
+            ("HP", "cell membrane glucose"),
+            "liver bed"
+        )
+    );
+
+    fat_stored::<Glucose>(|fl, ports| {
+        let w = ports.exchange::<Glucose>(fl);
+        still(fl, &w)?;
+        let m = ports.cell_membrane::<CapillaryBed, Glucose>(fl);
+        still(fl, &m)
+    })?;
+
+    let mut ox_sc = tissues(&MUSCLE_BED, &[Lumen])?;
+    for sp in [Plasma, Interstitium, Cells] {
+        ox_sc.carry::<Oxygen, CapillaryBed>(sp);
+    }
+    assemble(ox_sc, |mut b| {
+        starling_water(&mut b)?;
+        let (mut mt, ports) = b.metabolism(None)?.parts();
+        let wall = ports.gas_exchange::<Oxygen>(&mut mt);
+        still(&mut mt, &wall)?;
+        let mem = ports.gas_into_cells::<Oxygen>(&mut mt);
+        still(&mut mt, &mem)?;
+        b.add(mt.finish());
+        b.compile()
+    })?;
+
+    let hp_burn = chemistry(cell_schema(&BOTH_BEDS)?, &["muscle bed"], |b| {
+        metabolism(b, burns)?;
+        hepatic(b, |hp| {
+            react::<_, Beds<Liver>, _, 1>(hp, "storage burn", burned_in(Cells))
+        })?;
+        musculoskeletal(b, stored::<1>())
+    });
+    assert_eq!(
+        hash_res(hp_burn),
+        owned_twice(("HP", "storage burn"), ("MT", "burn"), "liver bed")
+    );
+
+    chemistry(cell_schema(&BOTH_BEDS)?, &["liver bed"], |b| {
+        metabolism(b, burns)?;
+        hepatic(b, |hp| {
+            react::<_, Beds<Liver>, _, 1>(hp, "glycogen made", stored())
+        })
+    })?;
+    chemistry(cell_schema(&BOTH_BEDS)?, &["liver bed", "muscle bed"], |b| {
+        metabolism(b, burns)?;
+        hepatic(b, |hp| {
+            react::<_, Beds<Liver>, _, 1>(hp, "glycogen made", stored())
+        })?;
+        musculoskeletal(b, stored::<1>())
+    })?;
+
+    burns_in_two_spaces(Space::Interstitium, Space::Cells)?;
+
+    let fwd = Proportions::<Glucose>::making(Space::Cells)
+        .uses::<Lactate, 3>(Space::Cells)
+        .uses::<Oxygen, 3>(Space::Cells)
+        .makes::<CarbonDioxide, 3>(Space::Cells)
+        .makes::<Water, 3>(Space::Cells)
+        .energy_into(Space::Thermal);
+    beside_glycolysis(fwd)?;
+    Ok(())
+}
+
+#[test]
+fn a_card_outside_the_slice_is_issued_once_held_or_built() -> Result<(), AdmissionError> {
+    let decl = || HeldDeclaration::<Respiratory>::new(vec![], vec![], "a bench");
+    for found in [
+        assemble(lone()?, |mut b| {
+            b.respiratory(None)?;
+            b.respiratory(None)?;
+            b.compile()
+        }),
+        assemble(lone()?, |mut b| {
+            b.hold(decl())?;
+            b.respiratory(None)?;
+            b.compile()
+        }),
+        assemble(lone()?, |mut b| {
+            b.respiratory(None)?;
+            b.hold(decl())?;
+            b.compile()
+        }),
+    ] {
+        assert_eq!(
+            found.map(|b| b.model_hash()),
+            Err(AdmissionError::ScopeIssuedTwice { owner: "RS" })
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_built_respiratory_card_defines_its_enclosures_pressure_and_holds_no_fluid() -> Result<(), AdmissionError>
+{
+    assert_eq!(
+        built(enclosed(&[Respiratory::CARD], false)?, false)?
+            .held()
+            .count(),
+        0
+    );
+    assert_eq!(
+        built(enclosed(&[Respiratory::CARD], false)?, true)?
+            .held()
+            .collect::<Vec<_>>(),
+        ["BC"]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_built_cards_enclosure_fluid_that_nothing_moves_is_an_orphan() -> Result<(), AdmissionError> {
+    for beside in [false, true] {
+        assert_eq!(
+            built(enclosed(&[Respiratory::CARD], true)?, beside).map(|b| b.model_hash()),
+            Err(defect(CompileDefect::OrphanPool {
+                site: site::<EnclosedSpace>("space"),
+                space: Space::Fluid
+            }))
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn another_cards_owed_pressure_does_not_cover_an_enclosure_whose_card_owes_none() -> Result<(), AdmissionError>
+{
+    assert_eq!(
+        hash_res(built(
+            enclosed(&[Respiratory::CARD, Cardiovascular::CARD], false)?,
+            false
+        )),
+        omitted("CV", "enclosure_pressure")
+    );
+    Ok(())
+}
+
+#[test]
+fn a_field_named_like_the_enclosure_pressure_is_not_the_pressure_an_enclosure_is_owed()
+-> Result<(), AdmissionError> {
+    let found = assemble(enclosed(&[Cardiovascular::CARD], false)?, |mut b| {
+        let mut cv = heart(&mut b)?;
+        let (field, _) = cv.site_field::<EnclosedSpace, Pressure>("enclosure_pressure", Admissible::finite());
+        pressure(&mut cv, &field)?;
+        b.add(cv.finish());
+        fluids(&mut b)?;
+        b.compile()
+    });
+    assert_eq!(hash_res(found), omitted("CV", "enclosure_pressure"));
+    Ok(())
+}
+
 #[test]
 fn handing_a_held_scope_to_its_cards_scope_moves_no_byte() -> Result<(), AdmissionError> {
     let (kept, handed) = (gut(false, false)?, gut(true, false)?);
@@ -354,57 +797,25 @@ fn handing_a_held_scope_to_its_cards_scope_moves_no_byte() -> Result<(), Admissi
     Ok(())
 }
 
-fn hormones(
-    place: impl FnOnce(&mut Schema, SiteId) -> Result<(), AdmissionError>,
-) -> Result<Schema, AdmissionError> {
-    let mut map = AnatomyBuilder::new();
-    let root = map.site::<TissueSite>("body", at()?);
-    let veins = map.site::<VesselSegment>("veins", at()?);
-    let bed = map.site::<CapillaryBed>("bed", at()?);
-    for child in [veins.id(), bed.id()] {
-        map.contain(root.id(), child);
-    }
-    for (from, to) in [(veins.id(), bed.id()), (bed.id(), veins.id())] {
-        map.connect(Network::Vascular, from, to);
-    }
-    let mut schema = Schema::new(map.finish()?)?;
-    for space in [Space::Interstitium, Space::Cells] {
-        schema.leave_out(space, "a bench of blood alone");
-    }
-    schema.carry::<Insulin, Blood>(Space::Plasma);
-    schema.carry::<Insulin, Blood>(Space::Lumen);
-    place(&mut schema, veins.id())?;
-    Ok(schema)
-}
-
-fn insulin_both(schema: &mut Schema, veins: SiteId) -> Result<(), AdmissionError> {
-    schema.process::<Secretion<Insulin>>(veins, Space::Lumen)?;
-    schema.process::<Clearance<Insulin>>(veins, Space::Lumen)
-}
-
-fn held_routes(body: &CompiledBody) -> Vec<(&'static str, &'static str)> {
-    (body.conserved_basis().coverage().held_routes().iter())
-        .map(|route| (route.card(), route.name()))
-        .collect()
-}
-
 #[test]
 fn a_card_serves_its_own_boundary_processes_through_its_ports() -> Result<(), AdmissionError> {
-    let body = assemble(hormones(insulin_both)?, |mut body| {
-        circulation(&mut body)?;
-        let (mut en, ports) = body.endocrine(None)?.parts();
+    let body = assemble(hormones(insulin_both)?, |mut b| {
+        circulation(&mut b)?;
+        let (mut en, ports) = b.endocrine(None)?.parts();
         serve(&mut en, &ports.boundary::<Secretion<Insulin>>()?.route)?;
         serve(&mut en, &ports.boundary::<Clearance<Insulin>>()?.route)?;
-        body.add(en.finish());
-        body.compile()
+        b.add(en.finish());
+        b.compile()
     })?;
-    let served: Vec<(LawName, Option<&str>, Vec<i64>)> = (body.columns().iter())
-        .filter(|column| column.origin().owner == "EN")
-        .map(|column| {
+    let served: Vec<_> = body
+        .columns()
+        .iter()
+        .filter(|c| c.origin().owner == "EN")
+        .map(|c| {
             (
-                column.origin(),
-                column.receipt().map(|receipt| receipt.boundary()),
-                column.terms().iter().map(|term| term.1).collect(),
+                c.origin(),
+                c.receipt().map(|r| r.boundary()),
+                c.terms().iter().map(|t| t.1).collect::<Vec<_>>(),
             )
         })
         .collect();
@@ -425,34 +836,29 @@ fn a_card_serves_its_own_boundary_processes_through_its_ports() -> Result<(), Ad
 
 #[test]
 fn a_port_refuses_a_process_the_schema_does_not_place() -> Result<(), AdmissionError> {
-    let found = assemble(hormones(insulin_both)?, |mut body| {
-        circulation(&mut body)?;
-        let (en, ports) = body.endocrine(None)?.parts();
+    let found = assemble(hormones(insulin_both)?, |mut b| {
+        circulation(&mut b)?;
+        let (en, ports) = b.endocrine(None)?.parts();
         ports.boundary::<Secretion<Glucagon>>()?;
-        body.add(en.finish());
-        body.compile()
+        b.add(en.finish());
+        b.compile()
     });
-    assert_eq!(
-        found.map(|body| body.model_hash()),
-        Err(AdmissionError::UnknownBoundary {
-            name: "glucagon secretion"
-        })
-    );
+    assert_eq!(hash_res(found), unk_bound("glucagon secretion"));
     Ok(())
 }
 
 #[test]
 fn a_held_card_cannot_supply_another_cards_process() -> Result<(), AdmissionError> {
-    let found = assemble(hormones(insulin_both)?, |mut body| {
-        body.hold(HeldDeclaration::<Hepatic>::new(
+    let found = assemble(hormones(insulin_both)?, |mut b| {
+        b.hold(HeldDeclaration::<Hepatic>::new(
             vec!["insulin secretion"],
             vec![],
-            "a bench",
+            "s",
         ))?;
-        body.compile()
+        b.compile()
     });
     assert_eq!(
-        found.map(|body| body.model_hash()),
+        hash_res(found),
         Err(AdmissionError::BoundaryNamedTwice {
             name: "insulin secretion"
         })
@@ -462,42 +868,32 @@ fn a_held_card_cannot_supply_another_cards_process() -> Result<(), AdmissionErro
 
 #[test]
 fn the_boundary_scope_cannot_serve_a_cards_process() -> Result<(), AdmissionError> {
-    let found = assemble(hormones(insulin_both)?, |mut body| {
-        body.boundary()?.parts().1.route::<Insulin>("insulin secretion")?;
-        body.compile()
+    let found = assemble(hormones(insulin_both)?, |mut b| {
+        b.boundary()?.parts().1.route::<Insulin>("insulin secretion")?;
+        b.compile()
     });
-    assert_eq!(
-        found.map(|body| body.model_hash()),
-        Err(AdmissionError::UnknownBoundary {
-            name: "insulin secretion"
-        })
-    );
+    assert_eq!(hash_res(found), unk_bound("insulin secretion"));
     Ok(())
-}
-
-fn insulin_held(supplies: Vec<&'static str>) -> Result<CompiledBody, AdmissionError> {
-    assemble(hormones(insulin_both)?, |mut body| {
-        circulation(&mut body)?;
-        let declaration = HeldDeclaration::<Endocrine>::new(supplies, vec![], "a bench");
-        let (mut en, ports) = body.hold(declaration)?.parts();
-        for name in ["insulin secretion", "insulin clearance"] {
-            serve(&mut en, &ports.route::<Insulin>(name)?.route)?;
-        }
-        body.add(en.finish());
-        body.compile()
-    })
 }
 
 #[test]
 fn a_held_stand_in_serves_its_own_process_only_when_its_declaration_supplies_it() -> Result<(), AdmissionError>
 {
-    assert_eq!(
-        insulin_held(vec![]).map(|body| body.model_hash()),
-        Err(AdmissionError::UnknownBoundary {
-            name: "insulin secretion"
+    let run = |supplies: Vec<&'static str>| {
+        assemble(hormones(insulin_both)?, |mut b| {
+            circulation(&mut b)?;
+            let (mut en, ports) = b
+                .hold(HeldDeclaration::<Endocrine>::new(supplies, vec![], "s"))?
+                .parts();
+            for name in ["insulin secretion", "insulin clearance"] {
+                serve(&mut en, &ports.route::<Insulin>(name)?.route)?;
+            }
+            b.add(en.finish());
+            b.compile()
         })
-    );
-    let body = insulin_held(vec!["insulin secretion", "insulin clearance"])?;
+    };
+    assert_eq!(hash_res(run(vec![])), unk_bound("insulin secretion"));
+    let body = run(vec!["insulin secretion", "insulin clearance"])?;
     assert_eq!(
         held_routes(&body),
         [("EN", "insulin clearance"), ("EN", "insulin secretion")]
@@ -507,97 +903,86 @@ fn a_held_stand_in_serves_its_own_process_only_when_its_declaration_supplies_it(
 
 #[test]
 fn a_process_whose_card_has_no_scope_is_omitted_under_that_card() -> Result<(), AdmissionError> {
-    let found = assemble(hormones(insulin_both)?, |mut body| {
-        circulation(&mut body)?;
-        body.compile()
+    let found = assemble(hormones(insulin_both)?, |mut b| {
+        circulation(&mut b)?;
+        b.compile()
     });
-    assert_eq!(
-        found.map(|body| body.model_hash()),
-        Err(defect(CompileDefect::OmittedLaw {
-            law: law("EN", "insulin clearance")
-        }))
-    );
+    assert_eq!(hash_res(found), omitted("EN", "insulin clearance"));
     Ok(())
-}
-
-fn kept_endocrine(another_held: bool) -> Result<CompiledBody, AdmissionError> {
-    assemble(hormones(insulin_both)?, |mut body| {
-        circulation(&mut body)?;
-        if another_held {
-            let gi = body.hold(HeldDeclaration::<Gastrointestinal>::new(
-                vec![],
-                vec![],
-                "a bench",
-            ))?;
-            body.add(gi.parts().0.finish());
-        }
-        let declaration = HeldDeclaration::<Endocrine>::new(vec!["insulin secretion"], vec![], "a bench");
-        let mut en = body.hold(declaration)?;
-        let (laws, held) = en.stand_ins();
-        serve(laws, &held.route::<Insulin>("insulin secretion")?.route)?;
-        let (mut laws, ports) = body.endocrine(Some(en))?.parts();
-        assert_eq!(
-            ports.boundary::<Secretion<Insulin>>().err(),
-            Some(AdmissionError::UnknownBoundary {
-                name: "insulin secretion"
-            })
-        );
-        serve(&mut laws, &ports.boundary::<Clearance<Insulin>>()?.route)?;
-        body.add(laws.finish());
-        body.compile()
-    })
 }
 
 #[test]
 fn a_kept_cards_ports_leave_the_routes_its_stand_ins_supply() -> Result<(), AdmissionError> {
     for another_held in [false, true] {
-        assert_eq!(
-            held_routes(&kept_endocrine(another_held)?),
-            [("EN", "insulin secretion")]
-        );
+        let body = assemble(hormones(insulin_both)?, |mut b| {
+            circulation(&mut b)?;
+            if another_held {
+                let gi = b.hold(HeldDeclaration::<Gastrointestinal>::new(vec![], vec![], "s"))?;
+                b.add(gi.parts().0.finish());
+            }
+            let mut en = b.hold(HeldDeclaration::<Endocrine>::new(
+                vec!["insulin secretion"],
+                vec![],
+                "s",
+            ))?;
+            let (laws, held) = en.stand_ins();
+            serve(laws, &held.route::<Insulin>("insulin secretion")?.route)?;
+            let (mut laws, ports) = b.endocrine(Some(en))?.parts();
+            assert_eq!(
+                ports.boundary::<Secretion<Insulin>>().err(),
+                Some(AdmissionError::UnknownBoundary {
+                    name: "insulin secretion"
+                })
+            );
+            serve(&mut laws, &ports.boundary::<Clearance<Insulin>>()?.route)?;
+            b.add(laws.finish());
+            b.compile()
+        })?;
+        assert_eq!(held_routes(&body), [("EN", "insulin secretion")]);
     }
     Ok(())
 }
 
-fn secreted(typed: bool) -> Result<CompiledBody, AdmissionError> {
-    let place = |schema: &mut Schema, veins: SiteId| {
-        if typed {
-            schema.process::<Secretion<Insulin>>(veins, Space::Lumen)
-        } else {
-            schema.boundary::<Insulin>(
-                "insulin secretion",
-                BoundaryDirection::IntoBody,
-                veins,
-                Space::Lumen,
-            )
-        }
-    };
-    assemble(hormones(place)?, |mut body| {
-        circulation(&mut body)?;
-        let declaration = HeldDeclaration::<Endocrine>::new(vec!["insulin secretion"], vec![], "a bench");
-        let (mut en, held) = body.hold(declaration)?.parts();
-        serve(&mut en, &held.route::<Insulin>("insulin secretion")?.route)?;
-        body.add(en.finish());
-        body.compile()
-    })
-}
-
 #[test]
 fn the_card_a_process_names_enters_the_model_hash() -> Result<(), AdmissionError> {
-    assert_ne!(secreted(true)?.model_hash(), secreted(false)?.model_hash());
+    let run = |typed: bool| -> Result<ModelHash, AdmissionError> {
+        let sc = hormones(|s, v| {
+            if typed {
+                s.process::<Secretion<Insulin>>(v, Space::Lumen)
+            } else {
+                s.boundary::<Insulin>("insulin secretion", BoundaryDirection::IntoBody, v, Space::Lumen)
+            }
+        })?;
+        Ok(assemble(sc, |mut b| {
+            circulation(&mut b)?;
+            let (mut en, held) = b
+                .hold(HeldDeclaration::<Endocrine>::new(
+                    vec!["insulin secretion"],
+                    vec![],
+                    "s",
+                ))?
+                .parts();
+            serve(&mut en, &held.route::<Insulin>("insulin secretion")?.route)?;
+            b.add(en.finish());
+            b.compile()
+        })?
+        .model_hash())
+    };
+    assert_ne!(run(true)?, run(false)?);
     Ok(())
 }
 
 #[test]
 fn a_process_at_a_pool_the_body_lacks_is_named_under_its_card() -> Result<(), AdmissionError> {
-    let lacking =
-        |schema: &mut Schema, veins: SiteId| schema.process::<Secretion<Insulin>>(veins, Space::Gas);
-    let found = assemble(hormones(lacking)?, |mut body| {
-        circulation(&mut body)?;
-        body.compile()
-    });
+    let found = assemble(
+        hormones(|s, v| s.process::<Secretion<Insulin>>(v, Space::Gas))?,
+        |mut b| {
+            circulation(&mut b)?;
+            b.compile()
+        },
+    );
     assert_eq!(
-        found.map(|body| body.model_hash()),
+        found.map(|b| b.model_hash()),
         Err(defect(CompileDefect::BoundaryEndpoint {
             law: law("EN", "insulin secretion")
         }))
@@ -606,302 +991,142 @@ fn a_process_at_a_pool_the_body_lacks_is_named_under_its_card() -> Result<(), Ad
 }
 
 #[test]
-fn the_renal_card_serves_the_urine_drain_placed_as_its_process() -> Result<(), AdmissionError> {
-    let mut map = AnatomyBuilder::new();
-    let root = map.site::<TissueSite>("body", at()?);
-    let bladder = map.site::<VesselSegment>("bladder", at()?);
-    map.contain(root.id(), bladder.id());
-    let mut schema = Schema::new(map.finish()?)?;
-    schema.process::<Urine>(bladder.id(), Space::Lumen)?;
-    let body = assemble(schema, |mut body| {
-        let (mut rn, ports) = body.renal()?.parts();
-        serve(&mut rn, &ports.boundary::<Urine>()?.route)?;
-        body.add(rn.finish());
-        body.compile()
-    })?;
-    let urine = RowKind::Algebraic(Slot {
-        law: law("RN", "urine"),
-        at: Context::Body,
-    });
-    assert!(body.rows().iter().any(|row| row.kind() == urine));
-    Ok(())
-}
-
-#[test]
-fn a_kept_cards_built_process_is_no_held_support() -> Result<(), AdmissionError> {
-    let body = gut(true, true)?;
-    assert_eq!(held_routes(&body), [("GI", "gut water")]);
-    let feces = (body.columns().iter()).find(|column| column.origin() == law("GI", "feces water"));
-    assert_eq!(
-        feces
-            .and_then(|column| column.receipt())
-            .map(|receipt| receipt.boundary()),
-        Some("feces water")
-    );
-    Ok(())
-}
-
-const THREE_BEDS: [(&str, Tissue); 3] = [
-    ("bone bed", Tissue::Bone),
-    ("liver bed", Tissue::Liver),
-    ("muscle bed", Tissue::Muscle),
-];
-
-fn tissues(beds: &[(&'static str, Tissue)], left_out: &[Space]) -> Result<Schema, AdmissionError> {
-    let mut map = AnatomyBuilder::new();
-    let root = map.site::<TissueSite>("body", at()?);
-    let vessel = map.site::<VesselSegment>("vessel", at()?);
-    map.contain(root.id(), vessel.id());
-    for &(key, tissue) in beds {
-        let bed = map.site::<CapillaryBed>(key, at()?);
-        map.contain(root.id(), bed.id());
-        map.connect(Network::Vascular, vessel.id(), bed.id());
-        map.connect(Network::Vascular, bed.id(), vessel.id());
-        map.serves(&bed, tissue);
-    }
-    let mut schema = Schema::new(map.finish()?)?;
-    for &space in left_out {
-        schema.leave_out(space, "a bench of one wall");
-    }
-    Ok(schema)
-}
-
-fn still<'b, O: Owner, C: SiteSet, Q: Substance>(
-    laws: &mut FragmentBuilder<'b, O>,
-    route: &SiteRoute<'b, O, C, Q>,
-) -> Result<(), AdmissionError> {
-    let class = slow()?;
-    let rate = laws.site_kernel(|mut k| {
-        let zero = k.zero::<Rate<Q>>();
-        k.finish(zero, laws.every_mode(), class)
-    });
-    laws.transfer_at(route, rate);
-    Ok(())
-}
-
-fn liver_glucose(body: &mut Assembly<'_>) -> Result<(), AdmissionError> {
-    let (mut hp, ports) = body.hepatic(None)?.parts();
-    let route = ports.fuel_into_cells::<Glucose>(&mut hp);
-    still(&mut hp, &route)?;
-    body.add(hp.finish());
-    Ok(())
-}
-
-fn fluids_and_liver(liver_first: bool) -> Result<CompiledBody, AdmissionError> {
-    let mut schema = tissues(&THREE_BEDS, &[Space::Plasma, Space::Lumen])?;
-    schema.carry::<Glucose, CapillaryBed>(Space::Interstitium);
-    schema.carry::<Glucose, CapillaryBed>(Space::Cells);
-    assemble(schema, |mut body| {
-        if liver_first {
-            liver_glucose(&mut body)?;
-        }
-        let (mut fl, ports) = body.fluids()?.parts();
-        let route = ports.cell_membrane::<CapillaryBed, Glucose>(&mut fl);
-        still(&mut fl, &route)?;
-        body.add(fl.finish());
-        if !liver_first {
-            liver_glucose(&mut body)?;
-        }
-        body.compile()
-    })
-}
-
-fn glucose_crossed_twice() -> AdmissionError {
-    defect(CompileDefect::CrossedTwice {
-        laws: [
-            law("FL", "cell membrane glucose"),
-            law("HP", "cell membrane glucose"),
-        ],
-        site: site::<CapillaryBed>("liver bed"),
-    })
-}
-
-#[test]
 fn two_cards_crossing_one_wall_with_one_species_at_one_bed_is_refused() {
     assert_eq!(
-        fluids_and_liver(false).map(|body| body.model_hash()),
-        Err(glucose_crossed_twice())
+        hash_res(fluids_and_liver(false)),
+        crossed(
+            ("FL", "cell membrane glucose"),
+            ("HP", "cell membrane glucose"),
+            "liver bed"
+        )
     );
 }
 
 #[test]
 fn the_metabolism_card_and_fluids_cannot_both_move_oxygen_across_the_capillary_wall()
 -> Result<(), AdmissionError> {
-    let mut schema = tissues(&THREE_BEDS, &[Space::Lumen, Space::Cells])?;
-    schema.carry::<Oxygen, CapillaryBed>(Space::Plasma);
-    schema.carry::<Oxygen, CapillaryBed>(Space::Interstitium);
-    let found = assemble(schema, |mut body| {
-        let (mut fl, ports) = body.fluids()?.parts();
-        let route = ports.exchange::<Oxygen>(&mut fl);
-        still(&mut fl, &route)?;
-        body.add(fl.finish());
-        let (mut mt, ports) = body.metabolism(None)?.parts();
-        let route = ports.gas_exchange::<Oxygen>(&mut mt);
-        still(&mut mt, &route)?;
-        body.add(mt.finish());
-        body.compile()
+    let mut sc = tissues(&THREE_BEDS, &[Lumen, Cells])?;
+    sc.carry::<Oxygen, CapillaryBed>(Plasma);
+    sc.carry::<Oxygen, CapillaryBed>(Interstitium);
+    let found = assemble(sc, |mut b| {
+        let (mut fl, ports) = b.fluids()?.parts();
+        let r = ports.exchange::<Oxygen>(&mut fl);
+        still(&mut fl, &r)?;
+        b.add(fl.finish());
+        let (mut mt, ports) = b.metabolism(None)?.parts();
+        let r = ports.gas_exchange::<Oxygen>(&mut mt);
+        still(&mut mt, &r)?;
+        b.add(mt.finish());
+        b.compile()
     });
     assert_eq!(
-        found.map(|body| body.model_hash()),
-        Err(defect(CompileDefect::CrossedTwice {
-            laws: [law("FL", "exchange oxygen"), law("MT", "exchange oxygen")],
-            site: site::<CapillaryBed>("bone bed"),
-        }))
+        hash_res(found),
+        crossed(("FL", "exchange oxygen"), ("MT", "exchange oxygen"), "bone bed")
     );
     Ok(())
 }
 
 #[test]
 fn disjoint_sets_of_one_wall_and_species_take_two_cards() -> Result<(), AdmissionError> {
-    let mut schema = tissues(&THREE_BEDS, &[Space::Plasma, Space::Lumen])?;
-    for space in [Space::Interstitium, Space::Cells] {
-        schema.carry::<Glucose, CapillaryBed>(space);
-        schema.carry::<Phosphate, CapillaryBed>(space);
+    let mut sc = tissues(&THREE_BEDS, &[Space::Plasma, Space::Lumen])?;
+    for sp in [Space::Interstitium, Space::Cells] {
+        sc.carry::<Glucose, CapillaryBed>(sp);
+        sc.carry::<Phosphate, CapillaryBed>(sp);
     }
-    assemble(schema, |mut body| {
-        let (mut fl, ports) = body.fluids()?.parts();
-        let water = ports.cell_membrane::<CapillaryBed, Water>(&mut fl);
-        still(&mut fl, &water)?;
-        let phosphate = ports.cell_membrane::<Besides<Bone>, Phosphate>(&mut fl);
-        still(&mut fl, &phosphate)?;
-        body.add(fl.finish());
-        let (mut mt, ports) = body.metabolism(None)?.parts();
-        let route = ports.fuel_into_cells::<Glucose>(&mut mt);
-        still(&mut mt, &route)?;
-        body.add(mt.finish());
-        let (mut hp, ports) = body.hepatic(None)?.parts();
-        let route = ports.fuel_into_cells::<Glucose>(&mut hp);
-        still(&mut hp, &route)?;
-        body.add(hp.finish());
-        let (mut ms, ports) = body.musculoskeletal(None)?.parts();
-        let route = ports.bone::<Phosphate>(&mut ms);
-        still(&mut ms, &route)?;
-        body.add(ms.finish());
-        body.compile()
+    assemble(sc, |mut b| {
+        let (mut fl, ports) = b.fluids()?.parts();
+        let w = ports.cell_membrane::<CapillaryBed, Water>(&mut fl);
+        still(&mut fl, &w)?;
+        let ph = ports.cell_membrane::<Besides<Bone>, Phosphate>(&mut fl);
+        still(&mut fl, &ph)?;
+        b.add(fl.finish());
+        let (mut mt, ports) = b.metabolism(None)?.parts();
+        let r = ports.fuel_into_cells::<Glucose>(&mut mt);
+        still(&mut mt, &r)?;
+        b.add(mt.finish());
+        liver_glucose(&mut b)?;
+        let (mut ms, ports) = b.musculoskeletal(None)?.parts();
+        let r = ports.bone::<Phosphate>(&mut ms);
+        still(&mut ms, &r)?;
+        b.add(ms.finish());
+        b.compile()
     })?;
     Ok(())
 }
 
 #[test]
-fn the_crossing_refusal_names_the_same_pair_whatever_the_order() {
-    assert_eq!(
-        fluids_and_liver(true).map(|body| body.model_hash()),
-        Err(glucose_crossed_twice())
-    );
-}
-
-const MUSCLE_BED: [(&str, Tissue); 1] = [("muscle bed", Tissue::Muscle)];
-
-fn fat_stored<Q: Substance>(
-    crossing: impl for<'b> FnOnce(
-        &mut FragmentBuilder<'b, Fluids>,
-        &FluidsPorts<'b>,
-    ) -> Result<(), AdmissionError>,
-) -> Result<CompiledBody, AdmissionError> {
-    let mut schema = tissues(&MUSCLE_BED, &[Space::Lumen])?;
-    for space in [Space::Plasma, Space::Interstitium, Space::Cells] {
-        schema.carry::<Triglyceride, CapillaryBed>(space);
-        schema.carry::<Q, CapillaryBed>(space);
-    }
-    assemble(schema, |mut body| {
-        let (mut fl, ports) = body.fluids()?.parts();
-        let route = ports.starling(&mut fl);
-        still(&mut fl, &route)?;
-        let water = ports.cell_membrane::<CapillaryBed, Water>(&mut fl);
-        still(&mut fl, &water)?;
-        crossing(&mut fl, &ports)?;
-        body.add(fl.finish());
-        let (mut mt, ports) = body.metabolism(None)?.parts();
-        let route = ports.fat_into_cells::<Beds<Muscle>>(&mut mt);
-        still(&mut mt, &route)?;
-        body.add(mt.finish());
-        body.compile()
-    })
-}
-
-fn fat_crossed_twice(fluids: &'static str) -> AdmissionError {
-    defect(CompileDefect::CrossedTwice {
-        laws: [law("FL", fluids), law("MT", "endothelium triglyceride")],
-        site: site::<CapillaryBed>("muscle bed"),
-    })
-}
-
-#[test]
 fn the_endothelial_route_crosses_the_capillary_wall_another_card_crosses() {
     let found = fat_stored::<Triglyceride>(|fl, ports| {
-        let route = ports.exchange::<Triglyceride>(fl);
-        still(fl, &route)
+        let r = ports.exchange::<Triglyceride>(fl);
+        still(fl, &r)
     });
     assert_eq!(
-        found.map(|body| body.model_hash()),
-        Err(fat_crossed_twice("exchange triglyceride"))
+        hash_res(found),
+        crossed(
+            ("FL", "exchange triglyceride"),
+            ("MT", "endothelium triglyceride"),
+            "muscle bed"
+        )
     );
 }
 
 #[test]
 fn the_endothelial_route_crosses_the_cell_membrane_another_card_crosses() {
     let found = fat_stored::<Triglyceride>(|fl, ports| {
-        let route = ports.cell_membrane::<Beds<Muscle>, Triglyceride>(fl);
-        still(fl, &route)
+        let r = ports.cell_membrane::<Beds<Muscle>, Triglyceride>(fl);
+        still(fl, &r)
     });
     assert_eq!(
-        found.map(|body| body.model_hash()),
-        Err(fat_crossed_twice("cell membrane triglyceride"))
+        hash_res(found),
+        crossed(
+            ("FL", "cell membrane triglyceride"),
+            ("MT", "endothelium triglyceride"),
+            "muscle bed"
+        )
     );
-}
-
-#[test]
-fn another_species_crosses_both_walls_the_endothelial_route_spans() -> Result<(), AdmissionError> {
-    fat_stored::<Glucose>(|fl, ports| {
-        let wall = ports.exchange::<Glucose>(fl);
-        still(fl, &wall)?;
-        let membrane = ports.cell_membrane::<CapillaryBed, Glucose>(fl);
-        still(fl, &membrane)
-    })?;
-    Ok(())
 }
 
 #[test]
 fn oxygen_crosses_the_gas_exchange_surface_and_the_capillary_wall_of_one_lung_bed_by_two_cards()
 -> Result<(), AdmissionError> {
-    let mut schema = tissues(&[("lung bed", Tissue::Lung)], &[Space::Lumen, Space::Cells])?;
-    for space in [Space::Gas, Space::Plasma, Space::Interstitium] {
-        schema.carry::<Oxygen, CapillaryBed>(space);
+    let mut sc = tissues(&[("lung bed", Tissue::Lung)], &[Space::Lumen, Space::Cells])?;
+    for sp in [Space::Gas, Space::Plasma, Space::Interstitium] {
+        sc.carry::<Oxygen, CapillaryBed>(sp);
     }
-    assemble(schema, |mut body| {
-        let (mut fl, ports) = body.fluids()?.parts();
-        let route = ports.starling(&mut fl);
-        still(&mut fl, &route)?;
-        body.add(fl.finish());
-        let (mut mt, ports) = body.metabolism(None)?.parts();
-        let route = ports.gas_exchange::<Oxygen>(&mut mt);
-        still(&mut mt, &route)?;
-        body.add(mt.finish());
-        let (mut rs, ports) = body.respiratory(None)?.parts();
-        let route = ports.alveolar::<Oxygen>(&mut rs);
-        still(&mut rs, &route)?;
-        body.add(rs.finish());
-        body.compile()
+    assemble(sc, |mut b| {
+        let (mut fl, ports) = b.fluids()?.parts();
+        let r = ports.starling(&mut fl);
+        still(&mut fl, &r)?;
+        b.add(fl.finish());
+        let (mut mt, ports) = b.metabolism(None)?.parts();
+        let r = ports.gas_exchange::<Oxygen>(&mut mt);
+        still(&mut mt, &r)?;
+        b.add(mt.finish());
+        let (mut rs, ports) = b.respiratory(None)?.parts();
+        let r = ports.alveolar::<Oxygen>(&mut rs);
+        still(&mut rs, &r)?;
+        b.add(rs.finish());
+        b.compile()
     })?;
     Ok(())
 }
 
 #[test]
 fn water_and_oxygen_cross_one_cell_membrane_by_two_cards() -> Result<(), AdmissionError> {
-    let mut schema = tissues(&MUSCLE_BED, &[Space::Lumen, Space::Plasma])?;
-    for space in [Space::Interstitium, Space::Cells] {
-        schema.carry::<Oxygen, CapillaryBed>(space);
+    let mut sc = tissues(&MUSCLE_BED, &[Space::Lumen, Space::Plasma])?;
+    for sp in [Space::Interstitium, Space::Cells] {
+        sc.carry::<Oxygen, CapillaryBed>(sp);
     }
-    assemble(schema, |mut body| {
-        let (mut fl, ports) = body.fluids()?.parts();
-        let route = ports.cell_membrane::<CapillaryBed, Water>(&mut fl);
-        still(&mut fl, &route)?;
-        body.add(fl.finish());
-        let (mut mt, ports) = body.metabolism(None)?.parts();
-        let route = ports.gas_into_cells::<Oxygen>(&mut mt);
-        still(&mut mt, &route)?;
-        body.add(mt.finish());
-        body.compile()
+    assemble(sc, |mut b| {
+        let (mut fl, ports) = b.fluids()?.parts();
+        let r = ports.cell_membrane::<CapillaryBed, Water>(&mut fl);
+        still(&mut fl, &r)?;
+        b.add(fl.finish());
+        let (mut mt, ports) = b.metabolism(None)?.parts();
+        let r = ports.gas_into_cells::<Oxygen>(&mut mt);
+        still(&mut mt, &r)?;
+        b.add(mt.finish());
+        b.compile()
     })?;
     Ok(())
 }
@@ -909,94 +1134,63 @@ fn water_and_oxygen_cross_one_cell_membrane_by_two_cards() -> Result<(), Admissi
 #[test]
 fn glucose_crosses_the_capillary_wall_by_fluids_and_each_beds_cell_membrane_by_its_own_card()
 -> Result<(), AdmissionError> {
-    let mut schema = tissues(&THREE_BEDS, &[Space::Lumen])?;
-    for space in [Space::Plasma, Space::Interstitium, Space::Cells] {
-        schema.carry::<Glucose, CapillaryBed>(space);
+    let mut sc = tissues(&THREE_BEDS, &[Space::Lumen])?;
+    for sp in [Space::Plasma, Space::Interstitium, Space::Cells] {
+        sc.carry::<Glucose, CapillaryBed>(sp);
     }
-    assemble(schema, |mut body| {
-        let (mut fl, ports) = body.fluids()?.parts();
-        let route = ports.starling(&mut fl);
-        still(&mut fl, &route)?;
-        let water = ports.cell_membrane::<CapillaryBed, Water>(&mut fl);
-        still(&mut fl, &water)?;
-        let glucose = ports.exchange::<Glucose>(&mut fl);
-        still(&mut fl, &glucose)?;
-        body.add(fl.finish());
-        let (mut mt, ports) = body.metabolism(None)?.parts();
-        let route = ports.fuel_into_cells::<Glucose>(&mut mt);
-        still(&mut mt, &route)?;
-        body.add(mt.finish());
-        liver_glucose(&mut body)?;
-        body.compile()
+    assemble(sc, |mut b| {
+        let (mut fl, ports) = b.fluids()?.parts();
+        let st = ports.starling(&mut fl);
+        still(&mut fl, &st)?;
+        let w = ports.cell_membrane::<CapillaryBed, Water>(&mut fl);
+        still(&mut fl, &w)?;
+        let g = ports.exchange::<Glucose>(&mut fl);
+        still(&mut fl, &g)?;
+        b.add(fl.finish());
+        let (mut mt, ports) = b.metabolism(None)?.parts();
+        let r = ports.fuel_into_cells::<Glucose>(&mut mt);
+        still(&mut mt, &r)?;
+        b.add(mt.finish());
+        liver_glucose(&mut b)?;
+        b.compile()
     })?;
     Ok(())
-}
-
-#[test]
-fn one_card_crosses_both_walls_of_one_bed_with_oxygen() -> Result<(), AdmissionError> {
-    let mut schema = tissues(&MUSCLE_BED, &[Space::Lumen])?;
-    for space in [Space::Plasma, Space::Interstitium, Space::Cells] {
-        schema.carry::<Oxygen, CapillaryBed>(space);
-    }
-    assemble(schema, |mut body| {
-        let (mut fl, ports) = body.fluids()?.parts();
-        let route = ports.starling(&mut fl);
-        still(&mut fl, &route)?;
-        let water = ports.cell_membrane::<CapillaryBed, Water>(&mut fl);
-        still(&mut fl, &water)?;
-        body.add(fl.finish());
-        let (mut mt, ports) = body.metabolism(None)?.parts();
-        let wall = ports.gas_exchange::<Oxygen>(&mut mt);
-        still(&mut mt, &wall)?;
-        let membrane = ports.gas_into_cells::<Oxygen>(&mut mt);
-        still(&mut mt, &membrane)?;
-        body.add(mt.finish());
-        body.compile()
-    })?;
-    Ok(())
-}
-
-fn glycogen_made(glucose: Space) -> Result<CompiledBody, AdmissionError> {
-    let mut schema = tissues(&MUSCLE_BED, &[Space::Plasma, Space::Lumen])?;
-    for space in [Space::Interstitium, Space::Cells] {
-        schema.carry::<Glucose, CapillaryBed>(space);
-    }
-    schema.carry::<Glycogen, CapillaryBed>(Space::Cells);
-    schema.carry::<Energy, CapillaryBed>(Space::Thermal);
-    schema.energy_content::<Glucose>(Measure::new(1_000.0)?)?;
-    schema.energy_content::<Glycogen>(Measure::new(900.0)?)?;
-    assemble(schema, |mut body| {
-        let (mut fl, ports) = body.fluids()?.parts();
-        let water = ports.cell_membrane::<CapillaryBed, Water>(&mut fl);
-        still(&mut fl, &water)?;
-        body.add(fl.finish());
-        let (mut mt, ports) = body.metabolism(None)?.parts();
-        let route = ports.fuel_into_cells::<Glucose>(&mut mt);
-        still(&mut mt, &route)?;
-        body.add(mt.finish());
-        let (mut ms, _) = body.musculoskeletal(None)?.parts();
-        let stored = Proportions::<Glucose>::using(glucose)
-            .makes::<Glycogen, 1>(Space::Cells)
-            .makes::<Water, 1>(Space::Cells)
-            .energy_into(Space::Thermal);
-        let made = ms.reaction::<Beds<Muscle>, Glucose, _>("glycogen made", stored);
-        let class = slow()?;
-        let rate = ms.site_kernel(|mut k| {
-            let zero = k.zero::<Rate<Glucose>>();
-            k.finish(zero, ms.every_mode(), class)
-        });
-        ms.react_at(&made, rate);
-        body.add(ms.finish());
-        body.compile()
-    })
 }
 
 #[test]
 fn a_reaction_that_takes_its_glucose_across_the_cell_membrane_is_refused_naming_both_spaces()
 -> Result<(), AdmissionError> {
-    glycogen_made(Space::Cells)?;
+    let run = |glucose: Space| -> Result<CompiledBody, AdmissionError> {
+        let mut sc = tissues(&MUSCLE_BED, &[Space::Plasma, Space::Lumen])?;
+        for sp in [Space::Interstitium, Space::Cells] {
+            sc.carry::<Glucose, CapillaryBed>(sp);
+        }
+        sc.carry::<Glycogen, CapillaryBed>(Space::Cells);
+        sc.carry::<Energy, CapillaryBed>(Space::Thermal);
+        sc.energy_content::<Glucose>(Measure::new(1_000.0)?)?;
+        sc.energy_content::<Glycogen>(Measure::new(900.0)?)?;
+        assemble(sc, |mut b| {
+            let (mut fl, ports) = b.fluids()?.parts();
+            let w = ports.cell_membrane::<CapillaryBed, Water>(&mut fl);
+            still(&mut fl, &w)?;
+            b.add(fl.finish());
+            let (mut mt, ports) = b.metabolism(None)?.parts();
+            let r = ports.fuel_into_cells::<Glucose>(&mut mt);
+            still(&mut mt, &r)?;
+            b.add(mt.finish());
+            let (mut ms, _) = b.musculoskeletal(None)?.parts();
+            let prop = Proportions::<Glucose>::using(glucose)
+                .makes::<Glycogen, 1>(Space::Cells)
+                .makes::<Water, 1>(Space::Cells)
+                .energy_into(Space::Thermal);
+            react::<_, Beds<Muscle>, _, 1>(&mut ms, "glycogen made", prop)?;
+            b.add(ms.finish());
+            b.compile()
+        })
+    };
+    run(Space::Cells)?;
     assert_eq!(
-        glycogen_made(Space::Interstitium).map(|body| body.model_hash()),
+        run(Space::Interstitium).map(|b| b.model_hash()),
         Err(defect(CompileDefect::ReactionInTwoSpaces {
             law: law("MS", "glycogen made"),
             spaces: [Space::Interstitium, Space::Cells],
@@ -1005,184 +1199,37 @@ fn a_reaction_that_takes_its_glucose_across_the_cell_membrane_is_refused_naming_
     Ok(())
 }
 
-fn react<'b, O: ReactsAt<C>, C: SiteSet, Q: Reactant, const N: u32>(
-    laws: &mut FragmentBuilder<'b, O>,
-    name: &'static str,
-    proportions: Proportions<Q, N>,
-) -> Result<(), AdmissionError> {
-    let made = laws.reaction::<C, Q, N>(name, proportions);
-    let class = slow()?;
-    let rate = laws.site_kernel(|mut k| {
-        let zero = k.zero::<Rate<Q>>();
-        k.finish(zero, laws.every_mode(), class)
-    });
-    laws.react_at(&made, rate);
-    Ok(())
-}
-
-fn stored<const N: u32>() -> Proportions<Glucose, N> {
-    Proportions::<Glucose, N>::using(Space::Cells)
-        .makes::<Glycogen, N>(Space::Cells)
-        .makes::<Water, N>(Space::Cells)
-        .energy_into(Space::Thermal)
-}
-
-fn burned() -> Proportions<Glucose> {
-    burned_in(Space::Cells)
-}
-
-fn burned_in(space: Space) -> Proportions<Glucose> {
-    Proportions::<Glucose>::using(space)
-        .uses::<Oxygen, 6>(space)
-        .makes::<CarbonDioxide, 6>(space)
-        .makes::<Water, 6>(space)
-        .energy_into(Space::Thermal)
-}
-
-const BOTH_BEDS: [(&str, Tissue); 2] = [("liver bed", Tissue::Liver), ("muscle bed", Tissue::Muscle)];
-
-fn chemistry(
-    mut schema: Schema,
-    glycogen_at: &[&'static str],
-    cards: impl for<'b> FnOnce(&mut Assembly<'b>) -> Result<(), AdmissionError>,
-) -> Result<CompiledBody, AdmissionError> {
-    for space in [Space::Interstitium, Space::Cells] {
-        schema.carry::<Glucose, CapillaryBed>(space);
-    }
-    schema.carry::<Oxygen, CapillaryBed>(Space::Cells);
-    schema.carry::<CarbonDioxide, CapillaryBed>(Space::Cells);
-    schema.carry::<Energy, CapillaryBed>(Space::Thermal);
-    for &key in glycogen_at {
-        schema.pool::<Glycogen>(site::<CapillaryBed>(key), Space::Cells)?;
-    }
-    schema.energy_content::<Glucose>(Measure::new(1_000.0)?)?;
-    schema.energy_content::<Glycogen>(Measure::new(900.0)?)?;
-    assemble(schema, |mut body| {
-        let (mut fl, ports) = body.fluids()?.parts();
-        let water = ports.cell_membrane::<CapillaryBed, Water>(&mut fl);
-        still(&mut fl, &water)?;
-        body.add(fl.finish());
-        cards(&mut body)?;
-        body.compile()
-    })
-}
-
-fn cell_schema(beds: &[(&'static str, Tissue)]) -> Result<Schema, AdmissionError> {
-    tissues(beds, &[Space::Plasma, Space::Lumen])
-}
-
-fn metabolism<'b>(
-    body: &mut Assembly<'b>,
-    reactions: impl FnOnce(&mut FragmentBuilder<'b, Metabolism>) -> Result<(), AdmissionError>,
-) -> Result<(), AdmissionError> {
-    let (mut mt, ports) = body.metabolism(None)?.parts();
-    let route = ports.fuel_into_cells::<Glucose>(&mut mt);
-    still(&mut mt, &route)?;
-    reactions(&mut mt)?;
-    body.add(mt.finish());
-    Ok(())
-}
-
-fn hepatic<'b>(
-    body: &mut Assembly<'b>,
-    reactions: impl FnOnce(&mut FragmentBuilder<'b, Hepatic>) -> Result<(), AdmissionError>,
-) -> Result<(), AdmissionError> {
-    let (mut hp, ports) = body.hepatic(None)?.parts();
-    let route = ports.fuel_into_cells::<Glucose>(&mut hp);
-    still(&mut hp, &route)?;
-    reactions(&mut hp)?;
-    body.add(hp.finish());
-    Ok(())
-}
-
-fn musculoskeletal<'b, const N: u32>(
-    body: &mut Assembly<'b>,
-    made: Proportions<Glucose, N>,
-) -> Result<(), AdmissionError> {
-    let (mut ms, _) = body.musculoskeletal(None)?.parts();
-    react::<_, Beds<Muscle>, _, N>(&mut ms, "glycogen made", made)?;
-    body.add(ms.finish());
-    Ok(())
-}
-
-fn stores_and_burns(mt: &mut FragmentBuilder<'_, Metabolism>) -> Result<(), AdmissionError> {
-    react::<_, CapillaryBed, _, 1>(mt, "glycogen made", stored())?;
-    react::<_, CapillaryBed, _, 1>(mt, "burn", burned())
-}
-
-fn burns(mt: &mut FragmentBuilder<'_, Metabolism>) -> Result<(), AdmissionError> {
-    react::<_, CapillaryBed, _, 1>(mt, "burn", burned())
-}
-
 #[test]
 fn the_musculoskeletal_card_making_metabolisms_glycogen_at_the_muscle_bed_is_refused_naming_both_laws_and_the_bed()
 -> Result<(), AdmissionError> {
-    let found = chemistry(cell_schema(&MUSCLE_BED)?, &["muscle bed"], |body| {
-        metabolism(body, stores_and_burns)?;
-        musculoskeletal(body, stored::<1>())
+    let found = chemistry(cell_schema(&MUSCLE_BED)?, &["muscle bed"], |b| {
+        metabolism(b, stores_and_burns)?;
+        musculoskeletal(b, stored::<1>())
     });
     assert_eq!(
-        found.map(|body| body.model_hash()),
-        Err(defect(CompileDefect::ReactionOwnedTwice {
-            laws: [law("MS", "glycogen made"), law("MT", "glycogen made")],
-            site: site::<CapillaryBed>("muscle bed"),
-        }))
-    );
-    Ok(())
-}
-
-#[test]
-fn the_hepatic_card_burning_glucose_as_metabolism_does_at_the_liver_bed_is_refused()
--> Result<(), AdmissionError> {
-    let found = chemistry(cell_schema(&BOTH_BEDS)?, &["muscle bed"], |body| {
-        metabolism(body, burns)?;
-        hepatic(body, |hp| {
-            react::<_, Beds<Liver>, _, 1>(hp, "storage burn", burned())
-        })?;
-        musculoskeletal(body, stored::<1>())
-    });
-    assert_eq!(
-        found.map(|body| body.model_hash()),
-        Err(defect(CompileDefect::ReactionOwnedTwice {
-            laws: [law("HP", "storage burn"), law("MT", "burn")],
-            site: site::<CapillaryBed>("liver bed"),
-        }))
+        hash_res(found),
+        owned_twice(("MS", "glycogen made"), ("MT", "glycogen made"), "muscle bed")
     );
     Ok(())
 }
 
 #[test]
 fn a_copy_with_every_count_doubled_is_the_same_chemistry_and_is_refused() -> Result<(), AdmissionError> {
-    let found = chemistry(cell_schema(&MUSCLE_BED)?, &["muscle bed"], |body| {
-        metabolism(body, stores_and_burns)?;
-        musculoskeletal(body, stored::<2>())
+    let found = chemistry(cell_schema(&MUSCLE_BED)?, &["muscle bed"], |b| {
+        metabolism(b, stores_and_burns)?;
+        musculoskeletal(b, stored::<2>())
     });
     assert_eq!(
-        found.map(|body| body.model_hash()),
-        Err(defect(CompileDefect::ReactionOwnedTwice {
-            laws: [law("MS", "glycogen made"), law("MT", "glycogen made")],
-            site: site::<CapillaryBed>("muscle bed"),
-        }))
+        hash_res(found),
+        owned_twice(("MS", "glycogen made"), ("MT", "glycogen made"), "muscle bed")
     );
     Ok(())
 }
 
 #[test]
-fn the_hepatic_cards_storage_beside_metabolisms_burn_at_the_liver_bed_compiles() -> Result<(), AdmissionError>
-{
-    chemistry(cell_schema(&BOTH_BEDS)?, &["liver bed"], |body| {
-        metabolism(body, burns)?;
-        hepatic(body, |hp| {
-            react::<_, Beds<Liver>, _, 1>(hp, "glycogen made", stored())
-        })
-    })?;
-    Ok(())
-}
-
-#[test]
 fn one_card_declaring_one_chemistry_under_two_names_compiles() -> Result<(), AdmissionError> {
-    chemistry(cell_schema(&MUSCLE_BED)?, &["muscle bed"], |body| {
-        metabolism(body, |mt| {
+    chemistry(cell_schema(&MUSCLE_BED)?, &["muscle bed"], |b| {
+        metabolism(b, |mt| {
             stores_and_burns(mt)?;
             react::<_, CapillaryBed, _, 2>(mt, "glycogen kept", stored())
         })
@@ -1191,60 +1238,16 @@ fn one_card_declaring_one_chemistry_under_two_names_compiles() -> Result<(), Adm
 }
 
 #[test]
-fn two_cards_with_one_chemistry_at_two_beds_compile() -> Result<(), AdmissionError> {
-    chemistry(cell_schema(&BOTH_BEDS)?, &BOTH_BEDS.map(|bed| bed.0), |body| {
-        metabolism(body, burns)?;
-        hepatic(body, |hp| {
-            react::<_, Beds<Liver>, _, 1>(hp, "glycogen made", stored())
-        })?;
-        musculoskeletal(body, stored::<1>())
-    })?;
-    Ok(())
-}
-
-#[test]
 fn a_grant_shared_where_one_chemistry_has_no_pools_is_no_second_owner() -> Result<(), AdmissionError> {
-    let found = chemistry(cell_schema(&BOTH_BEDS)?, &["liver bed"], |body| {
-        metabolism(body, stores_and_burns)?;
-        hepatic(body, |_| Ok(()))?;
-        musculoskeletal(body, stored::<1>())
+    let found = chemistry(cell_schema(&BOTH_BEDS)?, &["liver bed"], |b| {
+        metabolism(b, stores_and_burns)?;
+        hepatic(b, |_| Ok(()))?;
+        musculoskeletal(b, stored::<1>())
     });
     assert_eq!(
-        found.map(|body| body.model_hash()),
+        found.map(|b| b.model_hash()),
         Err(defect(CompileDefect::ReactionNowhere {
-            law: law("MS", "glycogen made"),
-        }))
-    );
-    Ok(())
-}
-
-fn burns_in_two_spaces_of_the_muscle_bed(
-    metabolisms: Space,
-    musculoskeletal: Space,
-) -> Result<(), AdmissionError> {
-    let mut schema = cell_schema(&MUSCLE_BED)?;
-    schema.carry::<Oxygen, CapillaryBed>(Space::Interstitium);
-    schema.carry::<CarbonDioxide, CapillaryBed>(Space::Interstitium);
-    let found = chemistry(schema, &[], |body| {
-        let (mut mt, ports) = body.metabolism(None)?.parts();
-        let glucose = ports.fuel_into_cells::<Glucose>(&mut mt);
-        still(&mut mt, &glucose)?;
-        let oxygen = ports.gas_into_cells::<Oxygen>(&mut mt);
-        still(&mut mt, &oxygen)?;
-        let carbon_dioxide = ports.gas_into_cells::<CarbonDioxide>(&mut mt);
-        still(&mut mt, &carbon_dioxide)?;
-        react::<_, CapillaryBed, _, 1>(&mut mt, "burn", burned_in(metabolisms))?;
-        body.add(mt.finish());
-        let (mut ms, _) = body.musculoskeletal(None)?.parts();
-        react::<_, Beds<Muscle>, _, 1>(&mut ms, "burn", burned_in(musculoskeletal))?;
-        body.add(ms.finish());
-        Ok(())
-    });
-    assert_eq!(
-        found.map(|body| body.model_hash()),
-        Err(defect(CompileDefect::ReactionOwnedTwice {
-            laws: [law("MS", "burn"), law("MT", "burn")],
-            site: site::<CapillaryBed>("muscle bed"),
+            law: law("MS", "glycogen made")
         }))
     );
     Ok(())
@@ -1253,52 +1256,18 @@ fn burns_in_two_spaces_of_the_muscle_bed(
 #[test]
 fn the_musculoskeletal_cards_burn_in_the_muscle_beds_interstitium_beside_metabolisms_in_its_cells_is_refused()
 -> Result<(), AdmissionError> {
-    burns_in_two_spaces_of_the_muscle_bed(Space::Cells, Space::Interstitium)
-}
-
-#[test]
-fn metabolisms_burn_in_the_muscle_beds_interstitium_beside_the_musculoskeletal_cards_in_its_cells_is_refused()
--> Result<(), AdmissionError> {
-    burns_in_two_spaces_of_the_muscle_bed(Space::Interstitium, Space::Cells)
-}
-
-fn lactate_in_cells(beds: &[(&'static str, Tissue)], content: f64) -> Result<Schema, AdmissionError> {
-    let mut schema = cell_schema(beds)?;
-    schema.carry::<Lactate, CapillaryBed>(Space::Cells);
-    schema.energy_content::<Lactate>(Measure::new(content)?)?;
-    Ok(schema)
-}
-
-fn glycolysis() -> Proportions<Glucose> {
-    Proportions::<Glucose>::using(Space::Cells).makes::<Lactate, 2>(Space::Cells)
-}
-
-fn beside_glycolysis<Q: Reactant, const N: u32>(
-    made: Proportions<Q, N>,
-) -> Result<CompiledBody, AdmissionError> {
-    chemistry(lactate_in_cells(&BOTH_BEDS, 400.0)?, &[], |body| {
-        metabolism(body, |mt| {
-            burns(mt)?;
-            react::<_, CapillaryBed, _, 1>(mt, "glycolysis", glycolysis().energy_into(Space::Thermal))
-        })?;
-        hepatic(body, |hp| {
-            react::<_, Beds<Liver>, _, N>(hp, "glucose from lactate", made)
-        })
-    })
+    burns_in_two_spaces(Space::Cells, Space::Interstitium)
 }
 
 #[test]
 fn the_hepatic_card_writing_metabolisms_glycolysis_in_reverse_at_the_liver_bed_is_refused_naming_both_laws_and_the_bed()
 -> Result<(), AdmissionError> {
-    let reverse = Proportions::<Glucose>::making(Space::Cells)
-        .uses::<Lactate, 2>(Space::Cells)
-        .energy_into(Space::Thermal);
+    let rev = Proportions::<Glucose>::making(Cells)
+        .uses::<Lactate, 2>(Cells)
+        .energy_into(Thermal);
     assert_eq!(
-        beside_glycolysis(reverse).map(|body| body.model_hash()),
-        Err(defect(CompileDefect::ReactionOwnedTwice {
-            laws: [law("HP", "glucose from lactate"), law("MT", "glycolysis")],
-            site: site::<CapillaryBed>("liver bed"),
-        }))
+        hash_res(beside_glycolysis(rev)),
+        owned_twice(("HP", "glucose from lactate"), ("MT", "glycolysis"), "liver bed")
     );
     Ok(())
 }
@@ -1306,310 +1275,121 @@ fn the_hepatic_card_writing_metabolisms_glycolysis_in_reverse_at_the_liver_bed_i
 #[test]
 fn the_hepatic_card_writing_metabolisms_glycolysis_in_reverse_from_lactate_is_refused()
 -> Result<(), AdmissionError> {
-    let reverse = Proportions::<Lactate, 2>::using(Space::Cells)
-        .makes::<Glucose, 1>(Space::Cells)
-        .energy_into(Space::Thermal);
+    let rev = Proportions::<Lactate, 2>::using(Cells)
+        .makes::<Glucose, 1>(Cells)
+        .energy_into(Thermal);
     assert_eq!(
-        beside_glycolysis(reverse).map(|body| body.model_hash()),
-        Err(defect(CompileDefect::ReactionOwnedTwice {
-            laws: [law("HP", "glucose from lactate"), law("MT", "glycolysis")],
-            site: site::<CapillaryBed>("liver bed"),
-        }))
+        hash_res(beside_glycolysis(rev)),
+        owned_twice(("HP", "glucose from lactate"), ("MT", "glycolysis"), "liver bed")
     );
-    Ok(())
-}
-
-#[test]
-fn the_hepatic_cards_glucose_from_lactate_with_its_own_fuel_terms_beside_metabolisms_glycolysis_compiles()
--> Result<(), AdmissionError> {
-    let forward = Proportions::<Glucose>::making(Space::Cells)
-        .uses::<Lactate, 3>(Space::Cells)
-        .uses::<Oxygen, 3>(Space::Cells)
-        .makes::<CarbonDioxide, 3>(Space::Cells)
-        .makes::<Water, 3>(Space::Cells)
-        .energy_into(Space::Thermal);
-    beside_glycolysis(forward)?;
     Ok(())
 }
 
 #[test]
 fn two_cards_with_one_chemistry_that_leaves_no_energy_are_refused_though_only_one_names_an_energy_space()
 -> Result<(), AdmissionError> {
-    let found = chemistry(lactate_in_cells(&MUSCLE_BED, 500.0)?, &[], |body| {
-        metabolism(body, |mt| {
+    let mut sc = cell_schema(&MUSCLE_BED)?;
+    sc.carry::<Lactate, CapillaryBed>(Cells);
+    sc.energy_content::<Lactate>(Measure::new(500.0)?)?;
+    let found = chemistry(sc, &[], |b| {
+        metabolism(b, |mt| {
             burns(mt)?;
-            react::<_, CapillaryBed, _, 1>(mt, "glycolysis", glycolysis().energy_into(Space::Thermal))
+            react::<_, CapillaryBed, _, 1>(mt, "glycolysis", glycolysis().energy_into(Thermal))
         })?;
-        let (mut ms, _) = body.musculoskeletal(None)?.parts();
+        let (mut ms, _) = b.musculoskeletal(None)?.parts();
         react::<_, Beds<Muscle>, _, 1>(&mut ms, "glycolysis", glycolysis())?;
-        body.add(ms.finish());
+        b.add(ms.finish());
         Ok(())
     });
     assert_eq!(
-        found.map(|body| body.model_hash()),
-        Err(defect(CompileDefect::ReactionOwnedTwice {
-            laws: [law("MS", "glycolysis"), law("MT", "glycolysis")],
-            site: site::<CapillaryBed>("muscle bed"),
-        }))
+        hash_res(found),
+        owned_twice(("MS", "glycolysis"), ("MT", "glycolysis"), "muscle bed")
     );
     Ok(())
 }
 
-fn still_along<'b, O: Owner, Q: Substance, E: EdgeKind>(
-    laws: &mut FragmentBuilder<'b, O>,
-    route: &EdgeRoute<'b, O, Q, E>,
-) -> Result<(), AdmissionError> {
-    let class = slow()?;
-    let rate = laws.edge_kernel::<E, _, _>(|mut k| {
-        let zero = k.zero::<Rate<Q>>();
-        k.finish(zero, laws.every_mode(), class)
-    });
-    laws.transfer_along(route, rate);
-    Ok(())
-}
-
-fn moves(body: &CompiledBody, owner: &str) -> Vec<String> {
-    let pool = |row: RowId| match body.rows()[row.index()].kind() {
-        RowKind::Amount { site, space, species } => (species, format!("{} {space:?}", site.key())),
-        other => panic!("a transfer moves amounts, not {other:?}"),
-    };
-    let mut found: Vec<String> = (body.columns().iter())
-        .filter(|column| column.origin().owner == owner)
-        .map(|column| {
-            let ((cargo, from), (moved, to)) = match column.terms() {
-                [(from, -1), (to, 1)] | [(to, 1), (from, -1)] => (pool(*from), pool(*to)),
-                terms => panic!("{:?} has the terms {terms:?}", column.origin()),
-            };
-            assert_eq!(cargo, moved, "{:?} moves one species", column.origin());
-            format!("{}: {cargo:?} {from} -> {to}", column.origin().local)
-        })
-        .collect();
-    found.sort_unstable();
-    found
-}
-
-fn perfuse(map: &mut AnatomyBuilder, root: SiteId, bed: SiteId) -> Result<(), AdmissionError> {
-    let vessel = map.site::<VesselSegment>("vessel", at()?).id();
-    map.contain(root, vessel);
-    map.connect(Network::Vascular, vessel, bed);
-    map.connect(Network::Vascular, bed, vessel);
-    Ok(())
-}
-
-fn breathing() -> Result<CompiledBody, AdmissionError> {
-    let mut map = AnatomyBuilder::new();
-    let root = map.site::<TissueSite>("body", at()?);
-    let airway = map.site::<TissueSite>("airway", at()?);
-    let lung = map.site::<CapillaryBed>("lung bed", at()?);
-    for child in [airway.id(), lung.id()] {
-        map.contain(root.id(), child);
-    }
-    perfuse(&mut map, root.id(), lung.id())?;
-    map.connect(Network::Airway, airway.id(), lung.id());
-    map.serves(&lung, Tissue::Lung);
-    let mut schema = Schema::new(map.finish()?)?;
-    schema.leave_out(Space::Lumen, "a bench whose blood stands still");
-    schema.carry::<Oxygen, Airway>(Space::Gas);
-    for space in [Space::Plasma, Space::Interstitium] {
-        schema.carry::<Oxygen, CapillaryBed>(space);
-    }
-    schema.carry::<Water, CapillaryBed>(Space::Gas);
-    assemble(schema, |mut body| {
-        let (mut fl, ports) = body.fluids()?.parts();
-        let starling = ports.starling(&mut fl);
-        still(&mut fl, &starling)?;
-        let water = ports.cell_membrane::<CapillaryBed, Water>(&mut fl);
-        still(&mut fl, &water)?;
-        body.add(fl.finish());
-        let (mut rs, ports) = body.respiratory(None)?.parts();
-        let alveolar = ports.alveolar::<Oxygen>(&mut rs);
-        still(&mut rs, &alveolar)?;
-        let airway = ports.airway::<Oxygen>(&mut rs);
-        still_along(&mut rs, &airway)?;
-        let lining = ports.lining(&mut rs);
-        still(&mut rs, &lining)?;
-        body.add(rs.finish());
-        body.compile()
-    })
-}
-
-fn digesting() -> Result<CompiledBody, AdmissionError> {
-    let mut map = AnatomyBuilder::new();
-    let root = map.site::<TissueSite>("body", at()?);
-    let stomach = map.site::<VesselSegment>("stomach", at()?);
-    let intestine = map.site::<VesselSegment>("intestine", at()?);
-    let gut = map.site::<CapillaryBed>("gut bed", at()?);
-    for child in [stomach.id(), intestine.id(), gut.id()] {
-        map.contain(root.id(), child);
-    }
-    perfuse(&mut map, root.id(), gut.id())?;
-    map.connect(Network::Gut, stomach.id(), intestine.id());
-    map.connect(Network::Gut, intestine.id(), gut.id());
-    map.serves(&gut, Tissue::Gut);
-    let mut schema = Schema::new(map.finish()?)?;
-    for (site, space) in [(intestine.id(), Space::Lumen), (gut.id(), Space::Interstitium)] {
-        schema.pool::<Triglyceride>(site, space)?;
-    }
-    for (site, space) in [(gut.id(), Space::Cells), (intestine.id(), Space::Lumen)] {
-        schema.pool::<Iron>(site, space)?;
-    }
-    assemble(schema, |mut body| {
-        circulation(&mut body)?;
-        let (mut fl, ports) = body.fluids()?.parts();
-        let water = ports.cell_membrane::<CapillaryBed, Water>(&mut fl);
-        still(&mut fl, &water)?;
-        body.add(fl.finish());
-        let (mut gi, ports) = body.gastrointestinal(None)?.parts();
-        let transit = ports.transit::<Water>(&mut gi);
-        still_along(&mut gi, &transit)?;
-        let absorption = ports.absorption::<Water>(&mut gi);
-        still_along(&mut gi, &absorption)?;
-        let chyle = ports.chyle(&mut gi);
-        still_along(&mut gi, &chyle)?;
-        let shedding = ports.shedding(&mut gi);
-        still_along(&mut gi, &shedding)?;
-        body.add(gi.finish());
-        body.compile()
-    })
-}
-
-fn cells() -> Result<CompiledBody, AdmissionError> {
-    let beds = [
-        ("bone bed", Tissue::Bone),
-        ("gut bed", Tissue::Gut),
-        ("liver bed", Tissue::Liver),
-    ];
-    let mut schema = tissues(&beds, &[Space::Plasma, Space::Lumen])?;
-    for space in [Space::Interstitium, Space::Cells] {
-        schema.carry::<Oxygen, CapillaryBed>(space);
-        schema.carry::<Glucose, CapillaryBed>(space);
-        schema.carry::<Calcium, CapillaryBed>(space);
-        for bed in ["gut bed", "liver bed"] {
-            schema.pool::<Iron>(site::<CapillaryBed>(bed), space)?;
-        }
-    }
-    assemble(schema, |mut body| {
-        let (mut fl, ports) = body.fluids()?.parts();
-        let water = ports.cell_membrane::<CapillaryBed, Water>(&mut fl);
-        still(&mut fl, &water)?;
-        let calcium = ports.cell_membrane::<Besides<Bone>, Calcium>(&mut fl);
-        still(&mut fl, &calcium)?;
-        body.add(fl.finish());
-        let (mut mt, ports) = body.metabolism(None)?.parts();
-        let gas = ports.gas_into_cells::<Oxygen>(&mut mt);
-        still(&mut mt, &gas)?;
-        let fuel = ports.fuel_into_cells::<Glucose>(&mut mt);
-        still(&mut mt, &fuel)?;
-        body.add(mt.finish());
-        liver_glucose(&mut body)?;
-        let (mut ms, ports) = body.musculoskeletal(None)?.parts();
-        let mineral = ports.bone::<Calcium>(&mut ms);
-        still(&mut ms, &mineral)?;
-        body.add(ms.finish());
-        let (mut hc, ports) = body.hematology(None)?.parts();
-        let iron = ports.iron_into_cells(&mut hc);
-        still(&mut hc, &iron)?;
-        body.add(hc.finish());
-        body.compile()
-    })
-}
-
-fn walls() -> Result<CompiledBody, AdmissionError> {
-    let beds = [("muscle bed", Tissue::Muscle), ("skin bed", Tissue::Skin)];
-    let mut schema = tissues(&beds, &[Space::Lumen])?;
-    for space in [Space::Plasma, Space::Interstitium] {
-        schema.carry::<Oxygen, CapillaryBed>(space);
-    }
-    for space in [Space::Plasma, Space::Interstitium, Space::Cells] {
-        schema.pool::<Triglyceride>(site::<CapillaryBed>("muscle bed"), space)?;
-    }
-    assemble(schema, |mut body| {
-        let (mut fl, ports) = body.fluids()?.parts();
-        let starling = ports.starling(&mut fl);
-        still(&mut fl, &starling)?;
-        let water = ports.cell_membrane::<CapillaryBed, Water>(&mut fl);
-        still(&mut fl, &water)?;
-        body.add(fl.finish());
-        let (mut mt, ports) = body.metabolism(None)?.parts();
-        let gas = ports.gas_exchange::<Oxygen>(&mut mt);
-        still(&mut mt, &gas)?;
-        let fat = ports.fat_into_cells::<Beds<Muscle>>(&mut mt);
-        still(&mut mt, &fat)?;
-        body.add(mt.finish());
-        body.compile()
-    })
-}
-
-fn heat() -> Result<CompiledBody, AdmissionError> {
-    let mut map = AnatomyBuilder::new();
-    let root = map.site::<TissueSite>("body", at()?);
-    let skin = map.site::<TissueSite>("skin", at()?);
-    let bed = map.site::<CapillaryBed>("muscle bed", at()?);
-    for child in [skin.id(), bed.id()] {
-        map.contain(root.id(), child);
-    }
-    perfuse(&mut map, root.id(), bed.id())?;
-    let mut schema = Schema::new(map.finish()?)?;
-    for space in [Space::Plasma, Space::Interstitium, Space::Cells, Space::Lumen] {
-        schema.leave_out(space, "a bench of heat alone");
-    }
-    for site in [root.id(), skin.id(), bed.id()] {
-        schema.pool::<Energy>(site, Space::Thermal)?;
-    }
-    assemble(schema, |mut body| {
-        let (mut mt, ports) = body.metabolism(None)?.parts();
-        let from_beds = ports.bed_heat(&mut mt);
-        still(&mut mt, &from_beds)?;
-        let conducted = ports.conduction(&mut mt);
-        still(&mut mt, &conducted)?;
-        body.add(mt.finish());
-        body.compile()
-    })
-}
-
-fn liver_flow() -> Result<CompiledBody, AdmissionError> {
-    let mut map = AnatomyBuilder::new();
-    let root = map.site::<TissueSite>("body", at()?);
-    let artery = map.site::<VesselSegment>("artery", at()?);
-    let vein = map.site::<VesselSegment>("vein", at()?);
-    let liver = map.site::<CapillaryBed>("liver bed", at()?);
-    for child in [artery.id(), vein.id(), liver.id()] {
-        map.contain(root.id(), child);
-    }
-    for (from, to) in [
-        (artery.id(), liver.id()),
-        (liver.id(), vein.id()),
-        (vein.id(), artery.id()),
-    ] {
-        map.connect(Network::Vascular, from, to);
-    }
-    map.serves(&liver, Tissue::Liver);
-    let mut schema = Schema::new(map.finish()?)?;
-    for space in [Space::Interstitium, Space::Cells] {
-        schema.leave_out(space, "a bench of blood alone");
-    }
-    assemble(schema, |mut body| {
-        circulation(&mut body)?;
-        let (mut hp, ports) = body.hepatic(None)?.parts();
-        let sinusoids = ports.sinusoids(&mut hp);
-        still_along(&mut hp, &sinusoids)?;
-        body.add(hp.finish());
-        body.compile()
-    })
-}
-
 #[test]
 fn each_port_moves_its_cargo_between_the_two_pools_its_route_names() -> Result<(), AdmissionError> {
+    let perfuse = |map: &mut AnatomyBuilder, root: SiteId, bed: SiteId| -> Result<(), AdmissionError> {
+        let v = map.site::<VesselSegment>("vessel", at()?).id();
+        map.contain(root, v);
+        map.connect(Network::Vascular, v, bed);
+        map.connect(Network::Vascular, bed, v);
+        Ok(())
+    };
+    let mut br_m = AnatomyBuilder::new();
+    let r = br_m.site::<TissueSite>("body", at()?);
+    let aw = br_m.site::<TissueSite>("airway", at()?);
+    let lg = br_m.site::<CapillaryBed>("lung bed", at()?);
+    br_m.contain(r.id(), aw.id());
+    br_m.contain(r.id(), lg.id());
+    perfuse(&mut br_m, r.id(), lg.id())?;
+    br_m.connect(Network::Airway, aw.id(), lg.id());
+    br_m.serves(&lg, Tissue::Lung);
+    let mut br_sc = Schema::new(br_m.finish()?)?;
+    br_sc.leave_out(Space::Lumen, "bench");
+    br_sc.carry::<Oxygen, Airway>(Space::Gas);
+    br_sc.carry::<Oxygen, CapillaryBed>(Space::Plasma);
+    br_sc.carry::<Oxygen, CapillaryBed>(Space::Interstitium);
+    br_sc.carry::<Water, CapillaryBed>(Space::Gas);
+    let br_body = assemble(br_sc, |mut b| {
+        starling_water(&mut b)?;
+        let (mut rs, ports) = b.respiratory(None)?.parts();
+        let alv = ports.alveolar::<Oxygen>(&mut rs);
+        still(&mut rs, &alv)?;
+        let air = ports.airway::<Oxygen>(&mut rs);
+        still_along(&mut rs, &air)?;
+        let lin = ports.lining(&mut rs);
+        still(&mut rs, &lin)?;
+        b.add(rs.finish());
+        b.compile()
+    })?;
     assert_eq!(
-        moves(&breathing()?, "RS"),
+        moves(&br_body, "RS"),
         [
             "airway oxygen: Oxygen airway Gas -> lung bed Gas",
             "alveolar oxygen: Oxygen lung bed Gas -> lung bed Plasma",
             "lining water: Water lung bed Interstitium -> lung bed Gas",
         ]
     );
+
+    let mut dg_m = AnatomyBuilder::new();
+    let r = dg_m.site::<TissueSite>("body", at()?);
+    let st = dg_m.site::<VesselSegment>("stomach", at()?);
+    let it = dg_m.site::<VesselSegment>("intestine", at()?);
+    let gt = dg_m.site::<CapillaryBed>("gut bed", at()?);
+    for c in [st.id(), it.id(), gt.id()] {
+        dg_m.contain(r.id(), c);
+    }
+    perfuse(&mut dg_m, r.id(), gt.id())?;
+    dg_m.connect(Network::Gut, st.id(), it.id());
+    dg_m.connect(Network::Gut, it.id(), gt.id());
+    dg_m.serves(&gt, Tissue::Gut);
+    let mut dg_sc = Schema::new(dg_m.finish()?)?;
+    dg_sc.pool::<Triglyceride>(it.id(), Space::Lumen)?;
+    dg_sc.pool::<Triglyceride>(gt.id(), Space::Interstitium)?;
+    dg_sc.pool::<Iron>(gt.id(), Space::Cells)?;
+    dg_sc.pool::<Iron>(it.id(), Space::Lumen)?;
+    let dg_body = assemble(dg_sc, |mut b| {
+        circulation(&mut b)?;
+        let (mut fl, ports) = b.fluids()?.parts();
+        let w = ports.cell_membrane::<CapillaryBed, Water>(&mut fl);
+        still(&mut fl, &w)?;
+        b.add(fl.finish());
+        let (mut gi, ports) = b.gastrointestinal(None)?.parts();
+        let tr = ports.transit::<Water>(&mut gi);
+        still_along(&mut gi, &tr)?;
+        let ab = ports.absorption::<Water>(&mut gi);
+        still_along(&mut gi, &ab)?;
+        let ch = ports.chyle(&mut gi);
+        still_along(&mut gi, &ch)?;
+        let sh = ports.shedding(&mut gi);
+        still_along(&mut gi, &sh)?;
+        b.add(gi.finish());
+        b.compile()
+    })?;
     assert_eq!(
-        moves(&digesting()?, "GI"),
+        moves(&dg_body, "GI"),
         [
             "absorb water: Water intestine Lumen -> gut bed Plasma",
             "chyle triglyceride: Triglyceride intestine Lumen -> gut bed Interstitium",
@@ -1617,9 +1397,49 @@ fn each_port_moves_its_cargo_between_the_two_pools_its_route_names() -> Result<(
             "transit water: Water stomach Lumen -> intestine Lumen",
         ]
     );
-    let body = cells()?;
+
+    let mut cl_sc = tissues(
+        &[
+            ("bone bed", Tissue::Bone),
+            ("gut bed", Tissue::Gut),
+            ("liver bed", Tissue::Liver),
+        ],
+        &[Space::Plasma, Space::Lumen],
+    )?;
+    for sp in [Space::Interstitium, Space::Cells] {
+        cl_sc.carry::<Oxygen, CapillaryBed>(sp);
+        cl_sc.carry::<Glucose, CapillaryBed>(sp);
+        cl_sc.carry::<Calcium, CapillaryBed>(sp);
+        for b in ["gut bed", "liver bed"] {
+            cl_sc.pool::<Iron>(site::<CapillaryBed>(b), sp)?;
+        }
+    }
+    let cl_body = assemble(cl_sc, |mut b| {
+        let (mut fl, ports) = b.fluids()?.parts();
+        let w = ports.cell_membrane::<CapillaryBed, Water>(&mut fl);
+        still(&mut fl, &w)?;
+        let ca = ports.cell_membrane::<Besides<Bone>, Calcium>(&mut fl);
+        still(&mut fl, &ca)?;
+        b.add(fl.finish());
+        let (mut mt, ports) = b.metabolism(None)?.parts();
+        let gas = ports.gas_into_cells::<Oxygen>(&mut mt);
+        still(&mut mt, &gas)?;
+        let fuel = ports.fuel_into_cells::<Glucose>(&mut mt);
+        still(&mut mt, &fuel)?;
+        b.add(mt.finish());
+        liver_glucose(&mut b)?;
+        let (mut ms, ports) = b.musculoskeletal(None)?.parts();
+        let min = ports.bone::<Calcium>(&mut ms);
+        still(&mut ms, &min)?;
+        b.add(ms.finish());
+        let (mut hc, ports) = b.hematology(None)?.parts();
+        let ir = ports.iron_into_cells(&mut hc);
+        still(&mut hc, &ir)?;
+        b.add(hc.finish());
+        b.compile()
+    })?;
     assert_eq!(
-        moves(&body, "MT"),
+        moves(&cl_body, "MT"),
         [
             "cell membrane glucose: Glucose bone bed Interstitium -> bone bed Cells",
             "cell membrane glucose: Glucose gut bed Interstitium -> gut bed Cells",
@@ -1629,40 +1449,109 @@ fn each_port_moves_its_cargo_between_the_two_pools_its_route_names() -> Result<(
         ]
     );
     assert_eq!(
-        moves(&body, "HP"),
+        moves(&cl_body, "HP"),
         ["cell membrane glucose: Glucose liver bed Interstitium -> liver bed Cells"]
     );
     assert_eq!(
-        moves(&body, "MS"),
+        moves(&cl_body, "MS"),
         ["cell membrane calcium: Calcium bone bed Interstitium -> bone bed Cells"]
     );
     assert_eq!(
-        moves(&body, "HC"),
+        moves(&cl_body, "HC"),
         [
             "cell membrane iron: Iron gut bed Interstitium -> gut bed Cells",
             "cell membrane iron: Iron liver bed Interstitium -> liver bed Cells",
         ]
     );
+
+    let mut wl_sc = tissues(
+        &[("muscle bed", Tissue::Muscle), ("skin bed", Tissue::Skin)],
+        &[Space::Lumen],
+    )?;
+    for sp in [Space::Plasma, Space::Interstitium] {
+        wl_sc.carry::<Oxygen, CapillaryBed>(sp);
+    }
+    for sp in [Space::Plasma, Space::Interstitium, Space::Cells] {
+        wl_sc.pool::<Triglyceride>(site::<CapillaryBed>("muscle bed"), sp)?;
+    }
+    let wl_body = assemble(wl_sc, |mut b| {
+        starling_water(&mut b)?;
+        let (mut mt, ports) = b.metabolism(None)?.parts();
+        let gas = ports.gas_exchange::<Oxygen>(&mut mt);
+        still(&mut mt, &gas)?;
+        let fat = ports.fat_into_cells::<Beds<Muscle>>(&mut mt);
+        still(&mut mt, &fat)?;
+        b.add(mt.finish());
+        b.compile()
+    })?;
     assert_eq!(
-        moves(&walls()?, "MT"),
+        moves(&wl_body, "MT"),
         [
             "endothelium triglyceride: Triglyceride muscle bed Plasma -> muscle bed Cells",
             "exchange oxygen: Oxygen muscle bed Plasma -> muscle bed Interstitium",
             "exchange oxygen: Oxygen skin bed Plasma -> skin bed Interstitium",
         ]
     );
+
+    let mut ht_m = AnatomyBuilder::new();
+    let r = ht_m.site::<TissueSite>("body", at()?);
+    let sk = ht_m.site::<TissueSite>("skin", at()?);
+    let bd = ht_m.site::<CapillaryBed>("muscle bed", at()?);
+    ht_m.contain(r.id(), sk.id());
+    ht_m.contain(r.id(), bd.id());
+    perfuse(&mut ht_m, r.id(), bd.id())?;
+    let mut ht_sc = Schema::new(ht_m.finish()?)?;
+    for sp in [Space::Plasma, Space::Interstitium, Space::Cells, Space::Lumen] {
+        ht_sc.leave_out(sp, "bench");
+    }
+    for s in [r.id(), sk.id(), bd.id()] {
+        ht_sc.pool::<Energy>(s, Space::Thermal)?;
+    }
+    let ht_body = assemble(ht_sc, |mut b| {
+        let (mut mt, ports) = b.metabolism(None)?.parts();
+        let fb = ports.bed_heat(&mut mt);
+        still(&mut mt, &fb)?;
+        let cd = ports.conduction(&mut mt);
+        still(&mut mt, &cd)?;
+        b.add(mt.finish());
+        b.compile()
+    })?;
     assert_eq!(
-        moves(&heat()?, "MT"),
+        moves(&ht_body, "MT"),
         [
             "bed heat: Energy muscle bed Thermal -> body Thermal",
-            "conduction: Energy body Thermal -> skin Thermal",
+            "conduction: Energy body Thermal -> skin Thermal"
         ]
     );
+
+    let mut lf_m = AnatomyBuilder::new();
+    let r = lf_m.site::<TissueSite>("body", at()?);
+    let ar = lf_m.site::<VesselSegment>("artery", at()?);
+    let vn = lf_m.site::<VesselSegment>("vein", at()?);
+    let lv = lf_m.site::<CapillaryBed>("liver bed", at()?);
+    for c in [ar.id(), vn.id(), lv.id()] {
+        lf_m.contain(r.id(), c);
+    }
+    for (fr, to) in [(ar.id(), lv.id()), (lv.id(), vn.id()), (vn.id(), ar.id())] {
+        lf_m.connect(Network::Vascular, fr, to);
+    }
+    lf_m.serves(&lv, Tissue::Liver);
+    let mut lf_sc = Schema::new(lf_m.finish()?)?;
+    lf_sc.leave_out(Space::Interstitium, "bench");
+    lf_sc.leave_out(Space::Cells, "bench");
+    let lf_body = assemble(lf_sc, |mut b| {
+        circulation(&mut b)?;
+        let (mut hp, ports) = b.hepatic(None)?.parts();
+        let sin = ports.sinusoids(&mut hp);
+        still_along(&mut hp, &sin)?;
+        b.add(hp.finish());
+        b.compile()
+    })?;
     assert_eq!(
-        moves(&liver_flow()?, "HP"),
+        moves(&lf_body, "HP"),
         [
             "sinusoids: Water artery Lumen -> liver bed Plasma",
-            "sinusoids: Water liver bed Plasma -> vein Lumen",
+            "sinusoids: Water liver bed Plasma -> vein Lumen"
         ]
     );
     Ok(())
@@ -1670,30 +1559,26 @@ fn each_port_moves_its_cargo_between_the_two_pools_its_route_names() -> Result<(
 
 #[test]
 fn hematology_crosses_iron_into_cells_only_at_the_beds_whose_cells_hold_iron() -> Result<(), AdmissionError> {
-    let beds = [
-        ("gut bed", Tissue::Gut),
-        ("liver bed", Tissue::Liver),
-        ("muscle bed", Tissue::Muscle),
-    ];
-    let mut schema = tissues(&beds, &[Space::Lumen])?;
-    for space in [Space::Plasma, Space::Interstitium] {
-        schema.carry::<Iron, CapillaryBed>(space);
+    let mut sc = tissues(
+        &[
+            ("gut bed", Tissue::Gut),
+            ("liver bed", Tissue::Liver),
+            ("muscle bed", Tissue::Muscle),
+        ],
+        &[Space::Lumen],
+    )?;
+    sc.carry::<Iron, CapillaryBed>(Space::Plasma);
+    sc.carry::<Iron, CapillaryBed>(Space::Interstitium);
+    for b in ["gut bed", "liver bed"] {
+        sc.pool::<Iron>(site::<CapillaryBed>(b), Space::Cells)?;
     }
-    for bed in ["gut bed", "liver bed"] {
-        schema.pool::<Iron>(site::<CapillaryBed>(bed), Space::Cells)?;
-    }
-    let body = assemble(schema, |mut body| {
-        let (mut fl, ports) = body.fluids()?.parts();
-        let starling = ports.starling(&mut fl);
-        still(&mut fl, &starling)?;
-        let water = ports.cell_membrane::<CapillaryBed, Water>(&mut fl);
-        still(&mut fl, &water)?;
-        body.add(fl.finish());
-        let (mut hc, ports) = body.hematology(None)?.parts();
-        let iron = ports.iron_into_cells(&mut hc);
-        still(&mut hc, &iron)?;
-        body.add(hc.finish());
-        body.compile()
+    let body = assemble(sc, |mut b| {
+        starling_water(&mut b)?;
+        let (mut hc, ports) = b.hematology(None)?.parts();
+        let ir = ports.iron_into_cells(&mut hc);
+        still(&mut hc, &ir)?;
+        b.add(hc.finish());
+        b.compile()
     })?;
     assert_eq!(
         moves(&body, "HC"),

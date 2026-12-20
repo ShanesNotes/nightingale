@@ -33,6 +33,7 @@ const GLUCOSE: usize = 4;
 const FAT: usize = 5;
 const AMINO: usize = 6;
 const EMPTIED: [usize; 4] = [WATER, GLUCOSE, FAT, AMINO];
+const SALTS: [Species; 3] = [Species::Sodium, Species::Potassium, Species::Chloride];
 
 const REFLECTION: [(&str, Species, f64); 9] = [
     ("gi.reflection-sodium", Species::Sodium, 0.55),
@@ -74,6 +75,14 @@ const BED_FAT: f64 = 2.0;
 
 type Gi = Gastrointestinal;
 type Lag = Quotient<Dimensionless, Rate<Dimensionless>>;
+type Rates<'r> = &'r mut dyn FnMut(&[f64]) -> Vec<f64>;
+
+macro_rules! carry_lumen {
+    ($sc:expr, $($t:ty),+) => { $( $sc.carry::<$t, Alimentary>(Space::Lumen); )+ };
+}
+macro_rules! plasma_pools {
+    ($sc:expr, $g:expr, $($t:ty),+) => { $( $sc.pool::<$t>($g, Space::Plasma)?; )+ };
+}
 
 fn compiled() -> Result<CompiledBody, AdmissionError> {
     let at = || -> Result<Position, AdmissionError> {
@@ -88,58 +97,68 @@ fn compiled() -> Result<CompiledBody, AdmissionError> {
     let stomach = map.site::<VesselSegment>(STOMACH, at()?).id();
     let intestine = map.site::<VesselSegment>(INTESTINE, at()?).id();
     let bed = map.site::<CapillaryBed>(GUT, at()?);
-    let gut = bed.id();
-    let vessel = map.site::<VesselSegment>("vessel", at()?).id();
+    let (gut, vessel) = (bed.id(), map.site::<VesselSegment>("vessel", at()?).id());
     map.serves(&bed, Tissue::Gut);
     for site in [stomach, intestine, gut, vessel] {
         map.contain(root, site);
     }
-    map.connect(Network::Gut, stomach, intestine);
-    map.connect(Network::Gut, intestine, gut);
-    map.connect(Network::Vascular, vessel, gut);
-    map.connect(Network::Vascular, gut, vessel);
-    let mut schema = Schema::new(map.finish()?)?;
-    schema.leave_out(Space::Cells, "one gut bed's plasma and interstitium");
-    schema.partial_volume(Measure::new(1.0)?)?;
-    schema.carry::<Sodium, Alimentary>(Space::Lumen);
-    schema.carry::<Potassium, Alimentary>(Space::Lumen);
-    schema.carry::<Chloride, Alimentary>(Space::Lumen);
-    schema.carry::<Glucose, Alimentary>(Space::Lumen);
-    schema.carry::<Triglyceride, Alimentary>(Space::Lumen);
-    schema.carry::<AminoAcids, Alimentary>(Space::Lumen);
-    schema.carry::<DietBase, Alimentary>(Space::Lumen);
-    schema.carry::<Calcium, Alimentary>(Space::Lumen);
-    schema.carry::<Phosphate, Alimentary>(Space::Lumen);
-    schema.carry::<Magnesium, Alimentary>(Space::Lumen);
-    schema.carry::<Iron, Alimentary>(Space::Lumen);
-    schema.pool::<Sodium>(gut, Space::Plasma)?;
-    schema.pool::<Potassium>(gut, Space::Plasma)?;
-    schema.pool::<Chloride>(gut, Space::Plasma)?;
-    schema.pool::<Glucose>(gut, Space::Plasma)?;
-    schema.pool::<AminoAcids>(gut, Space::Plasma)?;
-    schema.pool::<DietBase>(gut, Space::Plasma)?;
-    schema.pool::<Calcium>(gut, Space::Plasma)?;
-    schema.pool::<Phosphate>(gut, Space::Plasma)?;
-    schema.pool::<Magnesium>(gut, Space::Plasma)?;
-    schema.pool::<Triglyceride>(gut, Space::Plasma)?;
-    schema.pool::<Triglyceride>(gut, Space::Interstitium)?;
-    schema.boundary::<Water>(GUT_WATER, BoundaryDirection::IntoBody, stomach, Space::Lumen)?;
-    schema.process::<Feces<Water>>(intestine, Space::Lumen)?;
-    schema.process::<Feces<Sodium>>(intestine, Space::Lumen)?;
-    schema.process::<Feces<Potassium>>(intestine, Space::Lumen)?;
-    schema.process::<Feces<Chloride>>(intestine, Space::Lumen)?;
-    assemble(schema, |mut body| {
+    for (net, f, t) in [
+        (Network::Gut, stomach, intestine),
+        (Network::Gut, intestine, gut),
+        (Network::Vascular, vessel, gut),
+        (Network::Vascular, gut, vessel),
+    ] {
+        map.connect(net, f, t);
+    }
+    let mut sc = Schema::new(map.finish()?)?;
+    sc.leave_out(Space::Cells, "one gut bed's plasma and interstitium");
+    sc.partial_volume(Measure::new(1.0)?)?;
+    carry_lumen!(
+        sc,
+        Sodium,
+        Potassium,
+        Chloride,
+        Glucose,
+        Triglyceride,
+        AminoAcids,
+        DietBase,
+        Calcium,
+        Phosphate,
+        Magnesium,
+        Iron
+    );
+    plasma_pools!(
+        sc,
+        gut,
+        Sodium,
+        Potassium,
+        Chloride,
+        Glucose,
+        AminoAcids,
+        DietBase,
+        Calcium,
+        Phosphate,
+        Magnesium,
+        Triglyceride
+    );
+    sc.pool::<Triglyceride>(gut, Space::Interstitium)?;
+    sc.boundary::<Water>(GUT_WATER, BoundaryDirection::IntoBody, stomach, Space::Lumen)?;
+    sc.process::<Feces<Water>>(intestine, Space::Lumen)?;
+    sc.process::<Feces<Sodium>>(intestine, Space::Lumen)?;
+    sc.process::<Feces<Potassium>>(intestine, Space::Lumen)?;
+    sc.process::<Feces<Chloride>>(intestine, Space::Lumen)?;
+    assemble(sc, |mut body| {
         let held = HeldDeclaration::<BloodChemistry>::new(Vec::new(), Vec::new(), NOTE)
             .pool::<Water, Blood>(Space::Lumen);
-        let (laws, _) = body.hold(held)?.parts();
-        body.add(laws.finish());
+        let held_bc = body.hold(held)?.parts().0.finish();
+        body.add(held_bc);
 
         let (mut laws, ports) = body.boundary()?.parts();
         let BoundaryRoute { route, drive } = ports.route::<Water>(GUT_WATER)?;
-        let class = RateClass::new(RateBand::Minutes, 60 * SECOND)?;
+        let cls = RateClass::new(RateBand::Minutes, 60 * SECOND)?;
         let rate = laws.kernel(|mut k| {
             let meal = k.read(&drive);
-            k.finish(meal, laws.every_mode(), class)
+            k.finish(meal, laws.every_mode(), cls)
         });
         laws.transfer(Transfer::new(&route, rate));
         body.add(laws.finish());
@@ -152,9 +171,9 @@ fn compiled() -> Result<CompiledBody, AdmissionError> {
             .pool::<Phosphate, CapillaryBed>(Space::Plasma)
             .pool::<Magnesium, CapillaryBed>(Space::Plasma);
         let mut held = body.hold(held)?;
-        let stomach = held.stand_ins().1.route::<Water>(GUT_WATER)?.route;
+        let st_r = held.stand_ins().1.route::<Water>(GUT_WATER)?.route;
         let (mut laws, ports) = body.gastrointestinal(Some(held))?.parts();
-        ng_gastrointestinal::declare(&mut laws, &ports, &stomach)?;
+        ng_gastrointestinal::declare(&mut laws, &ports, &st_r)?;
         body.add(laws.finish());
         body.compile()
     })
@@ -178,14 +197,11 @@ fn pool_of(site: SiteId, space: Space) -> Option<Pool> {
     }
 }
 
-fn slot(species: Species) -> usize {
-    (MEAL.iter().position(|&known| known == species))
-        .unwrap_or_else(|| panic!("{species:?} is no meal species"))
+fn slot(sp: Species) -> usize {
+    MEAL.iter().position(|&k| k == sp).unwrap()
 }
-
-fn osmotic(species: Species) -> usize {
-    (REFLECTION.iter().position(|&(_, known, _)| known == species))
-        .unwrap_or_else(|| panic!("{species:?} is not osmotic"))
+fn osmotic(sp: Species) -> usize {
+    REFLECTION.iter().position(|&(_, k, _)| k == sp).unwrap()
 }
 
 #[derive(Clone, Copy)]
@@ -202,13 +218,32 @@ impl Point {
             plasma: PLASMA_AMOUNTS,
         }
     }
-    fn amount(&self, pool: Pool, species: Species) -> f64 {
-        match (pool, species) {
-            (Pool::Stomach, _) => self.stomach[slot(species)],
-            (Pool::Intestine, _) => self.intestine[slot(species)],
+    fn paired() -> Self {
+        let mut p = Self::base();
+        for (i, v) in [
+            (WATER, 192.0),
+            (SODIUM, 96.0),
+            (POTASSIUM, 32.0),
+            (CHLORIDE, 128.0),
+        ] {
+            p.intestine[i] = v;
+        }
+        p
+    }
+    fn dilute() -> Self {
+        let mut p = Self::base();
+        for a in &mut p.intestine[SODIUM..] {
+            *a *= 0.4;
+        }
+        p
+    }
+    fn amount(&self, pool: Pool, sp: Species) -> f64 {
+        match (pool, sp) {
+            (Pool::Stomach, _) => self.stomach[slot(sp)],
+            (Pool::Intestine, _) => self.intestine[slot(sp)],
             (Pool::Plasma, Species::Water) => self.plasma[0],
             (Pool::Plasma, Species::Triglyceride) => BED_FAT,
-            (Pool::Plasma, _) => self.plasma[1 + osmotic(species)],
+            (Pool::Plasma, _) => self.plasma[1 + osmotic(sp)],
             (Pool::Interstitium, Species::Water) => INTERSTITIAL_WATER,
             (Pool::Interstitium, _) => BED_FAT,
         }
@@ -219,129 +254,130 @@ struct Layout(Vec<Option<(Pool, Species)>>);
 impl Layout {
     fn of(body: &CompiledBody) -> Self {
         Self(
-            (body.rows().iter())
-                .map(|row| match row.kind() {
-                    RowKind::Amount { site, species, space } => {
-                        pool_of(site, space).map(|pool| (pool, species))
-                    }
+            body.rows()
+                .iter()
+                .map(|r| match r.kind() {
+                    RowKind::Amount { site, species, space } => pool_of(site, space).map(|p| (p, species)),
                     _ => None,
                 })
                 .collect(),
         )
     }
-    fn unknowns(&self, point: &Point) -> Vec<f64> {
-        (self.0.iter())
-            .map(|at| at.map_or(0.0, |(pool, species)| point.amount(pool, species)))
+    fn unknowns(&self, pt: &Point) -> Vec<f64> {
+        self.0
+            .iter()
+            .map(|at| at.map_or(0.0, |(p, sp)| pt.amount(p, sp)))
             .collect()
     }
-    fn rate(&self, rates: &[f64], pool: Pool, species: Species) -> f64 {
-        let at = self.0.iter().position(|&at| at == Some((pool, species)));
-        rates[at.unwrap_or_else(|| panic!("no row of {species:?} in {pool:?}"))]
+    fn rate(&self, rs: &[f64], pool: Pool, sp: Species) -> f64 {
+        rs[self.0.iter().position(|&at| at == Some((pool, sp))).unwrap()]
     }
-    fn leaving(&self, rates: &[f64], species: Species) -> f64 {
-        -(self.0.iter().zip(rates))
-            .filter(|(at, _)| at.is_some_and(|(_, known)| known == species))
-            .map(|(_, rate)| rate)
+    fn leaving(&self, rs: &[f64], sp: Species) -> f64 {
+        -self
+            .0
+            .iter()
+            .zip(rs)
+            .filter(|(at, _)| at.is_some_and(|(_, k)| k == sp))
+            .map(|(_, r)| r)
             .sum::<f64>()
     }
-    fn gross(&self, rates: &[f64], species: Species) -> f64 {
-        (self.0.iter().zip(rates))
-            .filter(|(at, _)| at.is_some_and(|(_, known)| known == species))
-            .map(|(_, rate)| rate.abs())
+    fn gross(&self, rs: &[f64], sp: Species) -> f64 {
+        self.0
+            .iter()
+            .zip(rs)
+            .filter(|(at, _)| at.is_some_and(|(_, k)| k == sp))
+            .map(|(_, r)| r.abs())
             .sum()
     }
 }
 
 fn set<U: Dimension>(
-    packet: &mut ParameterPacket<SyntheticFixture>,
-    stated: &mut Vec<f64>,
-    key: &'static str,
-    value: f64,
+    p: &mut ParameterPacket<SyntheticFixture>,
+    s: &mut Vec<f64>,
+    k: &'static str,
+    v: f64,
 ) -> Result<(), AdmissionError> {
-    stated.push(value);
-    packet.synthetic(
-        ParameterKey::new(key),
-        Binding::Body,
-        Measure::<U>::new(value)?,
-        NOTE,
-    )
+    s.push(v);
+    p.synthetic(ParameterKey::new(k), Binding::Body, Measure::<U>::new(v)?, NOTE)
 }
 
 fn packet(
     body: &CompiledBody,
-    overrides: &[(&str, f64)],
+    ov: &[(&str, f64)],
 ) -> Result<ParameterPacket<SyntheticFixture>, AdmissionError> {
-    let mut packet = ParameterPacket::new();
-    let mut stated = Vec::new();
-    let (p, s) = (&mut packet, &mut stated);
-    let value = |key: &str, stated: f64| {
-        (overrides.iter())
-            .find(|&&(named, _)| named == key)
-            .map_or(stated, |&(_, value)| value)
-    };
-    for (key, _, sigma) in REFLECTION {
-        set::<Dimensionless>(p, s, key, sigma)?;
+    let (mut p, mut s) = (ParameterPacket::new(), Vec::new());
+    let val = |k: &str, d: f64| ov.iter().find(|&&(n, _)| n == k).map_or(d, |&(_, v)| v);
+    for (k, _, sig) in REFLECTION {
+        set::<Dimensionless>(&mut p, &mut s, k, sig)?;
     }
-    set::<Water>(p, s, "gi.reference-water", REFERENCE_WATER)?;
-    set::<Quotient<Rate<Water>, Concentration<Osmoles>>>(p, s, "gi.filtration", FILTRATION)?;
-    for (key, share) in [
+    set::<Water>(&mut p, &mut s, "gi.reference-water", REFERENCE_WATER)?;
+    set::<Quotient<Rate<Water>, Concentration<Osmoles>>>(&mut p, &mut s, "gi.filtration", FILTRATION)?;
+    for (k, sh) in [
         ("gi.drag-sodium", DRAG_SODIUM),
         ("gi.drag-potassium", DRAG_POTASSIUM),
     ] {
-        set::<Dimensionless>(p, s, key, value(key, share))?;
+        set::<Dimensionless>(&mut p, &mut s, k, val(k, sh))?;
     }
-    let most = value("gi.sodium-carrier-most", SODIUM_CARRIER[0]);
-    set::<Rate<Sodium>>(p, s, "gi.sodium-carrier-most", most)?;
-    set::<Quotient<Sodium, Water>>(p, s, "gi.sodium-carrier-half", SODIUM_CARRIER[1])?;
-    set::<Quotient<Sodium, Glucose>>(p, s, "gi.sodium-per-glucose", PER_GLUCOSE)?;
-    set::<Rate<Water>>(p, s, "gi.chloride-clearance", CHLORIDE_CLEARANCE)?;
-    let half = value("gi.chloride-half", CHLORIDE_HALF);
-    set::<Quotient<Chloride, Water>>(p, s, "gi.chloride-half", half)?;
-    set::<Rate<Water>>(p, s, "gi.drag-width", value("gi.drag-width", DRAG_WIDTH))?;
-    set::<Rate<Glucose>>(p, s, "gi.glucose-carrier-most", GLUCOSE_CARRIER[0])?;
-    set::<Quotient<Glucose, Water>>(p, s, "gi.glucose-carrier-half", GLUCOSE_CARRIER[1])?;
-    let half = value("gi.glucose-carrier-sodium-half", SODIUM_GATE_HALF);
-    set::<Quotient<Sodium, Water>>(p, s, "gi.glucose-carrier-sodium-half", half)?;
-    set::<Rate<AminoAcids>>(p, s, "gi.amino-acid-carrier-most", AMINO_CARRIER[0])?;
-    set::<Quotient<AminoAcids, Water>>(p, s, "gi.amino-acid-carrier-half", AMINO_CARRIER[1])?;
-    set::<Rate<Dimensionless>>(p, s, "gi.chyle-rate", CHYLE)?;
-    set::<Quotient<Lag, Volume>>(p, s, "gi.emptying-a", A)?;
-    set::<Quotient<Lag, Volume>>(p, s, "gi.emptying-b", B)?;
-    set::<Dimensionless>(p, s, "gi.emptying-half", HALF)?;
-    set::<Volume>(p, s, "gi.emptying-volume", EMPTYING_VOLUME)?;
-    set::<Quotient<Energy, Volume>>(p, s, "gi.emptying-density", DENSITY)?;
-    set::<Quotient<Energy, Glucose>>(p, s, "gi.energy-glucose", ENERGY[0])?;
-    set::<Quotient<Energy, Triglyceride>>(p, s, "gi.energy-triglyceride", ENERGY[1])?;
-    set::<Quotient<Energy, AminoAcids>>(p, s, "gi.energy-amino-acids", ENERGY[2])?;
-    let unabsorbed = [
+    set::<Rate<Sodium>>(
+        &mut p,
+        &mut s,
+        "gi.sodium-carrier-most",
+        val("gi.sodium-carrier-most", SODIUM_CARRIER[0]),
+    )?;
+    set::<Quotient<Sodium, Water>>(&mut p, &mut s, "gi.sodium-carrier-half", SODIUM_CARRIER[1])?;
+    set::<Quotient<Sodium, Glucose>>(&mut p, &mut s, "gi.sodium-per-glucose", PER_GLUCOSE)?;
+    set::<Rate<Water>>(&mut p, &mut s, "gi.chloride-clearance", CHLORIDE_CLEARANCE)?;
+    set::<Quotient<Chloride, Water>>(
+        &mut p,
+        &mut s,
+        "gi.chloride-half",
+        val("gi.chloride-half", CHLORIDE_HALF),
+    )?;
+    set::<Rate<Water>>(&mut p, &mut s, "gi.drag-width", val("gi.drag-width", DRAG_WIDTH))?;
+    set::<Rate<Glucose>>(&mut p, &mut s, "gi.glucose-carrier-most", GLUCOSE_CARRIER[0])?;
+    set::<Quotient<Glucose, Water>>(&mut p, &mut s, "gi.glucose-carrier-half", GLUCOSE_CARRIER[1])?;
+    set::<Quotient<Sodium, Water>>(
+        &mut p,
+        &mut s,
+        "gi.glucose-carrier-sodium-half",
+        val("gi.glucose-carrier-sodium-half", SODIUM_GATE_HALF),
+    )?;
+    set::<Rate<AminoAcids>>(&mut p, &mut s, "gi.amino-acid-carrier-most", AMINO_CARRIER[0])?;
+    set::<Quotient<AminoAcids, Water>>(&mut p, &mut s, "gi.amino-acid-carrier-half", AMINO_CARRIER[1])?;
+    set::<Rate<Dimensionless>>(&mut p, &mut s, "gi.chyle-rate", CHYLE)?;
+    set::<Quotient<Lag, Volume>>(&mut p, &mut s, "gi.emptying-a", A)?;
+    set::<Quotient<Lag, Volume>>(&mut p, &mut s, "gi.emptying-b", B)?;
+    set::<Dimensionless>(&mut p, &mut s, "gi.emptying-half", HALF)?;
+    set::<Volume>(&mut p, &mut s, "gi.emptying-volume", EMPTYING_VOLUME)?;
+    set::<Quotient<Energy, Volume>>(&mut p, &mut s, "gi.emptying-density", DENSITY)?;
+    set::<Quotient<Energy, Glucose>>(&mut p, &mut s, "gi.energy-glucose", ENERGY[0])?;
+    set::<Quotient<Energy, Triglyceride>>(&mut p, &mut s, "gi.energy-triglyceride", ENERGY[1])?;
+    set::<Quotient<Energy, AminoAcids>>(&mut p, &mut s, "gi.energy-amino-acids", ENERGY[2])?;
+    for (k, sh) in [
         ("gi.unabsorbed-water", UNABSORBED[0]),
         ("gi.unabsorbed-sodium", UNABSORBED[1]),
         ("gi.unabsorbed-potassium", UNABSORBED[2]),
-    ];
-    for (key, share) in unabsorbed {
-        set::<Dimensionless>(p, s, key, value(key, share))?;
+    ] {
+        set::<Dimensionless>(&mut p, &mut s, k, val(k, sh))?;
     }
-    for (at, value) in stated.iter().enumerate() {
-        assert!(
-            !stated[at + 1..].contains(value),
-            "the packet states {value} twice"
-        );
+    for (at, v) in s.iter().enumerate() {
+        assert!(!s[at + 1..].contains(v), "the packet states {v} twice");
     }
-    let start = Point::base();
-    let guess = |kind: RowKind| match kind {
-        RowKind::Amount { site, species, space } => {
-            pool_of(site, space).map_or(0.0, |pool| start.amount(pool, species))
-        }
-        _ => 0.0,
-    };
-    packet.start_rest(body, guess, NOTE)?;
-    packet.within(ErrorScales::uniform(Measure::new(1e-9)?, Measure::new(1e-10)?)?);
-    Ok(packet)
+    let st = Point::base();
+    p.start_rest(
+        body,
+        |kind| match kind {
+            RowKind::Amount { site, species, space } => {
+                pool_of(site, space).map_or(0.0, |pl| st.amount(pl, species))
+            }
+            _ => 0.0,
+        },
+        NOTE,
+    )?;
+    p.within(ErrorScales::uniform(Measure::new(1e-9)?, Measure::new(1e-10)?)?);
+    Ok(p)
 }
 
-type Rates<'r> = &'r mut dyn FnMut(&[f64]) -> Vec<f64>;
-
-/// With the tangent at zero an amount row's residual is minus the net rate into it, so a law is read with no solve.
 struct Probe<F, T> {
     inner: ReferenceIntegrator,
     read: RefCell<Option<F>>,
@@ -355,39 +391,45 @@ impl<F: FnOnce(Rates<'_>) -> T, T> CoupledSolver for Probe<F, T> {
         self.inner.next_step(accepted)
     }
     fn solve(&self, problem: &CoupledProblem<'_>, ticket: &StepTicket) -> Result<StepProposal, TrialFailure> {
-        let read = self.read.borrow_mut().take();
-        if let Some(read) = read {
+        if let Some(f) = self.read.borrow_mut().take() {
             let start = ticket.at(0)?;
             let mut rates = |amounts: &[f64]| {
-                let mut workspace = problem.workspace();
-                workspace.unknowns_mut().copy_from_slice(amounts);
-                let stage = (problem.evaluate(&workspace.point(start)))
-                    .unwrap_or_else(|failure| panic!("the stage does not evaluate: {failure:?}"));
-                stage.residuals().iter().map(|residual| -residual).collect()
+                let mut ws = problem.workspace();
+                ws.unknowns_mut().copy_from_slice(amounts);
+                problem
+                    .evaluate(&ws.point(start))
+                    .unwrap()
+                    .residuals()
+                    .iter()
+                    .map(|r| -r)
+                    .collect()
             };
-            *self.out.borrow_mut() = Some(read(&mut rates));
+            *self.out.borrow_mut() = Some(f(&mut rates));
         }
         Err(ticket.refuse(NumericalRefusal::IterationLimit))
     }
 }
 
-fn read<T>(
-    overrides: &[(&str, f64)],
-    read: impl FnOnce(&Layout, Rates<'_>) -> T,
-) -> Result<T, InitializationFailure> {
+fn read<T>(ov: &[(&str, f64)], f: impl FnOnce(&Layout, Rates<'_>) -> T) -> Result<T, InitializationFailure> {
     let body = compiled()?;
     let layout = Layout::of(&body);
     let probe = Probe {
         inner: ReferenceIntegrator::new(SECOND),
-        read: RefCell::new(Some(move |rates: Rates<'_>| read(&layout, rates))),
+        read: RefCell::new(Some(move |rs: Rates<'_>| f(&layout, rs))),
         out: RefCell::new(None),
     };
     let store = MemoryStore::default();
     let lens = body.lens(Vec::new(), NonZeroU64::MIN.saturating_add(SECOND - 1))?;
-    let port = BoundaryPort::new(Vec::new())?;
-    let session = admit_solved(&body, packet(&body, overrides)?, port, &probe, &lens, &store)?.session;
-    drop(session.step());
-    Ok((probe.out.into_inner()).expect("the probe reads the body at its first ticket"))
+    let s = admit_solved(
+        &body,
+        packet(&body, ov)?,
+        BoundaryPort::new(Vec::new())?,
+        &probe,
+        &lens,
+        &store,
+    )?;
+    drop(s.session.step());
+    Ok(probe.out.into_inner().unwrap())
 }
 
 fn close(what: &str, got: f64, want: f64) {
@@ -397,121 +439,115 @@ fn close(what: &str, got: f64, want: f64) {
     );
 }
 
-fn emptied(stomach: &[f64; 12], at: usize) -> f64 {
-    let held = EMPTYING_VOLUME + stomach[WATER];
-    let energy = ENERGY[0] * stomach[GLUCOSE] + ENERGY[1] * stomach[FAT] + ENERGY[2] * stomach[AMINO];
-    let density = energy / (DENSITY * held);
-    HALF * stomach[at] / ((A - B * exp(-density)) * held)
+fn emptied(st: &[f64; 12], at: usize) -> f64 {
+    let held = EMPTYING_VOLUME + st[WATER];
+    let e = ENERGY[0] * st[GLUCOSE] + ENERGY[1] * st[FAT] + ENERGY[2] * st[AMINO];
+    HALF * st[at] / ((A - B * exp(-(e / (DENSITY * held)))) * held)
 }
 
-fn divisor(point: &Point) -> f64 {
-    point.intestine[WATER] + REFERENCE_WATER
+fn divisor(pt: &Point) -> f64 {
+    pt.intestine[WATER] + REFERENCE_WATER
 }
-
-fn wetted(point: &Point) -> f64 {
-    point.intestine[WATER] / divisor(point)
+fn wetted(pt: &Point) -> f64 {
+    pt.intestine[WATER] / divisor(pt)
 }
-
 fn osmoles(lumen: &[f64; 12]) -> f64 {
-    (REFLECTION.iter())
-        .map(|&(_, species, sigma)| sigma * lumen[slot(species)])
-        .sum()
+    REFLECTION.iter().map(|&(_, sp, s)| s * lumen[slot(sp)]).sum()
 }
-
-fn water(point: &Point) -> f64 {
-    let plasma = (REFLECTION.iter().enumerate())
-        .map(|(at, &(_, _, sigma))| sigma * point.plasma[1 + at])
+fn water(pt: &Point) -> f64 {
+    let pl = REFLECTION
+        .iter()
+        .enumerate()
+        .map(|(i, &(_, _, s))| s * pt.plasma[1 + i])
         .sum::<f64>()
-        / point.plasma[0];
-    FILTRATION * (wetted(point) * plasma - osmoles(&point.intestine) / divisor(point))
+        / pt.plasma[0];
+    FILTRATION * (wetted(pt) * pl - osmoles(&pt.intestine) / divisor(pt))
+}
+fn gated(amt: f64, w: f64, h: f64) -> f64 {
+    amt / (h * w + amt)
+}
+fn plasma(pt: &Point, sp: Species) -> f64 {
+    pt.plasma[1 + osmotic(sp)]
+}
+fn drag(pt: &Point, sh: f64, at: usize) -> f64 {
+    let fl = water(pt);
+    let abs = 0.5 * (fl + (fl * fl + DRAG_WIDTH * DRAG_WIDTH).sqrt());
+    let up = plasma(pt, MEAL[at]) / pt.plasma[0];
+    sh * (abs * pt.intestine[at] / divisor(pt) + (fl - abs) * up)
+}
+fn carrier(pt: &Point, [most, h]: [f64; 2], at: usize) -> f64 {
+    let a = pt.intestine[at];
+    wetted(pt) * most * a / (h * divisor(pt) + a)
+}
+fn glucose(pt: &Point) -> f64 {
+    carrier(pt, GLUCOSE_CARRIER, GLUCOSE) * gated(pt.intestine[SODIUM], divisor(pt), SODIUM_GATE_HALF)
+}
+fn sodium(pt: &Point, sh: f64) -> f64 {
+    drag(pt, sh, SODIUM) + PER_GLUCOSE * glucose(pt) + carrier(pt, SODIUM_CARRIER, SODIUM)
+}
+fn potassium(pt: &Point) -> f64 {
+    drag(pt, DRAG_POTASSIUM, POTASSIUM)
+}
+fn unpaired(pt: &Point) -> f64 {
+    let l = &pt.intestine;
+    CHLORIDE_CLEARANCE * (l[CHLORIDE] - l[SODIUM] - l[POTASSIUM]) / divisor(pt)
+}
+fn lumen_chloride(pt: &Point) -> f64 {
+    gated(pt.intestine[CHLORIDE], divisor(pt), CHLORIDE_HALF)
+}
+fn chloride_gates(pt: &Point) -> f64 {
+    lumen_chloride(pt) * gated(plasma(pt, Species::Chloride), pt.plasma[0], CHLORIDE_HALF)
 }
 
-fn gated(amount: f64, water: f64, half: f64) -> f64 {
-    amount / (half * water + amount)
-}
-
-fn plasma(point: &Point, species: Species) -> f64 {
-    point.plasma[1 + osmotic(species)]
-}
-
-fn drag(point: &Point, share: f64, at: usize) -> f64 {
-    let flow = water(point);
-    let absorbed = 0.5 * (flow + (flow * flow + DRAG_WIDTH * DRAG_WIDTH).sqrt());
-    let upstream = plasma(point, MEAL[at]) / point.plasma[0];
-    share * (absorbed * point.intestine[at] / divisor(point) + (flow - absorbed) * upstream)
-}
-
-fn carrier(point: &Point, [most, half]: [f64; 2], at: usize) -> f64 {
-    let amount = point.intestine[at];
-    wetted(point) * most * amount / (half * divisor(point) + amount)
-}
-
-fn glucose(point: &Point) -> f64 {
-    let sodium = gated(point.intestine[SODIUM], divisor(point), SODIUM_GATE_HALF);
-    carrier(point, GLUCOSE_CARRIER, GLUCOSE) * sodium
-}
-
-fn sodium(point: &Point, share: f64) -> f64 {
-    let coupled = PER_GLUCOSE * glucose(point);
-    drag(point, share, SODIUM) + coupled + carrier(point, SODIUM_CARRIER, SODIUM)
-}
-
-fn potassium(point: &Point) -> f64 {
-    drag(point, DRAG_POTASSIUM, POTASSIUM)
-}
-
-fn unpaired(point: &Point) -> f64 {
-    let lumen = &point.intestine;
-    CHLORIDE_CLEARANCE * (lumen[CHLORIDE] - lumen[SODIUM] - lumen[POTASSIUM]) / divisor(point)
-}
-
-fn lumen_chloride(point: &Point) -> f64 {
-    gated(point.intestine[CHLORIDE], divisor(point), CHLORIDE_HALF)
-}
-
-fn chloride_gates(point: &Point) -> f64 {
-    let held = gated(plasma(point, Species::Chloride), point.plasma[0], CHLORIDE_HALF);
-    lumen_chloride(point) * held
-}
-
-fn runge_kutta(slope: &mut impl FnMut([f64; 4]) -> [f64; 4], y: [f64; 4], h: f64) -> [f64; 4] {
-    let along = |k: [f64; 4], by: f64| -> [f64; 4] { core::array::from_fn(|i| y[i] + by * k[i]) };
-    let k1 = slope(y);
-    let k2 = slope(along(k1, h / 2.0));
-    let k3 = slope(along(k2, h / 2.0));
-    let k4 = slope(along(k3, h));
+fn rk4(sl: &mut impl FnMut([f64; 4]) -> [f64; 4], y: [f64; 4], h: f64) -> [f64; 4] {
+    let al = |k: [f64; 4], by: f64| -> [f64; 4] { core::array::from_fn(|i| y[i] + by * k[i]) };
+    let k1 = sl(y);
+    let k2 = sl(al(k1, h / 2.0));
+    let k3 = sl(al(k2, h / 2.0));
+    let k4 = sl(al(k3, h));
     core::array::from_fn(|i| y[i] + h / 6.0 * (k1[i] + 2.0 * k2[i] + 2.0 * k3[i] + k4[i]))
 }
 
 fn half_time(layout: &Layout, rates: Rates<'_>, start: [f64; 4]) -> f64 {
-    let mut slope = |y: [f64; 4]| {
-        let mut point = Point::base();
-        point.stomach = [0.0; 12];
-        for (&at, value) in EMPTIED.iter().zip(y) {
-            point.stomach[at] = value;
+    let mut sl = |y: [f64; 4]| {
+        let mut pt = Point::base();
+        pt.stomach = [0.0; 12];
+        for (&at, v) in EMPTIED.iter().zip(y) {
+            pt.stomach[at] = v;
         }
-        let read = rates(&layout.unknowns(&point));
-        EMPTIED.map(|at| layout.rate(&read, Pool::Stomach, MEAL[at]))
+        let rd = rates(&layout.unknowns(&pt));
+        EMPTIED.map(|at| layout.rate(&rd, Pool::Stomach, MEAL[at]))
     };
-    let half = start[0] / 2.0;
-    let mut y = start;
-    for second in 0..1_000_000_u32 {
-        let next = runge_kutta(&mut slope, y, 1.0);
-        if next[0] <= half {
-            let (mut low, mut high) = (0.0, 1.0);
+    let (half, mut y) = (start[0] / 2.0, start);
+    for sec in 0..1_000_000_u32 {
+        let nx = rk4(&mut sl, y, 1.0);
+        if nx[0] <= half {
+            let (mut lo, mut hi) = (0.0, 1.0);
             for _ in 0..64 {
-                let middle = 0.5 * (low + high);
-                if runge_kutta(&mut slope, y, middle)[0] <= half {
-                    high = middle;
+                let mid = 0.5 * (lo + hi);
+                if rk4(&mut sl, y, mid)[0] <= half {
+                    hi = mid;
                 } else {
-                    low = middle;
+                    lo = mid;
                 }
             }
-            return f64::from(second) + 0.5 * (low + high);
+            return f64::from(sec) + 0.5 * (lo + hi);
         }
-        y = next;
+        y = nx;
     }
-    panic!("the stomach never empties to half of {}", start[0]);
+    panic!("never empties");
+}
+
+fn lumen_holding(held: &[usize]) -> Point {
+    let mut pt = Point {
+        stomach: [0.0; 12],
+        intestine: [0.0; 12],
+        ..Point::base()
+    };
+    for &at in held {
+        pt.intestine[at] = INTESTINE_AMOUNTS[at];
+    }
+    pt
 }
 
 #[test]
@@ -522,67 +558,83 @@ fn emptying_moves_each_species_at_its_share_of_the_stomach() -> Result<(), Initi
     }
     let fed = Point::base();
     read(&[], |layout, rates| {
-        let read = rates(&layout.unknowns(&lean));
-        for (at, &species) in MEAL.iter().enumerate() {
-            let identity = HALF * lean.stomach[at] / ((A - B) * (EMPTYING_VOLUME + lean.stomach[WATER]));
-            let got = -layout.rate(&read, Pool::Stomach, species);
-            close(&format!("{species:?} at zero density"), got, identity);
+        let rd = rates(&layout.unknowns(&lean));
+        for (at, &sp) in MEAL.iter().enumerate() {
+            let id = HALF * lean.stomach[at] / ((A - B) * (EMPTYING_VOLUME + lean.stomach[WATER]));
+            close("zero density", -layout.rate(&rd, Pool::Stomach, sp), id);
         }
-        let read = rates(&layout.unknowns(&fed));
-        for (at, &species) in MEAL.iter().enumerate() {
-            let got = -layout.rate(&read, Pool::Stomach, species);
-            close(&format!("{species:?} fed"), got, emptied(&fed.stomach, at));
-        }
-    })
-}
-
-/// With no energy in it, a stomach of `V0` halves at `(a - b) (V_h ln 2 + V0 / 2) / h`, eqn 2's `V0 (a - b)` times
-/// `1 + 2 V_h ln 2 / V0` at `h = 1/2`: 1.17329 at 200 and 1.0866 at 400.
-#[test]
-fn emptying_with_no_energy_halves_the_stomach_later_than_eqn_2_by_its_closed_form()
--> Result<(), InitializationFailure> {
-    read(&[], |layout, rates| {
-        for volume in [200.0, 400.0] {
-            let ratio = half_time(layout, rates, [volume, 0.0, 0.0, 0.0]) / (volume * (A - B));
-            let closed = 1.0 + 2.0 * EMPTYING_VOLUME * LN_2 / volume;
-            assert!(
-                (ratio - closed).abs() <= 1e-9 * closed,
-                "from {volume}: the half-time is {ratio} of eqn 2's, the closed form {closed}"
+        let rd = rates(&layout.unknowns(&fed));
+        for (at, &sp) in MEAL.iter().enumerate() {
+            close(
+                "fed",
+                -layout.rate(&rd, Pool::Stomach, sp),
+                emptied(&fed.stomach, at),
             );
         }
     })
 }
 
 #[test]
-fn emptying_halves_a_meal_at_its_forms_integrated_ratio_to_eqn_2() -> Result<(), InitializationFailure> {
+fn emptying_half_times_potassium_drag_and_chyle_fat_routing() -> Result<(), InitializationFailure> {
+    let body = compiled()?;
+    let ending = |pl| {
+        let row = body
+            .rows()
+            .iter()
+            .find(|r| {
+                matches!(
+                    r.kind(),
+                    RowKind::Amount { site, species: Species::Triglyceride, space }
+                        if pool_of(site, space) == Some(pl)
+                )
+            })
+            .unwrap()
+            .id();
+        body.columns()
+            .iter()
+            .filter(|c| c.terms().iter().any(|&(at, _)| at == row))
+            .count()
+    };
+    assert_eq!((ending(Pool::Plasma), ending(Pool::Interstitium)), (0, 1));
+
     read(&[], |layout, rates| {
-        for (volume, density, ratio) in [(200.0, 0.3, 1.0669), (600.0, 1.2, 1.0311), (864.0, 0.6, 1.0163)] {
-            let each = density * DENSITY * volume / ENERGY.iter().sum::<f64>();
-            let half = half_time(layout, rates, [volume, each, each, each]);
-            let eqn_2 = volume * (A - B * exp(-density));
-            let got = half / eqn_2;
-            assert!(
-                (got - ratio).abs() <= 1e-4 * ratio,
-                "({volume}, {density}): the half-time is {got} of eqn 2's, the form's {ratio}"
-            );
+        for v in [200.0, 400.0] {
+            let r = half_time(layout, rates, [v, 0.0, 0.0, 0.0]) / (v * (A - B));
+            let c = 1.0 + 2.0 * EMPTYING_VOLUME * LN_2 / v;
+            assert!((r - c).abs() <= 1e-9 * c);
         }
+        for (v, d, r) in [(200.0, 0.3, 1.0669), (600.0, 1.2, 1.0311), (864.0, 0.6, 1.0163)] {
+            let each = d * DENSITY * v / ENERGY.iter().sum::<f64>();
+            let got = half_time(layout, rates, [v, each, each, each]) / (v * (A - B * exp(-d)));
+            assert!((got - r).abs() <= 1e-4 * r);
+        }
+        for (what, pt) in [("concentrated", Point::base()), ("dilute", Point::dilute())] {
+            let got = layout.rate(&rates(&layout.unknowns(&pt)), Pool::Plasma, Species::Potassium);
+            close(what, got, potassium(&pt) * chloride_gates(&pt));
+        }
+        let base = Point::base();
+        let rd = rates(&layout.unknowns(&base));
+        close(
+            "chyle",
+            layout.rate(&rd, Pool::Interstitium, Species::Triglyceride),
+            CHYLE * base.intestine[FAT],
+        );
+        assert_eq!(layout.rate(&rd, Pool::Plasma, Species::Triglyceride), 0.0);
     })
 }
 
 #[test]
 fn water_is_absorbed_at_its_osmotic_row_at_three_points() -> Result<(), InitializationFailure> {
-    let mut wet = Point::base();
+    let (mut wet, mut dry) = (Point::base(), Point::base());
     wet.intestine[WATER] = REFERENCE_WATER;
-    let mut dry = Point::base();
     dry.intestine[WATER] = 0.0;
-    let mut dilute = Point::base();
-    for amount in &mut dilute.intestine[SODIUM..] {
-        *amount *= 0.4;
-    }
     read(&[], |layout, rates| {
-        for (what, point) in [("at the reference water", wet), ("dilute", dilute)] {
-            let got = layout.rate(&rates(&layout.unknowns(&point)), Pool::Plasma, Species::Water);
-            close(what, got, water(&point));
+        for (what, pt) in [("ref", wet), ("dilute", Point::dilute())] {
+            close(
+                what,
+                layout.rate(&rates(&layout.unknowns(&pt)), Pool::Plasma, Species::Water),
+                water(&pt),
+            );
         }
         let got = layout.rate(&rates(&layout.unknowns(&dry)), Pool::Plasma, Species::Water);
         close(
@@ -595,64 +647,39 @@ fn water_is_absorbed_at_its_osmotic_row_at_three_points() -> Result<(), Initiali
 
 #[test]
 fn sodium_is_absorbed_by_drag_coupling_and_its_carrier() -> Result<(), InitializationFailure> {
-    let fed = Point::base();
-    let mut fasting = Point::base();
+    let (fed, mut fasting) = (Point::base(), Point::base());
     fasting.intestine[GLUCOSE] = 0.0;
     read(&[], |layout, rates| {
-        for (what, point) in [("fed", fed), ("with no glucose", fasting)] {
-            let got = layout.rate(&rates(&layout.unknowns(&point)), Pool::Plasma, Species::Sodium);
-            close(what, got, sodium(&point, DRAG_SODIUM) * chloride_gates(&point));
+        for (what, pt) in [("fed", fed), ("no glucose", fasting)] {
+            let got = layout.rate(&rates(&layout.unknowns(&pt)), Pool::Plasma, Species::Sodium);
+            close(what, got, sodium(&pt, DRAG_SODIUM) * chloride_gates(&pt));
         }
     })?;
     read(&[("gi.drag-sodium", 0.0)], |layout, rates| {
         let got = layout.rate(&rates(&layout.unknowns(&fed)), Pool::Plasma, Species::Sodium);
-        close("with no drag", got, sodium(&fed, 0.0) * chloride_gates(&fed));
+        close("no drag", got, sodium(&fed, 0.0) * chloride_gates(&fed));
     })
 }
 
-#[test]
-fn potassium_is_absorbed_by_drag_alone() -> Result<(), InitializationFailure> {
-    let mut dilute = Point::base();
-    for amount in &mut dilute.intestine[SODIUM..] {
-        *amount *= 0.4;
-    }
-    read(&[], |layout, rates| {
-        for (what, point) in [("concentrated", Point::base()), ("dilute", dilute)] {
-            let got = layout.rate(&rates(&layout.unknowns(&point)), Pool::Plasma, Species::Potassium);
-            close(what, got, potassium(&point) * chloride_gates(&point));
-        }
-    })
-}
-
-/// The paired point's amounts over `W + W_r` and their products with `k_Cl` are exact in binary, so the linear term is
-/// zero there.
 #[test]
 fn chloride_follows_its_cations_and_clears_the_unpaired_rest() -> Result<(), InitializationFailure> {
-    let mut paired = Point::base();
-    paired.intestine[WATER] = 192.0;
-    paired.intestine[SODIUM] = 96.0;
-    paired.intestine[POTASSIUM] = 32.0;
-    paired.intestine[CHLORIDE] = 128.0;
-    let short = Point::base();
-    let mut over = Point::base();
+    let (paired, short, mut over) = (Point::paired(), Point::base(), Point::base());
     over.intestine[CHLORIDE] = 50.0;
     read(&[], |layout, rates| {
         assert_eq!(unpaired(&paired), 0.0);
-        for (what, point) in [("paired", paired), ("short of chloride", short), ("over", over)] {
-            let read = rates(&layout.unknowns(&point));
-            let cations = layout.rate(&read, Pool::Plasma, Species::Sodium)
-                + layout.rate(&read, Pool::Plasma, Species::Potassium);
-            let chloride = layout.rate(&read, Pool::Plasma, Species::Chloride);
-            let gates = chloride_gates(&point);
-            assert!(
-                (chloride - cations - unpaired(&point) * gates).abs() <= 1e-12 * chloride.abs(),
-                "{what}: chloride {chloride} against its cations' {cations} and {} at gates {gates}",
-                unpaired(&point)
+        for (what, pt) in [("paired", paired), ("short", short), ("over", over)] {
+            let rd = rates(&layout.unknowns(&pt));
+            let cats = layout.rate(&rd, Pool::Plasma, Species::Sodium)
+                + layout.rate(&rd, Pool::Plasma, Species::Potassium);
+            let (cl, g) = (
+                layout.rate(&rd, Pool::Plasma, Species::Chloride),
+                chloride_gates(&pt),
             );
+            assert!((cl - cats - unpaired(&pt) * g).abs() <= 1e-12 * cl.abs());
             close(
                 what,
-                chloride,
-                (sodium(&point, DRAG_SODIUM) + potassium(&point) + unpaired(&point)) * gates,
+                cl,
+                (sodium(&pt, DRAG_SODIUM) + potassium(&pt) + unpaired(&pt)) * g,
             );
         }
     })
@@ -664,152 +691,93 @@ fn glucose_and_amino_acids_are_absorbed_each_by_its_own_carrier() -> Result<(), 
     even.intestine[GLUCOSE] = 5.0;
     even.intestine[AMINO] = 5.0;
     read(&[], |layout, rates| {
-        for (what, point) in [("fed", Point::base()), ("even", even)] {
-            let read = rates(&layout.unknowns(&point));
-            let absorbed = layout.rate(&read, Pool::Plasma, Species::Glucose);
-            close(what, absorbed, glucose(&point));
-            let amino = layout.rate(&read, Pool::Plasma, Species::AminoAcids);
-            close(what, amino, carrier(&point, AMINO_CARRIER, AMINO));
+        for (what, pt) in [("fed", Point::base()), ("even", even)] {
+            let rd = rates(&layout.unknowns(&pt));
+            close(
+                what,
+                layout.rate(&rd, Pool::Plasma, Species::Glucose),
+                glucose(&pt),
+            );
+            close(
+                what,
+                layout.rate(&rd, Pool::Plasma, Species::AminoAcids),
+                carrier(&pt, AMINO_CARRIER, AMINO),
+            );
         }
-    })
-}
-
-#[test]
-fn fat_moves_into_the_gut_beds_interstitium_and_never_its_plasma() -> Result<(), InitializationFailure> {
-    let body = compiled()?;
-    let ending = |pool| {
-        let row = (body.rows().iter())
-            .find(|row| match row.kind() {
-                RowKind::Amount {
-                    site,
-                    species: Species::Triglyceride,
-                    space,
-                } => pool_of(site, space) == Some(pool),
-                _ => false,
-            })
-            .unwrap_or_else(|| panic!("no triglyceride in {pool:?}"))
-            .id();
-        (body.columns().iter())
-            .filter(|column| column.terms().iter().any(|&(at, _)| at == row))
-            .count()
-    };
-    assert_eq!(
-        ending(Pool::Plasma),
-        0,
-        "a triglyceride column ends in the gut bed's plasma"
-    );
-    assert_eq!(
-        ending(Pool::Interstitium),
-        1,
-        "the chyle alone ends in the gut bed's interstitium"
-    );
-    let point = Point::base();
-    read(&[], |layout, rates| {
-        let read = rates(&layout.unknowns(&point));
-        let got = layout.rate(&read, Pool::Interstitium, Species::Triglyceride);
-        close("into the interstitium", got, CHYLE * point.intestine[FAT]);
-        assert_eq!(layout.rate(&read, Pool::Plasma, Species::Triglyceride), 0.0);
     })
 }
 
 #[test]
 fn the_fecal_exits_take_their_shares_of_what_empties_and_chloride_leaves_with_its_cations()
 -> Result<(), InitializationFailure> {
-    let mut point = Point::base();
+    let mut pt = Point::base();
     for at in [SODIUM, POTASSIUM, GLUCOSE] {
-        point.intestine[at] = 0.0;
+        pt.intestine[at] = 0.0;
     }
     read(&[], |layout, rates| {
-        let read = rates(&layout.unknowns(&point));
-        let [water, sodium, potassium] = [WATER, SODIUM, POTASSIUM].map(|at| layout.leaving(&read, MEAL[at]));
-        close("water", water, UNABSORBED[0] * emptied(&point.stomach, WATER));
-        let gate = lumen_chloride(&point);
-        close(
-            "sodium",
-            sodium,
-            UNABSORBED[1] * emptied(&point.stomach, SODIUM) * gate,
-        );
+        let rd = rates(&layout.unknowns(&pt));
+        let [w, na, k] = [WATER, SODIUM, POTASSIUM].map(|at| layout.leaving(&rd, MEAL[at]));
+        let g = lumen_chloride(&pt);
+        close("water", w, UNABSORBED[0] * emptied(&pt.stomach, WATER));
+        close("sodium", na, UNABSORBED[1] * emptied(&pt.stomach, SODIUM) * g);
         close(
             "potassium",
-            potassium,
-            UNABSORBED[2] * emptied(&point.stomach, POTASSIUM) * gate,
+            k,
+            UNABSORBED[2] * emptied(&pt.stomach, POTASSIUM) * g,
         );
-        let chloride = layout.leaving(&read, Species::Chloride);
-        close("chloride with its cations", chloride, sodium + potassium);
+        close("chloride", layout.leaving(&rd, Species::Chloride), na + k);
     })
-}
-
-fn lumen_holding(held: &[usize]) -> Point {
-    let mut point = Point::base();
-    point.stomach = [0.0; 12];
-    point.intestine = [0.0; 12];
-    for &at in held {
-        point.intestine[at] = INTESTINE_AMOUNTS[at];
-    }
-    point
 }
 
 #[test]
 fn chloride_never_leaves_a_lumen_that_holds_none() -> Result<(), InitializationFailure> {
-    let points = [
-        lumen_holding(&[WATER, SODIUM]),
-        lumen_holding(&[WATER, POTASSIUM]),
-        lumen_holding(&[WATER, SODIUM, POTASSIUM, GLUCOSE]),
-    ];
     read(&[], |layout, rates| {
-        for point in &points {
-            let read = rates(&layout.unknowns(point));
-            let lumen = layout.rate(&read, Pool::Intestine, Species::Chloride);
-            assert!(lumen >= 0.0, "chloride leaves a lumen holding none at {lumen}");
+        for held in [
+            &[WATER, SODIUM][..],
+            &[WATER, POTASSIUM],
+            &[WATER, SODIUM, POTASSIUM, GLUCOSE],
+        ] {
+            let rd = rates(&layout.unknowns(&lumen_holding(held)));
+            assert!(layout.rate(&rd, Pool::Intestine, Species::Chloride) >= 0.0);
         }
     })
 }
 
-/// A lumen whose chloride falls short of its potassium, so the row secretes.
 #[test]
 fn chloride_never_leaves_a_plasma_that_holds_none() -> Result<(), InitializationFailure> {
-    let mut point = lumen_holding(&[WATER, POTASSIUM]);
-    point.intestine[CHLORIDE] = 0.5;
-    point.plasma[1 + osmotic(Species::Chloride)] = 0.0;
+    let mut pt = lumen_holding(&[WATER, POTASSIUM]);
+    pt.intestine[CHLORIDE] = 0.5;
+    pt.plasma[1 + osmotic(Species::Chloride)] = 0.0;
     read(&[], |layout, rates| {
-        let read = rates(&layout.unknowns(&point));
-        let plasma = layout.rate(&read, Pool::Plasma, Species::Chloride);
-        assert!(plasma >= 0.0, "chloride leaves a plasma holding none at {plasma}");
+        assert!(layout.rate(&rates(&layout.unknowns(&pt)), Pool::Plasma, Species::Chloride) >= 0.0);
     })
 }
 
 #[test]
 fn glucose_waits_for_the_lumens_sodium() -> Result<(), InitializationFailure> {
-    let point = lumen_holding(&[WATER, GLUCOSE]);
+    let pt = lumen_holding(&[WATER, GLUCOSE]);
     read(&[], |layout, rates| {
-        let read = rates(&layout.unknowns(&point));
-        let glucose = layout.rate(&read, Pool::Plasma, Species::Glucose);
-        assert_eq!(glucose, 0.0, "glucose is absorbed without sodium");
-        let sodium = layout.rate(&read, Pool::Intestine, Species::Sodium);
-        assert!(sodium >= 0.0, "sodium leaves a lumen holding none at {sodium}");
+        let rd = rates(&layout.unknowns(&pt));
+        assert_eq!(layout.rate(&rd, Pool::Plasma, Species::Glucose), 0.0);
+        assert!(layout.rate(&rd, Pool::Intestine, Species::Sodium) >= 0.0);
     })
 }
 
 #[test]
 fn the_feces_take_no_chloride_the_stomach_does_not_empty_into_a_lumen_holding_none()
 -> Result<(), InitializationFailure> {
-    let mut point = lumen_holding(&[WATER]);
+    let mut pt = lumen_holding(&[WATER]);
     for at in [WATER, SODIUM, POTASSIUM] {
-        point.stomach[at] = STOMACH_AMOUNTS[at];
+        pt.stomach[at] = STOMACH_AMOUNTS[at];
     }
     read(&[], |layout, rates| {
-        let read = rates(&layout.unknowns(&point));
-        let exit = layout.leaving(&read, Species::Chloride);
-        let emptied = -layout.rate(&read, Pool::Stomach, Species::Chloride);
+        let rd = rates(&layout.unknowns(&pt));
         assert!(
-            exit <= emptied,
-            "the feces take chloride at {exit} while the lumen gains {emptied}"
+            layout.leaving(&rd, Species::Chloride) <= -layout.rate(&rd, Pool::Stomach, Species::Chloride)
         );
     })
 }
 
-/// The feces' exits are read as what the body's rows lose, absorption's rows among them, so the bound is 1e-12 of
-/// those rows' gross.
 #[test]
 fn the_feces_carry_no_charge_and_no_salt_out_of_a_lumen_holding_no_chloride()
 -> Result<(), InitializationFailure> {
@@ -819,134 +787,105 @@ fn the_feces_carry_no_charge_and_no_salt_out_of_a_lumen_holding_no_chloride()
     }
     let mut low = Point::base();
     low.intestine[CHLORIDE] = 0.05;
-    let salts = [Species::Sodium, Species::Potassium, Species::Chloride];
     read(&[], |layout, rates| {
-        for (what, point) in [
-            ("base", Point::base()),
-            ("no chloride", bare),
-            ("low in chloride", low),
-        ] {
-            let read = rates(&layout.unknowns(&point));
-            let left = salts.map(|species| layout.leaving(&read, species));
-            let gross = salts.map(|species| layout.gross(&read, species));
-            let bound = 1e-12 * gross.iter().sum::<f64>();
-            let charge = left[0] + left[1] - left[2];
-            assert!(
-                charge.abs() <= bound,
-                "{what}: the feces carry {charge} of charge, over {bound}"
-            );
-            if point.intestine[CHLORIDE] == 0.0 {
-                for (species, left) in salts.iter().zip(left) {
-                    assert!(left.abs() <= bound, "{what}: {species:?} leaves at {left}");
-                }
+        for pt in [Point::base(), bare, low] {
+            let rd = rates(&layout.unknowns(&pt));
+            let left = SALTS.map(|sp| layout.leaving(&rd, sp));
+            let bnd = 1e-12 * SALTS.map(|sp| layout.gross(&rd, sp)).iter().sum::<f64>();
+            assert!((left[0] + left[1] - left[2]).abs() <= bnd);
+            if pt.intestine[CHLORIDE] == 0.0 {
+                assert!(left.iter().all(|l| l.abs() <= bnd));
             }
         }
     })
 }
 
-/// Absorption is read on the gut bed's plasma, which no other row of the fixture moves, so the bound is 1e-12 of the
-/// three salt rows' gross there.
 #[test]
 fn absorption_carries_no_charge_but_the_gated_linear_term_and_no_salt_out_of_a_lumen_holding_no_chloride()
 -> Result<(), InitializationFailure> {
-    let mut low = Point::base();
+    let (mut low, bare, mut pl_low, paired) = (
+        Point::base(),
+        lumen_holding(&[WATER, SODIUM, POTASSIUM, GLUCOSE]),
+        Point::base(),
+        Point::paired(),
+    );
     low.intestine[CHLORIDE] = 0.05;
-    let bare = lumen_holding(&[WATER, SODIUM, POTASSIUM, GLUCOSE]);
-    let mut plasma_low = Point::base();
-    plasma_low.plasma[1 + osmotic(Species::Chloride)] = 0.05;
-    let mut paired = Point::base();
-    paired.intestine[WATER] = 192.0;
-    paired.intestine[SODIUM] = 96.0;
-    paired.intestine[POTASSIUM] = 32.0;
-    paired.intestine[CHLORIDE] = 128.0;
-    let salts = [Species::Sodium, Species::Potassium, Species::Chloride];
+    pl_low.plasma[1 + osmotic(Species::Chloride)] = 0.05;
     read(&[], |layout, rates| {
         assert_eq!(unpaired(&paired), 0.0);
-        for (what, point) in [
-            ("base", Point::base()),
-            ("low in chloride", low),
-            ("no chloride", bare),
-            ("plasma low in chloride", plasma_low),
-            ("paired", paired),
-        ] {
-            let read = rates(&layout.unknowns(&point));
-            let [sodium, potassium, chloride] =
-                salts.map(|species| layout.rate(&read, Pool::Plasma, species));
-            let bound = 1e-12 * (sodium.abs() + potassium.abs() + chloride.abs());
-            let charge = sodium + potassium - chloride;
-            let linear = -chloride_gates(&point) * unpaired(&point);
-            assert!(
-                (charge - linear).abs() <= bound,
-                "{what}: absorption carries {charge} of charge against {linear}, over {bound}"
-            );
-            if point.intestine[CHLORIDE] == 0.0 {
-                for (species, rate) in [(Species::Sodium, sodium), (Species::Potassium, potassium)] {
-                    assert!(rate.abs() <= bound, "{what}: {species:?} is absorbed at {rate}");
-                }
+        for pt in [Point::base(), low, bare, pl_low, paired] {
+            let rd = rates(&layout.unknowns(&pt));
+            let [na, k, cl] = SALTS.map(|sp| layout.rate(&rd, Pool::Plasma, sp));
+            let bnd = 1e-12 * (na.abs() + k.abs() + cl.abs());
+            assert!((na + k - cl + chloride_gates(&pt) * unpaired(&pt)).abs() <= bnd);
+            if pt.intestine[CHLORIDE] == 0.0 {
+                assert!(na.abs() <= bnd && k.abs() <= bnd);
             }
         }
     })
 }
 
-fn each_refused(keys: &[&'static str], value: f64) -> Result<(), InitializationFailure> {
+fn each_refused(keys: &[&'static str], v: f64) -> Result<(), InitializationFailure> {
     let body = compiled()?;
     let lens = body.lens(Vec::new(), NonZeroU64::MIN.saturating_add(SECOND - 1))?;
     let core = ReferenceIntegrator::new(SECOND);
     for &key in keys {
         let store = MemoryStore::default();
-        let (port, packet) = (BoundaryPort::new(Vec::new())?, packet(&body, &[(key, value)])?);
-        let admitted = admit_solved(&body, packet, port, &core, &lens, &store);
-        assert!(
-            matches!(
-                admitted,
-                Err(InitializationFailure::Admission(AdmissionError::ParameterOutsideSet { key: refused, .. }))
-                    if refused == ParameterKey::new(key)
-            ),
-            "{key} at {value} is not refused"
+        let res = admit_solved(
+            &body,
+            packet(&body, &[(key, v)])?,
+            BoundaryPort::new(Vec::new())?,
+            &core,
+            &lens,
+            &store,
         );
+        assert!(matches!(
+            res,
+            Err(InitializationFailure::Admission(AdmissionError::ParameterOutsideSet { key: k, .. }))
+                if k == ParameterKey::new(key)
+        ));
     }
     Ok(())
 }
 
 #[test]
 fn a_fecal_or_drag_share_above_one_is_refused() -> Result<(), InitializationFailure> {
-    let shares = [
-        "gi.unabsorbed-water",
-        "gi.unabsorbed-sodium",
-        "gi.unabsorbed-potassium",
-        "gi.drag-sodium",
-        "gi.drag-potassium",
-    ];
-    each_refused(&shares, 1.0625)
+    each_refused(
+        &[
+            "gi.unabsorbed-water",
+            "gi.unabsorbed-sodium",
+            "gi.unabsorbed-potassium",
+            "gi.drag-sodium",
+            "gi.drag-potassium",
+        ],
+        1.0625,
+    )
 }
 
 #[test]
 fn a_zero_half_or_width_is_refused() -> Result<(), InitializationFailure> {
-    let halves = [
-        "gi.chloride-half",
-        "gi.drag-width",
-        "gi.glucose-carrier-sodium-half",
-    ];
-    each_refused(&halves, 0.0)
+    each_refused(
+        &[
+            "gi.chloride-half",
+            "gi.drag-width",
+            "gi.glucose-carrier-sodium-half",
+        ],
+        0.0,
+    )
 }
 
 #[test]
 fn drag_carries_no_salt_out_of_a_plasma_that_holds_none() -> Result<(), InitializationFailure> {
-    let mut point = Point::base();
-    point.intestine[GLUCOSE] = 0.0;
+    let mut pt = Point::base();
+    pt.intestine[GLUCOSE] = 0.0;
     for at in [SODIUM, POTASSIUM] {
-        point.plasma[1 + osmotic(MEAL[at])] = 0.0;
+        pt.plasma[1 + osmotic(MEAL[at])] = 0.0;
     }
     read(&[("gi.sodium-carrier-most", 0.0)], |layout, rates| {
-        let read = rates(&layout.unknowns(&point));
-        let water = layout.rate(&read, Pool::Plasma, Species::Water);
-        assert!(water < 0.0, "the lumen draws no water: {water}");
-        for species in [Species::Sodium, Species::Potassium] {
-            let plasma = layout.rate(&read, Pool::Plasma, species);
-            assert!(
-                plasma >= 0.0,
-                "{species:?} leaves a plasma holding none at {plasma}"
-            );
+        let rd = rates(&layout.unknowns(&pt));
+        assert!(layout.rate(&rd, Pool::Plasma, Species::Water) < 0.0);
+        for sp in [Species::Sodium, Species::Potassium] {
+            assert!(layout.rate(&rd, Pool::Plasma, sp) >= 0.0);
         }
     })
 }

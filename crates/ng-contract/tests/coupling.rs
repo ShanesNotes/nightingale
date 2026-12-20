@@ -10,45 +10,31 @@ fn at() -> Result<Position, AdmissionError> {
         Measure::new(0.0)?,
     ))
 }
-
 fn law(owner: &'static str, local: &'static str) -> LawName {
     LawName { owner, local }
 }
-
 fn wave() -> Result<RateClass, AdmissionError> {
     RateClass::new(RateBand::Wave, 3_600_000_000_000)
 }
 
-struct Beds {
-    schema: Schema,
-    a: SiteId,
-    b: SiteId,
-}
-
-fn beds() -> Result<Beds, AdmissionError> {
+fn beds() -> Result<(Schema, SiteId, SiteId), AdmissionError> {
     let mut map = AnatomyBuilder::new();
-    let root = map.site::<TissueSite>("body", at()?);
-    let vessel = map.site::<VesselSegment>("vessel", at()?);
-    let a = map.site::<CapillaryBed>("a", at()?);
-    let b = map.site::<CapillaryBed>("b", at()?);
-    for site in [vessel.id(), a.id(), b.id()] {
-        map.contain(root.id(), site);
+    let (root, v, a, b) = (
+        map.site::<TissueSite>("body", at()?),
+        map.site::<VesselSegment>("vessel", at()?),
+        map.site::<CapillaryBed>("a", at()?),
+        map.site::<CapillaryBed>("b", at()?),
+    );
+    for s in [v.id(), a.id(), b.id()] {
+        map.contain(root.id(), s);
     }
-    for (from, to) in [(vessel.id(), a.id()), (a.id(), b.id()), (b.id(), vessel.id())] {
-        map.connect(Network::Vascular, from, to);
+    for (f, t) in [(v.id(), a.id()), (a.id(), b.id()), (b.id(), v.id())] {
+        map.connect(Network::Vascular, f, t);
     }
-    let mut schema = Schema::new(map.finish()?)?;
-    for (space, reason) in [
-        (Space::Lumen, "no circulation in this bench"),
-        (Space::Cells, "no cell water in this bench"),
-    ] {
-        schema.leave_out(space, reason);
-    }
-    Ok(Beds {
-        schema,
-        a: a.id(),
-        b: b.id(),
-    })
+    let mut sc = Schema::new(map.finish()?)?;
+    sc.leave_out(Space::Lumen, "no circulation in this bench");
+    sc.leave_out(Space::Cells, "no cell water in this bench");
+    Ok((sc, a.id(), b.id()))
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -61,85 +47,121 @@ enum Defect {
     PlainSlotUnderTheName,
 }
 
-fn pressure<'b>(
+fn pr_law<'b>(
     laws: &FragmentBuilder<'b, Cardiovascular>,
-    value: &SiteParameter<'b, Cardiovascular, CapillaryBed, Pressure>,
+    val: &SiteParameter<'b, Cardiovascular, CapillaryBed, Pressure>,
 ) -> Result<PureKernel<'b, Cardiovascular, Pressure, CapillaryBed>, AdmissionError> {
-    let class = wave()?;
+    let cls = wave()?;
     Ok(laws.site_kernel(|mut k| {
-        let value = k.site_parameter(value);
-        k.finish(value, laws.every_mode(), class)
+        let v = k.site_parameter(val);
+        k.finish(v, laws.every_mode(), cls)
     }))
 }
 
 fn compiled(defect: Defect) -> Result<CompiledBody, AdmissionError> {
-    assemble(beds()?.schema, |mut body| {
+    assemble(beds()?.0, |mut b| {
         if defect == Defect::PlainSlotUnderTheName {
-            let (mut laws, _ports) = body.cardiovascular()?.parts();
-            let plain = laws.algebraic::<Pressure>("capillary_pressure", Admissible::finite());
-            let class = wave()?;
-            let residual = laws.kernel(|mut k| {
-                let seen = k.algebraic(&plain);
-                k.finish(seen, laws.every_mode(), class)
+            let (mut cv, _) = b.cardiovascular()?.parts();
+            let plain = cv.algebraic::<Pressure>("capillary_pressure", Admissible::finite());
+            let cls = wave()?;
+            let res = cv.kernel(|mut k| {
+                let s = k.algebraic(&plain);
+                k.finish(s, cv.every_mode(), cls)
             });
-            laws.residual(&plain, residual);
-            body.add(laws.finish());
+            cv.residual(&plain, res);
+            b.add(cv.finish());
         } else if defect != Defect::NoSender {
-            let (mut laws, _ports) = body.cardiovascular()?.parts();
-            let fields: CapillaryAndVenousPressure<Defines<'_, Cardiovascular>> = laws.emit();
-            let value = laws.site_parameter::<CapillaryBed, Pressure>(
+            let (mut cv, _) = b.cardiovascular()?.parts();
+            let flds: CapillaryAndVenousPressure<Defines<'_, Cardiovascular>> = cv.emit();
+            let val = cv.site_parameter::<CapillaryBed, Pressure>(
                 ParameterKey::new("cv.bed-pressure"),
                 Admissible::finite(),
             );
-            laws.define_at(&fields.capillary_pressure, pressure(&laws, &value)?);
+            cv.define_at(&flds.capillary_pressure, pr_law(&cv, &val)?);
             if defect == Defect::DefinedTwice {
-                laws.define_at(&fields.capillary_pressure, pressure(&laws, &value)?);
+                cv.define_at(&flds.capillary_pressure, pr_law(&cv, &val)?);
             }
             if defect != Defect::OneFieldUndefined {
-                laws.define_at(&fields.venous_pressure, pressure(&laws, &value)?);
+                cv.define_at(&flds.venous_pressure, pr_law(&cv, &val)?);
             }
             if defect == Defect::EmittedTwice {
-                let _again: CapillaryAndVenousPressure<Defines<'_, Cardiovascular>> = laws.emit();
+                let _: CapillaryAndVenousPressure<Defines<'_, Cardiovascular>> = cv.emit();
             }
-            body.add(laws.finish());
+            b.add(cv.finish());
         }
-        let (mut laws, ports) = body.fluids()?.parts();
-        let route = ports.starling(&mut laws);
-        let fields: CapillaryAndVenousPressure<Reads<'_, Fluids>> = laws.receive();
-        let kf = laws.parameter::<Conductance<Water>>(ParameterKey::new("fl.kf"), Admissible::nonnegative());
-        let class = RateClass::new(RateBand::Minutes, 60_000_000_000)?;
-        let flow = laws.site_kernel(|mut k| {
-            let inside = k.at_site(&fields.capillary_pressure);
-            let conductance = k.parameter(&kf);
-            let flow = k.conductance_flow(conductance, inside);
-            k.finish(flow, laws.every_mode(), class)
+        let (mut fl, ports) = b.fluids()?.parts();
+        let route = ports.starling(&mut fl);
+        let flds: CapillaryAndVenousPressure<Reads<'_, Fluids>> = fl.receive();
+        let kf = fl.parameter::<Conductance<Water>>(ParameterKey::new("fl.kf"), Admissible::nonnegative());
+        let cls = RateClass::new(RateBand::Minutes, 60_000_000_000)?;
+        let flow = fl.site_kernel(|mut k| {
+            let (ins, cond) = (k.at_site(&flds.capillary_pressure), k.parameter(&kf));
+            let f = k.conductance_flow(cond, ins);
+            k.finish(f, fl.every_mode(), cls)
         });
-        laws.transfer_at(&route, flow);
-        body.add(laws.finish());
-        body.compile()
+        fl.transfer_at(&route, flow);
+        b.add(fl.finish());
+        b.compile()
     })
 }
 
-fn refused(defect: Defect) -> AdmissionError {
-    match compiled(defect) {
-        Ok(compiled) => panic!("compiled to {:?}", compiled.model_hash()),
-        Err(refusal) => refusal,
-    }
+fn both_arrows(cap_first: bool) -> Result<ModelHash, AdmissionError> {
+    Ok(assemble(beds()?.0, |mut b| {
+        let (mut cv, _) = b.cardiovascular()?.parts();
+        let (aff, prs): (
+            BaroreceptorAfferents<Defines<'_, Cardiovascular>>,
+            CapillaryAndVenousPressure<Defines<'_, Cardiovascular>>,
+        ) = if cap_first {
+            let p = cv.emit();
+            (cv.emit(), p)
+        } else {
+            let a = cv.emit();
+            (a, cv.emit())
+        };
+        let st = cv.parameter::<Dimensionless>(ParameterKey::new("cv.stretch"), Admissible::finite());
+        let val = cv.site_parameter::<CapillaryBed, Pressure>(
+            ParameterKey::new("cv.bed-pressure"),
+            Admissible::finite(),
+        );
+        let cls = wave()?;
+        for out in [&aff.carotid_sinus_stretch, &aff.aortic_arch_stretch] {
+            let l = cv.kernel(|mut k| {
+                let v = k.parameter(&st);
+                k.finish(v, cv.every_mode(), cls)
+            });
+            cv.define(out, l);
+        }
+        cv.define_at(&prs.venous_pressure, pr_law(&cv, &val)?);
+        cv.define_at(&prs.capillary_pressure, pr_law(&cv, &val)?);
+        b.add(cv.finish());
+        let (mut fl, ports) = b.fluids()?.parts();
+        let route = ports.starling(&mut fl);
+        let z_k = fl.site_kernel(|mut k| {
+            let z = k.zero::<Rate<Water>>();
+            k.finish(z, fl.every_mode(), cls)
+        });
+        fl.transfer_at(&route, z_k);
+        b.add(fl.finish());
+        b.compile()
+    })?
+    .model_hash())
 }
 
 #[test]
-fn a_per_site_field_has_one_row_per_site_named_by_its_site() -> Result<(), AdmissionError> {
-    let Beds { a, b, .. } = beds()?;
+fn coupling_fields_site_reads_defects_blocks_and_arrow_order() -> Result<(), AdmissionError> {
+    let (_, a, b) = beds()?;
     let body = compiled(Defect::None)?;
-    let slot = |local, site| {
+    let slot = |local, st| {
         RowKind::Algebraic(Slot {
             law: law("CV", local),
-            at: Context::Site(site),
+            at: Context::Site(st),
         })
     };
-    let kinds: Vec<RowKind> = (body.rows().iter())
+    let kinds: Vec<RowKind> = body
+        .rows()
+        .iter()
         .map(Row::kind)
-        .filter(|kind| matches!(kind, RowKind::Algebraic(_)))
+        .filter(|k| matches!(k, RowKind::Algebraic(_)))
         .collect();
     assert_eq!(
         kinds,
@@ -147,227 +169,134 @@ fn a_per_site_field_has_one_row_per_site_named_by_its_site() -> Result<(), Admis
             slot("capillary_pressure", a),
             slot("capillary_pressure", b),
             slot("venous_pressure", a),
-            slot("venous_pressure", b),
+            slot("venous_pressure", b)
         ]
     );
-    Ok(())
-}
 
-#[test]
-fn a_coupling_read_is_a_read_of_the_senders_row_at_the_readers_site() -> Result<(), AdmissionError> {
-    let Beds { a, b, .. } = beds()?;
-    let body = compiled(Defect::None)?;
-    let row = |kind: RowKind| {
-        let found = body.rows().iter().find(|row| row.kind() == kind);
-        found.expect("a row").unknown()
-    };
+    let row_u = |k: RowKind| body.rows().iter().find(|r| r.kind() == k).unwrap().unknown();
     let reads = |site| {
-        let at = row(RowKind::Amount {
+        let idx = row_u(RowKind::Amount {
             site,
             space: Space::Plasma,
             species: Species::Water,
         })
         .index();
-        let sparsity = body.sparsity();
-        sparsity.unknowns()[sparsity.row_offsets()[at]..sparsity.row_offsets()[at + 1]].to_vec()
+        let sp = body.sparsity();
+        sp.unknowns()[sp.row_offsets()[idx]..sp.row_offsets()[idx + 1]].to_vec()
     };
-    let field = |site| {
-        row(RowKind::Algebraic(Slot {
-            law: law("CV", "capillary_pressure"),
-            at: Context::Site(site),
+    let fld = |s| row_u(slot("capillary_pressure", s));
+    assert!(reads(a).contains(&fld(a)) && !reads(a).contains(&fld(b)));
+    assert!(reads(b).contains(&fld(b)) && !reads(b).contains(&fld(a)));
+
+    let unemitted = AdmissionError::Compile(CompileDefect::UnemittedField {
+        law: law("FL", "starling"),
+        field: law("CV", "capillary_pressure"),
+    });
+    assert_eq!(compiled(Defect::NoSender).err(), Some(unemitted));
+    assert_eq!(compiled(Defect::PlainSlotUnderTheName).err(), Some(unemitted));
+    assert_eq!(
+        compiled(Defect::OneFieldUndefined).err(),
+        Some(AdmissionError::Compile(CompileDefect::OmittedLaw {
+            law: law("CV", "venous_pressure")
         }))
-    };
-    assert!(reads(a).contains(&field(a)) && !reads(a).contains(&field(b)));
-    assert!(reads(b).contains(&field(b)) && !reads(b).contains(&field(a)));
-    Ok(())
-}
-
-#[test]
-fn a_temperature_has_a_set_point_and_a_phase_is_memory() -> Result<(), AdmissionError> {
-    let mut map = AnatomyBuilder::new();
-    map.site::<TissueSite>("body", at()?);
-    assemble(Schema::new(map.finish()?)?, |mut body| {
-        let (mut laws, _ports) = body.nervous()?.parts();
-        let set_point = laws.set_point::<Temperature>("thermostat", Admissible::finite());
-        let phase = laws.state::<Phase>("circadian", Admissible::finite());
-        let class = wave()?;
-        let still = laws.kernel(|mut k| {
-            let zero = k.zero::<Rate<Reference<Temperature>>>();
-            k.finish(zero, laws.every_mode(), class)
-        });
-        laws.memory_rate(&set_point, still);
-        let turning = laws.kernel(|mut k| {
-            let zero = k.zero::<Rate<Phase>>();
-            k.finish(zero, laws.every_mode(), class)
-        });
-        laws.memory_rate(&phase, turning);
-        body.add(laws.finish());
-        body.compile()
-    })?;
-    Ok(())
-}
-
-#[test]
-fn a_read_of_a_field_nobody_emits_is_refused() {
-    assert_eq!(
-        refused(Defect::NoSender),
-        AdmissionError::Compile(CompileDefect::UnemittedField {
-            law: law("FL", "starling"),
-            field: law("CV", "capillary_pressure"),
-        })
     );
-}
-
-#[test]
-fn a_plain_slot_under_a_fields_name_is_no_field() {
-    assert_eq!(
-        refused(Defect::PlainSlotUnderTheName),
-        AdmissionError::Compile(CompileDefect::UnemittedField {
-            law: law("FL", "starling"),
-            field: law("CV", "capillary_pressure"),
-        })
-    );
-}
-
-#[test]
-fn every_field_of_an_emitted_arrow_is_owed() {
-    assert_eq!(
-        refused(Defect::OneFieldUndefined),
-        AdmissionError::Compile(CompileDefect::OmittedLaw {
-            law: law("CV", "venous_pressure"),
-        })
-    );
-}
-
-#[test]
-fn a_field_is_defined_once() {
     assert!(matches!(
-        refused(Defect::DefinedTwice),
-        AdmissionError::Compile(CompileDefect::SecondOwner { law: named, .. })
-            if named == law("CV", "capillary_pressure")
+        compiled(Defect::DefinedTwice).err(),
+        Some(AdmissionError::Compile(CompileDefect::SecondOwner { law: l, .. })) if l == law("CV", "capillary_pressure")
     ));
-}
-
-#[test]
-fn an_arrow_is_emitted_once() {
     assert_eq!(
-        refused(Defect::EmittedTwice),
-        AdmissionError::Compile(CompileDefect::NamedTwice {
-            law: law("CV", "capillary_pressure"),
-        })
+        compiled(Defect::EmittedTwice).err(),
+        Some(AdmissionError::Compile(CompileDefect::NamedTwice {
+            law: law("CV", "capillary_pressure")
+        }))
     );
-}
 
-#[test]
-fn a_loop_of_two_couplings_is_one_block_of_coupled_residuals() -> Result<(), AdmissionError> {
-    let mut map = AnatomyBuilder::new();
-    map.site::<TissueSite>("body", at()?);
-    let body = assemble(Schema::new(map.finish()?)?, |mut body| {
-        let (mut laws, _ports) = body.nervous()?.parts();
-        let out: ShiverDrive<Defines<'_, Nervous>> = laws.emit();
-        let back: CoreTemperature<Reads<'_, Nervous>> = laws.receive();
-        let per = laws.parameter::<Quotient<Dimensionless, Temperature>>(
+    let one_site = || -> Result<Schema, AdmissionError> {
+        let mut m = AnatomyBuilder::new();
+        m.site::<TissueSite>("body", at()?);
+        Schema::new(m.finish()?)
+    };
+    assemble(one_site()?, |mut b| {
+        let (mut ns, _) = b.nervous()?.parts();
+        let sp = ns.set_point::<Temperature>("thermostat", Admissible::finite());
+        let ph = ns.state::<Phase>("circadian", Admissible::finite());
+        let cls = wave()?;
+        let r1 = ns.kernel(|mut k| {
+            let z = k.zero::<Rate<Reference<Temperature>>>();
+            k.finish(z, ns.every_mode(), cls)
+        });
+        let r2 = ns.kernel(|mut k| {
+            let z = k.zero::<Rate<Phase>>();
+            k.finish(z, ns.every_mode(), cls)
+        });
+        ns.memory_rate(&sp, r1);
+        ns.memory_rate(&ph, r2);
+        b.add(ns.finish());
+        b.compile()
+    })?;
+
+    let loop_b = assemble(one_site()?, |mut b| {
+        let cls = wave()?;
+        let (mut ns, _) = b.nervous()?.parts();
+        let (out, back): (
+            ShiverDrive<Defines<'_, Nervous>>,
+            CoreTemperature<Reads<'_, Nervous>>,
+        ) = (ns.emit(), ns.receive());
+        let per = ns.parameter::<Quotient<Dimensionless, Temperature>>(
             ParameterKey::new("bench.per-degree"),
             Admissible::finite(),
         );
-        let class = wave()?;
-        let drive = laws.kernel(|mut k| {
-            let (per, warmth) = (k.parameter(&per), k.read(&back.core_temperature));
-            let product = k.multiply(per, warmth);
-            let value = k.as_dimension(product);
-            k.finish(value, laws.every_mode(), class)
+        let drv = ns.kernel(|mut k| {
+            let (p, w) = (k.parameter(&per), k.read(&back.core_temperature));
+            let pr = k.multiply(p, w);
+            let v = k.as_dimension(pr);
+            k.finish(v, ns.every_mode(), cls)
         });
-        laws.define(&out.shiver_drive, drive);
-        body.add(laws.finish());
-        let declaration = HeldDeclaration::<Metabolism>::new(vec![], vec![], "a synthetic bench");
-        let (mut laws, _ports) = body.hold(declaration)?.parts();
-        let out: CoreTemperature<Defines<'_, Metabolism>> = laws.emit();
-        let back: ShiverDrive<Reads<'_, Metabolism>> = laws.receive();
-        let degree = laws.parameter::<Temperature>(ParameterKey::new("bench.degree"), Admissible::finite());
-        let class = wave()?;
-        let warmth = laws.kernel(|mut k| {
-            let (degree, drive) = (k.parameter(&degree), k.read(&back.shiver_drive));
-            let value = k.scale(degree, drive);
-            k.finish(value, laws.every_mode(), class)
-        });
-        laws.define(&out.core_temperature, warmth);
-        body.add(laws.finish());
-        body.compile()
-    })?;
-    assert_eq!(body.rows().len(), 2);
-    assert_eq!(body.blocks().len(), 1);
-    assert_eq!(body.blocks()[0].rows().len(), 2);
-    Ok(())
-}
+        ns.define(&out.shiver_drive, drv);
+        b.add(ns.finish());
 
-#[test]
-fn a_field_nobody_reads_is_a_row_like_any_other() -> Result<(), AdmissionError> {
-    let mut map = AnatomyBuilder::new();
-    map.site::<TissueSite>("body", at()?);
-    let body = assemble(Schema::new(map.finish()?)?, |mut body| {
-        let (mut laws, _ports) = body.cardiovascular()?.parts();
-        let out: BaroreceptorAfferents<Defines<'_, Cardiovascular>> = laws.emit();
-        let stretch = laws.parameter::<Dimensionless>(ParameterKey::new("cv.stretch"), Admissible::finite());
-        for output in [&out.carotid_sinus_stretch, &out.aortic_arch_stretch] {
-            let class = wave()?;
-            let value = laws.kernel(|mut k| {
-                let value = k.parameter(&stretch);
-                k.finish(value, laws.every_mode(), class)
+        let (mut mt, _) = b
+            .hold(HeldDeclaration::<Metabolism>::new(vec![], vec![], "s"))?
+            .parts();
+        let (out, back): (
+            CoreTemperature<Defines<'_, Metabolism>>,
+            ShiverDrive<Reads<'_, Metabolism>>,
+        ) = (mt.emit(), mt.receive());
+        let deg = mt.parameter::<Temperature>(ParameterKey::new("bench.degree"), Admissible::finite());
+        let wm = mt.kernel(|mut k| {
+            let (d, dr) = (k.parameter(&deg), k.read(&back.shiver_drive));
+            let v = k.scale(d, dr);
+            k.finish(v, mt.every_mode(), cls)
+        });
+        mt.define(&out.core_temperature, wm);
+        b.add(mt.finish());
+        b.compile()
+    })?;
+    assert_eq!(
+        (
+            loop_b.rows().len(),
+            loop_b.blocks().len(),
+            loop_b.blocks()[0].rows().len()
+        ),
+        (2, 1, 2)
+    );
+
+    let unread_b = assemble(one_site()?, |mut b| {
+        let (mut cv, _) = b.cardiovascular()?.parts();
+        let out: BaroreceptorAfferents<Defines<'_, Cardiovascular>> = cv.emit();
+        let st = cv.parameter::<Dimensionless>(ParameterKey::new("cv.stretch"), Admissible::finite());
+        let cls = wave()?;
+        for o in [&out.carotid_sinus_stretch, &out.aortic_arch_stretch] {
+            let l = cv.kernel(|mut k| {
+                let v = k.parameter(&st);
+                k.finish(v, cv.every_mode(), cls)
             });
-            laws.define(output, value);
+            cv.define(o, l);
         }
-        body.add(laws.finish());
-        body.compile()
+        b.add(cv.finish());
+        b.compile()
     })?;
-    assert_eq!(body.rows().len(), 2);
-    Ok(())
-}
-
-fn both_arrows(capillary_first: bool) -> Result<ModelHash, AdmissionError> {
-    let compiled = assemble(beds()?.schema, |mut body| {
-        let (mut laws, _ports) = body.cardiovascular()?.parts();
-        let (afferents, pressures): (
-            BaroreceptorAfferents<Defines<'_, Cardiovascular>>,
-            CapillaryAndVenousPressure<Defines<'_, Cardiovascular>>,
-        ) = if capillary_first {
-            let pressures = laws.emit();
-            (laws.emit(), pressures)
-        } else {
-            let afferents = laws.emit();
-            (afferents, laws.emit())
-        };
-        let stretch = laws.parameter::<Dimensionless>(ParameterKey::new("cv.stretch"), Admissible::finite());
-        let value = laws.site_parameter::<CapillaryBed, Pressure>(
-            ParameterKey::new("cv.bed-pressure"),
-            Admissible::finite(),
-        );
-        for output in [&afferents.carotid_sinus_stretch, &afferents.aortic_arch_stretch] {
-            let class = wave()?;
-            let law = laws.kernel(|mut k| {
-                let value = k.parameter(&stretch);
-                k.finish(value, laws.every_mode(), class)
-            });
-            laws.define(output, law);
-        }
-        laws.define_at(&pressures.venous_pressure, pressure(&laws, &value)?);
-        laws.define_at(&pressures.capillary_pressure, pressure(&laws, &value)?);
-        body.add(laws.finish());
-        let (mut laws, ports) = body.fluids()?.parts();
-        let route = ports.starling(&mut laws);
-        let class = wave()?;
-        let still = laws.site_kernel(|mut k| {
-            let zero = k.zero::<Rate<Water>>();
-            k.finish(zero, laws.every_mode(), class)
-        });
-        laws.transfer_at(&route, still);
-        body.add(laws.finish());
-        body.compile()
-    })?;
-    Ok(compiled.model_hash())
-}
-
-#[test]
-fn the_order_of_two_arrows_reaches_nothing() -> Result<(), AdmissionError> {
+    assert_eq!(unread_b.rows().len(), 2);
     assert_eq!(both_arrows(true)?, both_arrows(false)?);
     Ok(())
 }

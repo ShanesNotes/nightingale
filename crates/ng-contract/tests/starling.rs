@@ -43,7 +43,7 @@ fn beds() -> Result<Beds, AdmissionError> {
     })
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Defect {
     None,
     CellsModeled,
@@ -62,7 +62,7 @@ fn starling(defect: Defect) -> Result<CompiledBody, AdmissionError> {
     if defect != Defect::NoPartialVolume {
         schema.partial_volume(Measure::new(1.0)?)?;
     }
-    let left_out = [
+    for (space, reason, modeled) in [
         (
             Space::Cells,
             "no cell-water law in this bench",
@@ -78,8 +78,7 @@ fn starling(defect: Defect) -> Result<CompiledBody, AdmissionError> {
             "no enclosure law in this bench",
             Defect::FluidModeled,
         ),
-    ];
-    for (space, reason, modeled) in left_out {
+    ] {
         if defect != modeled && defect != Defect::NothingLeftOut {
             schema.leave_out(space, reason);
         }
@@ -107,19 +106,15 @@ fn starling(defect: Defect) -> Result<CompiledBody, AdmissionError> {
         }
         let minutes = RateClass::new(RateBand::Minutes, 60_000_000_000)?;
         let filtration = laws.site_kernel(|mut k| {
-            let plasma = k.at_site(&route.from_amount());
-            let interstitial = k.at_site(&route.to_amount());
-            let pv = k.volume(plasma);
-            let iv = k.volume(interstitial);
-            let pe = k.site_parameter(&e);
-            let ie = k.site_parameter(&e);
-            let inside = k.multiply(pe, pv);
-            let outside = k.multiply(ie, iv);
+            let (plasma, interstitial) = (k.at_site(&route.from_amount()), k.at_site(&route.to_amount()));
+            let (pv, iv) = (k.volume(plasma), k.volume(interstitial));
+            let (pe, ie) = (k.site_parameter(&e), k.site_parameter(&e));
+            let (inside, outside) = (k.multiply(pe, pv), k.multiply(ie, iv));
             let inside = k.as_dimension::<_, Pressure>(inside);
             let outside = k.as_dimension::<_, Pressure>(outside);
             let head = k.subtract(inside, outside);
-            let conductance = k.site_parameter(&kf);
-            let flow = k.conductance_flow(conductance, head);
+            let g = k.site_parameter(&kf);
+            let flow = k.conductance_flow(g, head);
             k.finish(flow, laws.every_mode(), minutes)
         });
         if defect != Defect::NoStarlingLaw {
@@ -128,319 +123,6 @@ fn starling(defect: Defect) -> Result<CompiledBody, AdmissionError> {
         body.add(laws.finish());
         body.compile()
     })
-}
-
-fn compile_refusal(defect: Defect) -> CompileDefect {
-    match starling(defect) {
-        Ok(compiled) => panic!("compiled to {:?}", compiled.model_hash()),
-        Err(AdmissionError::Compile(found)) => found,
-        Err(other) => panic!("refused at construction: {other:?}"),
-    }
-}
-
-fn incidence(compiled: &CompiledBody) -> Vec<Vec<i64>> {
-    let amounts = (compiled.rows().iter())
-        .take_while(|row| matches!(row.kind(), RowKind::Amount { .. }))
-        .count();
-    (0..amounts)
-        .map(|row| {
-            (compiled.columns().iter())
-                .map(|column| {
-                    let term = column.terms().iter().find(|term| term.0.index() == row);
-                    term.map_or(0, |term| term.1)
-                })
-                .collect()
-        })
-        .collect()
-}
-
-fn basis(compiled: &CompiledBody) -> Vec<(Book, Vec<(usize, i64)>)> {
-    (compiled.conserved_basis().combinations().iter())
-        .map(|combination| {
-            let terms = combination
-                .terms()
-                .iter()
-                .map(|term| (term.0.index(), term.1))
-                .collect();
-            (combination.book(), terms)
-        })
-        .collect()
-}
-
-#[test]
-fn the_starling_law_has_the_hand_derived_incidence_and_basis() -> Result<(), AdmissionError> {
-    let Beds { a, b, .. } = beds()?;
-    let compiled = starling(Defect::None)?;
-    let amount = |site, space| RowKind::Amount {
-        site,
-        space,
-        species: Species::Water,
-    };
-    let kinds: Vec<RowKind> = compiled.rows().iter().map(Row::kind).collect();
-    assert_eq!(
-        kinds,
-        [
-            amount(a, Space::Plasma),
-            amount(a, Space::Interstitium),
-            amount(b, Space::Plasma),
-            amount(b, Space::Interstitium),
-        ]
-    );
-    let starling = LawName {
-        owner: "FL",
-        local: "starling",
-    };
-    let columns: Vec<(LawName, Context)> = (compiled.columns().iter())
-        .map(|column| (column.origin(), column.context()))
-        .collect();
-    assert_eq!(
-        columns,
-        [(starling, Context::Site(a)), (starling, Context::Site(b))]
-    );
-    assert_eq!(incidence(&compiled), [[-1, 0], [1, 0], [0, -1], [0, 1]]);
-    assert_eq!(
-        basis(&compiled),
-        [
-            (Book::Of(Species::Water), vec![(0, 1), (1, 1)]),
-            (Book::Of(Species::Water), vec![(2, 1), (3, 1)]),
-        ]
-    );
-    Ok(())
-}
-
-#[test]
-fn one_starling_program_applies_at_both_beds_with_their_own_parameters() -> Result<(), AdmissionError> {
-    let Beds { a, b, .. } = beds()?;
-    let compiled = starling(Defect::None)?;
-    assert_eq!(compiled.programs().len(), 1);
-    let instances = compiled.instances();
-    assert_eq!(instances.len(), 2);
-    assert_eq!(instances[0].program(), instances[1].program());
-    let contexts: Vec<Context> = instances.iter().map(Instance::context).collect();
-    assert_eq!(contexts, [Context::Site(a), Context::Site(b)]);
-    let column = |target: Target| match target {
-        Target::Column(column) => Some(column.index()),
-        Target::Row(_) => None,
-    };
-    let targets: Vec<Option<usize>> = instances
-        .iter()
-        .map(|instance| column(instance.target()))
-        .collect();
-    assert_eq!(targets, [Some(0), Some(1)]);
-    for (instance, site) in instances.iter().zip([a, b]) {
-        let mut read: Vec<(ParameterKey, Binding)> = (instance.parameters().iter())
-            .map(|id| {
-                let slot = &compiled.parameters()[id.index()];
-                (slot.key(), slot.binding())
-            })
-            .collect();
-        read.sort_unstable();
-        let site = Binding::Site(site);
-        assert_eq!(
-            read,
-            [
-                (ParameterKey::new("fl.e"), site),
-                (ParameterKey::new("fl.kf"), site)
-            ]
-        );
-    }
-    Ok(())
-}
-
-#[test]
-fn a_site_parameter_binds_per_site_with_its_class_as_default() -> Result<(), AdmissionError> {
-    let Beds { a, b, .. } = beds()?;
-    let compiled = starling(Defect::None)?;
-    let slots: Vec<(ParameterKey, Binding, Option<Binding>, AdmissibleSet)> = (compiled.parameters().iter())
-        .map(|slot| {
-            (
-                slot.key(),
-                slot.binding(),
-                slot.default_binding(),
-                slot.admissible(),
-            )
-        })
-        .collect();
-    let bed = Some(Binding::Class(Class::CapillaryBed));
-    let (e, kf) = (ParameterKey::new("fl.e"), ParameterKey::new("fl.kf"));
-    assert_eq!(
-        slots,
-        [
-            (e, Binding::Site(a), bed, AdmissibleSet::Positive),
-            (e, Binding::Site(b), bed, AdmissibleSet::Positive),
-            (kf, Binding::Site(a), bed, AdmissibleSet::Nonnegative),
-            (kf, Binding::Site(b), bed, AdmissibleSet::Nonnegative),
-        ]
-    );
-    Ok(())
-}
-
-#[test]
-fn each_bed_is_its_own_block_and_its_amounts_read_each_other() -> Result<(), AdmissionError> {
-    let compiled = starling(Defect::None)?;
-    let sparsity = compiled.sparsity();
-    assert_eq!(sparsity.row_offsets(), [0, 2, 4, 6, 8]);
-    let unknowns: Vec<usize> = sparsity
-        .unknowns()
-        .iter()
-        .map(|unknown| unknown.index())
-        .collect();
-    assert_eq!(unknowns, [0, 1, 0, 1, 2, 3, 2, 3]);
-    let blocks: Vec<(Vec<usize>, RateBand)> = (compiled.blocks().iter())
-        .map(|block| {
-            let rows = block.rows().iter().map(|row| row.index()).collect();
-            (rows, block.rate_class().band())
-        })
-        .collect();
-    assert_eq!(
-        blocks,
-        [(vec![0, 1], RateBand::Minutes), (vec![2, 3], RateBand::Minutes)]
-    );
-    Ok(())
-}
-
-#[test]
-fn the_body_compiles_only_with_cells_lumen_and_enclosure_fluid_left_out() -> Result<(), AdmissionError> {
-    let Beds { a, vessel, space, .. } = beds()?;
-    let orphan = |site, space| CompileDefect::OrphanPool { site, space };
-    assert_eq!(compile_refusal(Defect::NothingLeftOut), orphan(a, Space::Cells));
-    assert_eq!(compile_refusal(Defect::CellsModeled), orphan(a, Space::Cells));
-    assert_eq!(
-        compile_refusal(Defect::LumenModeled),
-        orphan(vessel, Space::Lumen)
-    );
-    assert_eq!(compile_refusal(Defect::FluidModeled), orphan(space, Space::Fluid));
-    Ok(())
-}
-
-#[test]
-fn a_law_that_moves_a_left_out_pool_is_refused() -> Result<(), AdmissionError> {
-    let Beds { a, .. } = beds()?;
-    assert_eq!(
-        compile_refusal(Defect::InterstitiumLeftOut),
-        CompileDefect::LeftOutTouched {
-            law: LawName {
-                owner: "FL",
-                local: "starling"
-            },
-            site: a,
-            space: Space::Interstitium,
-        }
-    );
-    Ok(())
-}
-
-#[test]
-fn a_volume_needs_the_schemas_partial_volume() {
-    assert_eq!(
-        compile_refusal(Defect::NoPartialVolume),
-        CompileDefect::MissingPartialVolume {
-            law: LawName {
-                owner: "FL",
-                local: "starling"
-            }
-        }
-    );
-}
-
-#[test]
-fn a_requested_route_family_with_no_law_is_an_omitted_law() {
-    assert_eq!(
-        compile_refusal(Defect::NoStarlingLaw),
-        CompileDefect::OmittedLaw {
-            law: LawName {
-                owner: "FL",
-                local: "starling"
-            }
-        }
-    );
-}
-
-#[test]
-fn a_slot_under_a_route_familys_name_is_named_twice() {
-    assert_eq!(
-        compile_refusal(Defect::SlotNamedLikeRoute),
-        CompileDefect::NamedTwice {
-            law: LawName {
-                owner: "FL",
-                local: "starling"
-            }
-        }
-    );
-}
-
-#[test]
-fn one_parameter_key_in_two_contexts_is_a_conflict() {
-    assert_eq!(
-        compile_refusal(Defect::ParameterInTwoContexts),
-        CompileDefect::ParameterConflict {
-            key: ParameterKey::new("fl.kf")
-        }
-    );
-}
-
-#[test]
-fn a_partial_volume_is_positive() -> Result<(), AdmissionError> {
-    for refused in [0.0, -1.0] {
-        let mut schema = beds()?.schema;
-        assert_eq!(
-            schema.partial_volume(Measure::new(refused)?),
-            Err(AdmissionError::NonPositivePartialVolume)
-        );
-    }
-    Ok(())
-}
-
-#[test]
-fn a_second_partial_volume_must_repeat_the_first() -> Result<(), AdmissionError> {
-    let mut schema = beds()?.schema;
-    schema.partial_volume(Measure::new(1.0)?)?;
-    assert_eq!(schema.partial_volume(Measure::new(1.0)?), Ok(()));
-    assert_eq!(
-        schema.partial_volume(Measure::new(2.0)?),
-        Err(AdmissionError::PartialVolumeTwice)
-    );
-    Ok(())
-}
-
-fn unread(left_out: Space) -> Result<CompiledBody, AdmissionError> {
-    let mut schema = beds()?.schema;
-    schema.partial_volume(Measure::new(1.0)?)?;
-    schema.leave_out(Space::Cells, "no cell-water law in this bench");
-    schema.leave_out(Space::Lumen, "no circulation law in this bench");
-    schema.leave_out(Space::Fluid, "no enclosure law in this bench");
-    schema.leave_out(left_out, "a defect: the Starling law moves it");
-    assemble(schema, |mut body| {
-        let (mut laws, ports) = body.fluids()?.parts();
-        let route = ports.starling(&mut laws);
-        let minutes = RateClass::new(RateBand::Minutes, 60_000_000_000)?;
-        let still = laws.site_kernel(|mut k| {
-            let zero = k.zero::<Rate<Water>>();
-            k.finish(zero, laws.every_mode(), minutes)
-        });
-        laws.transfer_at(&route, still);
-        body.add(laws.finish());
-        body.compile()
-    })
-}
-
-#[test]
-fn a_law_that_moves_a_left_out_pool_without_reading_it_is_refused() -> Result<(), AdmissionError> {
-    let Beds { a, .. } = beds()?;
-    for space in [Space::Plasma, Space::Interstitium] {
-        assert_eq!(
-            unread(space).map(|compiled| compiled.model_hash()),
-            Err(AdmissionError::Compile(CompileDefect::LeftOutTouched {
-                law: LawName {
-                    owner: "FL",
-                    local: "starling"
-                },
-                site: a,
-                space,
-            }))
-        );
-    }
-    Ok(())
 }
 
 fn looped(lumen: Option<&'static str>, reads_amount: bool) -> Result<CompiledBody, AdmissionError> {
@@ -461,9 +143,11 @@ fn looped(lumen: Option<&'static str>, reads_amount: bool) -> Result<CompiledBod
         let wave = RateClass::new(RateBand::Wave, 3_600_000_000_000)?;
         let rate = laws.edge_kernel(|mut k| {
             let rate = if reads_amount {
-                let empty = k.zero::<Water>();
-                let held = k.at_edge(&route.from_amount());
-                let pace = k.parameter(&speed);
+                let (empty, held, pace) = (
+                    k.zero::<Water>(),
+                    k.at_edge(&route.from_amount()),
+                    k.parameter(&speed),
+                );
                 k.relax(empty, held, pace)
             } else {
                 k.zero::<Rate<Water>>()
@@ -474,71 +158,6 @@ fn looped(lumen: Option<&'static str>, reads_amount: bool) -> Result<CompiledBod
         body.add(laws.finish());
         body.compile()
     })
-}
-
-#[test]
-fn a_transfer_whose_ends_are_one_pool_moves_nothing() -> Result<(), AdmissionError> {
-    let compiled = looped(Some("the loop moves no water"), false)?;
-    assert!(compiled.rows().is_empty());
-    let columns: Vec<usize> = compiled
-        .columns()
-        .iter()
-        .map(|column| column.terms().len())
-        .collect();
-    assert_eq!(columns, [0]);
-    Ok(())
-}
-
-#[test]
-fn a_read_of_a_left_out_pool_is_refused() -> Result<(), AdmissionError> {
-    let refused = looped(Some("the loop moves no water"), true).map(|compiled| compiled.model_hash());
-    let vessel = AnatomyBuilder::new().site::<VesselSegment>("vessel", at()?).id();
-    assert_eq!(
-        refused,
-        Err(AdmissionError::Compile(CompileDefect::LeftOutTouched {
-            law: LawName {
-                owner: "CV",
-                local: "circulation"
-            },
-            site: vessel,
-            space: Space::Lumen,
-        }))
-    );
-    Ok(())
-}
-
-#[test]
-fn a_read_never_moves_a_pool() -> Result<(), AdmissionError> {
-    let refused = looped(None, true).map(|compiled| compiled.model_hash());
-    let vessel = AnatomyBuilder::new().site::<VesselSegment>("vessel", at()?).id();
-    assert_eq!(
-        refused,
-        Err(AdmissionError::Compile(CompileDefect::OrphanPool {
-            site: vessel,
-            space: Space::Lumen
-        }))
-    );
-    Ok(())
-}
-
-#[test]
-fn an_empty_ring_solves_to_no_update() -> Result<(), InitializationFailure> {
-    let body = looped(Some("the loop moves no water"), false)?;
-    let cycle = Cycle::new(
-        NonZeroU64::new(2).expect("not zero"),
-        NonZeroU32::new(2).expect("not zero"),
-    )?;
-    let packet = ParameterPacket::<SyntheticFixture>::periodic(cycle);
-    let port = BoundaryPort::new(Vec::new())?;
-    let request = InitializationRequest::at(SimTime::from_ns(0));
-    let system = body.initialization(body.bind(packet)?, port, request)?;
-    let workspace = system.workspace();
-    let (matrix, right) = (system.linearize(&workspace)?, system.evaluate(&workspace)?);
-    let update = system
-        .solve(&workspace, &matrix, &right)
-        .map(|update| update.slots().to_vec());
-    assert_eq!(update, Ok(Vec::new()));
-    Ok(())
 }
 
 #[derive(Clone, Copy)]
@@ -592,8 +211,7 @@ fn albumin_wall(declared: Declared) -> Result<ModelHash, AdmissionError> {
             laws.site_parameter::<CapillaryBed, Elastance>(ParameterKey::new("fl.e"), Admissible::positive());
         let minutes = RateClass::new(RateBand::Minutes, 60_000_000_000)?;
         let filtration = laws.site_kernel(|mut k| {
-            let plasma = k.at_site(&route.from_amount());
-            let interstitial = k.at_site(&route.to_amount());
+            let (plasma, interstitial) = (k.at_site(&route.from_amount()), k.at_site(&route.to_amount()));
             let (pv, iv) = (k.volume(plasma), k.volume(interstitial));
             let (pe, ie) = (k.site_parameter(&e), k.site_parameter(&e));
             let inside = k.multiply(pe, pv);
@@ -601,10 +219,10 @@ fn albumin_wall(declared: Declared) -> Result<ModelHash, AdmissionError> {
             let inside = k.as_dimension::<_, Pressure>(inside);
             let outside = k.as_dimension::<_, Pressure>(outside);
             let head = k.subtract(inside, outside);
-            let sigma = k.site_parameter(&reflection);
-            let held = k.scale(head, sigma);
-            let conductance = k.site_parameter(&conductance);
-            let flow = k.conductance_flow(conductance, held);
+            let s = k.site_parameter(&reflection);
+            let held = k.scale(head, s);
+            let g = k.site_parameter(&conductance);
+            let flow = k.conductance_flow(g, held);
             k.finish(flow, laws.every_mode(), minutes)
         });
         laws.transfer_at(&route, filtration);
@@ -615,10 +233,300 @@ fn albumin_wall(declared: Declared) -> Result<ModelHash, AdmissionError> {
 }
 
 #[test]
-fn a_membrane_and_a_reflected_route_lower_to_one_model() -> Result<(), AdmissionError> {
+fn starling_valid_layout_parameters_and_sparsity() -> Result<(), AdmissionError> {
+    let Beds { a, b, .. } = beds()?;
+    let compiled = starling(Defect::None)?;
+    let amount = |site, space| RowKind::Amount {
+        site,
+        space,
+        species: Species::Water,
+    };
+    let kinds: Vec<RowKind> = compiled.rows().iter().map(Row::kind).collect();
+    assert_eq!(
+        kinds,
+        [
+            amount(a, Space::Plasma),
+            amount(a, Space::Interstitium),
+            amount(b, Space::Plasma),
+            amount(b, Space::Interstitium),
+        ]
+    );
+    let fl_starling = LawName {
+        owner: "FL",
+        local: "starling",
+    };
+    let cols: Vec<_> = compiled
+        .columns()
+        .iter()
+        .map(|c| (c.origin(), c.context()))
+        .collect();
+    assert_eq!(
+        cols,
+        [(fl_starling, Context::Site(a)), (fl_starling, Context::Site(b))]
+    );
+    let amounts = compiled
+        .rows()
+        .iter()
+        .take_while(|r| matches!(r.kind(), RowKind::Amount { .. }))
+        .count();
+    let incidence: Vec<Vec<i64>> = (0..amounts)
+        .map(|r| {
+            compiled
+                .columns()
+                .iter()
+                .map(|c| c.terms().iter().find(|t| t.0.index() == r).map_or(0, |t| t.1))
+                .collect()
+        })
+        .collect();
+    assert_eq!(incidence, [[-1, 0], [1, 0], [0, -1], [0, 1]]);
+    let basis: Vec<_> = compiled
+        .conserved_basis()
+        .combinations()
+        .iter()
+        .map(|c| {
+            (
+                c.book(),
+                c.terms().iter().map(|t| (t.0.index(), t.1)).collect::<Vec<_>>(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        basis,
+        [
+            (Book::Of(Species::Water), vec![(0, 1), (1, 1)]),
+            (Book::Of(Species::Water), vec![(2, 1), (3, 1)]),
+        ]
+    );
+
+    assert_eq!(compiled.programs().len(), 1);
+    let instances = compiled.instances();
+    assert_eq!(instances.len(), 2);
+    assert_eq!(instances[0].program(), instances[1].program());
+    let contexts: Vec<_> = instances.iter().map(Instance::context).collect();
+    assert_eq!(contexts, [Context::Site(a), Context::Site(b)]);
+    let targets: Vec<_> = instances
+        .iter()
+        .map(|i| match i.target() {
+            Target::Column(c) => Some(c.index()),
+            Target::Row(_) => None,
+        })
+        .collect();
+    assert_eq!(targets, [Some(0), Some(1)]);
+    for (instance, site) in instances.iter().zip([a, b]) {
+        let mut read: Vec<_> = instance
+            .parameters()
+            .iter()
+            .map(|id| {
+                let slot = &compiled.parameters()[id.index()];
+                (slot.key(), slot.binding())
+            })
+            .collect();
+        read.sort_unstable();
+        assert_eq!(
+            read,
+            [
+                (ParameterKey::new("fl.e"), Binding::Site(site)),
+                (ParameterKey::new("fl.kf"), Binding::Site(site)),
+            ]
+        );
+    }
+
+    let bed_cls = Some(Binding::Class(Class::CapillaryBed));
+    let (e, kf) = (ParameterKey::new("fl.e"), ParameterKey::new("fl.kf"));
+    let slots: Vec<_> = compiled
+        .parameters()
+        .iter()
+        .map(|s| (s.key(), s.binding(), s.default_binding(), s.admissible()))
+        .collect();
+    assert_eq!(
+        slots,
+        [
+            (e, Binding::Site(a), bed_cls, AdmissibleSet::Positive),
+            (e, Binding::Site(b), bed_cls, AdmissibleSet::Positive),
+            (kf, Binding::Site(a), bed_cls, AdmissibleSet::Nonnegative),
+            (kf, Binding::Site(b), bed_cls, AdmissibleSet::Nonnegative),
+        ]
+    );
+
+    let sparsity = compiled.sparsity();
+    assert_eq!(sparsity.row_offsets(), [0, 2, 4, 6, 8]);
+    let sp_unknowns: Vec<_> = sparsity.unknowns().iter().map(|u| u.index()).collect();
+    assert_eq!(sp_unknowns, [0, 1, 0, 1, 2, 3, 2, 3]);
+    let blks: Vec<_> = compiled
+        .blocks()
+        .iter()
+        .map(|b| {
+            (
+                b.rows().iter().map(|r| r.index()).collect::<Vec<_>>(),
+                b.rate_class().band(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        blks,
+        [(vec![0, 1], RateBand::Minutes), (vec![2, 3], RateBand::Minutes)]
+    );
+    Ok(())
+}
+
+#[test]
+fn starling_defects_partial_volume_and_self_loop_rules() -> Result<(), AdmissionError> {
+    let Beds { a, vessel, space, .. } = beds()?;
+    let fl_starling = LawName {
+        owner: "FL",
+        local: "starling",
+    };
+    let cases: &[(Defect, CompileDefect)] = &[
+        (
+            Defect::NothingLeftOut,
+            CompileDefect::OrphanPool {
+                site: a,
+                space: Space::Cells,
+            },
+        ),
+        (
+            Defect::CellsModeled,
+            CompileDefect::OrphanPool {
+                site: a,
+                space: Space::Cells,
+            },
+        ),
+        (
+            Defect::LumenModeled,
+            CompileDefect::OrphanPool {
+                site: vessel,
+                space: Space::Lumen,
+            },
+        ),
+        (
+            Defect::FluidModeled,
+            CompileDefect::OrphanPool {
+                site: space,
+                space: Space::Fluid,
+            },
+        ),
+        (
+            Defect::InterstitiumLeftOut,
+            CompileDefect::LeftOutTouched {
+                law: fl_starling,
+                site: a,
+                space: Space::Interstitium,
+            },
+        ),
+        (
+            Defect::NoPartialVolume,
+            CompileDefect::MissingPartialVolume { law: fl_starling },
+        ),
+        (
+            Defect::NoStarlingLaw,
+            CompileDefect::OmittedLaw { law: fl_starling },
+        ),
+        (
+            Defect::SlotNamedLikeRoute,
+            CompileDefect::NamedTwice { law: fl_starling },
+        ),
+        (
+            Defect::ParameterInTwoContexts,
+            CompileDefect::ParameterConflict {
+                key: ParameterKey::new("fl.kf"),
+            },
+        ),
+    ];
+    for &(defect, expected) in cases {
+        let found = starling(defect).map(|c| c.model_hash());
+        assert_eq!(found, Err(AdmissionError::Compile(expected)), "defect {defect:?}");
+    }
+
+    for refused in [0.0, -1.0] {
+        let mut s = beds()?.schema;
+        assert_eq!(
+            s.partial_volume(Measure::new(refused)?),
+            Err(AdmissionError::NonPositivePartialVolume)
+        );
+    }
+    let mut s = beds()?.schema;
+    s.partial_volume(Measure::new(1.0)?)?;
+    assert_eq!(s.partial_volume(Measure::new(1.0)?), Ok(()));
+    assert_eq!(
+        s.partial_volume(Measure::new(2.0)?),
+        Err(AdmissionError::PartialVolumeTwice)
+    );
+
+    for sp in [Space::Plasma, Space::Interstitium] {
+        let mut s = beds()?.schema;
+        s.partial_volume(Measure::new(1.0)?)?;
+        for lo in [Space::Cells, Space::Lumen, Space::Fluid, sp] {
+            s.leave_out(lo, "bench");
+        }
+        let res = assemble(s, |mut body| {
+            let (mut laws, ports) = body.fluids()?.parts();
+            let route = ports.starling(&mut laws);
+            let minutes = RateClass::new(RateBand::Minutes, 60_000_000_000)?;
+            let still = laws.site_kernel(|mut k| {
+                let zero = k.zero::<Rate<Water>>();
+                k.finish(zero, laws.every_mode(), minutes)
+            });
+            laws.transfer_at(&route, still);
+            body.add(laws.finish());
+            body.compile()
+        });
+        assert_eq!(
+            res.map(|c| c.model_hash()),
+            Err(AdmissionError::Compile(CompileDefect::LeftOutTouched {
+                law: fl_starling,
+                site: a,
+                space: sp,
+            }))
+        );
+    }
+
+    let self_loop = looped(Some("the loop moves no water"), false)?;
+    assert!(self_loop.rows().is_empty());
+    let col_lens: Vec<_> = self_loop.columns().iter().map(|c| c.terms().len()).collect();
+    assert_eq!(col_lens, [0]);
+
+    let v_id = AnatomyBuilder::new().site::<VesselSegment>("vessel", at()?).id();
+    assert_eq!(
+        looped(Some("the loop moves no water"), true).map(|c| c.model_hash()),
+        Err(AdmissionError::Compile(CompileDefect::LeftOutTouched {
+            law: LawName {
+                owner: "CV",
+                local: "circulation"
+            },
+            site: v_id,
+            space: Space::Lumen,
+        }))
+    );
+    assert_eq!(
+        looped(None, true).map(|c| c.model_hash()),
+        Err(AdmissionError::Compile(CompileDefect::OrphanPool {
+            site: v_id,
+            space: Space::Lumen
+        }))
+    );
+
     let reflected = albumin_wall(Declared::Reflected)?;
     assert_eq!(albumin_wall(Declared::Membrane)?, reflected);
     assert_ne!(albumin_wall(Declared::Unreflected)?, reflected);
+    Ok(())
+}
+
+#[test]
+fn an_empty_ring_solves_to_no_update() -> Result<(), InitializationFailure> {
+    let body = looped(Some("the loop moves no water"), false)?;
+    let cycle = Cycle::new(NonZeroU64::new(2).expect("nz"), NonZeroU32::new(2).expect("nz"))?;
+    let packet = ParameterPacket::<SyntheticFixture>::periodic(cycle);
+    let system = body.initialization(
+        body.bind(packet)?,
+        BoundaryPort::new(Vec::new())?,
+        InitializationRequest::at(SimTime::from_ns(0)),
+    )?;
+    let ws = system.workspace();
+    let (matrix, right) = (system.linearize(&ws)?, system.evaluate(&ws)?);
+    assert_eq!(
+        system.solve(&ws, &matrix, &right).map(|u| u.slots().to_vec()),
+        Ok(Vec::new())
+    );
     Ok(())
 }
 

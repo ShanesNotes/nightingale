@@ -2,20 +2,32 @@ use core::num::NonZeroU64;
 use ng_contract::catalog::{CapillaryAndVenousPressure, Defines, Reads};
 use ng_contract::*;
 
-fn at() -> Result<Position, AdmissionError> {
-    Ok(Position::new(
-        Measure::new(0.0)?,
-        Measure::new(0.0)?,
-        Measure::new(0.0)?,
-    ))
-}
-
 const SECOND: u64 = 1_000_000_000;
+
+fn m<U>(v: f64) -> Measure<U> {
+    Measure::new(v).expect("finite")
+}
+fn at() -> Position {
+    Position::new(m(0.0), m(0.0), m(0.0))
+}
+fn syn<U: Dimension>(p: &mut ParameterPacket<SyntheticFixture>, k: &'static str, b: Binding, v: f64) {
+    p.synthetic(ParameterKey::new(k), b, m::<U>(v), "s").unwrap();
+}
+fn st<U: Dimension>(p: &mut ParameterPacket<SyntheticFixture>, r: RowKind, v: f64) {
+    p.start(r, m::<U>(v), "s").unwrap();
+}
+fn memory(local: &'static str) -> RowKind {
+    RowKind::Memory(LawName { owner: "NS", local }.into())
+}
+fn alg(local: &'static str) -> RowKind {
+    RowKind::Algebraic(LawName { owner: "NS", local }.into())
+}
 
 fn resolution(scheme: StageScheme) -> Result<DeclaredResolution, AdmissionError> {
     let scales = ErrorScales::uniform(Measure::new(1.0)?, Measure::new(0.0)?)?;
+    let id = Digest::of_canonical(b"evaluator test");
     Ok(DeclaredResolution::new(
-        Digest::of_canonical(b"evaluator test"),
+        id,
         NonZeroU64::MIN,
         4,
         ArithmeticProfile::contract_v1(),
@@ -29,63 +41,70 @@ struct Bench {
     parts: ImageParts,
     identity: RunIdentity,
 }
+
 impl Bench {
     fn admitted(
         body: CompiledBody,
-        packet: ParameterPacket<SyntheticFixture>,
-        boundary: BoundaryPort,
+        pkt: ParameterPacket<SyntheticFixture>,
+        port: BoundaryPort,
     ) -> Result<Self, InitializationFailure> {
-        let parameters = body.bind(packet)?;
-        let request = InitializationRequest::at(SimTime::from_ns(0));
-        let system = body.initialization(parameters, boundary, request)?;
-        let solved = system.workspace();
-        let schema = Digest::of_canonical(b"evaluator test");
-        let history = MethodHistory::new(schema, SimTime::from_ns(0), Vec::new());
-        let revision = system.admit(solved, history)?;
-        let identity = RunIdentity::new(
-            body.model_hash(),
-            revision.packet_hash(),
-            Seed::new([1, 2, 3, 4]),
-            resolution(StageScheme::backward_euler_doubled())?,
+        let sys = body.initialization(
+            body.bind(pkt)?,
+            port,
+            InitializationRequest::at(SimTime::from_ns(0)),
+        )?;
+        let hist = MethodHistory::new(
+            Digest::of_canonical(b"evaluator test"),
+            SimTime::from_ns(0),
+            Vec::new(),
         );
-        let parts = revision.into_parts();
+        let ws = sys.workspace();
+        let rev = sys.admit(ws, hist)?;
+        let res = resolution(StageScheme::backward_euler_doubled())?;
+        let identity = RunIdentity::new(body.model_hash(), rev.packet_hash(), Seed::new([1, 2, 3, 4]), res);
         Ok(Self {
             body,
-            parts,
+            parts: rev.into_parts(),
             identity,
         })
     }
     fn declaring(self, scheme: StageScheme) -> Result<Self, AdmissionError> {
-        let Self { body, parts, .. } = self;
         let identity = RunIdentity::new(
-            body.model_hash(),
-            parts.parameters().packet_hash(),
+            self.body.model_hash(),
+            self.parts.parameters().packet_hash(),
             Seed::new([1, 2, 3, 4]),
             resolution(scheme)?,
         );
         Ok(Self {
-            body,
-            parts,
+            body: self.body,
+            parts: self.parts,
             identity,
         })
     }
     fn problem(&self) -> CoupledProblem<'_> {
-        let parts = &self.parts;
-        let accepted = AcceptedStateView::new(parts.time, &parts.state, &parts.continuation, &parts.dense);
-        let base = Digest::of_canonical(b"base");
-        CoupledProblem::new(&self.body, parts.parameters(), &self.identity, accepted, base)
+        let p = &self.parts;
+        let acc = AcceptedStateView::new(p.time, &p.state, &p.continuation, &p.dense);
+        CoupledProblem::new(
+            &self.body,
+            p.parameters(),
+            &self.identity,
+            acc,
+            Digest::of_canonical(b"base"),
+        )
     }
     fn ticket(&self, span_ns: u64) -> Result<StepTicket, TrialFailure> {
-        let attempt = Attempt::First { span_ns };
         let mut issued = None;
-        let refused = (self.parts.pending).attempt(&self.problem(), attempt, |ticket| {
-            issued = Some(ticket.clone());
-            Err::<(VerifiedStep, ()), _>(ticket.mismatch().into())
-        });
+        let refused = self
+            .parts
+            .pending
+            .attempt(&self.problem(), Attempt::First { span_ns }, |t| {
+                issued = Some(t.clone());
+                Err::<(VerifiedStep, ()), _>(t.mismatch().into())
+            });
         match (issued, refused) {
-            (Some(ticket), _) => Ok(ticket),
-            (None, Err(failure)) => Err(failure),
-            (None, Ok(_)) => panic!("an attempt that issued no ticket passed"),
+            (Some(t), _) => Ok(t),
+            (None, Err(f)) => Err(f),
+            (None, Ok(_)) => panic!("no ticket"),
         }
     }
 }
@@ -93,402 +112,377 @@ impl Bench {
 fn dense(view: SparseView<'_>, rows: usize) -> Vec<Vec<f64>> {
     let mut out = vec![vec![0.0; rows]; rows];
     for (row, cells) in out.iter_mut().enumerate() {
-        for entry in view.row_offsets()[row]..view.row_offsets()[row + 1] {
-            cells[view.columns()[entry].index()] = view.values()[entry];
+        for e in view.row_offsets()[row]..view.row_offsets()[row + 1] {
+            cells[view.columns()[e].index()] = view.values()[e];
         }
     }
     out
 }
 
-fn reservoirs() -> Result<(CompiledBody, SiteId, SiteId), AdmissionError> {
+fn delivery(name: &[u8], from: u64, to: u64, boundary: &'static str, amount: f64) -> BoundaryEvent {
+    let w = WaterDelivery {
+        boundary,
+        amount: m(amount),
+        ends: SimTime::from_ns(to),
+    };
+    BoundaryEvent::new(
+        InputId::new(Digest::of_canonical(name)),
+        SimTime::from_ns(from),
+        BoundaryInput::Water(w),
+    )
+}
+
+fn reservoir_bench(amounts: [f64; 2], events: Vec<BoundaryEvent>) -> Result<Bench, InitializationFailure> {
     let mut map = AnatomyBuilder::new();
-    let root = map.site::<TissueSite>("body", at()?);
-    let a = map.site::<VesselSegment>("a", at()?);
-    let b = map.site::<VesselSegment>("b", at()?);
+    let (root, a, b) = (
+        map.site::<TissueSite>("body", at()),
+        map.site::<VesselSegment>("a", at()),
+        map.site::<VesselSegment>("b", at()),
+    );
     map.contain(root.id(), a.id());
     map.contain(root.id(), b.id());
     map.connect(Network::Vascular, a.id(), b.id());
-    let mut schema = Schema::new(map.finish()?)?;
-    schema.boundary::<Water>("inflow", BoundaryDirection::IntoBody, a.id(), Space::Lumen)?;
-    schema.partial_volume(Measure::new(3.0)?)?;
-    let body = assemble(schema, |mut body| {
+    let mut sc = Schema::new(map.finish()?)?;
+    sc.boundary::<Water>("inflow", BoundaryDirection::IntoBody, a.id(), Space::Lumen)?;
+    sc.partial_volume(m(3.0))?;
+    let body = assemble(sc, |mut body| {
+        let wave = RateClass::new(RateBand::Wave, 3_600_000_000_000)?;
         let (mut laws, ports) = body.cardiovascular()?.parts();
         let route = ports.circulation(&mut laws);
         let e = laws.end_parameter::<Elastance>(ParameterKey::new("cv.e"), Admissible::positive());
         let g = laws
             .edge_parameter::<_, Conductance<Water>>(ParameterKey::new("cv.g"), Admissible::nonnegative());
-        let wave = RateClass::new(RateBand::Wave, 3_600_000_000_000)?;
         let flow = laws.edge_kernel(|mut k| {
-            let upstream = k.at_edge(&route.from_amount());
-            let downstream = k.at_edge(&route.to_amount());
-            let upstream = k.volume(upstream);
-            let downstream = k.volume(downstream);
-            let upstream_elastance = k.upstream_parameter(&e);
-            let downstream_elastance = k.downstream_parameter(&e);
-            let upstream = k.multiply(upstream_elastance, upstream);
-            let downstream = k.multiply(downstream_elastance, downstream);
-            let upstream = k.as_dimension::<_, Pressure>(upstream);
-            let downstream = k.as_dimension::<_, Pressure>(downstream);
-            let head = k.subtract(upstream, downstream);
-            let conductance = k.edge_parameter(&g);
-            let flow = k.conductance_flow(conductance, head);
-            k.finish(flow, laws.every_mode(), wave)
+            let (up, dn) = (k.at_edge(&route.from_amount()), k.at_edge(&route.to_amount()));
+            let (up, dn, eu, ed) = (
+                k.volume(up),
+                k.volume(dn),
+                k.upstream_parameter(&e),
+                k.downstream_parameter(&e),
+            );
+            let (up, dn) = (k.multiply(eu, up), k.multiply(ed, dn));
+            let (up, dn) = (
+                k.as_dimension::<_, Pressure>(up),
+                k.as_dimension::<_, Pressure>(dn),
+            );
+            let (hd, cond) = (k.subtract(up, dn), k.edge_parameter(&g));
+            let f = k.conductance_flow(cond, hd);
+            k.finish(f, laws.every_mode(), wave)
         });
         laws.transfer_along(&route, flow);
         body.add(laws.finish());
         let (mut laws, ports) = body.boundary()?.parts();
         let BoundaryRoute { route: pair, drive } = ports.route::<Water>("inflow")?;
         let rate = laws.kernel(|mut k| {
-            let value = k.read(&drive);
-            k.finish(value, laws.every_mode(), wave)
+            let v = k.read(&drive);
+            k.finish(v, laws.every_mode(), wave)
         });
         laws.transfer(Transfer::new(&pair, rate));
         body.add(laws.finish());
         body.compile()
     })?;
-    Ok((body, a.id(), b.id()))
-}
-
-fn lumen(site: SiteId) -> RowKind {
-    RowKind::Amount {
-        site,
-        space: Space::Lumen,
-        species: Species::Water,
-    }
-}
-
-fn delivery(
-    name: &[u8],
-    from: u64,
-    to: u64,
-    boundary: &'static str,
-    amount: f64,
-) -> Result<BoundaryEvent, AdmissionError> {
-    Ok(BoundaryEvent::new(
-        InputId::new(Digest::of_canonical(name)),
-        SimTime::from_ns(from),
-        BoundaryInput::Water(WaterDelivery {
-            boundary,
-            amount: Measure::new(amount)?,
-            ends: SimTime::from_ns(to),
-        }),
-    ))
-}
-
-fn reservoir_bench(amounts: [f64; 2], events: Vec<BoundaryEvent>) -> Result<Bench, InitializationFailure> {
-    let (body, a, b) = reservoirs()?;
-    let network = Binding::Network(Network::Vascular);
-    let mut packet = ParameterPacket::new();
-    packet.synthetic(
-        ParameterKey::new("cv.e"),
-        network,
-        Measure::<Elastance>::new(2.0)?,
-        "synthetic",
-    )?;
-    let g = Measure::<Conductance<Water>>::new(0.5)?;
-    packet.synthetic(ParameterKey::new("cv.g"), network, g, "synthetic")?;
-    packet.start(lumen(a), Measure::<Water>::new(amounts[0])?, "synthetic")?;
-    packet.start(lumen(b), Measure::<Water>::new(amounts[1])?, "synthetic")?;
-    Bench::admitted(body, packet, BoundaryPort::new(events)?)
-}
-
-#[test]
-fn the_two_reservoir_body_has_its_hand_derived_residual_and_jacobian() -> Result<(), InitializationFailure> {
-    // q = g v (e a - e b) = 0.5 * 3 * (2 * 10 - 2 * 4) = 18, u = 14 / 7 = 2 per second.
-    let bench = reservoir_bench([10.0, 4.0], vec![delivery(b"on", 0, 7 * SECOND, "inflow", 14.0)?])?;
-    let problem = bench.problem();
-    let ticket = bench.ticket(SECOND).expect("a ticket");
-    let mut workspace = problem.workspace();
-    workspace.derivative_mut().copy_from_slice(&[1.0, 2.0]);
-    let point = workspace.point(ticket.at(SECOND).expect("an offset"));
-    let stage = problem.evaluate(&point).expect("an evaluation");
-    // F_a = a' + q - u, F_b = b' - q.
-    assert_eq!(stage.residuals(), [1.0 + 18.0 - 2.0, 2.0 - 18.0]);
-    let shift = ticket.shift(SECOND / 2).expect("a shift");
-    let jacobian = problem.linearize(&point, shift).expect("a jacobian");
-    // dq/da = g v e = 3, dq/db = -3, and the shift is 2 per second.
-    assert_eq!(dense(jacobian.view(), 2), [[2.0 + 3.0, -3.0], [-3.0, 2.0 + 3.0]]);
-    Ok(())
-}
-
-#[test]
-fn a_stage_at_a_tickets_end_reads_the_left_limit_of_the_drive() -> Result<(), InitializationFailure> {
-    // Equal amounts make q zero, so a's residual is minus the drive alone.
-    let events = vec![
-        delivery(b"first", 0, 2 * SECOND, "inflow", 2.0)?,
-        delivery(b"second", 2 * SECOND, 4 * SECOND, "inflow", 20.0)?,
-    ];
-    let bench = reservoir_bench([5.0, 5.0], events)?;
-    let problem = bench.problem();
-    let ticket = bench.ticket(100 * SECOND).expect("a ticket");
-    assert_eq!(
-        ticket.length_ns(),
-        2 * SECOND,
-        "the ticket ends at the next breakpoint"
-    );
-    let workspace = problem.workspace();
-    let end = workspace.point(ticket.at(ticket.length_ns()).expect("an offset"));
-    let stage = problem.evaluate(&end).expect("an evaluation");
-    assert_eq!(stage.residuals()[0], -1.0);
-    Ok(())
-}
-
-#[test]
-fn overlapping_deliveries_add_and_no_delivery_means_zero() -> Result<(), InitializationFailure> {
-    let events = vec![
-        delivery(b"long", 0, 10 * SECOND, "inflow", 10.0)?,
-        delivery(b"short", 0, 5 * SECOND, "inflow", 15.0)?,
-    ];
-    let bench = reservoir_bench([5.0, 5.0], events)?;
-    let problem = bench.problem();
-    let ticket = bench.ticket(SECOND).expect("a ticket");
-    let workspace = problem.workspace();
-    let stage = problem
-        .evaluate(&workspace.point(ticket.at(0).expect("an offset")))
-        .expect("evaluated");
-    assert_eq!(stage.residuals()[0], -4.0);
-    let silent = reservoir_bench([5.0, 5.0], Vec::new())?;
-    let problem = silent.problem();
-    let ticket = silent.ticket(SECOND).expect("a ticket");
-    let workspace = problem.workspace();
-    let stage = problem
-        .evaluate(&workspace.point(ticket.at(0).expect("an offset")))
-        .expect("evaluated");
-    assert_eq!(stage.residuals()[0], 0.0);
-    Ok(())
-}
-
-/// Memory and algebraic rows that read every operator a law can use but `multiply`, `conductance_flow` and
-/// `volume`, which the reservoir body reads, each at a smooth point.
-fn nearly_every_operator() -> Result<(CompiledBody, LawName), AdmissionError> {
-    let mut map = AnatomyBuilder::new();
-    map.site::<TissueSite>("body", at()?);
-    let schema = Schema::new(map.finish()?)?;
-    let law = LawName {
-        owner: "NS",
-        local: "first",
-    };
-    let body = assemble(schema, |mut body| {
-        let (mut laws, _ports) = body.nervous()?.parts();
-        let first = laws.state::<Dimensionless>("first", Admissible::finite());
-        let second = laws.state::<Dimensionless>("second", Admissible::finite());
-        let third = laws.algebraic::<Pressure>("third", Admissible::finite());
-        let pace = laws.algebraic::<Rate<Dimensionless>>("pace", Admissible::finite());
-        let set_point = laws.set_point::<Dimensionless>("set point", Admissible::finite());
-        let speed =
-            laws.parameter::<Rate<Dimensionless>>(ParameterKey::new("ns.speed"), Admissible::positive());
-        let reach = laws.parameter::<Pressure>(ParameterKey::new("ns.reach"), Admissible::positive());
-        let deviation_width = laws.parameter::<Deviation<Dimensionless>>(
-            ParameterKey::new("ns.deviation-width"),
-            Admissible::positive(),
+    let (net, mut pkt) = (Binding::Network(Network::Vascular), ParameterPacket::new());
+    syn::<Elastance>(&mut pkt, "cv.e", net, 2.0);
+    syn::<Conductance<Water>>(&mut pkt, "cv.g", net, 0.5);
+    for (site, amt) in [(a.id(), amounts[0]), (b.id(), amounts[1])] {
+        st::<Water>(
+            &mut pkt,
+            RowKind::Amount {
+                site,
+                space: Space::Lumen,
+                species: Species::Water,
+            },
+            amt,
         );
-        let divisor = laws.parameter::<Pressure>(ParameterKey::new("ns.divisor"), Admissible::positive());
-        let width = laws.parameter::<Dimensionless>(ParameterKey::new("ns.width"), Admissible::positive());
-        let wave = RateClass::new(RateBand::Wave, 3_600_000_000_000)?;
-        let first_rate = laws.kernel(|mut k| {
-            let x = k.state(&first);
-            let y = k.state(&second);
-            let w = k.parameter(&width);
-            let high = k.smooth_max(x, y, w);
-            let x = k.state(&first);
-            let y = k.state(&second);
-            let w = k.parameter(&width);
-            let low = k.smooth_min(x, y, w);
-            let sum = k.add(high, low);
-            let exponential = k.exp(sum);
-            let y = k.state(&second);
-            let logistic = k.logistic(y);
-            let target = k.scale(exponential, logistic);
-            let x = k.state(&first);
-            let rate = k.algebraic(&pace);
-            let rate = k.relax(target, x, rate);
-            k.finish(rate, laws.every_mode(), wave)
-        });
-        laws.memory_rate(&first, first_rate);
-        let second_rate = laws.kernel(|mut k| {
-            let p = k.algebraic(&third);
-            let r = k.parameter(&divisor);
-            let ratio = k.divide(p, r);
-            let ratio = k.as_dimension::<_, Dimensionless>(ratio);
-            let log = k.ln(ratio);
-            let measured = k.state(&first);
-            let reference = k.state(&set_point);
-            let error = k.deviation(measured, reference);
-            let width = k.parameter(&deviation_width);
-            let ratio = k.divide(error, width);
-            let error: Expr<'_, '_, _, Dimensionless> = k.as_dimension(ratio);
-            let target = k.subtract(log, error);
-            let y = k.state(&second);
-            let rate = k.parameter(&speed);
-            let rate = k.relax(target, y, rate);
-            k.finish(rate, laws.every_mode(), wave)
-        });
-        laws.memory_rate(&second, second_rate);
-        let third_residual = laws.kernel(|mut k| {
-            let p = k.algebraic(&third);
-            let target = k.parameter(&reach);
-            let residual = k.subtract(p, target);
-            k.finish(residual, laws.every_mode(), wave)
-        });
-        laws.residual(&third, third_residual);
-        let pace_residual = laws.kernel(|mut k| {
-            let now = k.algebraic(&pace);
-            let declared = k.parameter(&speed);
-            let residual = k.subtract(now, declared);
-            k.finish(residual, laws.every_mode(), wave)
-        });
-        laws.residual(&pace, pace_residual);
-        let set_point_rate = laws.kernel(|mut k| {
-            let zero = k.zero::<Rate<Reference<Dimensionless>>>();
-            k.finish(zero, laws.every_mode(), wave)
-        });
-        laws.memory_rate(&set_point, set_point_rate);
-        body.add(laws.finish());
-        body.compile()
-    })?;
-    Ok((body, law))
-}
-
-fn memory(local: &'static str) -> RowKind {
-    RowKind::Memory(LawName { owner: "NS", local }.into())
-}
-
-#[test]
-fn derivatives_match_central_differences_on_nearly_nearly_every_operator() -> Result<(), InitializationFailure>
-{
-    let (body, _) = nearly_every_operator()?;
-    let mut packet = ParameterPacket::new();
-    let bind = Binding::Body;
-    packet.synthetic(
-        ParameterKey::new("ns.speed"),
-        bind,
-        Measure::<Rate<Dimensionless>>::new(0.7)?,
-        "synthetic",
-    )?;
-    packet.synthetic(
-        ParameterKey::new("ns.reach"),
-        bind,
-        Measure::<Pressure>::new(1.5)?,
-        "synthetic",
-    )?;
-    packet.synthetic(
-        ParameterKey::new("ns.divisor"),
-        bind,
-        Measure::<Pressure>::new(2.0)?,
-        "synthetic",
-    )?;
-    packet.synthetic(
-        ParameterKey::new("ns.width"),
-        bind,
-        Measure::<Dimensionless>::new(0.3)?,
-        "synthetic",
-    )?;
-    packet.synthetic(
-        ParameterKey::new("ns.deviation-width"),
-        bind,
-        Measure::<Deviation<Dimensionless>>::new(0.3)?,
-        "synthetic",
-    )?;
-    packet.start(memory("first"), Measure::<Dimensionless>::new(0.4)?, "synthetic")?;
-    packet.start(
-        memory("second"),
-        Measure::<Dimensionless>::new(-0.2)?,
-        "synthetic",
-    )?;
-    let third = RowKind::Algebraic(
-        LawName {
-            owner: "NS",
-            local: "third",
-        }
-        .into(),
-    );
-    packet.start(third, Measure::<Pressure>::new(1.5)?, "synthetic")?;
-    let pace = RowKind::Algebraic(
-        LawName {
-            owner: "NS",
-            local: "pace",
-        }
-        .into(),
-    );
-    packet.start(pace, Measure::<Rate<Dimensionless>>::new(0.7)?, "synthetic")?;
-    packet.start(
-        memory("set point"),
-        Measure::<Reference<Dimensionless>>::new(0.1)?,
-        "synthetic",
-    )?;
-    let bench = Bench::admitted(body, packet, BoundaryPort::new(Vec::new())?)?;
-    differences_agree(&bench, &[0.3, -0.1, 0.2, 0.0, 0.0]);
-    Ok(())
+    }
+    Bench::admitted(body, pkt, BoundaryPort::new(events)?)
 }
 
 fn differences_agree(bench: &Bench, tangent: &[f64]) -> Vec<Vec<f64>> {
-    let problem = bench.problem();
-    let ticket = bench.ticket(SECOND).expect("a ticket");
-    let time = ticket.at(SECOND).expect("an offset");
-    let shift = ticket.shift(SECOND).expect("a shift");
-    let rows = bench.body.rows().len();
-    let mut workspace = problem.workspace();
-    workspace.derivative_mut().copy_from_slice(tangent);
-    let start = workspace.unknowns_mut().to_vec();
-    let analytic = dense(
-        problem
-            .linearize(&workspace.point(time), shift)
-            .expect("linearized")
-            .view(),
-        rows,
+    let (pr, tk, rows) = (
+        bench.problem(),
+        bench.ticket(SECOND).unwrap(),
+        bench.body.rows().len(),
     );
+    let (time, shift) = (tk.at(SECOND).unwrap(), tk.shift(SECOND).unwrap());
+    let mut ws = pr.workspace();
+    ws.derivative_mut().copy_from_slice(tangent);
+    let start = ws.unknowns_mut().to_vec();
+    let analytic = dense(pr.linearize(&ws.point(time), shift).unwrap().view(), rows);
     const STEP: f64 = 1e-6;
-    for unknown in 0..rows {
-        let mut residual_at = |offset: f64, tangent_offset: f64| -> Vec<f64> {
-            workspace.unknowns_mut().copy_from_slice(&start);
-            workspace.derivative_mut().copy_from_slice(tangent);
-            workspace.unknowns_mut()[unknown] += offset;
-            workspace.derivative_mut()[unknown] += tangent_offset;
-            let stage = problem.evaluate(&workspace.point(time)).expect("evaluated");
-            stage.residuals().to_vec()
+    for unk in 0..rows {
+        let mut res_at = |off: f64| -> Vec<f64> {
+            ws.unknowns_mut().copy_from_slice(&start);
+            ws.derivative_mut().copy_from_slice(tangent);
+            ws.unknowns_mut()[unk] += off;
+            ws.derivative_mut()[unk] += off;
+            pr.evaluate(&ws.point(time)).unwrap().residuals().to_vec()
         };
-        // dF/dy + shift * dF/dy' with the shift at one per second is the sum of the two derivatives.
-        let (up, down) = (residual_at(STEP, STEP), residual_at(-STEP, -STEP));
+        let (up, dn) = (res_at(STEP), res_at(-STEP));
         for (row, cells) in analytic.iter().enumerate() {
-            let estimate = (up[row] - down[row]) / (2.0 * STEP);
-            let exact = cells[unknown];
-            assert!(
-                (estimate - exact).abs() < 1e-7 * (1.0 + exact.abs()),
-                "row {row} unknown {unknown}: {estimate} against {exact}"
-            );
+            let (est, exact) = ((up[row] - dn[row]) / (2.0 * STEP), cells[unk]);
+            assert!((est - exact).abs() < 1e-7 * (1.0 + exact.abs()));
         }
     }
     analytic
 }
 
-fn two_beds() -> Result<(CompiledBody, [SiteId; 2]), AdmissionError> {
+const STREAMS: [(&str, &str, &str, &str); 2] = [
+    ("first dice", "first wobble", "first integral", "ns.first"),
+    ("second dice", "second wobble", "second integral", "ns.second"),
+];
+
+fn reading_chance(entries: &[usize]) -> Result<Bench, InitializationFailure> {
     let mut map = AnatomyBuilder::new();
-    let root = map.site::<TissueSite>("body", at()?);
-    let vessel = map.site::<VesselSegment>("vessel", at()?);
-    let a = map.site::<CapillaryBed>("a", at()?);
-    let b = map.site::<CapillaryBed>("b", at()?);
-    for site in [vessel.id(), a.id(), b.id()] {
-        map.contain(root.id(), site);
+    map.site::<TissueSite>("body", at());
+    let body = assemble(Schema::new(map.finish()?)?, |mut body| {
+        let (mut laws, _) = body.nervous()?.parts();
+        let wave = RateClass::new(RateBand::Wave, 3_600_000_000_000)?;
+        let [a, b] = laws.modes("rhythm", ["a", "b"]);
+        let pace = laws.parameter::<Rate<Dimensionless>>(ParameterKey::new("ns.pace"), Admissible::finite());
+        for &e in entries {
+            let (stream, forcing, intg, key) = STREAMS[e];
+            let dice = laws.stream(stream);
+            let wob = laws.forcing(forcing, ParameterKey::new(key), ParameterKey::new("ns.amplitude"));
+            let slot = laws.state::<Dimensionless>(intg, Admissible::nonnegative());
+            let rate = laws.kernel(|mut k| {
+                let (dr, fc, p) = (k.draw(&dice), k.forcing(&wob), k.parameter(&pace));
+                let pd = k.scale(p, dr);
+                let r = k.scale(pd, fc);
+                k.finish(r, laws.every_mode(), wave)
+            });
+            laws.memory_rate(&slot, rate);
+            laws.hazard(HazardGuard::new(&slot, &dice, a.to(&b)?));
+        }
+        body.add(laws.finish());
+        body.compile()
+    })?;
+    let mut pkt = ParameterPacket::new();
+    syn::<Rate<Dimensionless>>(&mut pkt, "ns.pace", Binding::Body, 1.0);
+    syn::<Dimensionless>(&mut pkt, "ns.amplitude", Binding::Body, 0.5);
+    for &e in entries {
+        syn::<Time>(&mut pkt, STREAMS[e].3, Binding::Body, 1.0);
+        st::<Dimensionless>(&mut pkt, memory(STREAMS[e].2), 0.0);
     }
-    for (from, to) in [(vessel.id(), a.id()), (a.id(), b.id()), (b.id(), vessel.id())] {
-        map.connect(Network::Vascular, from, to);
+    pkt.start_mode(
+        LawName {
+            owner: "NS",
+            local: "rhythm",
+        },
+        "a",
+        "s",
+    )?;
+    Bench::admitted(body, pkt, BoundaryPort::new(Vec::new())?)
+}
+
+#[test]
+fn reservoir_evaluation_drives_and_verified_step() -> Result<(), InitializationFailure> {
+    let bench = reservoir_bench([10.0, 4.0], vec![delivery(b"on", 0, 7 * SECOND, "inflow", 14.0)])?;
+    let (pr, tk) = (bench.problem(), bench.ticket(SECOND).unwrap());
+    let mut ws = pr.workspace();
+    ws.derivative_mut().copy_from_slice(&[1.0, 2.0]);
+    let pt = ws.point(tk.at(SECOND).unwrap());
+    assert_eq!(pr.evaluate(&pt).unwrap().residuals(), [17.0, -16.0]);
+    assert_eq!(
+        dense(
+            pr.linearize(&pt, tk.shift(SECOND / 2).unwrap()).unwrap().view(),
+            2
+        ),
+        [[5.0, -3.0], [-3.0, 5.0]]
+    );
+
+    let left = reservoir_bench(
+        [5.0, 5.0],
+        vec![
+            delivery(b"f", 0, 2 * SECOND, "inflow", 2.0),
+            delivery(b"s", 2 * SECOND, 4 * SECOND, "inflow", 20.0),
+        ],
+    )?;
+    let (lp, lt) = (left.problem(), left.ticket(100 * SECOND).unwrap());
+    assert_eq!(lt.length_ns(), 2 * SECOND);
+    let lws = lp.workspace();
+    assert_eq!(
+        lp.evaluate(&lws.point(lt.at(lt.length_ns()).unwrap()))
+            .unwrap()
+            .residuals()[0],
+        -1.0
+    );
+
+    for (evs, exp) in [
+        (
+            vec![
+                delivery(b"l", 0, 10 * SECOND, "inflow", 10.0),
+                delivery(b"sh", 0, 5 * SECOND, "inflow", 15.0),
+            ],
+            -4.0,
+        ),
+        (Vec::new(), 0.0),
+    ] {
+        let b = reservoir_bench([5.0, 5.0], evs)?;
+        let (p, t) = (b.problem(), b.ticket(SECOND).unwrap());
+        let w = p.workspace();
+        assert_eq!(
+            p.evaluate(&w.point(t.at(0).unwrap())).unwrap().residuals()[0],
+            exp
+        );
     }
-    let mut schema = Schema::new(map.finish()?)?;
-    for space in [Space::Lumen, Space::Cells] {
-        schema.leave_out(space, "not in this bench");
+
+    let sb = reservoir_bench([10.0, 4.0], vec![delivery(b"on", 0, 7 * SECOND, "inflow", 14.0)])?
+        .declaring(StageScheme::forward_euler())?;
+    let step = (|| -> Result<VerifiedStep, TrialFailure> {
+        let (p, t) = (sb.problem(), sb.ticket(SECOND / 4)?);
+        let (mut w, t0) = (p.workspace(), t.at(0)?);
+        let rates: Vec<f64> = p.evaluate(&w.point(t0))?.residuals().iter().map(|r| -r).collect();
+        w.derivative_mut().copy_from_slice(&rates);
+        let stg = p.evaluate(&w.point(t0))?;
+        let mut q = p.quadrature(&t);
+        q.add(&stg, Ratio::ONE)?;
+        p.propose(&t, q.finish()?, &w, sb.parts.continuation.clone())
+            .verify(&p)
+    })()
+    .unwrap();
+    let rows: Vec<RowId> = sb.body.rows().iter().map(Row::id).collect();
+    assert_eq!(
+        (step.value(rows[0]), step.value(rows[1])),
+        (
+            Compensated::of(&m::<Water>(6.0)),
+            Compensated::of(&m::<Water>(8.5))
+        )
+    );
+    let gross: Vec<_> = step.gross().collect();
+    let circ = sb
+        .body
+        .columns()
+        .iter()
+        .position(|c| c.terms().len() == 2)
+        .unwrap();
+    assert_eq!(
+        (gross[circ].0, gross[circ ^ 1].0, step.applied().len()),
+        (
+            Compensated::of(&m::<Water>(4.5)),
+            Compensated::of(&m::<Water>(0.5)),
+            1
+        )
+    );
+    Ok(())
+}
+
+#[test]
+fn operator_derivatives_coupling_smooth_limit_and_chance_streams() -> Result<(), InitializationFailure> {
+    let mut map = AnatomyBuilder::new();
+    map.site::<TissueSite>("body", at());
+    let op_body = assemble(Schema::new(map.finish()?)?, |mut body| {
+        let (mut laws, _) = body.nervous()?.parts();
+        let (first, second) = (
+            laws.state::<Dimensionless>("first", Admissible::finite()),
+            laws.state::<Dimensionless>("second", Admissible::finite()),
+        );
+        let (third, pace) = (
+            laws.algebraic::<Pressure>("third", Admissible::finite()),
+            laws.algebraic::<Rate<Dimensionless>>("pace", Admissible::finite()),
+        );
+        let set_point = laws.set_point::<Dimensionless>("set point", Admissible::finite());
+        let speed =
+            laws.parameter::<Rate<Dimensionless>>(ParameterKey::new("ns.speed"), Admissible::positive());
+        let reach = laws.parameter::<Pressure>(ParameterKey::new("ns.reach"), Admissible::positive());
+        let dev_w = laws.parameter::<Deviation<Dimensionless>>(
+            ParameterKey::new("ns.deviation-width"),
+            Admissible::positive(),
+        );
+        let div = laws.parameter::<Pressure>(ParameterKey::new("ns.divisor"), Admissible::positive());
+        let width = laws.parameter::<Dimensionless>(ParameterKey::new("ns.width"), Admissible::positive());
+        let wave = RateClass::new(RateBand::Wave, 3_600_000_000_000)?;
+        let r1 = laws.kernel(|mut k| {
+            let (x1, y1, w1) = (k.state(&first), k.state(&second), k.parameter(&width));
+            let hi = k.smooth_max(x1, y1, w1);
+            let (x2, y2, w2) = (k.state(&first), k.state(&second), k.parameter(&width));
+            let lo = k.smooth_min(x2, y2, w2);
+            let s = k.add(hi, lo);
+            let (ex, y3) = (k.exp(s), k.state(&second));
+            let lg = k.logistic(y3);
+            let (tgt, x3, rp) = (k.scale(ex, lg), k.state(&first), k.algebraic(&pace));
+            let r = k.relax(tgt, x3, rp);
+            k.finish(r, laws.every_mode(), wave)
+        });
+        laws.memory_rate(&first, r1);
+        let r2 = laws.kernel(|mut k| {
+            let (p, r) = (k.algebraic(&third), k.parameter(&div));
+            let q = k.divide(p, r);
+            let q = k.as_dimension::<_, Dimensionless>(q);
+            let (log, ms, rf, w) = (k.ln(q), k.state(&first), k.state(&set_point), k.parameter(&dev_w));
+            let err = k.deviation(ms, rf);
+            let eq = k.divide(err, w);
+            let er: Expr<'_, '_, _, Dimensionless> = k.as_dimension(eq);
+            let (tgt, y, sp) = (k.subtract(log, er), k.state(&second), k.parameter(&speed));
+            let out = k.relax(tgt, y, sp);
+            k.finish(out, laws.every_mode(), wave)
+        });
+        laws.memory_rate(&second, r2);
+        let res3 = laws.kernel(|mut k| {
+            let (p, t) = (k.algebraic(&third), k.parameter(&reach));
+            let g = k.subtract(p, t);
+            k.finish(g, laws.every_mode(), wave)
+        });
+        laws.residual(&third, res3);
+        let resp = laws.kernel(|mut k| {
+            let (n, d) = (k.algebraic(&pace), k.parameter(&speed));
+            let g = k.subtract(n, d);
+            k.finish(g, laws.every_mode(), wave)
+        });
+        laws.residual(&pace, resp);
+        let rsp = laws.kernel(|mut k| {
+            let z = k.zero::<Rate<Reference<Dimensionless>>>();
+            k.finish(z, laws.every_mode(), wave)
+        });
+        laws.memory_rate(&set_point, rsp);
+        body.add(laws.finish());
+        body.compile()
+    })?;
+    let mut pkt = ParameterPacket::new();
+    syn::<Rate<Dimensionless>>(&mut pkt, "ns.speed", Binding::Body, 0.7);
+    syn::<Pressure>(&mut pkt, "ns.reach", Binding::Body, 1.5);
+    syn::<Pressure>(&mut pkt, "ns.divisor", Binding::Body, 2.0);
+    syn::<Dimensionless>(&mut pkt, "ns.width", Binding::Body, 0.3);
+    syn::<Deviation<Dimensionless>>(&mut pkt, "ns.deviation-width", Binding::Body, 0.3);
+    st::<Dimensionless>(&mut pkt, memory("first"), 0.4);
+    st::<Dimensionless>(&mut pkt, memory("second"), -0.2);
+    st::<Pressure>(&mut pkt, alg("third"), 1.5);
+    st::<Rate<Dimensionless>>(&mut pkt, alg("pace"), 0.7);
+    st::<Reference<Dimensionless>>(&mut pkt, memory("set point"), 0.1);
+    differences_agree(
+        &Bench::admitted(op_body, pkt, BoundaryPort::new(Vec::new())?)?,
+        &[0.3, -0.1, 0.2, 0.0, 0.0],
+    );
+
+    let mut map2 = AnatomyBuilder::new();
+    let (root, ves, a, b) = (
+        map2.site::<TissueSite>("body", at()),
+        map2.site::<VesselSegment>("vessel", at()),
+        map2.site::<CapillaryBed>("a", at()).id(),
+        map2.site::<CapillaryBed>("b", at()).id(),
+    );
+    for s in [ves.id(), a, b] {
+        map2.contain(root.id(), s);
     }
-    let body = assemble(schema, |mut body| {
+    for (fr, to) in [(ves.id(), a), (a, b), (b, ves.id())] {
+        map2.connect(Network::Vascular, fr, to);
+    }
+    let mut sc2 = Schema::new(map2.finish()?)?;
+    for sp in [Space::Lumen, Space::Cells] {
+        sc2.leave_out(sp, "bench");
+    }
+    let tb_body = assemble(sc2, |mut body| {
         let class = RateClass::new(RateBand::Wave, 3_600_000_000_000)?;
-        let (mut cv, _ports) = body.cardiovascular()?.parts();
+        let (mut cv, _) = body.cardiovascular()?.parts();
         let out: CapillaryAndVenousPressure<Defines<'_, Cardiovascular>> = cv.emit();
         let held =
             cv.site_parameter::<CapillaryBed, Pressure>(ParameterKey::new("pressure"), Admissible::finite());
-        for output in [&out.capillary_pressure, &out.venous_pressure] {
-            let value = cv.site_kernel(|mut k| {
-                let value = k.site_parameter(&held);
-                k.finish(value, cv.every_mode(), class)
+        for o in [&out.capillary_pressure, &out.venous_pressure] {
+            let val = cv.site_kernel(|mut k| {
+                let v = k.site_parameter(&held);
+                k.finish(v, cv.every_mode(), class)
             });
-            cv.define_at(output, value);
+            cv.define_at(o, val);
         }
         body.add(cv.finish());
         let (mut fl, ports) = body.fluids()?.parts();
@@ -499,260 +493,138 @@ fn two_beds() -> Result<(CompiledBody, [SiteId; 2]), AdmissionError> {
             Admissible::nonnegative(),
         );
         let flow = fl.site_kernel(|mut k| {
-            let pressure = k.at_site(&read.capillary_pressure);
-            let conductance = k.site_parameter(&kf);
-            let flow = k.conductance_flow(conductance, pressure);
-            k.finish(flow, fl.every_mode(), class)
+            let (pr, g) = (k.at_site(&read.capillary_pressure), k.site_parameter(&kf));
+            let f = k.conductance_flow(g, pr);
+            k.finish(f, fl.every_mode(), class)
         });
         fl.transfer_at(&route, flow);
         body.add(fl.finish());
         body.compile()
     })?;
-    Ok((body, [a.id(), b.id()]))
-}
-
-#[test]
-fn a_coupling_field_leans_on_its_own_beds_row_alone() -> Result<(), InitializationFailure> {
-    let (body, [a, b]) = two_beds()?;
-    let mut packet = ParameterPacket::new();
-    let bed_values = [(a, 2.0, 3.0), (b, 5.0, 7.0)];
-    for (site, kf, pressure) in bed_values {
-        let site_binding = Binding::Site(site);
-        let conductance = Measure::<Conductance<Water>>::new(kf)?;
-        packet.synthetic(ParameterKey::new("kf"), site_binding, conductance, "synthetic")?;
-        let pressure = Measure::<Pressure>::new(pressure)?;
-        packet.synthetic(ParameterKey::new("pressure"), site_binding, pressure, "synthetic")?;
-    }
+    let mut pkt2 = ParameterPacket::new();
     let field = |local, site| {
-        let law = LawName { owner: "CV", local };
         RowKind::Algebraic(Slot {
-            law,
+            law: LawName { owner: "CV", local },
             at: Context::Site(site),
         })
     };
-    let plasma = |site| RowKind::Amount {
+    let pool = |site, space| RowKind::Amount {
         site,
-        space: Space::Plasma,
+        space,
         species: Species::Water,
     };
-    let interstitium = |site| RowKind::Amount {
-        site,
-        space: Space::Interstitium,
-        species: Species::Water,
-    };
-    for (site, _, pressure) in bed_values {
-        for local in ["capillary_pressure", "venous_pressure"] {
-            packet.start(
-                field(local, site),
-                Measure::<Pressure>::new(pressure)?,
-                "synthetic",
-            )?;
+    for (site, kf_v, pr_v) in [(a, 2.0, 3.0), (b, 5.0, 7.0)] {
+        syn::<Conductance<Water>>(&mut pkt2, "kf", Binding::Site(site), kf_v);
+        syn::<Pressure>(&mut pkt2, "pressure", Binding::Site(site), pr_v);
+        for l in ["capillary_pressure", "venous_pressure"] {
+            st::<Pressure>(&mut pkt2, field(l, site), pr_v);
         }
-        for pool in [plasma(site), interstitium(site)] {
-            packet.start(pool, Measure::<Water>::new(100.0)?, "synthetic")?;
+        for sp in [Space::Plasma, Space::Interstitium] {
+            st::<Water>(&mut pkt2, pool(site, sp), 100.0);
         }
     }
-    let bench = Bench::admitted(body, packet, BoundaryPort::new(Vec::new())?)?;
-    let at = |kind: RowKind| {
-        let row = bench.body.rows().iter().find(|row| row.kind() == kind);
-        row.expect("a row").unknown().index()
+    let tb = Bench::admitted(tb_body, pkt2, BoundaryPort::new(Vec::new())?)?;
+    let idx = |kind| {
+        tb.body
+            .rows()
+            .iter()
+            .find(|r| r.kind() == kind)
+            .unwrap()
+            .unknown()
+            .index()
     };
-    let tangent = vec![0.0; bench.body.rows().len()];
-    let jacobian = differences_agree(&bench, &tangent);
-    let wall = |pool, local, site| jacobian[at(pool)][at(field(local, site))];
-    for (site, kf, _) in bed_values {
-        assert_eq!(wall(plasma(site), "capillary_pressure", site), kf);
-        assert_eq!(wall(interstitium(site), "capillary_pressure", site), -kf);
+    let jac2 = differences_agree(&tb, &vec![0.0; tb.body.rows().len()]);
+    for (site, kf_v) in [(a, 2.0), (b, 5.0)] {
+        let cf = idx(field("capillary_pressure", site));
         assert_eq!(
-            wall(field("capillary_pressure", site), "capillary_pressure", site),
-            1.0
+            (
+                jac2[idx(pool(site, Space::Plasma))][cf],
+                jac2[idx(pool(site, Space::Interstitium))][cf],
+                jac2[cf][cf]
+            ),
+            (kf_v, -kf_v, 1.0)
         );
     }
-    assert_eq!(wall(plasma(a), "capillary_pressure", b), 0.0);
-    assert_eq!(wall(plasma(b), "capillary_pressure", a), 0.0);
-    Ok(())
-}
+    assert_eq!(
+        (
+            jac2[idx(pool(a, Space::Plasma))][idx(field("capillary_pressure", b))],
+            jac2[idx(pool(b, Space::Plasma))][idx(field("capillary_pressure", a))]
+        ),
+        (0.0, 0.0)
+    );
 
-#[test]
-fn a_smooth_limit_is_defined_where_its_root_is_zero() -> Result<(), InitializationFailure> {
-    let mut map = AnatomyBuilder::new();
-    map.site::<TissueSite>("body", at()?);
-    let schema = Schema::new(map.finish()?)?;
-    let body = assemble(schema, |mut body| {
-        let (mut laws, _ports) = body.nervous()?.parts();
+    let mut map3 = AnatomyBuilder::new();
+    map3.site::<TissueSite>("body", at());
+    let sm_body = assemble(Schema::new(map3.finish()?)?, |mut body| {
+        let (mut laws, _) = body.nervous()?.parts();
         let first = laws.state::<Dimensionless>("first", Admissible::finite());
         let width = laws.parameter::<Dimensionless>(ParameterKey::new("ns.width"), Admissible::nonnegative());
         let wave = RateClass::new(RateBand::Wave, 3_600_000_000_000)?;
         let rate = laws.kernel(|mut k| {
-            let x = k.state(&first);
-            let zero = k.zero::<Dimensionless>();
-            let w = k.parameter(&width);
-            let limit = k.smooth_max(x, zero, w);
-            let x = k.state(&first);
-            let speed = k.zero::<Rate<Dimensionless>>();
-            let rate = k.relax(limit, x, speed);
-            k.finish(rate, laws.every_mode(), wave)
+            let (x, z, w) = (k.state(&first), k.zero::<Dimensionless>(), k.parameter(&width));
+            let (lim, x2, sp) = (
+                k.smooth_max(x, z, w),
+                k.state(&first),
+                k.zero::<Rate<Dimensionless>>(),
+            );
+            let r = k.relax(lim, x2, sp);
+            k.finish(r, laws.every_mode(), wave)
         });
         laws.memory_rate(&first, rate);
         body.add(laws.finish());
         body.compile()
     })?;
-    let mut packet = ParameterPacket::new();
-    packet.synthetic(
-        ParameterKey::new("ns.width"),
-        Binding::Body,
-        Measure::<Dimensionless>::new(0.0)?,
-        "synthetic",
-    )?;
-    packet.start(memory("first"), Measure::<Dimensionless>::new(0.0)?, "synthetic")?;
-    let bench = Bench::admitted(body, packet, BoundaryPort::new(Vec::new())?)?;
-    let problem = bench.problem();
-    let ticket = bench.ticket(SECOND).expect("a ticket");
-    let workspace = problem.workspace();
-    let time = ticket.at(0).expect("an offset");
-    let stage = problem.evaluate(&workspace.point(time)).expect("evaluated");
-    assert_eq!(stage.residuals(), [0.0]);
-    let jacobian = problem
-        .linearize(&workspace.point(time), ticket.shift(SECOND).expect("a shift"))
-        .expect("defined");
-    assert_eq!(dense(jacobian.view(), 1), [[1.0]]);
-    Ok(())
-}
+    let mut pkt3 = ParameterPacket::new();
+    syn::<Dimensionless>(&mut pkt3, "ns.width", Binding::Body, 0.0);
+    st::<Dimensionless>(&mut pkt3, memory("first"), 0.0);
+    let sm = Bench::admitted(sm_body, pkt3, BoundaryPort::new(Vec::new())?)?;
+    let (sp, stk) = (sm.problem(), sm.ticket(SECOND).unwrap());
+    let (sws, st0) = (sp.workspace(), stk.at(0).unwrap());
+    assert_eq!(sp.evaluate(&sws.point(st0)).unwrap().residuals(), [0.0]);
+    assert_eq!(
+        dense(
+            sp.linearize(&sws.point(st0), stk.shift(SECOND).unwrap())
+                .unwrap()
+                .view(),
+            1
+        ),
+        [[1.0]]
+    );
 
-const STREAMS: [(&str, &str, &str, &str); 2] = [
-    ("first dice", "first wobble", "first integral", "ns.first"),
-    ("second dice", "second wobble", "second integral", "ns.second"),
-];
-
-fn reading_chance(entries: &[usize]) -> Result<Bench, InitializationFailure> {
-    let mut map = AnatomyBuilder::new();
-    map.site::<TissueSite>("body", at()?);
-    let schema = Schema::new(map.finish()?)?;
-    let body = assemble(schema, |mut body| {
-        let (mut laws, _ports) = body.nervous()?.parts();
-        let wave = RateClass::new(RateBand::Wave, 3_600_000_000_000)?;
-        let [a, b] = laws.modes("rhythm", ["a", "b"]);
-        let pace = laws.parameter::<Rate<Dimensionless>>(ParameterKey::new("ns.pace"), Admissible::finite());
-        for &entry in entries {
-            let (stream, forcing, integral, key) = STREAMS[entry];
-            let dice = laws.stream(stream);
-            let wobble = laws.forcing(forcing, ParameterKey::new(key), ParameterKey::new("ns.amplitude"));
-            let slot = laws.state::<Dimensionless>(integral, Admissible::nonnegative());
-            let rate = laws.kernel(|mut k| {
-                let draw = k.draw(&dice);
-                let factor = k.forcing(&wobble);
-                let pace = k.parameter(&pace);
-                let drawn = k.scale(pace, draw);
-                let rate = k.scale(drawn, factor);
-                k.finish(rate, laws.every_mode(), wave)
-            });
-            laws.memory_rate(&slot, rate);
-            laws.hazard(HazardGuard::new(&slot, &dice, a.to(&b)?));
-        }
-        body.add(laws.finish());
-        body.compile()
-    })?;
-    let mut packet = ParameterPacket::new();
-    let (bind, note) = (Binding::Body, "synthetic");
-    packet.synthetic(
-        ParameterKey::new("ns.pace"),
-        bind,
-        Measure::<Rate<Dimensionless>>::new(1.0)?,
-        note,
-    )?;
-    packet.synthetic(
-        ParameterKey::new("ns.amplitude"),
-        bind,
-        Measure::<Dimensionless>::new(0.5)?,
-        note,
-    )?;
-    for &entry in entries {
-        let (_, _, integral, key) = STREAMS[entry];
-        packet.synthetic(ParameterKey::new(key), bind, Measure::<Time>::new(1.0)?, note)?;
-        packet.start(memory(integral), Measure::<Dimensionless>::new(0.0)?, note)?;
-    }
-    let rhythm = LawName {
-        owner: "NS",
-        local: "rhythm",
+    let rate_of = |b: &Bench, e: usize| -> f64 {
+        let (pr, tk) = (b.problem(), b.ticket(SECOND).unwrap());
+        let w = pr.workspace();
+        let stg = pr.evaluate(&w.point(tk.at(SECOND / 3).unwrap())).unwrap();
+        let row = b
+            .body
+            .rows()
+            .iter()
+            .position(|r| r.kind() == memory(STREAMS[e].2))
+            .unwrap();
+        -stg.residuals()[row]
     };
-    packet.start_mode(rhythm, "a", note)?;
-    Bench::admitted(body, packet, BoundaryPort::new(Vec::new())?)
-}
-
-fn rate_of(bench: &Bench, entry: usize) -> f64 {
-    let problem = bench.problem();
-    let ticket = bench.ticket(SECOND).expect("a ticket");
-    let workspace = problem.workspace();
-    let time = ticket.at(SECOND / 3).expect("an offset");
-    let stage = problem.evaluate(&workspace.point(time)).expect("evaluated");
-    let wanted = memory(STREAMS[entry].2);
-    let row = (bench.body.rows().iter()).position(|row| row.kind() == wanted);
-    -stage.residuals()[row.expect("the row")]
-}
-
-#[test]
-fn a_law_reads_the_stream_and_the_forcing_it_names() -> Result<(), InitializationFailure> {
     let both = reading_chance(&[0, 1])?;
-    for entry in [0, 1] {
-        let alone = reading_chance(&[entry])?;
-        assert_eq!(rate_of(&both, entry).to_bits(), rate_of(&alone, entry).to_bits());
+    for e in [0, 1] {
+        assert_eq!(
+            rate_of(&both, e).to_bits(),
+            rate_of(&reading_chance(&[e])?, e).to_bits()
+        );
     }
     assert_ne!(rate_of(&both, 0).to_bits(), rate_of(&both, 1).to_bits());
-    Ok(())
-}
 
-/// `CoupledProblem::new` takes any values, so a core can build a problem on what it likes and reach nothing, even
-/// on values too few for the forcings of the body it names.
-#[test]
-fn a_problem_on_another_bodys_values_builds() -> Result<(), InitializationFailure> {
     let own = reservoir_bench([10.0, 4.0], Vec::new())?;
-    let other = reading_chance(&[0, 1])?;
-    let parts = &own.parts;
-    let accepted = AcceptedStateView::new(parts.time, &parts.state, &parts.continuation, &parts.dense);
-    let base = Digest::of_canonical(b"another body");
-    let problem = CoupledProblem::new(&other.body, parts.parameters(), &own.identity, accepted, base);
-    assert!(problem.row(0).is_some());
-    Ok(())
-}
-
-fn forward_euler(bench: &Bench, span_ns: u64) -> Result<VerifiedStep, TrialFailure> {
-    let problem = bench.problem();
-    let ticket = bench.ticket(span_ns)?;
-    let mut workspace = problem.workspace();
-    let time = ticket.at(0)?;
-    let rates: Vec<f64> = (problem.evaluate(&workspace.point(time))?.residuals().iter())
-        .map(|residual| -residual)
-        .collect();
-    workspace.derivative_mut().copy_from_slice(&rates);
-    let stage = problem.evaluate(&workspace.point(time))?;
-    let mut quadrature = problem.quadrature(&ticket);
-    quadrature.add(&stage, Ratio::ONE)?;
-    let history = bench.parts.continuation.clone();
-    let proposal = problem.propose(&ticket, quadrature.finish()?, &workspace, history);
-    proposal.verify(&problem)
-}
-
-#[test]
-fn a_verified_step_publishes_the_start_plus_the_increment() -> Result<(), InitializationFailure> {
-    let bench = reservoir_bench([10.0, 4.0], vec![delivery(b"on", 0, 7 * SECOND, "inflow", 14.0)?])?;
-    let bench = bench.declaring(StageScheme::forward_euler())?;
-    let step = forward_euler(&bench, SECOND / 4).expect("verified");
-    let rows: Vec<RowId> = bench.body.rows().iter().map(Row::id).collect();
-    // A quarter second of q = 18 and u = 2: a = 10 + (2 - 18) / 4, b = 4 + 18 / 4.
-    assert_eq!(step.value(rows[0]), Compensated::of(&Measure::<Water>::new(6.0)?));
-    assert_eq!(step.value(rows[1]), Compensated::of(&Measure::<Water>::new(8.5)?));
-    let gross: Vec<(Compensated, Compensated)> = step.gross().collect();
-    let water = |value| Measure::<Water>::new(value).map(|measure| Compensated::of(&measure));
-    let circulation = bench
-        .body
-        .columns()
-        .iter()
-        .position(|column| column.terms().len() == 2);
-    assert_eq!(gross[circulation.expect("a circulation column")].0, water(4.5)?);
-    assert_eq!(
-        gross[circulation.expect("a circulation column") ^ 1].0,
-        water(0.5)?
+    let p = &own.parts;
+    let acc = AcceptedStateView::new(p.time, &p.state, &p.continuation, &p.dense);
+    assert!(
+        CoupledProblem::new(
+            &both.body,
+            p.parameters(),
+            &own.identity,
+            acc,
+            Digest::of_canonical(b"other")
+        )
+        .row(0)
+        .is_some()
     );
-    assert_eq!(step.applied().len(), 1);
     Ok(())
 }
