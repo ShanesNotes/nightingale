@@ -48,11 +48,18 @@ impl SpecializedPlan {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum BlockRun {
+    Singletons { lo: u32, hi: u32 },
+    Coupled { lo: u32, hi: u32 },
+}
+
 #[derive(Debug, PartialEq)]
 pub(crate) struct Elimination {
     rows: Vec<u32>,
     unknowns: Vec<u32>,
     blocks: Vec<u32>,
+    runs: Vec<BlockRun>,
     max_block: usize,
     own: Pattern,
     closure: Pattern,
@@ -644,12 +651,33 @@ impl Elimination {
                 .extend(closed.iter().filter(|column| **column > at as u32).filter(left));
             ghosts.starts.push(ghosts.columns.len() as u32);
         }
+        let own_pat = Pattern::of(&own, &blocks, &rows, offsets, unknowns, &position, is_zero);
+        let closure_pat = Pattern::of(&closure, &blocks, &rows, offsets, unknowns, &position, is_zero);
+        let mut runs: Vec<BlockRun> = Vec::new();
+        for block in blocks.windows(2) {
+            let (lo, hi) = (block[0], block[1]);
+            if lo + 1 == hi
+                && own_pat.diagonals[index(lo)] + 1 == own_pat.starts[index(lo) + 1]
+                && closure_pat.diagonals[index(lo)] + 1 == closure_pat.starts[index(lo) + 1]
+            {
+                if let Some(BlockRun::Singletons { hi: prev_hi, .. }) = runs.last_mut()
+                    && *prev_hi == lo
+                {
+                    *prev_hi = hi;
+                } else {
+                    runs.push(BlockRun::Singletons { lo, hi });
+                }
+            } else {
+                runs.push(BlockRun::Coupled { lo, hi });
+            }
+        }
         Self {
-            own: Pattern::of(&own, &blocks, &rows, offsets, unknowns, &position, is_zero),
-            closure: Pattern::of(&closure, &blocks, &rows, offsets, unknowns, &position, is_zero),
+            own: own_pat,
+            closure: closure_pat,
             rows,
             unknowns: order,
             blocks,
+            runs,
             max_block,
             ghosts,
             specialized: Vec::new(),
@@ -791,8 +819,24 @@ impl Elimination {
         }
         assert_eq!(lu.len(), columns.len());
         let mut scales: Option<(Vec<f64>, Vec<f64>)> = None;
-        for block in self.blocks.windows(2) {
-            let (lo, hi) = (index(block[0]), index(block[1]));
+        for &run in &self.runs {
+            let (lo, hi) = match run {
+                BlockRun::Singletons { lo, hi } => {
+                    for at in index(lo)..index(hi) {
+                        let end = index(starts[at + 1]);
+                        let diagonal = lu[end - 1];
+                        if diagonal == 0.0 || !diagonal.is_finite() {
+                            let finite = lu[..end].iter().all(|cell| cell.is_finite());
+                            return Eliminated {
+                                found: Err(at),
+                                finite,
+                            };
+                        }
+                    }
+                    continue;
+                }
+                BlockRun::Coupled { lo, hi } => (index(lo), index(hi)),
+            };
             if lo + 1 == hi {
                 let diagonal = lu[index(diagonals[lo])];
                 if diagonal == 0.0 || !diagonal.is_finite() {
@@ -889,20 +933,17 @@ impl Factors<'_> {
     fn has_negative_zero<const L: usize>(sides: &[[f64; L]]) -> bool {
         (sides.as_flattened().iter()).fold(false, |found, value| found | (value.to_bits() == NEGATIVE_ZERO))
     }
-    fn ghosts<const L: usize>(&self, sides: &[[f64; L]]) -> Option<&Ghosts> {
-        (!self.closed && Self::has_negative_zero(sides)).then_some(&self.plan.ghosts)
-    }
     /// Replaces a right side, one slot per row, with the update, one slot per unknown.
     pub fn solve(&self, side: &mut [f64]) {
         let size = self.plan.rows.len();
         if size <= 64 {
             let mut buf = [[0.0; 1]; 64];
             self.solve_in(side, &mut buf[..size]);
-        } else if size <= 320 {
-            let mut buf = [[0.0; 1]; 320];
+        } else if size <= 256 {
+            let mut buf = [[0.0; 1]; 256];
             self.solve_in(side, &mut buf[..size]);
-        } else if size <= 2048 {
-            let mut buf = [[0.0; 1]; 2048];
+        } else if size <= 1536 {
+            let mut buf = [[0.0; 1]; 1536];
             self.solve_in(side, &mut buf[..size]);
         } else if size <= 3072 {
             let mut buf = [[0.0; 1]; 3072];
@@ -914,10 +955,13 @@ impl Factors<'_> {
     }
     fn solve_in(&self, side: &mut [f64], pivoted: &mut [[f64; 1]]) {
         let Elimination { rows, unknowns, .. } = self.plan;
+        let mut neg_zero = false;
         for (slot, &row) in pivoted.iter_mut().zip(rows) {
-            *slot = [side[index(row)]];
+            let v = side[index(row)];
+            neg_zero |= v.to_bits() == NEGATIVE_ZERO;
+            *slot = [v];
         }
-        if !self.substitute(pivoted) {
+        if !self.substitute_with_sign(pivoted, neg_zero) {
             if let Some(base) = self.base
                 && self.solve_unmasked(base, side, pivoted)
             {
@@ -998,7 +1042,7 @@ impl Factors<'_> {
         for (slot, &row) in pivoted.iter_mut().zip(&base.rows) {
             *slot = [side[index(row)]];
         }
-        walk(&base.blocks, &base.closure, &lu, None, pivoted);
+        walk(&base.runs, &base.closure, &lu, None, pivoted);
         for (&unknown, &[value]) in base.unknowns.iter().zip(pivoted.iter()) {
             side[index(unknown)] = value;
         }
@@ -1020,7 +1064,7 @@ impl Factors<'_> {
         for (slot, &row) in pivoted.iter_mut().zip(&base.rows) {
             *slot = orig[index(row)];
         }
-        walk(&base.blocks, &base.closure, &lu, None, &mut pivoted);
+        walk(&base.runs, &base.closure, &lu, None, &mut pivoted);
         for (&unknown, &lanes) in base.unknowns.iter().zip(pivoted.iter()) {
             orig[index(unknown)] = lanes;
         }
@@ -1539,15 +1583,19 @@ impl Factors<'_> {
             .all(|at| pivoted[at].iter().all(|value| value.is_finite()))
     }
     fn substitute<const L: usize>(&self, pivoted: &mut [[f64; L]]) -> bool {
-        match self.ghosts(pivoted) {
-            Some(ghosts) => walk(&self.plan.blocks, self.pattern(), &self.lu, Some(ghosts), pivoted),
-            None => walk(&self.plan.blocks, self.pattern(), &self.lu, None, pivoted),
+        self.substitute_with_sign(pivoted, Self::has_negative_zero(pivoted))
+    }
+    fn substitute_with_sign<const L: usize>(&self, pivoted: &mut [[f64; L]], neg_zero: bool) -> bool {
+        let ghosts = (!self.closed && neg_zero).then_some(&self.plan.ghosts);
+        match ghosts {
+            Some(ghosts) => walk(&self.plan.runs, self.pattern(), &self.lu, Some(ghosts), pivoted),
+            None => walk(&self.plan.runs, self.pattern(), &self.lu, None, pivoted),
         }
         self.closed || (pivoted.as_flattened().iter()).fold(true, |finite, value| finite & value.is_finite())
     }
     fn substitute_closed<const L: usize>(&self, pivoted: &mut [[f64; L]]) {
         let Elimination {
-            own, closure, blocks, ..
+            own, closure, runs, ..
         } = self.plan;
         let mut lu = Vec::with_capacity(closure.columns.len());
         for at in 0..own.diagonals.len() {
@@ -1566,13 +1614,13 @@ impl Factors<'_> {
                     }),
             );
         }
-        walk(blocks, closure, &lu, None, pivoted);
+        walk(runs, closure, &lu, None, pivoted);
     }
 }
 
 #[inline(always)]
 fn walk<const L: usize>(
-    blocks: &[u32],
+    runs: &[BlockRun],
     pattern: &Pattern,
     lu: &[f64],
     ghosts: Option<&Ghosts>,
@@ -1583,8 +1631,31 @@ fn walk<const L: usize>(
     let diagonals = &pattern.diagonals[..size];
     let columns = &pattern.columns;
     assert_eq!(lu.len(), columns.len());
-    for block in blocks.windows(2) {
-        let (lo, hi) = (index(block[0]), index(block[1]));
+    for &run in runs {
+        let (lo, hi) = match run {
+            BlockRun::Singletons { lo, hi } => {
+                for at in index(lo)..index(hi) {
+                    let (start, end) = (index(starts[at]), index(starts[at + 1]));
+                    let diag = end - 1;
+                    let mut sum = pivoted[at];
+                    if start < diag {
+                        for (&cell, &column) in lu[start..diag].iter().zip(&columns[start..diag]) {
+                            let read = pivoted[index(column)];
+                            for (value, read) in sum.iter_mut().zip(read) {
+                                *value -= cell * read;
+                            }
+                        }
+                    }
+                    let pivot = lu[diag];
+                    for value in &mut sum {
+                        *value /= pivot;
+                    }
+                    pivoted[at] = sum;
+                }
+                continue;
+            }
+            BlockRun::Coupled { lo, hi } => (index(lo), index(hi)),
+        };
         if lo + 1 == hi {
             let (start, diag) = (index(starts[lo]), index(diagonals[lo]));
             let mut sum = pivoted[lo];
@@ -2701,7 +2772,7 @@ mod tests {
                     for (from, &value) in side.iter().enumerate() {
                         pivoted[at_row[from]] = [value];
                     }
-                    super::walk(&plan.blocks, &plan.own, &own.lu, None, &mut pivoted);
+                    super::walk(&plan.runs, &plan.own, &own.lu, None, &mut pivoted);
                     let bare: Vec<f64> = (0..size).map(|unknown| pivoted[at_unknown[unknown]][0]).collect();
                     *turned += usize::from(at_row[row] > 0 && !same_bits(&bare, had));
                 }

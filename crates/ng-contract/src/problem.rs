@@ -102,6 +102,11 @@ impl<'r> CoupledProblem<'r> {
     pub fn body(&self) -> &'r CompiledBody {
         self.body
     }
+    /// Count of differential (amount and continuous memory) rows preceding the algebraic suffix.
+    #[inline]
+    pub fn differential_rows(&self) -> usize {
+        self.first_algebraic
+    }
     /// The natural size of the row at a workspace slot, for a Newton stop that reads each row in its own unit.
     #[inline]
     pub fn row_size(&self, slot: usize) -> f64 {
@@ -111,12 +116,13 @@ impl<'r> CoupledProblem<'r> {
     pub fn workspace(&self) -> SolveWorkspace {
         SolveWorkspace::seeded(self.body, self.coordinates.clone())
     }
-    /// Reusable stage evaluation buffers for `reevaluate_in`.
+    /// Reusable stage evaluation and linearization buffers.
     pub fn evaluation_scratch(&self) -> EvaluationScratch {
-        EvaluationScratch(StageValues::with_capacity(
-            self.body.columns().len(),
-            self.body.rows().len(),
-        ))
+        EvaluationScratch {
+            stage: StageValues::with_capacity(self.body.columns().len(), self.body.rows().len()),
+            jac_values: Vec::with_capacity(self.body.sparsity().unknowns().len()),
+            jac_quad_slopes: Vec::new(),
+        }
     }
     pub(crate) fn layout(&self) -> Digest {
         self.body.model_hash().digest()
@@ -232,7 +238,7 @@ impl<'r> CoupledProblem<'r> {
         evaluation: &mut StageEvaluation,
         scratch: &mut EvaluationScratch,
     ) -> Result<(), TrialFailure> {
-        self.evaluate_raw_into(point, &mut scratch.0)?;
+        self.evaluate_raw_into(point, &mut scratch.stage)?;
         evaluation.layout = point.layout;
         evaluation.ticket = point.time.ticket.digest;
         evaluation.offset_ns = point.time.offset_ns;
@@ -241,9 +247,9 @@ impl<'r> CoupledProblem<'r> {
         evaluation.unknowns.extend_from_slice(point.unknowns);
         evaluation.derivative.clear();
         evaluation.derivative.extend_from_slice(point.derivative);
-        core::mem::swap(&mut evaluation.columns, &mut scratch.0.columns);
-        core::mem::swap(&mut evaluation.rows, &mut scratch.0.rows);
-        core::mem::swap(&mut evaluation.residuals, &mut scratch.0.residuals);
+        core::mem::swap(&mut evaluation.columns, &mut scratch.stage.columns);
+        core::mem::swap(&mut evaluation.rows, &mut scratch.stage.rows);
+        core::mem::swap(&mut evaluation.residuals, &mut scratch.stage.residuals);
         Ok(())
     }
     pub(crate) fn evaluate_published(
@@ -278,7 +284,13 @@ impl<'r> CoupledProblem<'r> {
             .evaluate_published_checked(&inputs, self.first_algebraic, ticket.interval().end(), clean))
         .map_err(|undefined| self.undefined(ticket, undefined))
     }
-    fn linearize_values(&self, point: &StagePoint<'_, '_>, shift: Shift) -> Result<Vec<f64>, TrialFailure> {
+    fn linearize_values_into(
+        &self,
+        point: &StagePoint<'_, '_>,
+        shift: Shift,
+        values: &mut Vec<f64>,
+        quad_slopes: &mut Vec<f64>,
+    ) -> Result<(), TrialFailure> {
         self.check(point)?;
         let ticket = point.time.ticket;
         let factors = self.factors(point);
@@ -291,8 +303,16 @@ impl<'r> CoupledProblem<'r> {
             draws: self.chance.draws(),
             factors: &factors,
         };
-        (self.body.jacobian_checked(&inputs, shift.per_second, clean))
-            .map_err(|undefined| self.undefined(ticket, undefined))
+        (self
+            .body
+            .jacobian_checked_into(&inputs, shift.per_second, clean, values, quad_slopes))
+        .map_err(|undefined| self.undefined(ticket, undefined))
+    }
+    fn linearize_values(&self, point: &StagePoint<'_, '_>, shift: Shift) -> Result<Vec<f64>, TrialFailure> {
+        let mut values = Vec::new();
+        let mut quad_slopes = Vec::new();
+        self.linearize_values_into(point, shift, &mut values, &mut quad_slopes)?;
+        Ok(values)
     }
     /// `dF/dy + shift * dF/dy'` by fixed-order forward differentiation over the compiled sparsity.
     pub fn linearize(&self, point: &StagePoint<'_, '_>, shift: Shift) -> Result<Jacobian, TrialFailure> {
@@ -315,6 +335,39 @@ impl<'r> CoupledProblem<'r> {
             body: self.body,
             jacobian: Jacobian::of_parts(Vec::new(), Vec::new(), values),
         })
+    }
+    /// `linearize_stage` reusing `scratch`'s Jacobian value and quad-slope buffers across steps.
+    pub fn linearize_stage_in(
+        &self,
+        point: &StagePoint<'_, '_>,
+        shift: Shift,
+        scratch: &mut EvaluationScratch,
+    ) -> Result<StageJacobian<'r>, TrialFailure> {
+        let mut values = core::mem::take(&mut scratch.jac_values);
+        if let Err(err) = self.linearize_values_into(point, shift, &mut values, &mut scratch.jac_quad_slopes)
+        {
+            scratch.jac_values = values;
+            return Err(err);
+        }
+        Ok(StageJacobian {
+            body: self.body,
+            jacobian: Jacobian::of_parts(Vec::new(), Vec::new(), values),
+        })
+    }
+    /// Recomputes `stage_jac` in place at `(point, shift)`, reusing both Jacobian and quad-slope buffers.
+    pub fn relinearize_stage_in(
+        &self,
+        point: &StagePoint<'_, '_>,
+        shift: Shift,
+        stage_jac: &mut StageJacobian<'r>,
+        scratch: &mut EvaluationScratch,
+    ) -> Result<(), TrialFailure> {
+        self.linearize_values_into(
+            point,
+            shift,
+            &mut stage_jac.jacobian.values,
+            &mut scratch.jac_quad_slopes,
+        )
     }
     fn guard_inputs<'a>(
         &'a self,
@@ -688,8 +741,12 @@ pub struct StageTime<'t> {
     pub(crate) offset_ns: u64,
 }
 
-/// Reusable stage buffers passed to `CoupledProblem::reevaluate_in`.
-pub struct EvaluationScratch(StageValues);
+/// Reusable stage and linearization buffers passed to `CoupledProblem::reevaluate_in` and `linearize_stage_in`.
+pub struct EvaluationScratch {
+    stage: StageValues,
+    jac_values: Vec<f64>,
+    jac_quad_slopes: Vec<f64>,
+}
 
 /// Solver-writable trial coordinates. A problem's holds row `i` at slot `i`, and an admission system states its own.
 pub struct SolveWorkspace {
