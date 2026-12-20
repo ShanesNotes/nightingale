@@ -3,7 +3,7 @@ name = "stalled-stage-returns-before-its-rebuild"
 path = "crates/ng-solver/src/lib.rs"
 old = '''
             if rebuild && stalled {
-                *linear = Some(self.linearized(workspace, time, span_ns)?);
+                self.linearized_into(workspace, time, span_ns, linear, &mut scratch.eval)?;
                 (rebuilds, built_here) = (rebuilds + 1, true);
                 continue;
             }
@@ -23,7 +23,7 @@ new = '''
                 return Ok(evaluation);
             }
             if rebuild && stalled {
-                *linear = Some(self.linearized(workspace, time, span_ns)?);
+                self.linearized_into(workspace, time, span_ns, linear, &mut scratch.eval)?;
                 (rebuilds, built_here) = (rebuilds + 1, true);
                 continue;
             }'''

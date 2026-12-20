@@ -15,8 +15,8 @@ test = "-p ng-validate --test firing of_two_guards_on_one_variable_only_the_firs
 [[mutant]]
 name = "quotient-slope"
 path = "crates/ng-contract/src/evaluate.rs"
-old = '''slopes[b] -= slope * values[a] / (divisor * divisor);'''
-new = '''slopes[b] -= slope * values[at] / divisor;'''
+old = '''    slope * numerator / (divisor * divisor)'''
+new = '''    slope * _output / divisor'''
 test = "-p ng-validate --test operators every_operators_slope_stays_on_the_bits_of_a_rings_matrix"
 
 [[mutant]]
@@ -58,13 +58,8 @@ test = "-p ng-contract --lib evaluate::tests::a_value_that_is_not_finite_fails_a
 [[mutant]]
 name = "zero-slope-skip"
 path = "crates/ng-contract/src/evaluate.rs"
-old = '''
-        if slope == 0.0 {
-            continue;
-        }
-'''
-new = '''
-'''
+old = '''    slope == 0.0'''
+new = '''    false'''
 test = "-p ng-contract --lib evaluate::tests::a_value_that_is_not_finite_fails_at_the_read_that_takes_it"
 
 [[mutant]]
@@ -4307,8 +4302,8 @@ test = "-p ng-contract --lib pinned::tests::expm1_is_within_one_ulp_of_the_corre
 [[mutant]]
 name = "expm1-slope-from-its-output"
 path = "crates/ng-contract/src/evaluate.rs"
-old = '''            Instr::Expm1([x]) => slopes[x] += slope * pinned::exp(values[x]),'''
-new = '''            Instr::Expm1([x]) => slopes[x] += slope * (values[at] + 1.0),'''
+old = '''    slope * pinned::exp(argument)'''
+new = '''    slope * (_output + 1.0)'''
 test = "-p ng-contract --test expm1 a_laws_slope_of_expm1_is_e_to_its_argument"
 
 [[mutant]]
