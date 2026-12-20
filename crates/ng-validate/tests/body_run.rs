@@ -1074,6 +1074,7 @@ struct Walked {
     length: f64,
     ventilation: f64,
     alveolar: [f64; 2],
+    arterial: f64,
     scale: f64,
     deviations: [f64; 2],
     arms: [f64; 2],
@@ -1092,6 +1093,7 @@ fn walked(watch: &Watch, [from, to]: [u64; 2]) -> Walked {
         length: span / (edges.len() - 1) as f64,
         ventilation: tidal / span,
         alveolar: [0, 1].map(|gas| watch.mean(from, to, |moment| moment.alveolar[gas])),
+        arterial: mean(&|sensed| sensed.pressure),
         scale: mean(&|sensed| lead(sensed.scale)),
         deviations: [
             mean(&|sensed| sensed.acidity - sensed.set_points[0]),
@@ -1152,11 +1154,9 @@ fn compared(ours: &Watch, theirs: &Watch, [from, to]: [u64; 2], of: impl Fn(&Mom
     }
 }
 
-/// The breath's own under-ventilation is the perturbation. Each link is judged by means over whole breaths, since the
-/// scale's ripple with the beat, 0.74%, is more than the central arm moves it in a minute, 0.2%. The arterial link is
-/// the exception: the held run's whole breaths end 4.4 s before the controlled run's while its arterial carbon dioxide
-/// climbs about 0.01 a breath, so the link is judged over the clock, and from 25 s and 35 s, the two starts that flipped
-/// it over whole breaths.
+/// The breath's own under-ventilation is the perturbation. Each link is judged by means over whole breaths inside the
+/// common span and its two neighbouring starts, since the scale's ripple with the beat is more than the central arm
+/// moves it in a minute. The arterial carbon dioxide link also keeps the clock-span comparison as a robustness check.
 fn every_link_moves_its_reader_the_way_the_loop_needs(
     start: &Start,
     controlled: &Watch,
@@ -1166,8 +1166,9 @@ fn every_link_moves_its_reader_the_way_the_loop_needs(
         + lead(parameter(start, "ns.expiration-length")))
         / lead(parameter(start, "ns.breath-rate"));
     let (ours, theirs) = (walked(controlled, WALK), walked(held, WALK));
-    let [scale_earlier, scale_later] =
-        [WALK[0] - 5, WALK[0] + 5].map(|from| walked(controlled, [from, WALK[1]]).scale);
+    let [ours_earlier, ours_later] =
+        [WALK[0] - 5, WALK[0] + 5].map(|from| walked(controlled, [from, WALK[1]]));
+    let [theirs_earlier, theirs_later] = [WALK[0] - 5, WALK[0] + 5].map(|from| walked(held, [from, WALK[1]]));
     let (our_rate, our_depth) = (rate_factor(start, ours.scale), depth_factor(start, ours.scale));
     let expected_length = period / our_rate;
     let arterial = |from: u64| compared(controlled, held, [from, WALK[1]], |moment| moment.sensed.pressure);
@@ -1180,9 +1181,17 @@ fn every_link_moves_its_reader_the_way_the_loop_needs(
         (
             "under-ventilation to the central sensor",
             format!(
-                "acidity {central:+.3e} from its set point against held {held_central:+.3e} (central arm sign is checked on the fixture)"
+                "acidity {central:+.3e} from its set point against held {held_central:+.3e}; from {} s {:+.3e} against {:+.3e}, from {} s {:+.3e} against {:+.3e} (central arm sign is checked on the fixture)",
+                WALK[0] - 5,
+                ours_earlier.deviations[0],
+                theirs_earlier.deviations[0],
+                WALK[0] + 5,
+                ours_later.deviations[0],
+                theirs_later.deviations[0],
             ),
-            central > held_central,
+            central > held_central
+                && ours_earlier.deviations[0] > theirs_earlier.deviations[0]
+                && ours_later.deviations[0] > theirs_later.deviations[0],
         ),
         (
             "under-ventilation to the peripheral sensor",
@@ -1197,11 +1206,11 @@ fn every_link_moves_its_reader_the_way_the_loop_needs(
                 ours.arms[0],
                 ours.arms[1],
                 WALK[0] - 5,
-                scale_earlier,
+                ours_earlier.scale,
                 WALK[0] + 5,
-                scale_later
+                ours_later.scale
             ),
-            ours.scale > 1.0 && scale_earlier > 1.0 && scale_later > 1.0 && ours.arms[1] > 0.0,
+            ours.scale > 1.0 && ours_earlier.scale > 1.0 && ours_later.scale > 1.0 && ours.arms[1] > 0.0,
         ),
         (
             "the drive scale to the breath",
@@ -1232,9 +1241,16 @@ fn every_link_moves_its_reader_the_way_the_loop_needs(
         (
             "alveolar to arterial carbon dioxide",
             format!(
-                "over the clock from {} s to {} s, {:.4} s and {:.4} s, {:.4} against held {:.4}, by {:+.3e} where the cut breaths reach {:.3e}; from {} s by {:+.3e}, from {} s by {:+.3e}; arterial oxygen pressure {:.4} against held {:.4}, saturation {:.6} against held {:.6}",
+                "over whole breaths from {} s to {} s, {:.4} against held {:.4}, by {:+.3e}; from {} s by {:+.3e}, from {} s by {:+.3e}; over the clock {:.4} s and {:.4} s, {:.4} against held {:.4}, by {:+.3e} where the cut breaths reach {:.3e}; from {} s by {:+.3e}, from {} s by {:+.3e}; arterial oxygen pressure {:.4} against held {:.4}, saturation {:.6} against held {:.6}",
                 WALK[0],
                 WALK[1],
+                ours.arterial,
+                theirs.arterial,
+                ours.arterial - theirs.arterial,
+                WALK[0] - 5,
+                ours_earlier.arterial - theirs_earlier.arterial,
+                WALK[0] + 5,
+                ours_later.arterial - theirs_later.arterial,
                 judged.spans[0],
                 judged.spans[1],
                 judged.means[0],
@@ -1250,7 +1266,12 @@ fn every_link_moves_its_reader_the_way_the_loop_needs(
                 saturation[0],
                 saturation[1]
             ),
-            judged.margin() < -judged.reach && earlier.margin() < 0.0 && later.margin() < 0.0,
+            ours.arterial < theirs.arterial
+                && ours_earlier.arterial < theirs_earlier.arterial
+                && ours_later.arterial < theirs_later.arterial
+                && judged.margin() < -judged.reach
+                && earlier.margin() < 0.0
+                && later.margin() < 0.0,
         ),
     ];
     let mut report = format!(
@@ -3609,13 +3630,13 @@ fn the_held_body_matches_admission_and_the_awake_loop_drives_ventilation() {
         held Of(Water): worst 2.7065e-2, from admission 2.7064e-2, steady 2.3811e-2, inside a breath 2.4245e-2
         held Of(Vasopressin): worst 4.8068e-3, from admission 7.8749e-4, steady 1.2883e-3, inside a breath 2.5364e-2
         sign walk over whole breaths from 40 s to 60 s: 3 controlled breaths, 3 held
-        under-ventilation to the central sensor: acidity +1.680e-5 from its set point against held -3.467e-6 (central arm sign is checked on the fixture)
+        under-ventilation to the central sensor: acidity +1.680e-5 from its set point against held -3.467e-6; from 35 s +2.509e-5 against +8.965e-6, from 45 s +1.143e-5 against -1.417e-5 (central arm sign is checked on the fixture)
         under-ventilation to the peripheral sensor: x_p +1.258e-3 from its set point
         the sensors to the drive scale: 1.001297, its central arm -9.943e-5 and peripheral arm +1.397e-3; from 35 s 1.000814, from 45 s 1.001623
         the drive scale to the breath: 5.0000 s a breath against period / R(C) 5.0000 s (R(C) 1.000000, D(C) 1.001297), period 5.0000 s, held 5.0000 s
         the breath to ventilation: 2313.48 a second against held 2293.43
         ventilation to alveolar carbon dioxide: 28.7352 against held 28.7743; alveolar oxygen 100.3718 against held 100.2621
-        alveolar to arterial carbon dioxide: over the clock from 40 s to 60 s, 19.9993 s and 19.9997 s, 29.8894 against held 29.9027, by -1.336e-2 where the cut breaths reach 3.525e-3; from 35 s by -1.077e-2, from 45 s by -1.634e-2; arterial oxygen pressure 90.6647 against held 90.6274, saturation 0.959718 against held 0.959653
+        alveolar to arterial carbon dioxide: over whole breaths from 40 s to 60 s, 29.8896 against held 29.8999, by -1.032e-2; from 35 s by -7.849e-3, from 45 s by -1.328e-2; over the clock 19.9993 s and 19.9997 s, 29.8894 against held 29.9027, by -1.336e-2 where the cut breaths reach 3.525e-3; from 35 s by -1.077e-2, from 45 s by -1.634e-2; arterial oxygen pressure 90.6647 against held 90.6274, saturation 0.959718 against held 0.959653
     "#]]
     .assert_eq(&report);
     a_water_bolus_dilutes_the_blood_and_leaves_its_gases_where_they_were(&start);
