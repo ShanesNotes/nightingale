@@ -1088,6 +1088,144 @@ mod tests {
     }
 
     #[test]
+    fn relinearize_stage_in_replaces_body_across_different_problem_sizes() {
+        let core = Core::new(SPAN);
+        let admit = |body: &CompiledBody, packet: ParameterPacket<SyntheticFixture>| {
+            let resolution = core.resolution();
+            let port = BoundaryPort::new(Vec::new()).expect("a port");
+            let request = InitializationRequest::at(SimTime::from_ns(0));
+            let system = body
+                .initialization(body.bind(packet).expect("bound"), port, request)
+                .expect("a system");
+            let start = MethodHistory::new(resolution.policy(), SimTime::from_ns(0), Vec::new());
+            let guess = system.workspace();
+            let revision = system.admit(guess, start).expect("admitted");
+            let seed = Seed::new([1, 2, 3, 4]);
+            let identity = RunIdentity::new(body.model_hash(), revision.packet_hash(), seed, resolution);
+            (identity, revision.into_parts())
+        };
+        let (chain_body, chain_packet) = chain();
+        let (flat_body, flat_packet) = flat_near_its_root(1.0);
+        let (chain_id, chain_parts) = admit(&chain_body, chain_packet);
+        let (flat_id, flat_parts) = admit(&flat_body, flat_packet);
+        let chain_view = AcceptedStateView::new(
+            chain_parts.time,
+            &chain_parts.state,
+            &chain_parts.continuation,
+            &chain_parts.dense,
+        );
+        let flat_view = AcceptedStateView::new(
+            flat_parts.time,
+            &flat_parts.state,
+            &flat_parts.continuation,
+            &flat_parts.dense,
+        );
+        let chain_problem = CoupledProblem::new(
+            &chain_body,
+            chain_parts.parameters(),
+            &chain_id,
+            chain_view,
+            Digest::of_canonical(b"relinearize cross-problem"),
+        );
+        let flat_problem = CoupledProblem::new(
+            &flat_body,
+            flat_parts.parameters(),
+            &flat_id,
+            flat_view,
+            Digest::of_canonical(b"relinearize single-row"),
+        );
+        chain_parts
+            .pending
+            .attempt(&chain_problem, Attempt::First { span_ns: SPAN }, |chain_ticket| {
+                let mut chain_scratch = chain_problem.evaluation_scratch();
+                let mut stage_jac = chain_problem.linearize_stage_in(
+                    &chain_problem
+                        .workspace()
+                        .point(chain_ticket.at(chain_ticket.length_ns())?),
+                    chain_ticket.shift(chain_ticket.length_ns())?,
+                    &mut chain_scratch,
+                )?;
+                flat_parts
+                    .pending
+                    .attempt(&flat_problem, Attempt::First { span_ns: SPAN }, |flat_ticket| {
+                        let ws = flat_problem.workspace();
+                        let point = ws.point(flat_ticket.at(flat_ticket.length_ns())?);
+                        let shift = flat_ticket.shift(flat_ticket.length_ns())?;
+                        let expected = flat_problem.linearize_stage(&point, shift)?;
+                        let expected_bits = expected
+                            .view()
+                            .values()
+                            .iter()
+                            .map(|v| v.to_bits())
+                            .collect::<Vec<_>>();
+                        let mut flat_scratch = flat_problem.evaluation_scratch();
+                        flat_problem.relinearize_stage_in(
+                            &point,
+                            shift,
+                            &mut stage_jac,
+                            &mut flat_scratch,
+                        )?;
+                        assert_eq!(stage_jac.view().row_offsets(), expected.view().row_offsets());
+                        assert_eq!(stage_jac.view().columns(), expected.view().columns());
+                        let got_bits = stage_jac
+                            .view()
+                            .values()
+                            .iter()
+                            .map(|v| v.to_bits())
+                            .collect::<Vec<_>>();
+                        assert_eq!(got_bits, expected_bits);
+                        Ok((core.solve(&flat_problem, flat_ticket)?.verify(&flat_problem)?, ()))
+                    })
+                    .expect("flat verified");
+                Ok((
+                    core.solve(&chain_problem, chain_ticket)?.verify(&chain_problem)?,
+                    (),
+                ))
+            })
+            .expect("chain verified");
+    }
+
+    #[test]
+    fn relinearize_stage_in_preserves_prior_jacobian_on_error() {
+        attempted(
+            flat_near_its_root(1.0),
+            Digest::of_canonical(b"relinearize error preserves prior"),
+            |problem, ticket| {
+                let mut ws = problem.workspace();
+                let shift = ticket.shift(ticket.length_ns())?;
+                let mut scratch = problem.evaluation_scratch();
+                let mut stage_jac = problem.linearize_stage_in(
+                    &ws.point(ticket.at(ticket.length_ns())?),
+                    shift,
+                    &mut scratch,
+                )?;
+                let before = stage_jac
+                    .view()
+                    .values()
+                    .iter()
+                    .map(|v| v.to_bits())
+                    .collect::<Vec<_>>();
+                ws.unknowns_mut()[0] = f64::MAX;
+                let err = problem.relinearize_stage_in(
+                    &ws.point(ticket.at(ticket.length_ns())?),
+                    shift,
+                    &mut stage_jac,
+                    &mut scratch,
+                );
+                assert!(err.is_err());
+                let after = stage_jac
+                    .view()
+                    .values()
+                    .iter()
+                    .map(|v| v.to_bits())
+                    .collect::<Vec<_>>();
+                assert_eq!(after, before);
+                Ok(())
+            },
+        );
+    }
+
+    #[test]
     fn a_stage_over_its_defect_limit_is_never_accepted() {
         attempted(
             flat_near_its_root(3e12),

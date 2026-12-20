@@ -355,6 +355,7 @@ impl<'r> CoupledProblem<'r> {
         })
     }
     /// Recomputes `stage_jac` in place at `(point, shift)`, reusing both Jacobian and quad-slope buffers.
+    /// On error, `stage_jac` is left unchanged.
     pub fn relinearize_stage_in(
         &self,
         point: &StagePoint<'_, '_>,
@@ -362,12 +363,20 @@ impl<'r> CoupledProblem<'r> {
         stage_jac: &mut StageJacobian<'r>,
         scratch: &mut EvaluationScratch,
     ) -> Result<(), TrialFailure> {
-        self.linearize_values_into(
-            point,
-            shift,
-            &mut stage_jac.jacobian.values,
-            &mut scratch.jac_quad_slopes,
-        )
+        let mut values = core::mem::take(&mut scratch.jac_values);
+        let result = self.linearize_values_into(point, shift, &mut values, &mut scratch.jac_quad_slopes);
+        match result {
+            Ok(()) => {
+                stage_jac.body = self.body;
+                core::mem::swap(&mut stage_jac.jacobian.values, &mut values);
+                scratch.jac_values = values;
+                Ok(())
+            }
+            Err(err) => {
+                scratch.jac_values = values;
+                Err(err)
+            }
+        }
     }
     fn guard_inputs<'a>(
         &'a self,
