@@ -28,38 +28,38 @@ const OPERATORS: [&str; 18] = [
     "Upwind",
 ];
 
-fn measure<U>(value: f64) -> Measure<U> {
-    Measure::new(value).expect("finite")
+fn m<U>(v: f64) -> Measure<U> {
+    Measure::new(v).expect("finite")
 }
-
 fn origin() -> Position {
-    Position::new(measure(0.0), measure(0.0), measure(0.0))
+    Position::new(m(0.0), m(0.0), m(0.0))
 }
-
 fn memory(local: &'static str) -> RowKind {
     RowKind::Memory(LawName { owner: "NS", local }.into())
 }
-
 fn algebraic(local: &'static str) -> RowKind {
     RowKind::Algebraic(LawName { owner: "NS", local }.into())
+}
+fn hex(d: Digest) -> String {
+    d.as_bytes().iter().map(|b| format!("{b:02x}")).collect()
 }
 
 fn operators(body: &CompiledBody) -> Vec<String> {
     let mut names = Vec::new();
-    for program in body.programs() {
-        let listing = format!("{program:?}");
-        let start = listing.find("ops: [").expect("a program lists its operations") + "ops: [".len();
-        let (mut depth, mut name) = (0, String::new());
-        for c in listing[start..].chars() {
+    for prog in body.programs() {
+        let s = format!("{prog:?}");
+        let start = s.find("ops: [").expect("ops") + "ops: [".len();
+        let (mut depth, mut nm) = (0, String::new());
+        for c in s[start..].chars() {
             match c {
                 '(' | '[' if depth == 0 => {
-                    names.push(core::mem::take(&mut name));
+                    names.push(core::mem::take(&mut nm));
                     depth += 1;
                 }
                 '(' | '[' => depth += 1,
                 ')' | ']' if depth == 0 => break,
                 ')' | ']' => depth -= 1,
-                c if depth == 0 && c.is_alphanumeric() => name.push(c),
+                c if depth == 0 && c.is_alphanumeric() => nm.push(c),
                 _ => {}
             }
         }
@@ -71,108 +71,104 @@ fn operators(body: &CompiledBody) -> Vec<String> {
 
 fn every_operator() -> Result<(CompiledBody, SiteId), AdmissionError> {
     let mut map = AnatomyBuilder::new();
-    let root = map.site::<TissueSite>("body", origin());
-    let a = map.site::<VesselSegment>("a", origin());
-    let b = map.site::<VesselSegment>("b", origin());
+    let (root, a, b) = (
+        map.site::<TissueSite>("body", origin()),
+        map.site::<VesselSegment>("a", origin()),
+        map.site::<VesselSegment>("b", origin()),
+    );
     map.contain(root.id(), a.id());
     map.contain(root.id(), b.id());
     map.connect(Network::Vascular, a.id(), b.id());
     map.connect(Network::Vascular, b.id(), a.id());
-    let mut schema = Schema::new(map.finish()?)?;
-    schema.partial_volume(measure(PARTIAL_VOLUME))?;
-    schema.carry::<Albumin, Blood>(Space::Lumen);
-    let body = assemble(schema, |mut body| {
+    let mut sc = Schema::new(map.finish()?)?;
+    sc.partial_volume(m(PARTIAL_VOLUME))?;
+    sc.carry::<Albumin, Blood>(Space::Lumen);
+    let body = assemble(sc, |mut body| {
+        let wave = RateClass::new(RateBand::Wave, 3_600_000_000_000)?;
         let (mut cv, ports) = body.cardiovascular()?.parts();
         let route = ports.circulation(&mut cv);
         let e = cv.end_parameter::<Elastance>(ParameterKey::new("cv.e"), Admissible::positive());
         let g =
             cv.edge_parameter::<_, Conductance<Water>>(ParameterKey::new("cv.g"), Admissible::nonnegative());
-        let wave = RateClass::new(RateBand::Wave, 3_600_000_000_000)?;
         let flow = cv.edge_kernel(|mut k| {
-            let upstream = k.at_edge(&route.from_amount());
-            let downstream = k.at_edge(&route.to_amount());
-            let upstream = k.volume(upstream);
-            let downstream = k.volume(downstream);
-            let upstream_elastance = k.upstream_parameter(&e);
-            let downstream_elastance = k.downstream_parameter(&e);
-            let upstream = k.multiply(upstream_elastance, upstream);
-            let downstream = k.multiply(downstream_elastance, downstream);
-            let upstream = k.as_dimension::<_, Pressure>(upstream);
-            let downstream = k.as_dimension::<_, Pressure>(downstream);
-            let head = k.subtract(upstream, downstream);
-            let conductance = k.edge_parameter(&g);
-            let flow = k.conductance_flow(conductance, head);
-            k.finish(flow, cv.every_mode(), wave)
+            let (up, dn) = (k.at_edge(&route.from_amount()), k.at_edge(&route.to_amount()));
+            let (up, dn) = (k.volume(up), k.volume(dn));
+            let (eu, ed) = (k.upstream_parameter(&e), k.downstream_parameter(&e));
+            let (up, dn) = (k.multiply(eu, up), k.multiply(ed, dn));
+            let (up, dn) = (
+                k.as_dimension::<_, Pressure>(up),
+                k.as_dimension::<_, Pressure>(dn),
+            );
+            let (hd, cond) = (k.subtract(up, dn), k.edge_parameter(&g));
+            let f = k.conductance_flow(cond, hd);
+            k.finish(f, cv.every_mode(), wave)
         });
         cv.transfer_along(&route, flow);
         body.add(cv.finish());
 
         let (mut ns, _) = body.nervous()?.parts();
-        let first = ns.state::<Dimensionless>("first", Admissible::finite());
-        let second = ns.state::<Dimensionless>("second", Admissible::finite());
-        let third = ns.algebraic::<Pressure>("third", Admissible::finite());
-        let pace = ns.algebraic::<Rate<Dimensionless>>("pace", Admissible::finite());
+        let (first, second) = (
+            ns.state::<Dimensionless>("first", Admissible::finite()),
+            ns.state::<Dimensionless>("second", Admissible::finite()),
+        );
+        let (third, pace) = (
+            ns.algebraic::<Pressure>("third", Admissible::finite()),
+            ns.algebraic::<Rate<Dimensionless>>("pace", Admissible::finite()),
+        );
         let set_point = ns.set_point::<Dimensionless>("set point", Admissible::finite());
         let speed =
             ns.parameter::<Rate<Dimensionless>>(ParameterKey::new("ns.speed"), Admissible::positive());
         let reach = ns.parameter::<Pressure>(ParameterKey::new("ns.reach"), Admissible::positive());
-        let deviation_width = ns.parameter::<Deviation<Dimensionless>>(
+        let dev_w = ns.parameter::<Deviation<Dimensionless>>(
             ParameterKey::new("ns.deviation-width"),
             Admissible::positive(),
         );
-        let numerator = ns.parameter::<Pressure>(ParameterKey::new("ns.numerator"), Admissible::positive());
+        let num = ns.parameter::<Pressure>(ParameterKey::new("ns.numerator"), Admissible::positive());
         let width = ns.parameter::<Dimensionless>(ParameterKey::new("ns.width"), Admissible::positive());
-        let first_rate = ns.kernel(|mut k| {
+        let r1 = ns.kernel(|mut k| {
             let (x, y, w) = (k.state(&first), k.state(&second), k.parameter(&width));
-            let share = k.logistic(y);
-            let w = k.scale(w, share);
-            let high = k.smooth_max(x, y, w);
-            let low = k.smooth_min(x, y, w);
-            let sum = k.add(high, low);
-            let tilted = k.add(sum, high);
-            let exponential = k.exp(tilted);
-            let y = k.state(&second);
-            let logistic = k.logistic(y);
-            let target = k.scale(exponential, logistic);
-            let x = k.state(&first);
-            let rate = k.algebraic(&pace);
-            let rate = k.relax(target, x, rate);
-            k.finish(rate, ns.every_mode(), wave)
+            let sh = k.logistic(y);
+            let w = k.scale(w, sh);
+            let (hi, lo) = (k.smooth_max(x, y, w), k.smooth_min(x, y, w));
+            let sum = k.add(hi, lo);
+            let tilted = k.add(sum, hi);
+            let (ex, y2) = (k.exp(tilted), k.state(&second));
+            let lg = k.logistic(y2);
+            let (tgt, x2, rt) = (k.scale(ex, lg), k.state(&first), k.algebraic(&pace));
+            let out = k.relax(tgt, x2, rt);
+            k.finish(out, ns.every_mode(), wave)
         });
-        ns.memory_rate(&first, first_rate);
-        let second_rate = ns.kernel(|mut k| {
-            let (p, r) = (k.algebraic(&third), k.parameter(&numerator));
-            let ratio = k.divide(r, p);
-            let ratio = k.as_dimension::<_, Dimensionless>(ratio);
-            let log = k.ln(ratio);
-            let (measured, reference) = (k.state(&first), k.state(&set_point));
-            let error = k.deviation(measured, reference);
-            let width = k.parameter(&deviation_width);
-            let ratio = k.divide(error, width);
-            let error: Expr<'_, '_, _, Dimensionless> = k.as_dimension(ratio);
-            let target = k.subtract(log, error);
-            let (y, rate) = (k.state(&second), k.parameter(&speed));
-            let rate = k.relax(target, y, rate);
-            k.finish(rate, ns.every_mode(), wave)
+        ns.memory_rate(&first, r1);
+        let r2 = ns.kernel(|mut k| {
+            let (p, r) = (k.algebraic(&third), k.parameter(&num));
+            let q = k.divide(r, p);
+            let q = k.as_dimension::<_, Dimensionless>(q);
+            let (log, ms, rf, dw) = (k.ln(q), k.state(&first), k.state(&set_point), k.parameter(&dev_w));
+            let err = k.deviation(ms, rf);
+            let eq = k.divide(err, dw);
+            let er: Expr<'_, '_, _, Dimensionless> = k.as_dimension(eq);
+            let (tgt, y, sp) = (k.subtract(log, er), k.state(&second), k.parameter(&speed));
+            let out = k.relax(tgt, y, sp);
+            k.finish(out, ns.every_mode(), wave)
         });
-        ns.memory_rate(&second, second_rate);
-        let third_residual = ns.kernel(|mut k| {
-            let (p, target) = (k.algebraic(&third), k.parameter(&reach));
-            let residual = k.subtract(p, target);
-            k.finish(residual, ns.every_mode(), wave)
+        ns.memory_rate(&second, r2);
+        let res3 = ns.kernel(|mut k| {
+            let (p, t) = (k.algebraic(&third), k.parameter(&reach));
+            let g = k.subtract(p, t);
+            k.finish(g, ns.every_mode(), wave)
         });
-        ns.residual(&third, third_residual);
-        let pace_residual = ns.kernel(|mut k| {
-            let (now, declared) = (k.algebraic(&pace), k.parameter(&speed));
-            let residual = k.subtract(now, declared);
-            k.finish(residual, ns.every_mode(), wave)
+        ns.residual(&third, res3);
+        let resp = ns.kernel(|mut k| {
+            let (n, d) = (k.algebraic(&pace), k.parameter(&speed));
+            let g = k.subtract(n, d);
+            k.finish(g, ns.every_mode(), wave)
         });
-        ns.residual(&pace, pace_residual);
-        let set_point_rate = ns.kernel(|mut k| {
-            let zero = k.zero::<Rate<Reference<Dimensionless>>>();
-            k.finish(zero, ns.every_mode(), wave)
+        ns.residual(&pace, resp);
+        let rsp = ns.kernel(|mut k| {
+            let z = k.zero::<Rate<Reference<Dimensionless>>>();
+            k.finish(z, ns.every_mode(), wave)
         });
-        ns.memory_rate(&set_point, set_point_rate);
+        ns.memory_rate(&set_point, rsp);
         body.add(ns.finish());
         body.compile()
     })?;
@@ -184,33 +180,39 @@ fn packet(
     a: SiteId,
     cycle: Option<Cycle>,
 ) -> Result<ParameterPacket<SyntheticFixture>, AdmissionError> {
-    let mut packet = cycle.map_or_else(ParameterPacket::new, ParameterPacket::periodic);
-    let vascular = Binding::Network(Network::Vascular);
-    packet.synthetic(
+    let mut p = cycle.map_or_else(ParameterPacket::new, ParameterPacket::periodic);
+    let vasc = Binding::Network(Network::Vascular);
+    p.synthetic(
         ParameterKey::new("cv.e"),
-        vascular,
-        measure::<Elastance>(ELASTANCE),
+        vasc,
+        m::<Elastance>(ELASTANCE),
         "synthetic",
     )?;
-    let g = measure::<Conductance<Water>>(0.25);
-    packet.synthetic(ParameterKey::new("cv.g"), vascular, g, "synthetic")?;
-    for (key, value) in [("ns.reach", 1.5), ("ns.numerator", 2.0)] {
-        packet.synthetic(
-            ParameterKey::new(key),
-            Binding::Body,
-            measure::<Pressure>(value),
-            "synthetic",
-        )?;
+    p.synthetic(
+        ParameterKey::new("cv.g"),
+        vasc,
+        m::<Conductance<Water>>(0.25),
+        "synthetic",
+    )?;
+    for (k, v) in [("ns.reach", 1.5), ("ns.numerator", 2.0)] {
+        p.synthetic(ParameterKey::new(k), Binding::Body, m::<Pressure>(v), "synthetic")?;
     }
-    let speed = measure::<Rate<Dimensionless>>(0.7);
-    packet.synthetic(ParameterKey::new("ns.speed"), Binding::Body, speed, "synthetic")?;
-    let width = measure::<Dimensionless>(0.3);
-    packet.synthetic(ParameterKey::new("ns.width"), Binding::Body, width, "synthetic")?;
-    let width = measure::<Deviation<Dimensionless>>(0.3);
-    packet.synthetic(
+    p.synthetic(
+        ParameterKey::new("ns.speed"),
+        Binding::Body,
+        m::<Rate<Dimensionless>>(0.7),
+        "synthetic",
+    )?;
+    p.synthetic(
+        ParameterKey::new("ns.width"),
+        Binding::Body,
+        m::<Dimensionless>(0.3),
+        "synthetic",
+    )?;
+    p.synthetic(
         ParameterKey::new("ns.deviation-width"),
         Binding::Body,
-        width,
+        m::<Deviation<Dimensionless>>(0.3),
         "synthetic",
     )?;
     let starts = [
@@ -220,7 +222,7 @@ fn packet(
         (algebraic("third"), 1.5),
         (algebraic("pace"), 0.7),
     ];
-    packet.start_rest(
+    p.start_rest(
         body,
         |kind| match kind {
             RowKind::Amount {
@@ -233,68 +235,48 @@ fn packet(
                 law: LawName { owner: "CV", .. },
                 at: Context::Edge { from, .. },
             }) => {
-                let [here, there] = if from == a { [4.0, 1.0] } else { [1.0, 4.0] };
-                0.25 * (ELASTANCE * (here * PARTIAL_VOLUME) - ELASTANCE * (there * PARTIAL_VOLUME))
+                let [h, t] = if from == a { [4.0, 1.0] } else { [1.0, 4.0] };
+                0.25 * (ELASTANCE * (h * PARTIAL_VOLUME) - ELASTANCE * (t * PARTIAL_VOLUME))
             }
-            kind => {
-                let start = starts.iter().find(|(row, _)| *row == kind);
-                start.unwrap_or_else(|| panic!("no start for {kind:?}")).1
-            }
+            k => starts.iter().find(|(r, _)| *r == k).expect("start").1,
         },
         "synthetic",
     )?;
-    Ok(packet)
-}
-
-fn hex(digest: Digest) -> String {
-    digest
-        .as_bytes()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    Ok(p)
 }
 
 #[test]
-fn the_pinned_body_runs_every_operator_and_every_one_the_slice_runs() {
-    let ran = operators(&every_operator().expect("compiled").0);
+fn operator_coverage_and_pinned_value_bits() {
+    let (body, a) = every_operator().expect("compiled");
+    let ran = operators(&body);
     let mut every = OPERATORS.map(String::from).to_vec();
     every.sort_unstable();
     assert_eq!(ran, every);
-    let slice = operators(&arena_body().expect("compiled"));
-    assert!(slice.iter().all(|name| ran.contains(name)));
-}
+    assert!(
+        operators(&arena_body().expect("compiled"))
+            .iter()
+            .all(|n| ran.contains(n))
+    );
 
-#[test]
-fn every_operators_value_stays_on_the_accepted_bits() {
-    let store = MemoryStore::default();
-    let (body, a) = every_operator().expect("compiled");
-    let core = ReferenceIntegrator::new(SECOND / 2);
-    let port = BoundaryPort::new(Vec::new()).expect("no event");
-    let session = admit_fixture(
-        &body,
-        packet(&body, a, None).expect("a packet"),
-        port,
-        &core,
-        &store,
-    )
-    .expect("admitted");
-    let Ok(session) = run_until(session, SimTime::from_ns(4 * SECOND)) else {
-        panic!("the bench faulted");
-    };
-    let record = session.record();
-    let view = record.accepted();
+    let (store, core) = (MemoryStore::default(), ReferenceIntegrator::new(SECOND / 2));
+    let port = BoundaryPort::new(Vec::new()).expect("empty");
+    let sess = admit_fixture(&body, packet(&body, a, None).expect("pkt"), port, &core, &store).expect("adm");
+    let sess = run_until(sess, SimTime::from_ns(4 * SECOND)).unwrap_or_else(|e| panic!("{:?}", e.fault()));
+    let rec = sess.record();
+    let view = rec.accepted();
     let mut trace = String::new();
-    writeln!(trace, "identity {}", hex(record.identity().digest())).expect("a string takes it");
-    let (revision, time) = (record.revision(), view.time().nanoseconds());
+    writeln!(trace, "identity {}", hex(rec.identity().digest())).unwrap();
     writeln!(
         trace,
-        "revision {revision} at {time} ns, seal {}",
-        hex(record.seal().digest())
+        "revision {} at {} ns, seal {}",
+        rec.revision(),
+        view.time().nanoseconds(),
+        hex(rec.seal().digest())
     )
-    .expect("a string takes it");
+    .unwrap();
     for row in body.rows() {
-        let [high, low] = view.value(row.id()).bits();
-        writeln!(trace, "{high:016x} {low:016x}  {:?}", row.kind()).expect("a string takes it");
+        let [hi, lo] = view.value(row.id()).bits();
+        writeln!(trace, "{hi:016x} {lo:016x}  {:?}", row.kind()).unwrap();
     }
     expect![[r#"
         identity 064be8bb1ee0d7f65008786c21903b8c3b1e2b01c696188ef193f2edf2a30ea9
@@ -316,24 +298,23 @@ fn every_operators_value_stays_on_the_accepted_bits() {
 #[test]
 fn every_operators_slope_stays_on_the_bits_of_a_rings_matrix() {
     let (body, a) = every_operator().expect("compiled");
-    let two = Cycle::new(
-        NonZeroU64::new(SECOND).expect("not zero"),
-        NonZeroU32::new(2).expect("not zero"),
-    );
-    let parameters = body.bind(packet(&body, a, Some(two.expect("a cycle"))).expect("a packet"));
-    let port = BoundaryPort::new(Vec::new()).expect("no event");
-    let request = InitializationRequest::at(SimTime::from_ns(0));
+    let two = Cycle::new(NonZeroU64::new(SECOND).unwrap(), NonZeroU32::new(2).unwrap()).unwrap();
+    let params = body.bind(packet(&body, a, Some(two)).unwrap()).unwrap();
     let ring = body
-        .initialization(parameters.expect("bound"), port, request)
-        .expect("a ring");
-    let matrix = ring.linearize(&ring.workspace()).expect("a matrix");
-    let slopes = matrix.view().values();
-    let bits: Vec<u8> = slopes
-        .iter()
-        .flat_map(|slope| slope.to_bits().to_be_bytes())
-        .collect();
-    let digest = hex(Digest::of_canonical(&bits));
-    let trace = format!("ring slopes {digest} over {} entries", slopes.len());
+        .initialization(
+            params,
+            BoundaryPort::new(Vec::new()).unwrap(),
+            InitializationRequest::at(SimTime::from_ns(0)),
+        )
+        .unwrap();
+    let mat = ring.linearize(&ring.workspace()).unwrap();
+    let slopes = mat.view().values();
+    let bits: Vec<u8> = slopes.iter().flat_map(|s| s.to_bits().to_be_bytes()).collect();
+    let trace = format!(
+        "ring slopes {} over {} entries",
+        hex(Digest::of_canonical(&bits)),
+        slopes.len()
+    );
     expect!["ring slopes 5b78cfd2b0b2ea74f913be71dda11e789c55534adeaac6e928748c8ea7392fe5 over 252 entries"]
         .assert_eq(&trace);
 }

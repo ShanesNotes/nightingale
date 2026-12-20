@@ -5,11 +5,10 @@ use ng_solver::Core;
 use ng_validate::*;
 
 const SECOND: u64 = 1_000_000_000;
-const MILLISECOND: u64 = 1_000_000;
-const SLICES_LONGEST_STEP: u64 = 10 * MILLISECOND;
-const PAST_THE_SLICES_LONGEST_STEP: u64 = 500 * MILLISECOND;
-const UNDER_THE_SLICES_LONGEST_STEP: u64 = SLICES_LONGEST_STEP / 2;
-const A_DAY_EARLY: u64 = 86_400 * SECOND;
+const MS: u64 = 1_000_000;
+const PAST_STEP: u64 = 500 * MS;
+const UNDER_STEP: u64 = 5 * MS;
+const DAY: u64 = 86_400 * SECOND;
 
 const GATES: [ReplayGate; 7] = [
     ReplayGate::Pace,
@@ -24,7 +23,7 @@ const GATES: [ReplayGate; 7] = [
 struct Ticks(Cell<u64>);
 impl WallClock for Ticks {
     fn elapsed_ns(&self) -> Option<u64> {
-        self.0.set(self.0.get() + 90 * MILLISECOND);
+        self.0.set(self.0.get() + 90 * MS);
         Some(self.0.get())
     }
     fn source(&self) -> ClockSource {
@@ -42,254 +41,237 @@ impl WallClock for Stopped {
     }
 }
 
-fn reference(interval_ns: u64) -> ReferenceIntegrator {
+struct OnlyDeclares(DeclaredResolution);
+impl CoupledSolver for OnlyDeclares {
+    fn resolution(&self) -> DeclaredResolution {
+        self.0.clone()
+    }
+    fn next_step(&self, _: AcceptedStateView<'_>) -> u64 {
+        panic!("off protocol")
+    }
+    fn solve(&self, _: &CoupledProblem<'_>, _: &StepTicket) -> Result<StepProposal, TrialFailure> {
+        panic!("off protocol")
+    }
+}
+
+fn reference(dt: u64) -> ReferenceIntegrator {
     let pick = ArenaProtocol::pick();
-    ReferenceIntegrator::new(interval_ns)
+    ReferenceIntegrator::new(dt)
         .with_scales(pick.scales)
         .with_floor(pick.minimum_interval_ns)
 }
 
 fn short() -> ArenaProtocol {
-    let window = NonZeroU64::new(SECOND).expect("a second");
+    let win = NonZeroU64::new(SECOND).unwrap();
     ArenaProtocol {
-        windows: SlidingWindows::new(window, 2 * SECOND).expect("two seconds cover one"),
+        windows: SlidingWindows::new(win, 2 * SECOND).unwrap(),
         repeats: NonZeroU32::MIN,
         ..ArenaProtocol::pick()
     }
 }
 
-fn holds_every_part_apart_and_of_one_run(score: &ArenaScore) {
-    let protocol = score.protocol();
-    let evidence = score.evidence().expect("the timed run");
-    let throughput = evidence.throughput();
-    assert_eq!(throughput.clock(), ClockSource::Scripted);
-    assert_eq!(throughput.runs_wall_ns().len(), 1);
-    assert!(throughput.simulated_ns() >= protocol.windows.coverage_ns());
-    assert!(throughput.accepted_steps() > 0 && throughput.waveform_samples() > 0);
-    assert_eq!(evidence.health().floor_faults(), 0);
-    assert_ne!(score.second_policy().digest(), evidence.resolution().digest());
+fn check_score(score: &ArenaScore) {
+    let (proto, ev) = (score.protocol(), score.evidence().expect("timed"));
+    let tp = ev.throughput();
+    assert_eq!(
+        (tp.clock(), tp.runs_wall_ns().len(), ev.health().floor_faults()),
+        (ClockSource::Scripted, 1, 0)
+    );
+    assert!(
+        tp.simulated_ns() >= proto.windows.coverage_ns()
+            && tp.accepted_steps() > 0
+            && tp.waveform_samples() > 0
+    );
+    assert_ne!(score.second_policy().digest(), ev.resolution().digest());
 
-    let certificate = score.certificate().expect("the slice closes and holds");
-    assert_eq!(certificate.seal(), evidence.seal());
-    assert_eq!(certificate.windows(), protocol.windows);
-    assert_eq!(certificate.span().start(), anchor_moment());
-    assert!(!certificate.results().is_empty());
+    let cert = score.certificate().expect("closes");
+    assert_eq!(
+        (cert.seal(), cert.windows(), cert.span().start()),
+        (ev.seal(), proto.windows, anchor_moment())
+    );
+    assert!(!cert.results().is_empty());
 
-    let accuracy = score.accuracy().expect("within the arena's policy");
-    assert_eq!(accuracy.resolution(), evidence.resolution().digest());
-    assert_eq!((accuracy.worst().len(), accuracy.windows().len()), (7, 1));
+    let acc = score.accuracy().expect("acc");
+    assert_eq!(
+        (acc.resolution(), acc.worst().len(), acc.windows().len()),
+        (ev.resolution().digest(), 7, 1)
+    );
 
-    let replay = score.replay().expect("every replay gate");
-    assert_eq!(replay.run(), evidence.run());
+    let rep = score.replay().expect("replay");
+    assert_eq!(rep.run(), ev.run());
     let fence = anchor_moment().nanoseconds() + SECOND;
     for gate in GATES {
-        let of = replay.of(gate);
-        assert_eq!(of.run(), evidence.run(), "{gate:?}");
-        let [stir] = of.fired() else {
-            panic!("{gate:?} fired {:?}", of.fired());
-        };
-        assert!(stir.at().nanoseconds() < fence, "{gate:?}");
+        let of = rep.of(gate);
+        assert_eq!(of.run(), ev.run());
+        let [stir] = of.fired() else { panic!("{gate:?}") };
+        assert!(stir.at().nanoseconds() < fence);
     }
-    assert_eq!(replay.of(ReplayGate::Pace).clock(), Some(ClockSource::Scripted));
-    assert_eq!(replay.of(ReplayGate::StepPolicy).tolerance_ns(), Some(100_000));
+    assert_eq!(
+        (
+            rep.of(ReplayGate::Pace).clock(),
+            rep.of(ReplayGate::StepPolicy).tolerance_ns()
+        ),
+        (Some(ClockSource::Scripted), Some(100_000))
+    );
 
-    let day = score.day().expect("the day checks ran");
-    assert_eq!((day.run(), day.seal()), (evidence.run(), evidence.seal().base));
+    let day = score.day().expect("day");
+    assert_eq!((day.run(), day.seal()), (ev.run(), ev.seal().base));
     let mut rows: Vec<u8> = day.checks().iter().map(DayCheck::row).collect();
     rows.dedup();
     assert_eq!(rows, (1..=17).collect::<Vec<u8>>());
-    let scored = |check: &DayCheck| !matches!(check.verdict(), Verdict::NotAvailableYet(_));
     assert!(
-        !day.checks().iter().any(scored),
-        "two seconds from 06:55 reach no event\n{day}"
+        !day.checks()
+            .iter()
+            .any(|c| !matches!(c.verdict(), Verdict::NotAvailableYet(_)))
     );
 }
 
 #[test]
-fn one_arena_scores_the_reference_and_ng_solver_with_one_call_each() {
-    let arena = Arena::new(short()).expect("the arena builds");
+fn arena_scoring_protocols_and_off_protocol_refusals() {
+    let arena = Arena::new(short()).expect("arena");
     assert_eq!(arena.protocol(), short());
-    let clock = |started| Ticks(Cell::new(started));
     let stores = [MemoryStore::default(), MemoryStore::default()];
-    let scores = [
-        arena.score(
-            || reference(PAST_THE_SLICES_LONGEST_STEP),
-            || reference(UNDER_THE_SLICES_LONGEST_STEP),
-            &clock(0),
+    let s0 = arena
+        .score(
+            || reference(PAST_STEP),
+            || reference(UNDER_STEP),
+            &Ticks(Cell::new(0)),
             &stores[0],
-        ),
-        arena.score(
-            || Core::new(PAST_THE_SLICES_LONGEST_STEP),
-            || Core::new(UNDER_THE_SLICES_LONGEST_STEP),
-            &clock(A_DAY_EARLY),
+        )
+        .unwrap();
+    let s1 = arena
+        .score(
+            || Core::new(PAST_STEP),
+            || Core::new(UNDER_STEP),
+            &Ticks(Cell::new(DAY)),
             &stores[1],
-        ),
-    ]
-    .map(|score| score.expect("both cores declare the protocol's scales and interval"));
-    scores.iter().for_each(holds_every_part_apart_and_of_one_run);
-    let [first, second] = scores
-        .each_ref()
-        .map(|score| score.evidence().map(RunEvidence::run).ok());
-    assert_ne!(first, second, "two cores are two runs");
+        )
+        .unwrap();
+    check_score(&s0);
+    check_score(&s1);
+    assert_ne!(
+        s0.evidence().map(RunEvidence::run).ok(),
+        s1.evidence().map(RunEvidence::run).ok()
+    );
 
-    let scale = |value| Measure::<Dimensionless>::new(value).expect("finite");
-    let looser = ErrorScales::uniform(scale(1.0), scale(1e-3)).expect("positive");
-    let coarser = NonZeroU64::new(MILLISECOND).expect("a floor");
-    let refused = [
+    let sc = |v| Measure::<Dimensionless>::new(v).unwrap();
+    let (looser, coarser) = (
+        ErrorScales::uniform(sc(1.0), sc(1e-3)).unwrap(),
+        NonZeroU64::new(MS).unwrap(),
+    );
+    for bad in [
         arena.score(
-            || reference(PAST_THE_SLICES_LONGEST_STEP).with_scales(looser),
-            || reference(UNDER_THE_SLICES_LONGEST_STEP),
+            || reference(PAST_STEP).with_scales(looser),
+            || reference(UNDER_STEP),
             &Ticks(Cell::new(0)),
             &MemoryStore::default(),
         ),
         arena.score(
-            || reference(PAST_THE_SLICES_LONGEST_STEP),
-            || reference(UNDER_THE_SLICES_LONGEST_STEP).with_floor(coarser),
+            || reference(PAST_STEP),
+            || reference(UNDER_STEP).with_floor(coarser),
             &Ticks(Cell::new(0)),
             &MemoryStore::default(),
         ),
-    ];
-    for score in refused {
-        assert!(
-            matches!(score, Err(ArenaFailure::OffProtocol(_))),
-            "refused whole"
-        );
+    ] {
+        assert!(matches!(bad, Err(ArenaFailure::OffProtocol(_))));
+    }
+
+    let (pick, mile) = (ArenaProtocol::pick(), ArenaProtocol::milestone());
+    let shape = |p: ArenaProtocol| {
+        (
+            p.windows.window_ns().get(),
+            p.windows.coverage_ns(),
+            p.repeats.get(),
+        )
+    };
+    assert_eq!((shape(pick), shape(mile)), ((DAY, DAY, 2), (DAY, 2 * DAY, 2)));
+    assert_eq!(
+        (pick.scales, pick.minimum_interval_ns.get()),
+        (ErrorScales::uniform(sc(0.1), sc(1e-3)).unwrap(), 100_000)
+    );
+    assert_eq!(
+        ArenaProtocol {
+            windows: pick.windows,
+            ..mile
+        },
+        pick
+    );
+
+    let decl = |c: ReferenceIntegrator| move || OnlyDeclares(c.resolution().clone());
+    let on = || reference(PAST_STEP);
+    for proto in [pick, mile] {
+        let a = Arena::new(proto).unwrap();
+        for bad in [
+            a.score(
+                decl(on().with_scales(looser)),
+                decl(on()),
+                &Ticks(Cell::new(0)),
+                &MemoryStore::default(),
+            ),
+            a.score(
+                decl(on()),
+                decl(on().with_floor(coarser)),
+                &Ticks(Cell::new(0)),
+                &MemoryStore::default(),
+            ),
+        ] {
+            assert!(matches!(bad, Err(ArenaFailure::OffProtocol(_))));
+        }
     }
 }
 
 #[test]
 fn past_the_sit_up_the_day_checks_end_on_the_timed_runs_seal() {
     let span = 311 * SECOND;
-    let window = NonZeroU64::new(span / 2).expect("half the span");
-    let protocol = ArenaProtocol {
-        windows: SlidingWindows::new(window, span).expect("the span covers two windows"),
+    let wins = SlidingWindows::new(NonZeroU64::new(span / 2).unwrap(), span).unwrap();
+    let arena = Arena::new(ArenaProtocol {
+        windows: wins,
         repeats: NonZeroU32::MIN,
         ..ArenaProtocol::pick()
-    };
-    let arena = Arena::new(protocol).expect("the arena builds");
-    let score = arena.score(
-        || Core::new(PAST_THE_SLICES_LONGEST_STEP),
-        || Core::new(UNDER_THE_SLICES_LONGEST_STEP),
-        &Ticks(Cell::new(0)),
-        &MemoryStore::default(),
-    );
-    let score = score.expect("the core declares the protocol's scales and interval");
-    let day = score.day().expect("the fed run ended on the timed run's seal");
+    })
+    .unwrap();
+    let score = arena
+        .score(
+            || Core::new(PAST_STEP),
+            || Core::new(UNDER_STEP),
+            &Ticks(Cell::new(0)),
+            &MemoryStore::default(),
+        )
+        .unwrap();
     let seven = SimTime::from_ns(anchor_moment().nanoseconds() + 300 * SECOND);
-    let sat_up = |check: &&DayCheck| check.row() == 1;
-    let at_seven = day
-        .checks()
-        .iter()
-        .filter(sat_up)
-        .all(|check| check.at() == Some(seven));
-    assert!(at_seven, "{day}");
-    score.replay().expect("every replay gate");
-    score.accuracy().expect("within the arena's policy");
+    assert!(
+        score
+            .day()
+            .unwrap()
+            .checks()
+            .iter()
+            .filter(|c| c.row() == 1)
+            .all(|c| c.at() == Some(seven))
+    );
+    score.replay().unwrap();
+    score.accuracy().unwrap();
 }
 
 #[test]
 fn a_clock_with_no_reading_leaves_the_day_checks_and_accuracy_standing() {
-    let arena = Arena::new(short()).expect("the arena builds");
-    let score = arena.score(
-        || reference(PAST_THE_SLICES_LONGEST_STEP),
-        || reference(UNDER_THE_SLICES_LONGEST_STEP),
-        &Stopped,
-        &MemoryStore::default(),
-    );
-    let score = score.expect("the core declares the protocol's scales and interval");
+    let arena = Arena::new(short()).unwrap();
+    let score = arena
+        .score(
+            || reference(PAST_STEP),
+            || reference(UNDER_STEP),
+            &Stopped,
+            &MemoryStore::default(),
+        )
+        .unwrap();
     assert!(matches!(score.evidence(), Err(ArenaFailure::MissingThroughput)));
-    let certificate = score.certificate();
-    let part = ScorePart::Certificate;
-    assert!(matches!(certificate, Err(ArenaFailure::MissingEvidence { part: missing }) if *missing == part));
-    let replay = score.replay();
-    let gate = ReplayGate::Pace;
-    let pace = ReplayFailure::MissingEvidence { gate };
-    assert!(matches!(replay, Err(ArenaFailure::Replay(failure)) if *failure == pace));
-    let day = score
-        .day()
-        .expect("the day checks need neither the clock nor the store");
-    let mut rows: Vec<u8> = day.checks().iter().map(DayCheck::row).collect();
+    assert!(
+        matches!(score.certificate(), Err(ArenaFailure::MissingEvidence { part }) if *part == ScorePart::Certificate)
+    );
+    assert!(
+        matches!(score.replay(), Err(ArenaFailure::Replay(f)) if *f == ReplayFailure::MissingEvidence { gate: ReplayGate::Pace })
+    );
+    let mut rows: Vec<u8> = score.day().unwrap().checks().iter().map(DayCheck::row).collect();
     rows.dedup();
     assert_eq!(rows, (1..=17).collect::<Vec<u8>>());
-    score.accuracy().expect("within the arena's policy");
-}
-
-const DAY: u64 = 24 * 3_600 * SECOND;
-
-#[test]
-fn the_pick_protocol_is_one_24_hour_window_timed_twice_and_the_milestone_every_one_over_48_hours() {
-    let (pick, milestone) = (ArenaProtocol::pick(), ArenaProtocol::milestone());
-    let shape = |protocol: ArenaProtocol| {
-        let windows = protocol.windows;
-        (
-            windows.window_ns().get(),
-            windows.coverage_ns(),
-            protocol.repeats.get(),
-        )
-    };
-    assert_eq!(shape(pick), (DAY, DAY, 2));
-    assert_eq!(shape(milestone), (DAY, 2 * DAY, 2));
-    let scale = |value| Measure::<Dimensionless>::new(value).expect("finite");
-    let model_defaults = ErrorScales::uniform(scale(0.1), scale(1e-3)).expect("positive");
-    assert_eq!(
-        (pick.scales, pick.minimum_interval_ns.get()),
-        (model_defaults, 100_000)
-    );
-    assert_eq!(
-        ArenaProtocol {
-            windows: pick.windows,
-            ..milestone
-        },
-        pick,
-        "the two differ only in what they cover"
-    );
-}
-
-struct OnlyDeclares(DeclaredResolution);
-impl CoupledSolver for OnlyDeclares {
-    fn resolution(&self) -> DeclaredResolution {
-        self.0.clone()
-    }
-    fn next_step(&self, _accepted: AcceptedStateView<'_>) -> u64 {
-        panic!("a core off the protocol never steps")
-    }
-    fn solve(
-        &self,
-        _problem: &CoupledProblem<'_>,
-        _ticket: &StepTicket,
-    ) -> Result<StepProposal, TrialFailure> {
-        panic!("a core off the protocol never steps")
-    }
-}
-
-#[test]
-fn a_core_off_either_protocol_is_refused_whole_before_it_steps() {
-    let scale = |value| Measure::<Dimensionless>::new(value).expect("finite");
-    let looser = ErrorScales::uniform(scale(1.0), scale(1e-3)).expect("positive");
-    let coarser = NonZeroU64::new(MILLISECOND).expect("a floor");
-    let declared = |core: ReferenceIntegrator| move || OnlyDeclares(core.resolution().clone());
-    let on = || reference(PAST_THE_SLICES_LONGEST_STEP);
-    for protocol in [ArenaProtocol::pick(), ArenaProtocol::milestone()] {
-        let arena = Arena::new(protocol).expect("the arena builds");
-        let refused = [
-            arena.score(
-                declared(on().with_scales(looser)),
-                declared(on()),
-                &Ticks(Cell::new(0)),
-                &MemoryStore::default(),
-            ),
-            arena.score(
-                declared(on()),
-                declared(on().with_floor(coarser)),
-                &Ticks(Cell::new(0)),
-                &MemoryStore::default(),
-            ),
-        ];
-        for score in refused {
-            assert!(
-                matches!(score, Err(ArenaFailure::OffProtocol(_))),
-                "refused whole under {protocol:?}"
-            );
-        }
-    }
+    score.accuracy().unwrap();
 }

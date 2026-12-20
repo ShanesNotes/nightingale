@@ -3,25 +3,35 @@ use ng_validate::*;
 
 const WATER: f64 = 100.0;
 const PRESSURES: (f64, f64) = (100.0, 10.0);
+const BEDS: [&str; 11] = [
+    "pulmonary bed",
+    "gut bed",
+    "muscle bed",
+    "glomerular bed",
+    "peritubular bed",
+    "brain bed",
+    "coronary bed",
+    "liver bed",
+    "fat bed",
+    "skin bed",
+    "bone bed",
+];
 
 fn site<C: SiteClass>(key: &'static str) -> SiteId {
-    let origin = || Measure::new(0.0).expect("finite");
+    let z = || Measure::new(0.0).unwrap();
     AnatomyBuilder::new()
-        .site::<C>(key, Position::new(origin(), origin(), origin()))
+        .site::<C>(key, Position::new(z(), z(), z()))
         .id()
 }
-
 fn algebraic(owner: &'static str, local: &'static str, at: Context) -> RowKind {
     RowKind::Algebraic(Slot {
         law: LawName { owner, local },
         at,
     })
 }
-
 fn viscosity() -> RowKind {
     algebraic("HC", "viscosity", Context::Body)
 }
-
 fn veins(species: Species) -> RowKind {
     RowKind::Amount {
         site: site::<VesselSegment>("central veins"),
@@ -29,13 +39,36 @@ fn veins(species: Species) -> RowKind {
         space: Space::Lumen,
     }
 }
-
+fn debt(bed: SiteId) -> RowKind {
+    algebraic("MT", "oxygen_debt_per_bed", Context::Site(bed))
+}
+fn circulation(from: SiteId, to: SiteId) -> RowKind {
+    algebraic("CV", "circulation", Context::Edge { from, to })
+}
+fn cells(bed: &'static str, species: Species) -> RowKind {
+    RowKind::Amount {
+        site: site::<CapillaryBed>(bed),
+        species,
+        space: Space::Cells,
+    }
+}
+fn memory(local: &'static str) -> RowKind {
+    RowKind::Memory(Slot {
+        law: LawName { owner: "CV", local },
+        at: Context::Body,
+    })
+}
+fn thermal(bed: &'static str) -> RowKind {
+    RowKind::Amount {
+        site: site::<CapillaryBed>(bed),
+        species: Species::Energy,
+        space: Space::Thermal,
+    }
+}
 fn index(body: &CompiledBody, kind: RowKind) -> usize {
-    (body.rows().iter().position(|row| row.kind() == kind)).unwrap_or_else(|| panic!("no row {kind:?}"))
+    body.rows().iter().position(|r| r.kind() == kind).unwrap()
 }
 
-/// Each row's residual at every stage, with each named row's unknown set at every stage first. A stage's row is its
-/// value less its law.
 fn staged(body: &CompiledBody, each: &[Vec<(usize, f64)>]) -> Result<Vec<Vec<f64>>, InitializationFailure> {
     staged_on(body, body_packet(body)?, each)
 }
@@ -45,9 +78,12 @@ fn staged_on(
     packet: ParameterPacket<SyntheticFixture>,
     each: &[Vec<(usize, f64)>],
 ) -> Result<Vec<Vec<f64>>, InitializationFailure> {
-    let first = |workspace: &AdmissionWorkspace| vec![workspace.legs_of(0)[0]];
-    let staged = staged_in(body, packet, each, first, |_, _| Ok(()))?;
-    Ok(staged.into_iter().flatten().collect())
+    Ok(
+        staged_in(body, packet, each, |ws| vec![ws.legs_of(0)[0]], |_, _| Ok(()))?
+            .into_iter()
+            .flatten()
+            .collect(),
+    )
 }
 
 fn staged_in(
@@ -55,73 +91,125 @@ fn staged_in(
     packet: ParameterPacket<SyntheticFixture>,
     each: &[Vec<(usize, f64)>],
     legs: impl Fn(&AdmissionWorkspace) -> Vec<LegHandle>,
-    prepare: impl FnOnce(&InitializationSystem<'_>, &mut AdmissionWorkspace) -> Result<(), InitializationFailure>,
+    prep: impl FnOnce(&InitializationSystem<'_>, &mut AdmissionWorkspace) -> Result<(), InitializationFailure>,
 ) -> Result<Vec<Vec<Vec<f64>>>, InitializationFailure> {
     let lens = body_lens(body)?;
-    let parameters = body.bind(packet)?;
     let port = BoundaryPort::new(WholeBody::anchored(anchor_moment()))?;
-    let request = InitializationRequest::at(anchor_moment()).reading(&lens);
-    let system = body.initialization(parameters, port, request)?;
-    let mut workspace = system.workspace();
-    prepare(&system, &mut workspace)?;
-    let stages = workspace.fitted_slots().start;
-    let rows = body.rows().len();
-    let mut residuals = Vec::with_capacity(each.len());
-    for values in each {
-        for &(row, value) in values {
-            for slot in (0..stages).filter(|slot| slot % rows == row) {
-                workspace.unknowns_mut()[slot] = value;
+    let sys = body.initialization(
+        body.bind(packet)?,
+        port,
+        InitializationRequest::at(anchor_moment()).reading(&lens),
+    )?;
+    let mut ws = sys.workspace();
+    prep(&sys, &mut ws)?;
+    let (stages, rows) = (ws.fitted_slots().start, body.rows().len());
+    let mut out = Vec::with_capacity(each.len());
+    for vals in each {
+        for &(row, val) in vals {
+            for sl in (0..stages).filter(|sl| sl % rows == row) {
+                ws.unknowns_mut()[sl] = val;
             }
         }
-        let at_each = (legs(&workspace).into_iter())
-            .map(|leg| system.stage_residuals(&workspace, leg))
-            .collect::<Result<Vec<_>, _>>()?;
-        residuals.push(at_each);
+        out.push(
+            legs(&ws)
+                .into_iter()
+                .map(|leg| sys.stage_residuals(&ws, leg))
+                .collect::<Result<Vec<_>, _>>()?,
+        );
     }
-    Ok(residuals)
+    Ok(out)
 }
 
-/// The packet's row at an exponent of -1, so `(1 - h)^C - 1` is `h / (1 - h)`: 1.5 at the reference hematocrit 0.6,
-/// so a row that read `H_ref` for `1 - H_ref` would take 2/3 there. Plasma 2, red cells' own hemoglobin 5, 4 at the
-/// reference and a wall factor of 1.25.
-fn closed_form(hematocrit: f64) -> f64 {
-    let odds = |share: f64| share / (1.0 - share);
-    let fraction = odds(hematocrit) / odds(0.6);
-    2.0 * 1.25 * (1.0 + (4.0 - 1.0) * fraction * 1.25)
+fn closed_form(h: f64) -> f64 {
+    let odds = |s: f64| s / (1.0 - s);
+    2.0 * 1.25 * (1.0 + 3.0 * (odds(h) / odds(0.6)) * 1.25)
 }
 
-/// At an exponent of 1 the row is linear in the hematocrit: `(1 - h)^1 - 1` is `-h`, so the fraction is `h / 0.6`.
+fn cv_pressures(body: &CompiledBody) -> Vec<(usize, f64)> {
+    body.rows()
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| matches!(r.kind(), RowKind::Algebraic(s) if s.law.owner == "CV" && s.law.local.contains("pressure")))
+        .map(|(i, _)| i)
+        .enumerate()
+        .map(|(n, at)| (at, 10.0 + 7.0 * n as f64))
+        .collect()
+}
+
+fn saturated(body: &CompiledBody) -> Vec<(usize, f64)> {
+    BEDS.iter()
+        .map(|b| (index(body, cells(b, Species::Water)), 1_000.0))
+        .chain(
+            BEDS.iter()
+                .map(|b| (index(body, cells(b, Species::Oxygen)), 10_000.0)),
+        )
+        .collect()
+}
+
 #[test]
-fn viscosity_at_a_positive_exponent_follows_the_row() -> Result<(), InitializationFailure> {
+fn viscosity_exponents_whole_body_scope_and_all_circulation_edges() -> Result<(), InitializationFailure> {
     let body = whole_body()?;
-    let (hemoglobin, water, field) = (
+    let reads = |b: &CompiledBody| {
+        let key = ParameterKey::new("cv.reference-viscosity-reciprocal");
+        (
+            b.parameters().iter().any(|s| s.key() == key),
+            b.rows().iter().any(|r| r.kind() == viscosity()),
+        )
+    };
+    assert_eq!(
+        (reads(&body), reads(&arena_body()?)),
+        ((true, true), (false, false))
+    );
+
+    let (hb, w, fld) = (
         index(&body, veins(Species::Hemoglobin)),
         index(&body, veins(Species::Water)),
         index(&body, viscosity()),
     );
-    let packet = body_packet_at_viscosity_exponent(&body, Measure::new(1.0)?)?;
-    let cases = [(0.4, 8.75), (0.2, 5.625)];
-    let each: Vec<_> = (cases.iter())
-        .map(|(hematocrit, _)| {
-            vec![
-                (water, WATER),
-                (hemoglobin, 5.0 * hematocrit * WATER),
-                (field, 1.0),
-            ]
-        })
+    let h_trials = |hs: &[f64]| -> Vec<Vec<(usize, f64)>> {
+        hs.iter()
+            .map(|h| vec![(w, WATER), (hb, 5.0 * h * WATER), (fld, 1.0)])
+            .collect()
+    };
+    let pkt1 = body_packet_at_viscosity_exponent(&body, Measure::new(1.0)?)?;
+    for ((_, want), res) in
+        [(0.4, 8.75), (0.2, 5.625)]
+            .iter()
+            .zip(staged_on(&body, pkt1, &h_trials(&[0.4, 0.2]))?)
+    {
+        assert!((1.0 - res[fld] - want).abs() <= 1e-12 * want);
+    }
+    for (h, res) in [0.4, 0.2].iter().zip(staged(&body, &h_trials(&[0.4, 0.2]))?) {
+        let want = closed_form(*h);
+        assert!((1.0 - res[fld] - want).abs() <= 1e-12 * want);
+    }
+
+    let circ: Vec<usize> = body
+        .rows()
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| matches!(r.kind(), RowKind::Algebraic(s) if s.law.owner == "CV" && s.law.local == "circulation"))
+        .map(|(i, _)| i)
         .collect();
-    for ((hematocrit, closed), residuals) in cases.iter().zip(staged_on(&body, packet, &each)?) {
-        let law = 1.0 - residuals[field];
-        assert!(
-            (law - closed).abs() <= 1e-12 * closed,
-            "at a hematocrit of {hematocrit}: {law} against {closed}"
-        );
+    let mut start = cv_pressures(&body);
+    start.extend(circ.iter().map(|&at| (at, 0.0)));
+    let each: Vec<_> = [1.0, 2.0]
+        .iter()
+        .map(|mu| start.iter().copied().chain([(fld, *mu)]).collect())
+        .collect();
+    let st = staged(&body, &each)?;
+    let moved: Vec<usize> = (0..body.rows().len()).filter(|&i| st[0][i] != st[1][i]).collect();
+    let mut read = circ.clone();
+    read.push(fld);
+    read.sort_unstable();
+    assert_eq!((circ.len(), moved), (22, read));
+    for at in circ {
+        let (once, twice) = (-st[0][at], -st[1][at]);
+        assert!(once != 0.0 && (twice - once / 2.0).abs() <= 1e-12 * once.abs());
     }
     Ok(())
 }
 
-/// Ticket 100: the pulmonary and coronary beds' lymph thresholds are stated over the pleural pressure at rest, which
-/// no packet value sets, so the packet's own design must rest there: its pleural row closes at it.
 #[test]
 fn the_chest_rests_at_the_pressure_its_beds_lymph_thresholds_are_stated_over()
 -> Result<(), InitializationFailure> {
@@ -135,195 +223,74 @@ fn the_chest_rests_at_the_pressure_its_beds_lymph_thresholds_are_stated_over()
             Context::Site(site::<EnclosedSpace>("pleural space")),
         ),
     );
-    let off = staged(&body, &[vec![(pleura, rest)]])?[0][pleura];
-    assert!(
-        off.abs() < 1e-12,
-        "the pleural row is off by {off} at {rest}, the pressure the chest beds' lymph thresholds are stated over"
-    );
+    assert!(staged(&body, &[vec![(pleura, rest)]])?[0][pleura].abs() < 1e-12);
     Ok(())
 }
 
-#[test]
-fn viscosity_at_two_hematocrits_follows_the_row() -> Result<(), InitializationFailure> {
-    let body = whole_body()?;
-    let (hemoglobin, water, field) = (
-        index(&body, veins(Species::Hemoglobin)),
-        index(&body, veins(Species::Water)),
-        index(&body, viscosity()),
-    );
-    let hematocrits = [0.4, 0.2];
-    let each: Vec<_> = (hematocrits.iter())
-        .map(|hematocrit| {
-            vec![
-                (water, WATER),
-                (hemoglobin, 5.0 * hematocrit * WATER),
-                (field, 1.0),
-            ]
-        })
-        .collect();
-    for (hematocrit, residuals) in hematocrits.iter().zip(staged(&body, &each)?) {
-        let (law, closed) = (1.0 - residuals[field], closed_form(*hematocrit));
-        assert!(
-            (law - closed).abs() <= 1e-12 * closed,
-            "at a hematocrit of {hematocrit}: {law} against {closed}"
-        );
-    }
-    Ok(())
-}
-
-/// The coronary bed's edges have no tone, no feedback share and no fall, so the drive is the pressure difference and
-/// the resistance only the packet's and viscosity's ratio.
 #[test]
 fn a_plain_edges_flow_falls_as_viscosity_over_its_reference_rises() -> Result<(), InitializationFailure> {
     let body = whole_body()?;
-    let (arteries, coronary) = (
+    let (art, cor) = (
         site::<VesselSegment>("systemic arteries"),
         site::<CapillaryBed>("coronary bed"),
     );
-    let pressure = |at| index(&body, algebraic("CV", "blood pressure", Context::Site(at)));
-    let flow = index(
-        &body,
-        algebraic(
-            "CV",
-            "circulation",
-            Context::Edge {
-                from: arteries,
-                to: coronary,
-            },
-        ),
-    );
-    let field = index(&body, viscosity());
-    let viscosities = [1.0, 2.0, 0.5];
-    let each: Vec<_> = (viscosities.iter())
+    let pr = |at| index(&body, algebraic("CV", "blood pressure", Context::Site(at)));
+    let (flow, fld) = (index(&body, circulation(art, cor)), index(&body, viscosity()));
+    let mus = [1.0, 2.0, 0.5];
+    let each: Vec<_> = mus
+        .iter()
         .map(|mu| {
             vec![
-                (pressure(arteries), PRESSURES.0),
-                (pressure(coronary), PRESSURES.1),
+                (pr(art), PRESSURES.0),
+                (pr(cor), PRESSURES.1),
                 (flow, 0.0),
-                (field, *mu),
+                (fld, *mu),
             ]
         })
         .collect();
-    let laws: Vec<f64> = staged(&body, &each)?
-        .iter()
-        .map(|residuals| -residuals[flow])
-        .collect();
-    assert!(laws[0] > 0.0, "{laws:?}");
-    for (mu, law) in viscosities.iter().zip(&laws) {
-        let closed = laws[0] / mu;
-        assert!(
-            (law - closed).abs() <= 1e-12 * closed,
-            "at viscosity {mu}: {law} against {closed}"
-        );
+    let laws: Vec<f64> = staged(&body, &each)?.iter().map(|r| -r[flow]).collect();
+    assert!(laws[0] > 0.0);
+    for (mu, law) in mus.iter().zip(&laws) {
+        let want = laws[0] / mu;
+        assert!((law - want).abs() <= 1e-12 * want);
     }
     Ok(())
-}
-
-#[test]
-fn only_the_whole_body_reads_viscosity() -> Result<(), AdmissionError> {
-    let reads = |body: &CompiledBody| {
-        let key = ParameterKey::new("cv.reference-viscosity-reciprocal");
-        let declared = body.parameters().iter().any(|slot| slot.key() == key);
-        (declared, body.rows().iter().any(|row| row.kind() == viscosity()))
-    };
-    assert_eq!(reads(&whole_body()?), (true, true));
-    assert_eq!(reads(&arena_body()?), (false, false));
-    Ok(())
-}
-
-/// Viscosity scales each of the body's 21 circulation edges by its ratio, and no other law reads it: the five valves,
-/// the liver's three sinusoids and the lymph and kidney edges keep theirs.
-#[test]
-fn viscosity_scales_every_circulation_edge_and_no_other_law() -> Result<(), InitializationFailure> {
-    let body = whole_body()?;
-    let field = index(&body, viscosity());
-    let cv = |row: &&Row, local: &dyn Fn(&str) -> bool| matches!(row.kind(), RowKind::Algebraic(slot) if slot.law.owner == "CV" && local(slot.law.local));
-    let rows: Vec<&Row> = body.rows().iter().collect();
-    let of = |local: &dyn Fn(&str) -> bool| -> Vec<usize> {
-        (0..rows.len()).filter(|&at| cv(&rows[at], local)).collect()
-    };
-    let circulation = of(&|local| local == "circulation");
-    let pressures = of(&|local| local.contains("pressure"));
-    let mut start: Vec<(usize, f64)> = (pressures.iter().enumerate())
-        .map(|(n, &at)| (at, 10.0 + 7.0 * n as f64))
-        .collect();
-    start.extend(circulation.iter().map(|&at| (at, 0.0)));
-    let each: Vec<_> = [1.0, 2.0]
-        .iter()
-        .map(|mu| start.iter().copied().chain([(field, *mu)]).collect::<Vec<_>>())
-        .collect();
-    let staged = staged(&body, &each)?;
-    let moved: Vec<usize> = (0..rows.len())
-        .filter(|&at| staged[0][at] != staged[1][at])
-        .collect();
-    let mut read = circulation.clone();
-    read.push(field);
-    read.sort_unstable();
-    assert_eq!(circulation.len(), 22);
-    assert_eq!(moved, read);
-    for at in circulation {
-        let (once, twice) = (-staged[0][at], -staged[1][at]);
-        assert!(
-            once != 0.0 && (twice - once / 2.0).abs() <= 1e-12 * once.abs(),
-            "{:?}: {once} at viscosity 1 and {twice} at 2",
-            rows[at].kind()
-        );
-    }
-    Ok(())
-}
-
-fn debt(bed: SiteId) -> RowKind {
-    algebraic("MT", "oxygen_debt_per_bed", Context::Site(bed))
-}
-
-fn circulation(from: SiteId, to: SiteId) -> RowKind {
-    algebraic("CV", "circulation", Context::Edge { from, to })
 }
 
 #[test]
 fn a_beds_inflow_resistance_falls_with_its_debt_by_its_form() -> Result<(), InitializationFailure> {
     let body = whole_body()?;
-    let (arteries, coronary, veins) = (
+    let (art, cor, vns) = (
         site::<VesselSegment>("systemic arteries"),
         site::<CapillaryBed>("coronary bed"),
         site::<VesselSegment>("central veins"),
     );
-    let pressure = |at| index(&body, algebraic("CV", "blood pressure", Context::Site(at)));
-    let (inflow, outflow) = (
-        index(&body, circulation(arteries, coronary)),
-        index(&body, circulation(coronary, veins)),
+    let pr = |at| index(&body, algebraic("CV", "blood pressure", Context::Site(at)));
+    let (inf, outf) = (
+        index(&body, circulation(art, cor)),
+        index(&body, circulation(cor, vns)),
     );
-    let (owed, field) = (index(&body, debt(coronary)), index(&body, viscosity()));
-    let (share, half) = (0.5, 8e-3);
+    let (owed, fld, share, half) = (index(&body, debt(cor)), index(&body, viscosity()), 0.5, 8e-3);
     let debts = [0.0, -1e-29, half, 3.0 * half];
-    let each: Vec<_> = (debts.iter())
+    let each: Vec<_> = debts
+        .iter()
         .map(|d| {
             vec![
-                (pressure(arteries), PRESSURES.0),
-                (pressure(coronary), 50.0),
-                (pressure(veins), PRESSURES.1),
-                (inflow, 0.0),
-                (outflow, 0.0),
-                (field, 1.0),
+                (pr(art), PRESSURES.0),
+                (pr(cor), 50.0),
+                (pr(vns), PRESSURES.1),
+                (inf, 0.0),
+                (outf, 0.0),
+                (fld, 1.0),
                 (owed, *d),
             ]
         })
         .collect();
-    let staged = staged(&body, &each)?;
-    let (into, out): (Vec<f64>, Vec<f64>) = staged.iter().map(|r| (-r[inflow], -r[outflow])).unzip();
-    assert!(into[0] > 0.0 && out[0] > 0.0, "{into:?} {out:?}");
-    assert_eq!(into[1].to_bits(), into[0].to_bits(), "a debt a hair under zero");
+    let (into, out): (Vec<f64>, Vec<f64>) = staged(&body, &each)?.iter().map(|r| (-r[inf], -r[outf])).unzip();
+    assert!(into[0] > 0.0 && out[0] > 0.0 && into[1].to_bits() == into[0].to_bits());
     for ((d, law), away) in debts.iter().zip(&into).zip(&out) {
-        let closed = into[0] * (d + half) / (d + half - share * d);
-        assert!(
-            (law - closed).abs() <= 1e-12 * closed,
-            "at a debt of {d}: {law} against {closed}"
-        );
-        assert_eq!(
-            away.to_bits(),
-            out[0].to_bits(),
-            "the edge out of the bed at a debt of {d}"
-        );
+        let want = into[0] * (d + half) / (d + half - share * d);
+        assert!((law - want).abs() <= 1e-12 * want && away.to_bits() == out[0].to_bits());
     }
     Ok(())
 }
@@ -331,45 +298,42 @@ fn a_beds_inflow_resistance_falls_with_its_debt_by_its_form() -> Result<(), Init
 #[test]
 fn the_shunt_keeps_its_fraction_when_the_pulmonary_bed_owes_oxygen() -> Result<(), InitializationFailure> {
     let body = whole_body()?;
-    let artery = site::<VesselSegment>("pulmonary artery");
-    let lung = site::<CapillaryBed>("pulmonary bed");
-    let vein = site::<VesselSegment>("pulmonary vein");
-    let pressure = |at| index(&body, algebraic("CV", "blood pressure", Context::Site(at)));
-    let inflow = index(&body, circulation(artery, lung));
-    let outflow = index(&body, circulation(lung, vein));
-    let shunt = index(&body, circulation(artery, vein));
-    let trial = |owed, bed_pressure, through, bypass| {
+    let (art, lung, vn) = (
+        site::<VesselSegment>("pulmonary artery"),
+        site::<CapillaryBed>("pulmonary bed"),
+        site::<VesselSegment>("pulmonary vein"),
+    );
+    let pr = |at| index(&body, algebraic("CV", "blood pressure", Context::Site(at)));
+    let (inf, outf, shunt) = (
+        index(&body, circulation(art, lung)),
+        index(&body, circulation(lung, vn)),
+        index(&body, circulation(art, vn)),
+    );
+    let (fld, owed_i) = (index(&body, viscosity()), index(&body, debt(lung)));
+    let trial = |owed, bp, thr, byp| {
         vec![
-            (pressure(artery), PRESSURES.0),
-            (pressure(lung), bed_pressure),
-            (pressure(vein), PRESSURES.1),
-            (inflow, through),
-            (outflow, through),
-            (shunt, bypass),
-            (index(&body, viscosity()), 1.0),
-            (index(&body, debt(lung)), owed),
+            (pr(art), PRESSURES.0),
+            (pr(lung), bp),
+            (pr(vn), PRESSURES.1),
+            (inf, thr),
+            (outf, thr),
+            (shunt, byp),
+            (fld, 1.0),
+            (owed_i, owed),
         ]
     };
-    let midpoint = (PRESSURES.0 + PRESSURES.1) / 2.0;
+    let mid = (PRESSURES.0 + PRESSURES.1) / 2.0;
     for owed in [0.0, 1e-3] {
-        let first = &staged(&body, &[trial(owed, midpoint, 0.0, 0.0)])?[0];
-        let (into, out) = (-first[inflow], -first[outflow]);
-        assert!(into > 0.0 && out > 0.0);
-        let bed_pressure = PRESSURES.1 + (PRESSURES.0 - PRESSURES.1) * into / (into + out);
-        let through = 2.0 * into * out / (into + out);
-        let expected_bypass = through * 0.02 / 0.98;
-        let rows = &staged(&body, &[trial(owed, bed_pressure, through, expected_bypass)])?[0];
-        let (into, out, bypass) = (
-            through - rows[inflow],
-            through - rows[outflow],
-            expected_bypass - rows[shunt],
-        );
-        assert!(into > 0.0 && bypass > 0.0 && (into - out).abs() <= 1e-12 * into);
-        let fraction = bypass / (bypass + into);
-        assert!(
-            (fraction - 0.02).abs() < 1e-12,
-            "shunt fraction {fraction} at debt {owed}"
-        );
+        let r0 = &staged(&body, &[trial(owed, mid, 0.0, 0.0)])?[0];
+        let (i0, o0) = (-r0[inf], -r0[outf]);
+        assert!(i0 > 0.0 && o0 > 0.0);
+        let bp = PRESSURES.1 + (PRESSURES.0 - PRESSURES.1) * i0 / (i0 + o0);
+        let thr = 2.0 * i0 * o0 / (i0 + o0);
+        let byp0 = thr * 0.02 / 0.98;
+        let r1 = &staged(&body, &[trial(owed, bp, thr, byp0)])?[0];
+        let (into, out, byp) = (thr - r1[inf], thr - r1[outf], byp0 - r1[shunt]);
+        assert!(into > 0.0 && byp > 0.0 && (into - out).abs() <= 1e-12 * into);
+        assert!((byp / (byp + into) - 0.02).abs() < 1e-12);
     }
     Ok(())
 }
@@ -380,30 +344,26 @@ fn every_beds_inflow_but_the_liver_the_peritubular_and_the_pulmonary_bed_widens_
     let body = whole_body()?;
     let rows: Vec<RowKind> = body.rows().iter().map(Row::kind).collect();
     let owed: Vec<usize> = (0..rows.len())
-        .filter(|&at| matches!(rows[at], RowKind::Algebraic(slot) if slot.law.local == "oxygen_debt_per_bed"))
+        .filter(|&i| matches!(rows[i], RowKind::Algebraic(s) if s.law.local == "oxygen_debt_per_bed"))
         .collect();
-    let field = index(&body, viscosity());
-    let pressures: Vec<usize> = (0..rows.len())
-        .filter(|&at| matches!(rows[at], RowKind::Algebraic(slot) if slot.law.owner == "CV" && slot.law.local.contains("pressure")))
-        .collect();
-    let mut start: Vec<(usize, f64)> = (pressures.iter().enumerate())
-        .map(|(n, &at)| (at, 10.0 + 7.0 * n as f64))
-        .collect();
-    start.push((field, 1.0));
+    let mut start = cv_pressures(&body);
+    start.push((index(&body, viscosity()), 1.0));
     let each: Vec<_> = [0.0, 1.0]
         .iter()
         .map(|d| {
-            (start.iter().copied())
-                .chain(owed.iter().map(|&at| (at, *d)))
-                .collect::<Vec<_>>()
+            start
+                .iter()
+                .copied()
+                .chain(owed.iter().map(|&i| (i, *d)))
+                .collect()
         })
         .collect();
-    let staged = staged(&body, &each)?;
+    let st = staged(&body, &each)?;
     let mut moved: Vec<RowKind> = (0..rows.len())
-        .filter(|&at| staged[0][at] != staged[1][at] && !owed.contains(&at))
-        .map(|at| rows[at])
+        .filter(|&i| st[0][i] != st[1][i] && !owed.contains(&i))
+        .map(|i| rows[i])
         .collect();
-    let arteries = site::<VesselSegment>("systemic arteries");
+    let art = site::<VesselSegment>("systemic arteries");
     let mut fed: Vec<RowKind> = [
         "gut bed",
         "muscle bed",
@@ -415,19 +375,14 @@ fn every_beds_inflow_but_the_liver_the_peritubular_and_the_pulmonary_bed_widens_
         "bone bed",
     ]
     .into_iter()
-    .map(|bed| circulation(arteries, site::<CapillaryBed>(bed)))
+    .map(|b| circulation(art, site::<CapillaryBed>(b)))
     .collect();
     moved.sort_unstable();
     fed.sort_unstable();
-    assert_eq!(owed.len(), 11);
-    assert_eq!(moved, fed);
+    assert_eq!((owed.len(), moved), (11, fed));
     Ok(())
 }
 
-/// Arrow 90's form keeps a bed's inflow resistance to the bit at no debt. At the packet's rest each bed's cells hold
-/// their rest lactate, so each debt law gives the rest's debt and every bed's inflow keeps its resistance within 4 ulp.
-/// The pulmonary and the peritubular bed lose no share of theirs, so with lactate in their cells each of their debt
-/// laws gives a debt and their inflows keep their resistance to the bit.
 #[test]
 fn every_beds_inflow_keeps_its_resistance_at_rest_and_the_lung_and_the_peritubular_bed_at_a_debt()
 -> Result<(), InitializationFailure> {
@@ -435,29 +390,23 @@ fn every_beds_inflow_keeps_its_resistance_at_rest_and_the_lung_and_the_peritubul
     let rows: Vec<RowKind> = body.rows().iter().map(Row::kind).collect();
     let beds = BEDS.map(site::<CapillaryBed>);
     let inflows: Vec<(SiteId, usize)> = (0..rows.len())
-        .filter_map(|at| match rows[at] {
-            RowKind::Algebraic(slot) if slot.law.owner == "CV" && slot.law.local == "circulation" => {
-                match slot.at {
-                    Context::Edge { to, .. } if beds.contains(&to) => Some((to, at)),
-                    _ => None,
-                }
-            }
+        .filter_map(|i| match rows[i] {
+            RowKind::Algebraic(s) if s.law.owner == "CV" && s.law.local == "circulation" => match s.at {
+                Context::Edge { to, .. } if beds.contains(&to) => Some((to, i)),
+                _ => None,
+            },
             _ => None,
         })
         .collect();
-    let owed = beds.map(|bed| index(&body, debt(bed)));
-    let pressures: Vec<usize> = (0..rows.len())
-        .filter(|&at| matches!(rows[at], RowKind::Algebraic(slot) if slot.law.owner == "CV" && slot.law.local.contains("pressure")))
-        .collect();
-    let mut base: Vec<(usize, f64)> = (pressures.iter().enumerate())
-        .map(|(n, &at)| (at, 10.0 + 7.0 * n as f64))
-        .collect();
+    let owed = beds.map(|b| index(&body, debt(b)));
+    let mut base = cv_pressures(&body);
     base.push((index(&body, viscosity()), 1.0));
-    base.extend(inflows.iter().map(|&(_, at)| (at, 0.0)));
-    let loaded: Vec<(usize, f64)> = (BEDS.iter())
-        .map(|bed| (index(&body, cells(bed, Species::Lactate)), 1.0))
+    base.extend(inflows.iter().map(|&(_, i)| (i, 0.0)));
+    let loaded: Vec<(usize, f64)> = BEDS
+        .iter()
+        .map(|b| (index(&body, cells(b, Species::Lactate)), 1.0))
         .collect();
-    let unowed: Vec<(usize, f64)> = owed.iter().map(|&at| (at, 0.0)).collect();
+    let unowed: Vec<(usize, f64)> = owed.iter().map(|&i| (i, 0.0)).collect();
     let first = staged(
         &body,
         &[
@@ -465,7 +414,7 @@ fn every_beds_inflow_keeps_its_resistance_at_rest_and_the_lung_and_the_peritubul
             [base.clone(), loaded.clone(), unowed].concat(),
         ],
     )?;
-    let laws = |state: &[f64]| -> Vec<(usize, f64)> { owed.iter().map(|&at| (at, -state[at])).collect() };
+    let laws = |s: &[f64]| -> Vec<(usize, f64)> { owed.iter().map(|&i| (i, -s[i])).collect() };
     let second = staged(
         &body,
         &[
@@ -473,62 +422,39 @@ fn every_beds_inflow_keeps_its_resistance_at_rest_and_the_lung_and_the_peritubul
             [base, loaded, laws(&first[1])].concat(),
         ],
     )?;
-    let flow = |state: &[f64], at: usize| -state[at];
     assert_eq!(inflows.len(), 10);
-    for &(bed, at) in &inflows {
-        let (free, kept) = (flow(&first[0], at), flow(&second[0], at));
-        assert!(
-            free != 0.0 && (kept / free - 1.0).abs() <= 4.0 * f64::EPSILON,
-            "the {}'s inflow at rest flows {kept} against {free} with no debt",
-            bed.key()
-        );
+    for &(_, at) in &inflows {
+        let (free, kept) = (-first[0][at], -second[0][at]);
+        assert!(free != 0.0 && (kept / free - 1.0).abs() <= 4.0 * f64::EPSILON);
     }
     for silent in ["pulmonary bed", "peritubular bed"] {
         let bed = site::<CapillaryBed>(silent);
-        let owes = -first[1][index(&body, debt(bed))];
-        assert!(owes > 0.0, "the {silent}'s cells hold lactate and it owes {owes}");
+        assert!(-first[1][index(&body, debt(bed))] > 0.0);
         for &(_, at) in inflows.iter().filter(|(to, _)| *to == bed) {
-            assert_eq!(
-                flow(&second[1], at).to_bits(),
-                flow(&first[0], at).to_bits(),
-                "the {silent}'s inflow sees its debt of {owes}"
-            );
+            assert_eq!((-second[1][at]).to_bits(), (-first[0][at]).to_bits());
         }
     }
     Ok(())
 }
 
-fn cells(bed: &'static str, species: Species) -> RowKind {
-    RowKind::Amount {
-        site: site::<CapillaryBed>(bed),
-        species,
-        space: Space::Cells,
-    }
-}
-
-fn memory(local: &'static str) -> RowKind {
-    RowKind::Memory(Slot {
-        law: LawName { owner: "CV", local },
-        at: Context::Body,
-    })
-}
-
 fn refused_at_its_row(kind: RowKind) -> Result<(), InitializationFailure> {
     let body = whole_body()?;
-    let held = &body.rows()[index(&body, kind)];
+    let id = body.rows()[index(&body, kind)].id();
     let lens = body_lens(&body)?;
-    let parameters = body.bind(body_packet(&body)?)?;
     let port = BoundaryPort::new(WholeBody::anchored(anchor_moment()))?;
-    let request = InitializationRequest::at(anchor_moment()).reading(&lens);
-    let system = body.initialization(parameters, port, request)?;
-    let mut trial = system.workspace();
-    let slot = trial.endpoint(0).start + held.id().index();
-    trial.unknowns_mut()[slot] = -1.0;
-    let history = MethodHistory::new(Digest::of_canonical(b"synthetic"), anchor_moment(), Vec::new());
+    let sys = body.initialization(
+        body.bind(body_packet(&body)?)?,
+        port,
+        InitializationRequest::at(anchor_moment()).reading(&lens),
+    )?;
+    let mut ws = sys.workspace();
+    let slot = ws.endpoint(0).start + id.index();
+    ws.unknowns_mut()[slot] = -1.0;
+    let hist = MethodHistory::new(Digest::of_canonical(b"synthetic"), anchor_moment(), Vec::new());
     assert_eq!(
-        system.admit(trial, history).err(),
+        sys.admit(ws, hist).err(),
         Some(InitializationFailure::Inconsistent {
-            row: AdmissionRow::Body(held.id()),
+            row: AdmissionRow::Body(id),
         })
     );
     Ok(())
@@ -544,19 +470,33 @@ fn admission_refuses_a_negative_contractile_store_at_its_row() -> Result<(), Ini
     refused_at_its_row(algebraic("CV", "contractile store", Context::Body))
 }
 
-const BEDS: [&str; 11] = [
-    "pulmonary bed",
-    "gut bed",
-    "muscle bed",
-    "glomerular bed",
-    "peritubular bed",
-    "brain bed",
-    "coronary bed",
-    "liver bed",
-    "fat bed",
-    "skin bed",
-    "bone bed",
-];
+fn only_the_payers_burn_follows(
+    owner: &'static str,
+    field: &'static str,
+    payer: &str,
+    step: f64,
+) -> Result<(), InitializationFailure> {
+    let body = whole_body()?;
+    let work = index(&body, algebraic(owner, field, Context::Body));
+    let ox: Vec<usize> = BEDS
+        .iter()
+        .map(|b| index(&body, cells(b, Species::Oxygen)))
+        .collect();
+    let each: Vec<_> = [0.0, step, 2.0 * step]
+        .iter()
+        .map(|w| [saturated(&body), vec![(work, *w)]].concat())
+        .collect();
+    let st = staged(&body, &each)?;
+    for (bed, &row) in BEDS.iter().zip(&ox) {
+        let (once, twice) = (st[1][row] - st[0][row], st[2][row] - st[0][row]);
+        if *bed == payer {
+            assert!(once != 0.0 && (twice - 2.0 * once).abs() <= 1e-6 * once.abs());
+        } else {
+            assert_eq!(once.to_bits(), 0.0_f64.to_bits());
+        }
+    }
+    Ok(())
+}
 
 #[test]
 fn only_the_coronary_beds_burn_follows_the_hearts_work_and_in_proportion() -> Result<(), InitializationFailure>
@@ -570,63 +510,11 @@ fn only_the_muscle_beds_burn_follows_the_work_of_breathing_and_in_proportion()
     only_the_payers_burn_follows("RS", "work_of_breathing", "muscle bed", 4_000.0)
 }
 
-/// Each bed's cells hold oxygen at 10,000 mmHg, so every oxygen rate sits at its demand and the burns move with the
-/// demand alone.
-fn saturated(body: &CompiledBody) -> Vec<(usize, f64)> {
-    let mut plenty: Vec<(usize, f64)> = (BEDS.iter())
-        .map(|bed| (index(body, cells(bed, Species::Water)), 1_000.0))
-        .collect();
-    plenty.extend(
-        BEDS.iter()
-            .map(|bed| (index(body, cells(bed, Species::Oxygen)), 10_000.0)),
-    );
-    plenty
-}
-
-fn only_the_payers_burn_follows(
-    owner: &'static str,
-    field: &'static str,
-    payer: &str,
-    step: f64,
-) -> Result<(), InitializationFailure> {
-    let body = whole_body()?;
-    let work = index(&body, algebraic(owner, field, Context::Body));
-    let oxygen: Vec<usize> = (BEDS.iter())
-        .map(|bed| index(&body, cells(bed, Species::Oxygen)))
-        .collect();
-    let each: Vec<_> = [0.0, step, 2.0 * step]
-        .iter()
-        .map(|w| [saturated(&body), vec![(work, *w)]].concat())
-        .collect();
-    let staged = staged(&body, &each)?;
-    for (bed, row) in BEDS.iter().zip(&oxygen) {
-        let (once, twice) = (
-            staged[1][*row] - staged[0][*row],
-            staged[2][*row] - staged[0][*row],
-        );
-        if *bed == payer {
-            assert!(once != 0.0, "the {payer}'s burn ignores the {field}");
-            assert!(
-                (twice - 2.0 * once).abs() <= 1e-6 * once.abs(),
-                "{once} then {twice}"
-            );
-        } else {
-            assert_eq!(
-                once.to_bits(),
-                0f64.to_bits(),
-                "the {bed}'s burn moves with the {field}"
-            );
-        }
-    }
-    Ok(())
-}
-
-/// Every leg a staged start holds is in systole, the start's mode.
 #[test]
 fn the_work_follows_the_contractile_store_in_systole_and_the_field_is_the_memory()
 -> Result<(), InitializationFailure> {
     let body = whole_body()?;
-    let (held, store, activation, work, rate, phase) = (
+    let (held, store, act, work, rate, phase) = (
         index(&body, memory("work memory")),
         index(&body, algebraic("CV", "contractile store", Context::Body)),
         index(&body, memory("activation")),
@@ -634,12 +522,12 @@ fn the_work_follows_the_contractile_store_in_systole_and_the_field_is_the_memory
         index(&body, algebraic("CV", "rate", Context::Body)),
         index(&body, memory("phase")),
     );
-    let at = |memory: f64, stored: f64, field: f64| {
+    let at = |m, s, f| {
         vec![
-            (held, memory),
-            (store, stored),
-            (activation, 0.0),
-            (work, field),
+            (held, m),
+            (store, s),
+            (act, 0.0),
+            (work, f),
             (rate, 1.0),
             (phase, 0.0),
         ]
@@ -651,98 +539,69 @@ fn the_work_follows_the_contractile_store_in_systole_and_the_field_is_the_memory
         at(1e4, 1e4, 1e4),
         at(2e4, 1e4, 0.0),
     ];
-    let every = |workspace: &AdmissionWorkspace| -> Vec<LegHandle> {
+    let every = |ws: &AdmissionWorkspace| -> Vec<LegHandle> {
         (0..)
-            .map(|point| workspace.legs_of(point))
-            .take_while(|legs| !legs.is_empty())
+            .map(|p| ws.legs_of(p))
+            .take_while(|l| !l.is_empty())
             .flatten()
             .collect()
     };
-    let staged = staged_in(&body, body_packet(&body)?, &each, every, |_, _| Ok(()))?;
-    assert!(!staged[0].is_empty());
-    for (leg, first) in staged[0].iter().enumerate() {
-        let row = |state: usize, row: usize| staged[state][leg][row];
-        let (once, twice) = (row(1, held) - first[held], row(2, held) - first[held]);
-        let itself = row(3, held) - first[held];
-        assert!(once != 0.0, "leg {leg}: the memory ignores the store");
-        assert!(
-            (twice - 2.0 * once).abs() <= 1e-9 * once.abs(),
-            "leg {leg}: {once} then {twice}"
+    let st = staged_in(&body, body_packet(&body)?, &each, every, |_, _| Ok(()))?;
+    assert!(!st[0].is_empty());
+    for (leg, first) in st[0].iter().enumerate() {
+        let row = |s: usize, r: usize| st[s][leg][r];
+        let (once, twice, itself) = (
+            row(1, held) - first[held],
+            row(2, held) - first[held],
+            row(3, held) - first[held],
         );
-        assert!(
-            itself * once < 0.0,
-            "leg {leg}: the memory moves with itself as with the store"
-        );
-        let seconds = -first[phase];
-        assert!(
-            (itself - 0.25 * 1e4 * seconds).abs() <= 1e-9 * itself.abs(),
-            "leg {leg}: the memory moves by {itself} with 1e4 of itself over {seconds} s, not at cv.work-speed's 0.25"
-        );
-        assert_eq!(row(3, work), 0.0, "leg {leg}: the field is not the memory");
-        assert_eq!(row(4, work).abs(), 2e4, "leg {leg}: the field is not the memory");
+        assert!(once != 0.0 && (twice - 2.0 * once).abs() <= 1e-9 * once.abs() && itself * once < 0.0);
+        assert!((itself - 0.25 * 1e4 * -first[phase]).abs() <= 1e-9 * itself.abs());
+        assert_eq!((row(3, work), row(4, work).abs()), (0.0, 2e4));
     }
     Ok(())
 }
 
-/// The phase through the cycle, each grid point's end stage at its share of the cycle and its interior stage a third of
-/// the way into its leg, swept until its topology settles, so the legs past the systole's end are in diastole. Each
-/// valve's flow is forward in every stage, or an open valve at no head and no flow would hold its guard at zero.
 fn phase_through_the_cycle(
     body: &CompiledBody,
 ) -> impl FnOnce(&InitializationSystem<'_>, &mut AdmissionWorkspace) -> Result<(), InitializationFailure> {
-    let phase = index(body, memory("phase"));
-    let rows = body.rows().len();
+    let (phase, rows) = (index(body, memory("phase")), body.rows().len());
     let valves: Vec<usize> = (0..rows)
-        .filter(|&at| matches!(body.rows()[at].kind(), RowKind::Memory(slot) if slot.law.local == "valves"))
+        .filter(|&i| matches!(body.rows()[i].kind(), RowKind::Memory(s) if s.law.local == "valves"))
         .collect();
-    move |system, workspace| {
-        let stages = workspace.fitted_slots().start;
-        for slot in (0..stages).filter(|slot| valves.contains(&(slot % rows))) {
-            workspace.unknowns_mut()[slot] = 1.0;
+    move |sys, ws| {
+        let stages = ws.fitted_slots().start;
+        for sl in (0..stages).filter(|sl| valves.contains(&(sl % rows))) {
+            ws.unknowns_mut()[sl] = 1.0;
         }
-        let points = system.points();
-        for point in 0..points {
-            let end = if point == 0 {
-                1.0
-            } else {
-                point as f64 / points as f64
-            };
-            let (last, interior) = (workspace.endpoint(point).start, workspace.interior(point).start);
-            workspace.unknowns_mut()[last + phase] = end;
-            workspace.unknowns_mut()[interior + phase] = end - 2.0 / (3.0 * points as f64);
+        let pts = sys.points();
+        for p in 0..pts {
+            let end = if p == 0 { 1.0 } else { p as f64 / pts as f64 };
+            let (last, int) = (ws.endpoint(p).start, ws.interior(p).start);
+            ws.unknowns_mut()[last + phase] = end;
+            ws.unknowns_mut()[int + phase] = end - 2.0 / (3.0 * pts as f64);
         }
-        for _ in 0..2 * points {
-            if !system.sweep(workspace)? {
+        for _ in 0..2 * pts {
+            if !sys.sweep(ws)? {
                 return Ok(());
             }
         }
-        panic!("the cycle's topology does not settle");
+        panic!("topology does not settle");
     }
 }
 
-/// Arrow 78's work memory falls in diastole toward zero, first order at `cv.work-speed`, the speed it follows the store
-/// at in systole, and reads no store there. With the phase run through the cycle, the tenth grid point's leg is in
-/// systole and the sixtieth's in diastole.
 #[test]
 fn the_work_memory_falls_toward_zero_in_diastole_at_the_speed_it_follows_the_store_in_systole()
 -> Result<(), InitializationFailure> {
     let body = whole_body()?;
-    let (held, store, activation, rate, phase) = (
+    let (held, store, act, rate, phase) = (
         index(&body, memory("work memory")),
         index(&body, algebraic("CV", "contractile store", Context::Body)),
         index(&body, memory("activation")),
         index(&body, algebraic("CV", "rate", Context::Body)),
         index(&body, memory("phase")),
     );
-    let at = |memory: f64, stored: f64| {
-        vec![
-            (held, memory),
-            (store, stored),
-            (activation, 0.0),
-            (rate, 1.0),
-            (phase, 0.0),
-        ]
-    };
+    let at = |m, s| vec![(held, m), (store, s), (act, 0.0), (rate, 1.0), (phase, 0.0)];
     let each = [
         at(0.0, 1e4),
         at(1e4, 1e4),
@@ -750,55 +609,24 @@ fn the_work_memory_falls_toward_zero_in_diastole_at_the_speed_it_follows_the_sto
         at(1e4, 3e4),
         at(1e4, 0.0),
     ];
-    let legs = |workspace: &AdmissionWorkspace| vec![workspace.legs_of(10)[0], workspace.legs_of(60)[0]];
-    let cycle = phase_through_the_cycle(&body);
-    let staged = staged_in(&body, body_packet(&body)?, &each, legs, cycle)?;
-    let [systole, diastole] =
-        [0, 1].map(|leg| (staged.iter()).map(|state| state[leg][held]).collect::<Vec<_>>());
-    let seconds = -staged[0][1][phase];
-    assert_ne!(systole[1], systole[4], "the tenth point's leg is not in systole");
-    assert_eq!(diastole[0], 0.0, "the memory moves in diastole with none held");
-    assert!(
-        diastole[1] > 0.0,
-        "the memory does not fall in diastole: {}",
-        diastole[1]
-    );
-    assert_eq!(
-        diastole[1].to_bits(),
-        (0.25 * 1e4 * seconds).to_bits(),
-        "the memory falls by {} over a leg of {seconds} s, not at cv.work-speed's 0.25 of the 1e4 it holds",
-        diastole[1]
-    );
-    assert_eq!(
-        diastole[2],
-        2.0 * diastole[1],
-        "the memory's fall is not first order"
-    );
-    assert_eq!(
-        diastole[3].to_bits(),
-        diastole[1].to_bits(),
-        "the memory reads the store in diastole"
-    );
-    assert_eq!(
-        diastole[1].to_bits(),
-        systole[4].to_bits(),
-        "the memory falls at another speed than it follows the store at"
-    );
+    let legs = |ws: &AdmissionWorkspace| vec![ws.legs_of(10)[0], ws.legs_of(60)[0]];
+    let st = staged_in(
+        &body,
+        body_packet(&body)?,
+        &each,
+        legs,
+        phase_through_the_cycle(&body),
+    )?;
+    let [sys, dia] = [0, 1].map(|l| st.iter().map(|s| s[l][held]).collect::<Vec<_>>());
+    let secs = -st[0][1][phase];
+    assert!(sys[1] != sys[4] && dia[0] == 0.0 && dia[1] > 0.0);
+    assert_eq!(dia[1].to_bits(), (0.25 * 1e4 * secs).to_bits());
+    assert_eq!(dia[2], 2.0 * dia[1]);
+    assert_eq!(dia[3].to_bits(), dia[1].to_bits());
+    assert_eq!(dia[1].to_bits(), sys[4].to_bits());
     Ok(())
 }
 
-fn thermal(bed: &'static str) -> RowKind {
-    RowKind::Amount {
-        site: site::<CapillaryBed>(bed),
-        species: Species::Energy,
-        space: Space::Thermal,
-    }
-}
-
-/// The coronary bed pays the heart's work in oxygen at `mt.oxygen-per-energy`, the oxygen its burns take for each unit
-/// of energy they release, so a unit of work adds a unit of energy a second to its heat. With its cells saturated the
-/// oxygen rate is its demand times `(1 + sqrt(1 + w^2)) / 2`, a ten-thousandth over at the width share `w` of 0.02.
-/// The phase runs at the rate row's value, so the phase's row at a rate of one reads the leg's length.
 #[test]
 fn a_unit_of_the_hearts_work_adds_a_unit_to_the_coronary_beds_heat() -> Result<(), InitializationFailure> {
     let body = whole_body()?;
@@ -813,40 +641,28 @@ fn a_unit_of_the_hearts_work_adds_a_unit_to_the_coronary_beds_heat() -> Result<(
         .iter()
         .map(|w| [saturated(&body), vec![(rate, 1.0), (work, *w)]].concat())
         .collect();
-    let staged = staged(&body, &each)?;
-    let seconds = -staged[0][phase];
-    let added = (staged[0][heat] - staged[1][heat]) / seconds / step;
-    assert!(
-        seconds > 0.0 && (added - 1.0).abs() <= 2e-4,
-        "a unit of work adds {added} a second to the coronary bed's heat over a leg of {seconds} s"
-    );
+    let st = staged(&body, &each)?;
+    let secs = -st[0][phase];
+    let added = (st[0][heat] - st[1][heat]) / secs / step;
+    assert!(secs > 0.0 && (added - 1.0).abs() <= 2e-4);
     Ok(())
 }
 
-/// The coronary bed pays the heart's work, so its stated demand is a basal value: its design 8 less the oxygen of the
-/// resting work, 1.32 for the 18,072 a second measured on this body, so at that work it burns the whole 8. Its cells'
-/// fatty acids feed the fatty acid burn alone, a fixed share of the oxygen rate, so their row's step from cells holding
-/// no oxygen, where the oxygen rate is exactly zero, to saturated cells is the oxygen rate times one factor.
 #[test]
 fn the_coronary_bed_burns_its_design_8_at_the_resting_work_and_its_basal_with_none()
 -> Result<(), InitializationFailure> {
     let body = whole_body()?;
-    let work = index(&body, algebraic("CV", "myocardial_work", Context::Body));
-    let (oxygen, fat) = (
+    let (work, ox, fat) = (
+        index(&body, algebraic("CV", "myocardial_work", Context::Body)),
         index(&body, cells("coronary bed", Species::Oxygen)),
         index(&body, cells("coronary bed", Species::FattyAcids)),
     );
     let each: Vec<_> = [(0.0, 0.0), (0.0, 1e4), (18_072.0, 0.0), (18_072.0, 1e4)]
         .iter()
-        .map(|&(w, held)| [saturated(&body), vec![(work, w), (oxygen, held)]].concat())
+        .map(|&(w, h)| [saturated(&body), vec![(work, w), (ox, h)]].concat())
         .collect();
-    let staged = staged(&body, &each)?;
-    let burn = |at: usize| staged[at + 1][fat] - staged[at][fat];
-    let (basal, resting) = (burn(0), burn(2));
-    let share = basal / resting;
-    assert!(
-        resting > 0.0 && (share - (8.0 - 1.32) / 8.0).abs() <= 1e-4,
-        "with no work the coronary bed burns {share} of what it burns at the resting work"
-    );
+    let st = staged(&body, &each)?;
+    let (basal, rest) = (st[1][fat] - st[0][fat], st[3][fat] - st[2][fat]);
+    assert!(rest > 0.0 && (basal / rest - (8.0 - 1.32) / 8.0).abs() <= 1e-4);
     Ok(())
 }

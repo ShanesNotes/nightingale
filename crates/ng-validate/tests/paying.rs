@@ -7,7 +7,6 @@ const SECOND: u64 = 1_000_000_000;
 const SYNTHETIC: &str = "bench: synthetic";
 const END_S: u64 = 1_500;
 const FROM_S: u64 = 1_200;
-
 const GLUCOSE_ENERGY: f64 = 1_000.0;
 const DEMAND: f64 = 0.01;
 const OXYGEN_HALF: f64 = 0.5;
@@ -20,148 +19,20 @@ const HEAT_SPEED: f64 = 0.05;
 const WORK: f64 = 2.0;
 const PAST_THE_BURN: f64 = 40.0;
 
-#[derive(Clone, Copy, Debug)]
-struct Variant {
-    paid: bool,
-    work: f64,
-    raised: bool,
+fn measure<U>(v: f64) -> Measure<U> {
+    Measure::new(v).unwrap()
 }
-
-struct Built {
-    body: CompiledBody,
-    bed: SiteId,
-    root: SiteId,
-}
-
 fn origin() -> Position {
-    let zero = || Measure::new(0.0).expect("finite");
-    Position::new(zero(), zero(), zero())
+    Position::new(measure(0.0), measure(0.0), measure(0.0))
 }
-
 fn key(local: &'static str) -> ParameterKey {
     ParameterKey::new(local)
 }
-
-fn built(variant: Variant) -> Result<Built, AdmissionError> {
-    let mut map = AnatomyBuilder::new();
-    let root = map.site::<TissueSite>("body", origin());
-    let vessel = map.site::<VesselSegment>("vessel", origin());
-    map.contain(root.id(), vessel.id());
-    let bed = map.site::<CapillaryBed>("muscle bed", origin()).id();
-    map.contain(root.id(), bed);
-    map.connect(Network::Vascular, vessel.id(), bed);
-    map.connect(Network::Vascular, bed, vessel.id());
-    let mut schema = Schema::new(map.finish()?)?;
-    schema.leave_out(Space::Plasma, "the test burn draws on the interstitium alone");
-    schema.leave_out(Space::Cells, "the test burn draws on the interstitium alone");
-    schema.leave_out(Space::Lumen, "no blood moves in this bench");
-    schema.carry::<Glucose, CapillaryBed>(Space::Interstitium);
-    schema.carry::<Oxygen, CapillaryBed>(Space::Interstitium);
-    schema.carry::<CarbonDioxide, CapillaryBed>(Space::Interstitium);
-    schema.carry::<Energy, CapillaryBed>(Space::Thermal);
-    schema.pool::<Energy>(root.id(), Space::Elastic)?;
-    schema.pool::<Energy>(root.id(), Space::Thermal)?;
-    schema.energy_content::<Glucose>(Measure::new(GLUCOSE_ENERGY)?)?;
-    if variant.paid {
-        schema.pay_work(Work::Walls, bed)?;
-    }
-    let (into, out) = (BoundaryDirection::IntoBody, BoundaryDirection::OutOfBody);
-    schema.boundary::<Glucose>("glucose in", into, bed, Space::Interstitium)?;
-    schema.boundary::<Glucose>("glucose out", out, bed, Space::Interstitium)?;
-    schema.boundary::<Oxygen>("oxygen in", into, bed, Space::Interstitium)?;
-    schema.boundary::<Oxygen>("oxygen out", out, bed, Space::Interstitium)?;
-    schema.boundary::<CarbonDioxide>("carbon dioxide out", out, bed, Space::Interstitium)?;
-    schema.boundary::<Water>("water out", out, bed, Space::Interstitium)?;
-    schema.boundary::<Energy>("heat", out, root.id(), Space::Thermal)?;
-    let class = RateClass::new(RateBand::Minutes, 10 * SECOND)?;
-    let body = assemble(schema, |mut body| {
-        let (mut mt, ports) = body.metabolism(None)?.parts();
-        test_burn(&mut mt, class);
-        let route = ports.bed_heat(&mut mt);
-        let stored = route.from_amount::<Energy>();
-        let speed = mt.site_parameter::<CapillaryBed, Rate<Dimensionless>>(
-            key("mt.test-bed-heat-speed"),
-            Admissible::nonnegative(),
-        );
-        let passing = mt.site_kernel(|mut k| {
-            let (held, zero, speed) = (k.at_site(&stored), k.zero(), k.site_parameter(&speed));
-            let value = k.relax(held, zero, speed);
-            k.finish(value, mt.every_mode(), class)
-        });
-        mt.transfer_at(&route, passing);
-        body.add(mt.finish());
-
-        let (mut cv, ports) = body.cardiovascular()?.parts();
-        let work = cv.parameter::<Rate<Energy>>(key("cv.test-wall-work"), Admissible::nonnegative());
-        let paid = ports.wall_work(&mut cv);
-        let working = cv.kernel(|mut k| {
-            let value = k.parameter(&work);
-            k.finish(value, cv.every_mode(), class)
-        });
-        cv.transfer(Transfer::new(&paid, working));
-        let shed = cv.parameter::<Rate<Dimensionless>>(key("cv.test-shed-speed"), Admissible::positive());
-        let store = ports.dissipation(&mut cv);
-        let shedding = cv.kernel(|mut k| {
-            let (held, zero, speed) = (k.read(&store.amount::<Energy>()), k.zero(), k.parameter(&shed));
-            let value = k.relax(held, zero, speed);
-            k.finish(value, cv.every_mode(), class)
-        });
-        cv.transfer(Transfer::new(&store, shedding));
-        body.add(cv.finish());
-
-        let (mut laws, ports) = body.boundary()?.parts();
-        let glucose = laws.parameter::<Rate<Glucose>>(key("bench.glucose-supply"), Admissible::nonnegative());
-        let oxygen = laws.parameter::<Rate<Oxygen>>(key("bench.oxygen-supply"), Admissible::nonnegative());
-        let out = laws.parameter::<Rate<Dimensionless>>(key("bench.out-speed"), Admissible::nonnegative());
-        let heat = laws.parameter::<Rate<Dimensionless>>(key("bench.heat-speed"), Admissible::nonnegative());
-        supplied(&mut laws, &ports, "glucose in", &glucose, class)?;
-        supplied(&mut laws, &ports, "oxygen in", &oxygen, class)?;
-        cleared::<Glucose>(&mut laws, &ports, "glucose out", &out, class)?;
-        cleared::<Oxygen>(&mut laws, &ports, "oxygen out", &out, class)?;
-        cleared::<CarbonDioxide>(&mut laws, &ports, "carbon dioxide out", &out, class)?;
-        cleared::<Water>(&mut laws, &ports, "water out", &out, class)?;
-        cleared::<Energy>(&mut laws, &ports, "heat", &heat, class)?;
-        body.add(laws.finish());
-        body.compile()
-    })?;
-    Ok(Built {
-        body,
-        bed,
-        root: root.id(),
-    })
+fn lead(v: Compensated) -> f64 {
+    f64::from_bits(v.bits()[0])
 }
-
-/// Not the body's burn: `mt.test-work-read` stands in for metabolism's read of the work.
-fn test_burn<'b>(mt: &mut FragmentBuilder<'b, Metabolism>, class: RateClass) {
-    let burn = mt.reaction::<CapillaryBed, Glucose, _>(
-        "test burn",
-        Proportions::<Glucose>::using(Space::Interstitium)
-            .uses::<Oxygen, 6>(Space::Interstitium)
-            .makes::<CarbonDioxide, 6>(Space::Interstitium)
-            .makes::<Water, 6>(Space::Interstitium)
-            .energy_into(Space::Thermal),
-    );
-    let demand =
-        mt.site_parameter::<CapillaryBed, Rate<Glucose>>(key("mt.test-demand"), Admissible::nonnegative());
-    let read =
-        mt.site_parameter::<CapillaryBed, Rate<Glucose>>(key("mt.test-work-read"), Admissible::nonnegative());
-    let half = mt.site_parameter::<CapillaryBed, Oxygen>(key("mt.test-oxygen-half"), Admissible::positive());
-    let oxygen = burn.amount::<Oxygen>();
-    let rate = mt.site_kernel(|mut k| {
-        let (demand, read, half) = (
-            k.site_parameter(&demand),
-            k.site_parameter(&read),
-            k.site_parameter(&half),
-        );
-        let total = k.add(demand, read);
-        let (oxygen, held) = (k.at_site(&oxygen), k.at_site(&oxygen));
-        let reach = k.add(held, half);
-        let share = k.divide(oxygen, reach);
-        let share = k.as_dimension::<_, Dimensionless>(share);
-        let value = k.scale(total, share);
-        k.finish(value, mt.every_mode(), class)
-    });
-    mt.react_at(&burn, rate);
+fn amt(site: SiteId, space: Space, species: Species) -> RowKind {
+    RowKind::Amount { site, space, species }
 }
 
 fn supplied<'b, Q: Substance>(
@@ -169,12 +40,12 @@ fn supplied<'b, Q: Substance>(
     ports: &BoundaryPorts<'b>,
     name: &'static str,
     supply: &Parameter<'b, Boundary, Rate<Q>>,
-    class: RateClass,
+    cls: RateClass,
 ) -> Result<(), AdmissionError> {
-    let BoundaryRoute { route, .. } = ports.route::<Q>(name)?;
+    let route = ports.route::<Q>(name)?.route;
     let rate = laws.kernel(|mut k| {
-        let rate = k.parameter(supply);
-        k.finish(rate, laws.every_mode(), class)
+        let r = k.parameter(supply);
+        k.finish(r, laws.every_mode(), cls)
     });
     laws.transfer(Transfer::new(&route, rate));
     Ok(())
@@ -185,179 +56,204 @@ fn cleared<'b, Q: Substance>(
     ports: &BoundaryPorts<'b>,
     name: &'static str,
     speed: &Parameter<'b, Boundary, Rate<Dimensionless>>,
-    class: RateClass,
+    cls: RateClass,
 ) -> Result<(), AdmissionError> {
-    let BoundaryRoute { route, .. } = ports.route::<Q>(name)?;
+    let route = ports.route::<Q>(name)?.route;
     let held = route.amount::<Q>();
     let rate = laws.kernel(|mut k| {
-        let (held, zero, speed) = (k.read(&held), k.zero(), k.parameter(speed));
-        let rate = k.relax(held, zero, speed);
-        k.finish(rate, laws.every_mode(), class)
+        let (h, z, sp) = (k.read(&held), k.zero(), k.parameter(speed));
+        let r = k.relax(h, z, sp);
+        k.finish(r, laws.every_mode(), cls)
     });
     laws.transfer(Transfer::new(&route, rate));
     Ok(())
 }
 
-fn packet(built: &Built, variant: Variant) -> Result<ParameterPacket<SyntheticFixture>, AdmissionError> {
-    let mut packet = ParameterPacket::new();
+fn pass_bed_heat<'b>(mt: &mut FragmentBuilder<'b, Metabolism>, ports: &MetabolismPorts<'b>, cls: RateClass) {
+    let route = ports.bed_heat(mt);
+    let stored = route.from_amount::<Energy>();
+    let sp = mt.site_parameter::<CapillaryBed, Rate<Dimensionless>>(
+        key("mt.test-bed-heat-speed"),
+        Admissible::nonnegative(),
+    );
+    let passing = mt.site_kernel(|mut k| {
+        let (h, z, s) = (k.at_site(&stored), k.zero(), k.site_parameter(&sp));
+        let v = k.relax(h, z, s);
+        k.finish(v, mt.every_mode(), cls)
+    });
+    mt.transfer_at(&route, passing);
+}
+
+fn add_common_bench_params(p: &mut ParameterPacket<SyntheticFixture>) -> Result<(), AdmissionError> {
     let (body, beds) = (Binding::Body, Binding::Class(Class::CapillaryBed));
-    let read = if variant.raised {
-        variant.work / GLUCOSE_ENERGY
-    } else {
-        0.0
-    };
-    packet.synthetic(
+    p.synthetic(
         key("mt.test-demand"),
         beds,
-        Measure::<Rate<Glucose>>::new(DEMAND)?,
+        measure::<Rate<Glucose>>(DEMAND),
         SYNTHETIC,
     )?;
-    packet.synthetic(
-        key("mt.test-work-read"),
-        beds,
-        Measure::<Rate<Glucose>>::new(read)?,
-        SYNTHETIC,
-    )?;
-    packet.synthetic(
+    p.synthetic(
         key("mt.test-oxygen-half"),
         beds,
-        Measure::<Oxygen>::new(OXYGEN_HALF)?,
+        measure::<Oxygen>(OXYGEN_HALF),
         SYNTHETIC,
     )?;
-    let speed = Measure::<Rate<Dimensionless>>::new(BED_HEAT_SPEED)?;
-    packet.synthetic(key("mt.test-bed-heat-speed"), beds, speed, SYNTHETIC)?;
-    packet.synthetic(
-        key("cv.test-wall-work"),
+    p.synthetic(
+        key("mt.test-bed-heat-speed"),
+        beds,
+        measure::<Rate<Dimensionless>>(BED_HEAT_SPEED),
+        SYNTHETIC,
+    )?;
+    p.synthetic(
+        key("bench.glucose-supply"),
         body,
-        Measure::<Rate<Energy>>::new(variant.work)?,
+        measure::<Rate<Glucose>>(GLUCOSE_SUPPLY),
         SYNTHETIC,
     )?;
-    let shed = Measure::<Rate<Dimensionless>>::new(SHED_SPEED)?;
-    packet.synthetic(key("cv.test-shed-speed"), body, shed, SYNTHETIC)?;
-    let supply = Measure::<Rate<Glucose>>::new(GLUCOSE_SUPPLY)?;
-    packet.synthetic(key("bench.glucose-supply"), body, supply, SYNTHETIC)?;
-    let supply = Measure::<Rate<Oxygen>>::new(OXYGEN_SUPPLY)?;
-    packet.synthetic(key("bench.oxygen-supply"), body, supply, SYNTHETIC)?;
-    packet.synthetic(
+    p.synthetic(
+        key("bench.oxygen-supply"),
+        body,
+        measure::<Rate<Oxygen>>(OXYGEN_SUPPLY),
+        SYNTHETIC,
+    )?;
+    p.synthetic(
         key("bench.out-speed"),
         body,
-        Measure::<Rate<Dimensionless>>::new(OUT_SPEED)?,
+        measure::<Rate<Dimensionless>>(OUT_SPEED),
         SYNTHETIC,
     )?;
-    packet.synthetic(
+    p.synthetic(
         key("bench.heat-speed"),
         body,
-        Measure::<Rate<Dimensionless>>::new(HEAT_SPEED)?,
+        measure::<Rate<Dimensionless>>(HEAT_SPEED),
         SYNTHETIC,
     )?;
-    let (bed, root) = (built.bed, built.root);
-    let amount = |site, space, species| RowKind::Amount { site, space, species };
-    let at = |species| amount(bed, Space::Interstitium, species);
-    packet.start(at(Species::Water), Measure::<Water>::new(1_000.0)?, SYNTHETIC)?;
-    packet.start(at(Species::Glucose), Measure::<Glucose>::new(1.0)?, SYNTHETIC)?;
-    packet.start(at(Species::Oxygen), Measure::<Oxygen>::new(10.0)?, SYNTHETIC)?;
-    packet.start(
-        at(Species::CarbonDioxide),
-        Measure::<CarbonDioxide>::new(6.0)?,
-        SYNTHETIC,
-    )?;
-    packet.start(
-        amount(bed, Space::Thermal, Species::Energy),
-        Measure::<Energy>::new(150.0)?,
-        SYNTHETIC,
-    )?;
-    packet.start(
-        amount(root, Space::Elastic, Species::Energy),
-        Measure::<Energy>::new(10.0)?,
-        SYNTHETIC,
-    )?;
-    packet.start(
-        amount(root, Space::Thermal, Species::Energy),
-        Measure::<Energy>::new(200.0)?,
-        SYNTHETIC,
-    )?;
-    Ok(packet)
+    Ok(())
 }
 
-fn certificate(body: &CompiledBody) -> Result<CertificatePolicy, AdmissionError> {
-    let windows = SlidingWindows::new(NonZeroU64::new(60 * SECOND).expect("positive"), END_S * SECOND)
-        .expect("windows");
-    let basis = body.conserved_basis();
-    let quantities = basis.ids().map(|quantity| {
-        let (floor, relative) = (Measure::new(1e-9)?, Measure::new(1e-12)?);
-        match quantity.book() {
-            Book::Element(_) => QuantityPolicy::element(quantity, floor, relative, Measure::new(1e4)?),
-            Book::Energy | Book::Of(Species::Energy) => QuantityPolicy::new(
-                quantity,
-                Measure::<Energy>::new(1e-9)?,
-                relative,
-                Measure::<Energy>::new(1e4)?,
-            ),
-            Book::Of(Species::Water) => QuantityPolicy::new(
-                quantity,
-                Measure::<Water>::new(1e-9)?,
-                relative,
-                Measure::<Water>::new(1e4)?,
-            ),
-            Book::Of(Species::Glucose) => QuantityPolicy::new(
-                quantity,
-                Measure::<Glucose>::new(1e-9)?,
-                relative,
-                Measure::<Glucose>::new(1e4)?,
-            ),
-            Book::Of(Species::Oxygen) => QuantityPolicy::new(
-                quantity,
-                Measure::<Oxygen>::new(1e-9)?,
-                relative,
-                Measure::<Oxygen>::new(1e4)?,
-            ),
-            Book::Of(Species::CarbonDioxide) => QuantityPolicy::new(
-                quantity,
-                Measure::<CarbonDioxide>::new(1e-9)?,
-                relative,
-                Measure::<CarbonDioxide>::new(1e4)?,
-            ),
-            Book::Of(_) | Book::Charge => Err(AdmissionError::QuantityDimension { quantity }),
+fn bench_policy(body: &CompiledBody) -> Result<CertificatePolicy, AdmissionError> {
+    let wins = SlidingWindows::new(NonZeroU64::new(60 * SECOND).unwrap(), END_S * SECOND).unwrap();
+    struct Pol(QuantityId);
+    impl Visit for Pol {
+        type Output = Result<QuantityPolicy, AdmissionError>;
+        fn visit<Q: Substance>(self) -> Self::Output {
+            QuantityPolicy::new(self.0, measure::<Q>(1e-9), measure(1e-12), measure::<Q>(1e4))
         }
-    });
-    let quantities = quantities.collect::<Result<Vec<_>, _>>()?;
-    CertificatePolicy::new(basis, quantities, ExpectedDrift::Zero, windows)
+    }
+    let basis = body.conserved_basis();
+    let qs = basis
+        .ids()
+        .map(|q| match q.book() {
+            Book::Element(_) => QuantityPolicy::element(q, measure(1e-9), measure(1e-12), measure(1e4)),
+            Book::Charge => QuantityPolicy::charge(q, measure::<Charge>(1e-9), measure(1e-12)),
+            Book::Energy => Species::Energy.visit(Pol(q)),
+            Book::Of(sp) => sp.visit(Pol(q)),
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    CertificatePolicy::new(basis, qs, ExpectedDrift::Zero, wins)
 }
 
-fn lead(value: Compensated) -> f64 {
-    f64::from_bits(value.bits()[0])
-}
-
-fn extents(body: &CompiledBody, session: &Session<'_, Running>, at: u64) -> Vec<f64> {
-    let mut columns: Vec<ColumnId> = (body.instances().iter())
-        .filter_map(|instance| match instance.target() {
-            Target::Column(column) => Some(column),
+fn extents(body: &CompiledBody, s: &Session<'_, Running>, at_ns: u64) -> Vec<f64> {
+    let mut cols: Vec<ColumnId> = body
+        .instances()
+        .iter()
+        .filter_map(|i| match i.target() {
+            Target::Column(c) => Some(c),
             Target::Row(_) => None,
         })
         .collect();
-    columns.sort();
-    columns.dedup();
-    for segment in session.conservation().newest_first() {
-        let segment = segment.expect("a segment");
-        let interval = segment.interval();
-        if interval.start().nanoseconds() < at && at <= interval.end().nanoseconds() {
-            let piece = Interval::new(interval.start(), SimTime::from_ns(at)).expect("a piece");
-            let reached = |curve: Curve<'_>| lead(curve.on(piece).expect("inside its segment")[1]);
-            let mut extent = vec![0.0; body.columns().len()];
-            for column in columns {
-                let (forward, reverse) = segment.exchange(column);
-                extent[column.index()] = reached(forward) - reached(reverse);
+    cols.sort();
+    cols.dedup();
+    for seg in s.conservation().newest_first() {
+        let seg = seg.unwrap();
+        let iv = seg.interval();
+        if iv.start().nanoseconds() < at_ns && at_ns <= iv.end().nanoseconds() {
+            let pc = Interval::new(iv.start(), SimTime::from_ns(at_ns)).unwrap();
+            let rch = |c: Curve<'_>| lead(c.on(pc).unwrap()[1]);
+            let mut ext = vec![0.0; body.columns().len()];
+            for col in cols {
+                let (fw, rv) = seg.exchange(col);
+                ext[col.index()] = rch(fw) - rch(rv);
             }
-            return extent;
+            return ext;
         }
     }
-    panic!("no segment holds {at}")
+    panic!("no segment");
 }
 
-fn column(body: &CompiledBody, local: &str) -> usize {
-    (body.columns().iter())
-        .position(|column| column.origin().local == local)
-        .unwrap_or_else(|| panic!("a {local} column"))
+#[derive(Debug)]
+struct Faulted {
+    kind: EngineFaultKind,
+    refused: Option<RowKind>,
+    lowest: f64,
+}
+
+type BenchOut<'m> = (Session<'m, Running>, Vec<f64>, Vec<f64>, f64);
+
+fn run_bench<'m>(
+    body: &'m CompiledBody,
+    packet: ParameterPacket<SyntheticFixture>,
+    core: &'m ReferenceIntegrator,
+    store: &'m MemoryStore,
+) -> Result<BenchOut<'m>, Faulted> {
+    let s = admit_fixture(body, packet, BoundaryPort::new(Vec::new()).unwrap(), core, store).unwrap();
+    let amounts = || {
+        body.rows()
+            .iter()
+            .filter(|r| matches!(r.kind(), RowKind::Amount { .. }))
+    };
+    let s = match run_until(s, SimTime::from_ns(END_S * SECOND)) {
+        Ok(s) => s,
+        Err(f) => {
+            let refused = match f.fault().last_refusal() {
+                Some(NumericalRefusal::TrialDomain { source }) => {
+                    match body.refusal_sources()[source.index()] {
+                        RefusalSource::Row { row } => Some(body.rows()[row.index()].kind()),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            };
+            let v = f.record().accepted();
+            let lowest = amounts()
+                .map(|r| lead(v.value(r.id())))
+                .fold(f64::INFINITY, |lo, h| if h < lo { h } else { lo });
+            return Err(Faulted {
+                kind: f.fault().kind(),
+                refused,
+                lowest,
+            });
+        }
+    };
+    certify(&s.conservation(), &bench_policy(body).unwrap()).unwrap();
+    let (from, to) = (
+        extents(body, &s, FROM_S * SECOND),
+        extents(body, &s, END_S * SECOND),
+    );
+    let receipt = body
+        .columns()
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| c.receipt().is_some_and(|r| r.boundary() == "chemical energy"))
+        .map(|(i, _)| to[i])
+        .sum();
+    Ok((s, from, to, receipt))
+}
+
+fn heat_at_end(body: &CompiledBody, s: &Session<'_, Running>, bed: SiteId) -> f64 {
+    let row = body
+        .rows()
+        .iter()
+        .find(|r| r.kind() == amt(bed, Space::Thermal, Species::Energy))
+        .unwrap();
+    lead(s.record().accepted().value(row.id()))
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Variant {
+    paid: bool,
+    work: f64,
+    raised: bool,
 }
 
 #[derive(Debug)]
@@ -368,170 +264,205 @@ struct Settled {
     receipt_over_run: f64,
 }
 
-#[derive(Debug)]
-struct Faulted {
-    kind: EngineFaultKind,
-    refused: Option<RowKind>,
-    lowest: f64,
+fn built(variant: Variant) -> Result<(CompiledBody, SiteId, SiteId), AdmissionError> {
+    let mut map = AnatomyBuilder::new();
+    let root = map.site::<TissueSite>("body", origin()).id();
+    let vessel = map.site::<VesselSegment>("vessel", origin()).id();
+    let bed = map.site::<CapillaryBed>("muscle bed", origin()).id();
+    map.contain(root, vessel);
+    map.contain(root, bed);
+    map.connect(Network::Vascular, vessel, bed);
+    map.connect(Network::Vascular, bed, vessel);
+    let mut sc = Schema::new(map.finish()?)?;
+    for sp in [Space::Plasma, Space::Cells, Space::Lumen] {
+        sc.leave_out(sp, "interstitium alone");
+    }
+    let ist = Space::Interstitium;
+    sc.carry::<Glucose, CapillaryBed>(ist);
+    sc.carry::<Oxygen, CapillaryBed>(ist);
+    sc.carry::<CarbonDioxide, CapillaryBed>(ist);
+    sc.carry::<Energy, CapillaryBed>(Space::Thermal);
+    sc.pool::<Energy>(root, Space::Elastic)?;
+    sc.pool::<Energy>(root, Space::Thermal)?;
+    sc.energy_content::<Glucose>(measure(GLUCOSE_ENERGY))?;
+    if variant.paid {
+        sc.pay_work(Work::Walls, bed)?;
+    }
+    let (into, out) = (BoundaryDirection::IntoBody, BoundaryDirection::OutOfBody);
+    sc.boundary::<Glucose>("glucose in", into, bed, ist)?;
+    sc.boundary::<Glucose>("glucose out", out, bed, ist)?;
+    sc.boundary::<Oxygen>("oxygen in", into, bed, ist)?;
+    sc.boundary::<Oxygen>("oxygen out", out, bed, ist)?;
+    sc.boundary::<CarbonDioxide>("carbon dioxide out", out, bed, ist)?;
+    sc.boundary::<Water>("water out", out, bed, ist)?;
+    sc.boundary::<Energy>("heat", out, root, Space::Thermal)?;
+    let cls = RateClass::new(RateBand::Minutes, 10 * SECOND)?;
+    let body = assemble(sc, |mut b| {
+        let (mut mt, mt_p) = b.metabolism(None)?.parts();
+        let burn = mt.reaction::<CapillaryBed, Glucose, _>(
+            "test burn",
+            Proportions::<Glucose>::using(ist)
+                .uses::<Oxygen, 6>(ist)
+                .makes::<CarbonDioxide, 6>(ist)
+                .makes::<Water, 6>(ist)
+                .energy_into(Space::Thermal),
+        );
+        let dem = mt
+            .site_parameter::<CapillaryBed, Rate<Glucose>>(key("mt.test-demand"), Admissible::nonnegative());
+        let rd = mt.site_parameter::<CapillaryBed, Rate<Glucose>>(
+            key("mt.test-work-read"),
+            Admissible::nonnegative(),
+        );
+        let hf =
+            mt.site_parameter::<CapillaryBed, Oxygen>(key("mt.test-oxygen-half"), Admissible::positive());
+        let o2 = burn.amount::<Oxygen>();
+        let r_b = mt.site_kernel(|mut k| {
+            let (d, r, h, ox1, ox2) = (
+                k.site_parameter(&dem),
+                k.site_parameter(&rd),
+                k.site_parameter(&hf),
+                k.at_site(&o2),
+                k.at_site(&o2),
+            );
+            let tot = k.add(d, r);
+            let rch = k.add(ox2, h);
+            let q = k.divide(ox1, rch);
+            let sh = k.as_dimension::<_, Dimensionless>(q);
+            let v = k.scale(tot, sh);
+            k.finish(v, mt.every_mode(), cls)
+        });
+        mt.react_at(&burn, r_b);
+        pass_bed_heat(&mut mt, &mt_p, cls);
+        b.add(mt.finish());
+
+        let (mut cv, cv_p) = b.cardiovascular()?.parts();
+        let wk = cv.parameter::<Rate<Energy>>(key("cv.test-wall-work"), Admissible::nonnegative());
+        let paid = cv_p.wall_work(&mut cv);
+        let w_k = cv.kernel(|mut k| {
+            let v = k.parameter(&wk);
+            k.finish(v, cv.every_mode(), cls)
+        });
+        cv.transfer(Transfer::new(&paid, w_k));
+        let shed = cv.parameter::<Rate<Dimensionless>>(key("cv.test-shed-speed"), Admissible::positive());
+        let st = cv_p.dissipation(&mut cv);
+        let s_k = cv.kernel(|mut k| {
+            let (h, z, sp) = (k.read(&st.amount::<Energy>()), k.zero(), k.parameter(&shed));
+            let v = k.relax(h, z, sp);
+            k.finish(v, cv.every_mode(), cls)
+        });
+        cv.transfer(Transfer::new(&st, s_k));
+        b.add(cv.finish());
+
+        let (mut bd, bd_p) = b.boundary()?.parts();
+        let gl = bd.parameter::<Rate<Glucose>>(key("bench.glucose-supply"), Admissible::nonnegative());
+        let ox = bd.parameter::<Rate<Oxygen>>(key("bench.oxygen-supply"), Admissible::nonnegative());
+        let os = bd.parameter::<Rate<Dimensionless>>(key("bench.out-speed"), Admissible::nonnegative());
+        let hs = bd.parameter::<Rate<Dimensionless>>(key("bench.heat-speed"), Admissible::nonnegative());
+        supplied(&mut bd, &bd_p, "glucose in", &gl, cls)?;
+        supplied(&mut bd, &bd_p, "oxygen in", &ox, cls)?;
+        cleared::<Glucose>(&mut bd, &bd_p, "glucose out", &os, cls)?;
+        cleared::<Oxygen>(&mut bd, &bd_p, "oxygen out", &os, cls)?;
+        cleared::<CarbonDioxide>(&mut bd, &bd_p, "carbon dioxide out", &os, cls)?;
+        cleared::<Water>(&mut bd, &bd_p, "water out", &os, cls)?;
+        cleared::<Energy>(&mut bd, &bd_p, "heat", &hs, cls)?;
+        b.add(bd.finish());
+        b.compile()
+    })?;
+    Ok((body, bed, root))
 }
 
 fn ran(variant: Variant) -> Result<Settled, Faulted> {
-    let built = built(variant).unwrap_or_else(|refused| panic!("{variant:?} refused: {refused:?}"));
-    let body = &built.body;
-    let (store, core) = (MemoryStore::default(), ReferenceIntegrator::new(10 * SECOND));
-    let packet = packet(&built, variant).expect("a packet");
-    let session = admit_fixture(
-        body,
-        packet,
-        BoundaryPort::new(Vec::new()).expect("no event"),
-        &core,
-        &store,
+    let (body, bed, root) = built(variant).unwrap();
+    let mut p = ParameterPacket::new();
+    add_common_bench_params(&mut p).unwrap();
+    let rd = if variant.raised {
+        variant.work / GLUCOSE_ENERGY
+    } else {
+        0.0
+    };
+    p.synthetic(
+        key("mt.test-work-read"),
+        Binding::Class(Class::CapillaryBed),
+        measure::<Rate<Glucose>>(rd),
+        SYNTHETIC,
     )
-    .unwrap_or_else(|refused| panic!("{variant:?} not admitted: {refused:?}"));
-    let amounts = || (body.rows().iter()).filter(|row| matches!(row.kind(), RowKind::Amount { .. }));
-    let session = match run_until(session, SimTime::from_ns(END_S * SECOND)) {
-        Ok(session) => session,
-        Err(faulted) => {
-            let refused = match faulted.fault().last_refusal() {
-                Some(NumericalRefusal::TrialDomain { source }) => {
-                    match body.refusal_sources()[source.index()] {
-                        RefusalSource::Row { row } => Some(body.rows()[row.index()].kind()),
-                        _ => None,
-                    }
-                }
-                _ => None,
-            };
-            let view = faulted.record().accepted();
-            let lowest = amounts()
-                .map(|row| lead(view.value(row.id())))
-                .fold(f64::INFINITY, |low, held| if held < low { held } else { low });
-            return Err(Faulted {
-                kind: faulted.fault().kind(),
-                refused,
-                lowest,
-            });
-        }
+    .unwrap();
+    p.synthetic(
+        key("cv.test-wall-work"),
+        Binding::Body,
+        measure::<Rate<Energy>>(variant.work),
+        SYNTHETIC,
+    )
+    .unwrap();
+    p.synthetic(
+        key("cv.test-shed-speed"),
+        Binding::Body,
+        measure::<Rate<Dimensionless>>(SHED_SPEED),
+        SYNTHETIC,
+    )
+    .unwrap();
+    let ist = Space::Interstitium;
+    p.start(
+        amt(bed, ist, Species::Water),
+        measure::<Water>(1_000.0),
+        SYNTHETIC,
+    )
+    .unwrap();
+    p.start(
+        amt(bed, ist, Species::Glucose),
+        measure::<Glucose>(1.0),
+        SYNTHETIC,
+    )
+    .unwrap();
+    p.start(amt(bed, ist, Species::Oxygen), measure::<Oxygen>(10.0), SYNTHETIC)
+        .unwrap();
+    p.start(
+        amt(bed, ist, Species::CarbonDioxide),
+        measure::<CarbonDioxide>(6.0),
+        SYNTHETIC,
+    )
+    .unwrap();
+    p.start(
+        amt(bed, Space::Thermal, Species::Energy),
+        measure::<Energy>(150.0),
+        SYNTHETIC,
+    )
+    .unwrap();
+    p.start(
+        amt(root, Space::Elastic, Species::Energy),
+        measure::<Energy>(10.0),
+        SYNTHETIC,
+    )
+    .unwrap();
+    p.start(
+        amt(root, Space::Thermal, Species::Energy),
+        measure::<Energy>(200.0),
+        SYNTHETIC,
+    )
+    .unwrap();
+
+    let (core, store) = (ReferenceIntegrator::new(10 * SECOND), MemoryStore::default());
+    let (s, from, to, receipt_over_run) = run_bench(&body, p, &core, &store)?;
+    let rate = |loc| {
+        let idx = body
+            .columns()
+            .iter()
+            .position(|c| c.origin().local == loc)
+            .unwrap();
+        (to[idx] - from[idx]) / (END_S - FROM_S) as f64
     };
-    certify(&session.conservation(), &certificate(body).expect("a policy")).unwrap_or_else(|failed| {
-        panic!(
-            "{variant:?} uncertified: {:?} {:?}",
-            failed.check(),
-            failed.quantity()
-        )
-    });
-    let (from, to) = (
-        extents(body, &session, FROM_S * SECOND),
-        extents(body, &session, END_S * SECOND),
-    );
-    let rate = |local| {
-        let at = column(body, local);
-        (to[at] - from[at]) / (END_S - FROM_S) as f64
-    };
-    let receipt_over_run = (body.columns().iter().enumerate())
-        .filter(|(_, column)| {
-            column
-                .receipt()
-                .is_some_and(|receipt| receipt.boundary() == "chemical energy")
-        })
-        .map(|(at, _)| to[at])
-        .sum();
-    let view = session.record().accepted();
-    let bed_heat_at_end = amounts()
-        .find(|row| {
-            row.kind()
-                == RowKind::Amount {
-                    site: built.bed,
-                    space: Space::Thermal,
-                    species: Species::Energy,
-                }
-        })
-        .map(|row| lead(view.value(row.id())))
-        .expect("the bed's heat");
     Ok(Settled {
         mean_burn_energy: rate("test burn") * GLUCOSE_ENERGY,
         mean_to_core: rate("bed heat"),
-        bed_heat_at_end,
+        bed_heat_at_end: heat_at_end(&body, &s, bed),
         receipt_over_run,
     })
-}
-
-fn settled(variant: Variant) -> Settled {
-    ran(variant).unwrap_or_else(|faulted| panic!("{variant:?} faulted: {faulted:?}"))
-}
-
-#[test]
-fn with_the_burn_raised_by_the_work_the_beds_heat_passes_the_burn_less_the_work_to_the_core_store() {
-    for work in [WORK, 2.0 * WORK] {
-        let paid = settled(Variant {
-            paid: true,
-            work,
-            raised: true,
-        });
-        let less = paid.mean_burn_energy - work;
-        assert!(
-            (paid.mean_to_core - less).abs() <= 1e-6 * less,
-            "{work}: {paid:?}"
-        );
-        assert_eq!(paid.receipt_over_run, 0.0, "{work}: {paid:?}");
-    }
-}
-
-#[test]
-fn with_the_burn_not_raised_the_beds_heat_settles_lower_by_the_work_over_the_heats_speed() {
-    let receipt = settled(Variant {
-        paid: false,
-        work: WORK,
-        raised: false,
-    });
-    let taken = receipt.receipt_over_run;
-    assert!((taken - WORK * END_S as f64).abs() <= 1e-9 * taken, "{receipt:?}");
-    for work in [WORK, 2.0 * WORK] {
-        let paid = settled(Variant {
-            paid: true,
-            work,
-            raised: false,
-        });
-        let lower = receipt.bed_heat_at_end - work / BED_HEAT_SPEED;
-        assert!(
-            (paid.bed_heat_at_end - lower).abs() <= 1e-6 * lower,
-            "{work}: {paid:?} against {lower}"
-        );
-        assert_eq!(paid.receipt_over_run, 0.0, "{work}: {paid:?}");
-    }
-}
-
-#[test]
-fn work_past_what_the_bed_can_burn_is_refused_at_the_beds_heat_with_no_store_below_zero() {
-    let variant = Variant {
-        paid: true,
-        work: PAST_THE_BURN,
-        raised: true,
-    };
-    let faulted = match ran(variant) {
-        Err(faulted) => faulted,
-        Ok(settled) => panic!("{variant:?} settled: {settled:?}"),
-    };
-    let bed = built(variant).expect("a body").bed;
-    assert_eq!(faulted.kind, EngineFaultKind::NoAdmissibleStep, "{faulted:?}");
-    let heat = RowKind::Amount {
-        site: bed,
-        space: Space::Thermal,
-        species: Species::Energy,
-    };
-    assert_eq!(faulted.refused, Some(heat), "{faulted:?}");
-    assert!(faulted.lowest >= 0.0, "a store at {}", faulted.lowest);
 }
 
 #[derive(Clone, Copy, Debug)]
 struct PumpVariant {
     work: [f64; 2],
     raised: bool,
-}
-
-struct PumpBuilt {
-    body: CompiledBody,
-    beds: [SiteId; 2],
-    root: SiteId,
 }
 
 #[derive(Debug)]
@@ -543,489 +474,313 @@ struct PumpSettled {
     receipt_over_run: f64,
 }
 
-fn pump_built(variant: PumpVariant) -> Result<PumpBuilt, AdmissionError> {
+fn pump_built(variant: PumpVariant) -> Result<(CompiledBody, [SiteId; 2], SiteId), AdmissionError> {
     let mut map = AnatomyBuilder::new();
-    let root = map.site::<TissueSite>("body", origin());
-    let vessel = map.site::<VesselSegment>("vessel", origin());
-    map.contain(root.id(), vessel.id());
-    let bed_one = map.site::<CapillaryBed>("first bed", origin()).id();
-    let bed_two = map.site::<CapillaryBed>("second bed", origin()).id();
-    for bed in [bed_one, bed_two] {
-        map.contain(root.id(), bed);
-        map.connect(Network::Vascular, vessel.id(), bed);
-        map.connect(Network::Vascular, bed, vessel.id());
+    let root = map.site::<TissueSite>("body", origin()).id();
+    let vessel = map.site::<VesselSegment>("vessel", origin()).id();
+    let b1 = map.site::<CapillaryBed>("first bed", origin()).id();
+    let b2 = map.site::<CapillaryBed>("second bed", origin()).id();
+    map.contain(root, vessel);
+    for b in [b1, b2] {
+        map.contain(root, b);
+        map.connect(Network::Vascular, vessel, b);
+        map.connect(Network::Vascular, b, vessel);
     }
-    let mut schema = Schema::new(map.finish()?)?;
-    schema.leave_out(Space::Plasma, "the pump bench keeps plasma out");
-    schema.leave_out(Space::Lumen, "no blood moves in this bench");
-    for species in [Space::Interstitium, Space::Cells] {
-        schema.carry::<Sodium, CapillaryBed>(species);
-        schema.carry::<Potassium, CapillaryBed>(species);
+    let mut sc = Schema::new(map.finish()?)?;
+    for sp in [Space::Plasma, Space::Lumen] {
+        sc.leave_out(sp, "pump bench");
     }
-    schema.carry::<Glucose, CapillaryBed>(Space::Cells);
-    schema.carry::<Oxygen, CapillaryBed>(Space::Cells);
-    schema.carry::<CarbonDioxide, CapillaryBed>(Space::Cells);
-    schema.carry::<Energy, CapillaryBed>(Space::Thermal);
-    schema.pool::<Energy>(root.id(), Space::Thermal)?;
-    schema.energy_content::<Glucose>(Measure::new(GLUCOSE_ENERGY)?)?;
-    schema.pay_pumps()?;
+    for sp in [Space::Interstitium, Space::Cells] {
+        sc.carry::<Sodium, CapillaryBed>(sp);
+        sc.carry::<Potassium, CapillaryBed>(sp);
+    }
+    let cells = Space::Cells;
+    sc.carry::<Glucose, CapillaryBed>(cells);
+    sc.carry::<Oxygen, CapillaryBed>(cells);
+    sc.carry::<CarbonDioxide, CapillaryBed>(cells);
+    sc.carry::<Energy, CapillaryBed>(Space::Thermal);
+    sc.pool::<Energy>(root, Space::Thermal)?;
+    sc.energy_content::<Glucose>(measure(GLUCOSE_ENERGY))?;
+    sc.pay_pumps()?;
     let (into, out) = (BoundaryDirection::IntoBody, BoundaryDirection::OutOfBody);
-    for (label, bed) in [("first", bed_one), ("second", bed_two)] {
-        let named = |suffix: &'static str| -> &'static str {
-            match (label, suffix) {
-                ("first", "glucose in") => "first glucose in",
-                ("first", "glucose out") => "first glucose out",
-                ("first", "oxygen in") => "first oxygen in",
-                ("first", "oxygen out") => "first oxygen out",
-                ("first", "co2 out") => "first co2 out",
-                ("first", "water out") => "first water out",
-                ("second", "glucose in") => "second glucose in",
-                ("second", "glucose out") => "second glucose out",
-                ("second", "oxygen in") => "second oxygen in",
-                ("second", "oxygen out") => "second oxygen out",
-                ("second", "co2 out") => "second co2 out",
-                ("second", "water out") => "second water out",
-                _ => unreachable!(),
-            }
-        };
-        schema.boundary::<Glucose>(named("glucose in"), into, bed, Space::Cells)?;
-        schema.boundary::<Glucose>(named("glucose out"), out, bed, Space::Cells)?;
-        schema.boundary::<Oxygen>(named("oxygen in"), into, bed, Space::Cells)?;
-        schema.boundary::<Oxygen>(named("oxygen out"), out, bed, Space::Cells)?;
-        schema.boundary::<CarbonDioxide>(named("co2 out"), out, bed, Space::Cells)?;
-        schema.boundary::<Water>(named("water out"), out, bed, Space::Cells)?;
+    for ([gi, go, oi, oo, co, wo], bed) in [
+        (
+            [
+                "first glucose in",
+                "first glucose out",
+                "first oxygen in",
+                "first oxygen out",
+                "first co2 out",
+                "first water out",
+            ],
+            b1,
+        ),
+        (
+            [
+                "second glucose in",
+                "second glucose out",
+                "second oxygen in",
+                "second oxygen out",
+                "second co2 out",
+                "second water out",
+            ],
+            b2,
+        ),
+    ] {
+        sc.boundary::<Glucose>(gi, into, bed, cells)?;
+        sc.boundary::<Glucose>(go, out, bed, cells)?;
+        sc.boundary::<Oxygen>(oi, into, bed, cells)?;
+        sc.boundary::<Oxygen>(oo, out, bed, cells)?;
+        sc.boundary::<CarbonDioxide>(co, out, bed, cells)?;
+        sc.boundary::<Water>(wo, out, bed, cells)?;
     }
-    schema.boundary::<Energy>("heat", out, root.id(), Space::Thermal)?;
-    let class = RateClass::new(RateBand::Minutes, 10 * SECOND)?;
-    let body = assemble(schema, |mut body| {
-        let (mut fl, ports) = body.fluids()?.parts();
-        let water_wall = ports.cell_membrane::<CapillaryBed, Water>(&mut fl);
-        let still_water = fl.site_kernel(|mut k| {
-            let zero = k.zero::<Rate<Water>>();
-            k.finish(zero, fl.every_mode(), class)
+    sc.boundary::<Energy>("heat", out, root, Space::Thermal)?;
+    let cls = RateClass::new(RateBand::Minutes, 10 * SECOND)?;
+    let body = assemble(sc, |mut b| {
+        let (mut fl, fl_p) = b.fluids()?.parts();
+        let ww = fl_p.cell_membrane::<CapillaryBed, Water>(&mut fl);
+        let sw = fl.site_kernel(|mut k| {
+            let z = k.zero::<Rate<Water>>();
+            k.finish(z, fl.every_mode(), cls)
         });
-        fl.transfer_at(&water_wall, still_water);
-        let k_wall = ports.cell_membrane::<CapillaryBed, Potassium>(&mut fl);
-        let na_wall = ports.cell_membrane::<CapillaryBed, Sodium>(&mut fl);
-        let pumps = ports.paid_pump_work(&mut fl);
-        let j_p = fl.site_parameter::<CapillaryBed, Rate<Potassium>>(
+        fl.transfer_at(&ww, sw);
+        let kw = fl_p.cell_membrane::<CapillaryBed, Potassium>(&mut fl);
+        let nw = fl_p.cell_membrane::<CapillaryBed, Sodium>(&mut fl);
+        let pumps = fl_p.paid_pump_work(&mut fl);
+        let jp = fl.site_parameter::<CapillaryBed, Rate<Potassium>>(
             key("fl.test-pump-k-rate"),
             Admissible::nonnegative(),
         );
-        let na_per_k =
+        let npk =
             fl.parameter::<Quotient<Sodium, Potassium>>(key("fl.test-na-per-k"), Admissible::positive());
-        let e_per_k =
+        let epk =
             fl.parameter::<Quotient<Energy, Potassium>>(key("fl.test-energy-per-k"), Admissible::positive());
-        let leak_speed =
-            fl.parameter::<Rate<Dimensionless>>(key("fl.test-ion-leak-speed"), Admissible::positive());
-        let (k_int, k_cell) = (k_wall.from_amount::<Potassium>(), k_wall.to_amount::<Potassium>());
-        let k_flux = fl.site_kernel(|mut k| {
-            let (pumped, speed) = (k.site_parameter(&j_p), k.parameter(&leak_speed));
-            let (inside, outside) = (k.at_site(&k_cell), k.at_site(&k_int));
-            let leak = k.relax(inside, outside, speed);
-            let net = k.subtract(pumped, leak);
-            k.finish(net, fl.every_mode(), class)
-        });
-        fl.transfer_at(&k_wall, k_flux);
-        let (na_int, na_cell) = (na_wall.from_amount::<Sodium>(), na_wall.to_amount::<Sodium>());
-        let na_flux = fl.site_kernel(|mut k| {
-            let (pumped, ratio, speed) = (
-                k.site_parameter(&j_p),
-                k.parameter(&na_per_k),
-                k.parameter(&leak_speed),
+        let lsp = fl.parameter::<Rate<Dimensionless>>(key("fl.test-ion-leak-speed"), Admissible::positive());
+        let (ki, kc) = (kw.from_amount::<Potassium>(), kw.to_amount::<Potassium>());
+        let kf = fl.site_kernel(|mut k| {
+            let (pm, sp, ins, outs) = (
+                k.site_parameter(&jp),
+                k.parameter(&lsp),
+                k.at_site(&kc),
+                k.at_site(&ki),
             );
-            let na_out = k.multiply(pumped, ratio);
-            let na_out = k.as_dimension::<_, Rate<Sodium>>(na_out);
-            let (inside, outside) = (k.at_site(&na_cell), k.at_site(&na_int));
-            let leak = k.relax(outside, inside, speed);
-            let net = k.subtract(leak, na_out);
-            k.finish(net, fl.every_mode(), class)
+            let lk = k.relax(ins, outs, sp);
+            let net = k.subtract(pm, lk);
+            k.finish(net, fl.every_mode(), cls)
         });
-        fl.transfer_at(&na_wall, na_flux);
-        let pump_power = fl.site_kernel(|mut k| {
-            let (pumped, per_k) = (k.site_parameter(&j_p), k.parameter(&e_per_k));
-            let product = k.multiply(pumped, per_k);
-            let power = k.as_dimension::<_, Rate<Energy>>(product);
-            k.finish(power, fl.every_mode(), class)
+        fl.transfer_at(&kw, kf);
+        let (ni, nc) = (nw.from_amount::<Sodium>(), nw.to_amount::<Sodium>());
+        let nf = fl.site_kernel(|mut k| {
+            let (pm, rt, sp, ins, outs) = (
+                k.site_parameter(&jp),
+                k.parameter(&npk),
+                k.parameter(&lsp),
+                k.at_site(&nc),
+                k.at_site(&ni),
+            );
+            let no = k.multiply(pm, rt);
+            let no = k.as_dimension::<_, Rate<Sodium>>(no);
+            let lk = k.relax(outs, ins, sp);
+            let net = k.subtract(lk, no);
+            k.finish(net, fl.every_mode(), cls)
         });
-        pumps.post(&mut fl, pump_power);
-        body.add(fl.finish());
+        fl.transfer_at(&nw, nf);
+        let pp = fl.site_kernel(|mut k| {
+            let (pm, pk) = (k.site_parameter(&jp), k.parameter(&epk));
+            let pr = k.multiply(pm, pk);
+            let pw = k.as_dimension::<_, Rate<Energy>>(pr);
+            k.finish(pw, fl.every_mode(), cls)
+        });
+        pumps.post(&mut fl, pp);
+        b.add(fl.finish());
 
-        let (mut mt, ports) = body.metabolism(None)?.parts();
+        let (mut mt, mt_p) = b.metabolism(None)?.parts();
         let burn = mt.reaction::<CapillaryBed, Glucose, _>(
             "cell burn",
-            Proportions::<Glucose>::using(Space::Cells)
-                .uses::<Oxygen, 6>(Space::Cells)
-                .makes::<CarbonDioxide, 6>(Space::Cells)
-                .makes::<Water, 6>(Space::Cells)
+            Proportions::<Glucose>::using(cells)
+                .uses::<Oxygen, 6>(cells)
+                .makes::<CarbonDioxide, 6>(cells)
+                .makes::<Water, 6>(cells)
                 .energy_into(Space::Thermal),
         );
-        let demand = mt
+        let dem = mt
             .site_parameter::<CapillaryBed, Rate<Glucose>>(key("mt.test-demand"), Admissible::nonnegative());
-        let half =
+        let hf =
             mt.site_parameter::<CapillaryBed, Oxygen>(key("mt.test-oxygen-half"), Admissible::positive());
-        let per_energy = variant.raised.then(|| {
+        let per_e = variant.raised.then(|| {
             mt.parameter::<Quotient<Glucose, Energy>>(
                 key("mt.test-glucose-per-energy"),
                 Admissible::positive(),
             )
         });
-        let pump_read = variant.raised.then(|| ports.pump_work());
-        let oxygen = burn.amount::<Oxygen>();
-        let rate = mt.site_kernel(|mut k| {
-            let (basal, half) = (k.site_parameter(&demand), k.site_parameter(&half));
-            let total = match (&pump_read, &per_energy) {
-                (Some(read), Some(per)) => {
-                    let power = read.at_bed(&mut k);
-                    let per = k.parameter(per);
-                    let extra = k.multiply(power, per);
-                    let extra = k.as_dimension::<_, Rate<Glucose>>(extra);
-                    k.add(basal, extra)
+        let p_rd = variant.raised.then(|| mt_p.pump_work());
+        let o2 = burn.amount::<Oxygen>();
+        let r_b = mt.site_kernel(|mut k| {
+            let (bs, h) = (k.site_parameter(&dem), k.site_parameter(&hf));
+            let tot = match (&p_rd, &per_e) {
+                (Some(rd), Some(pe)) => {
+                    let pw = rd.at_bed(&mut k);
+                    let p = k.parameter(pe);
+                    let ex = k.multiply(pw, p);
+                    let ex = k.as_dimension::<_, Rate<Glucose>>(ex);
+                    k.add(bs, ex)
                 }
-                _ => basal,
+                _ => bs,
             };
-            let (oxygen, held) = (k.at_site(&oxygen), k.at_site(&oxygen));
-            let reach = k.add(held, half);
-            let share = k.divide(oxygen, reach);
-            let share = k.as_dimension::<_, Dimensionless>(share);
-            let value = k.scale(total, share);
-            k.finish(value, mt.every_mode(), class)
+            let (ox1, ox2) = (k.at_site(&o2), k.at_site(&o2));
+            let rch = k.add(ox2, h);
+            let q = k.divide(ox1, rch);
+            let sh = k.as_dimension::<_, Dimensionless>(q);
+            let v = k.scale(tot, sh);
+            k.finish(v, mt.every_mode(), cls)
         });
-        mt.react_at(&burn, rate);
-        let route = ports.bed_heat(&mut mt);
-        let stored = route.from_amount::<Energy>();
-        let speed = mt.site_parameter::<CapillaryBed, Rate<Dimensionless>>(
-            key("mt.test-bed-heat-speed"),
-            Admissible::nonnegative(),
-        );
-        let passing = mt.site_kernel(|mut k| {
-            let (held, zero, speed) = (k.at_site(&stored), k.zero(), k.site_parameter(&speed));
-            let value = k.relax(held, zero, speed);
-            k.finish(value, mt.every_mode(), class)
-        });
-        mt.transfer_at(&route, passing);
-        body.add(mt.finish());
+        mt.react_at(&burn, r_b);
+        pass_bed_heat(&mut mt, &mt_p, cls);
+        b.add(mt.finish());
 
-        let (mut laws, ports) = body.boundary()?.parts();
-        let glucose = laws.parameter::<Rate<Glucose>>(key("bench.glucose-supply"), Admissible::nonnegative());
-        let oxygen = laws.parameter::<Rate<Oxygen>>(key("bench.oxygen-supply"), Admissible::nonnegative());
-        let out_s = laws.parameter::<Rate<Dimensionless>>(key("bench.out-speed"), Admissible::nonnegative());
-        let heat = laws.parameter::<Rate<Dimensionless>>(key("bench.heat-speed"), Admissible::nonnegative());
-        for name in ["first glucose in", "second glucose in"] {
-            supplied(&mut laws, &ports, name, &glucose, class)?;
+        let (mut bd, bd_p) = b.boundary()?.parts();
+        let gl = bd.parameter::<Rate<Glucose>>(key("bench.glucose-supply"), Admissible::nonnegative());
+        let ox = bd.parameter::<Rate<Oxygen>>(key("bench.oxygen-supply"), Admissible::nonnegative());
+        let os = bd.parameter::<Rate<Dimensionless>>(key("bench.out-speed"), Admissible::nonnegative());
+        let hs = bd.parameter::<Rate<Dimensionless>>(key("bench.heat-speed"), Admissible::nonnegative());
+        for n in ["first glucose in", "second glucose in"] {
+            supplied(&mut bd, &bd_p, n, &gl, cls)?;
         }
-        for name in ["first oxygen in", "second oxygen in"] {
-            supplied(&mut laws, &ports, name, &oxygen, class)?;
+        for n in ["first oxygen in", "second oxygen in"] {
+            supplied(&mut bd, &bd_p, n, &ox, cls)?;
         }
-        for name in ["first glucose out", "second glucose out"] {
-            cleared::<Glucose>(&mut laws, &ports, name, &out_s, class)?;
+        for n in ["first glucose out", "second glucose out"] {
+            cleared::<Glucose>(&mut bd, &bd_p, n, &os, cls)?;
         }
-        for name in ["first oxygen out", "second oxygen out"] {
-            cleared::<Oxygen>(&mut laws, &ports, name, &out_s, class)?;
+        for n in ["first oxygen out", "second oxygen out"] {
+            cleared::<Oxygen>(&mut bd, &bd_p, n, &os, cls)?;
         }
-        for name in ["first co2 out", "second co2 out"] {
-            cleared::<CarbonDioxide>(&mut laws, &ports, name, &out_s, class)?;
+        for n in ["first co2 out", "second co2 out"] {
+            cleared::<CarbonDioxide>(&mut bd, &bd_p, n, &os, cls)?;
         }
-        for name in ["first water out", "second water out"] {
-            cleared::<Water>(&mut laws, &ports, name, &out_s, class)?;
+        for n in ["first water out", "second water out"] {
+            cleared::<Water>(&mut bd, &bd_p, n, &os, cls)?;
         }
-        cleared::<Energy>(&mut laws, &ports, "heat", &heat, class)?;
-        body.add(laws.finish());
-        body.compile()
+        cleared::<Energy>(&mut bd, &bd_p, "heat", &hs, cls)?;
+        b.add(bd.finish());
+        b.compile()
     })?;
-    Ok(PumpBuilt {
-        body,
-        beds: [bed_one, bed_two],
-        root: root.id(),
-    })
-}
-
-fn pump_packet(
-    built: &PumpBuilt,
-    variant: PumpVariant,
-) -> Result<ParameterPacket<SyntheticFixture>, AdmissionError> {
-    let mut packet = ParameterPacket::new();
-    let (body, beds) = (Binding::Body, Binding::Class(Class::CapillaryBed));
-    let e_per_k = 10.0;
-    for (bed, work) in built.beds.into_iter().zip(variant.work) {
-        packet.synthetic(
-            key("fl.test-pump-k-rate"),
-            Binding::Site(bed),
-            Measure::<Rate<Potassium>>::new(work / e_per_k)?,
-            SYNTHETIC,
-        )?;
-    }
-    packet.synthetic(
-        key("fl.test-na-per-k"),
-        body,
-        Measure::<Quotient<Sodium, Potassium>>::new(1.5)?,
-        SYNTHETIC,
-    )?;
-    packet.synthetic(
-        key("fl.test-energy-per-k"),
-        body,
-        Measure::<Quotient<Energy, Potassium>>::new(e_per_k)?,
-        SYNTHETIC,
-    )?;
-    packet.synthetic(
-        key("fl.test-ion-leak-speed"),
-        body,
-        Measure::<Rate<Dimensionless>>::new(0.1)?,
-        SYNTHETIC,
-    )?;
-    packet.synthetic(
-        key("mt.test-demand"),
-        beds,
-        Measure::<Rate<Glucose>>::new(DEMAND)?,
-        SYNTHETIC,
-    )?;
-    packet.synthetic(
-        key("mt.test-oxygen-half"),
-        beds,
-        Measure::<Oxygen>::new(OXYGEN_HALF)?,
-        SYNTHETIC,
-    )?;
-    if variant.raised {
-        packet.synthetic(
-            key("mt.test-glucose-per-energy"),
-            body,
-            Measure::<Quotient<Glucose, Energy>>::new(1.0 / GLUCOSE_ENERGY)?,
-            SYNTHETIC,
-        )?;
-    }
-    packet.synthetic(
-        key("mt.test-bed-heat-speed"),
-        beds,
-        Measure::<Rate<Dimensionless>>::new(BED_HEAT_SPEED)?,
-        SYNTHETIC,
-    )?;
-    packet.synthetic(
-        key("bench.glucose-supply"),
-        body,
-        Measure::<Rate<Glucose>>::new(GLUCOSE_SUPPLY)?,
-        SYNTHETIC,
-    )?;
-    packet.synthetic(
-        key("bench.oxygen-supply"),
-        body,
-        Measure::<Rate<Oxygen>>::new(OXYGEN_SUPPLY)?,
-        SYNTHETIC,
-    )?;
-    packet.synthetic(
-        key("bench.out-speed"),
-        body,
-        Measure::<Rate<Dimensionless>>::new(OUT_SPEED)?,
-        SYNTHETIC,
-    )?;
-    packet.synthetic(
-        key("bench.heat-speed"),
-        body,
-        Measure::<Rate<Dimensionless>>::new(HEAT_SPEED)?,
-        SYNTHETIC,
-    )?;
-    let amount = |site, space, species| RowKind::Amount { site, space, species };
-    for (bed, work) in built.beds.into_iter().zip(variant.work) {
-        for space in [Space::Interstitium, Space::Cells] {
-            packet.start(
-                amount(bed, space, Species::Water),
-                Measure::<Water>::new(1_000.0)?,
-                SYNTHETIC,
-            )?;
-            packet.start(
-                amount(bed, space, Species::Sodium),
-                Measure::<Sodium>::new(100.0)?,
-                SYNTHETIC,
-            )?;
-            packet.start(
-                amount(bed, space, Species::Potassium),
-                Measure::<Potassium>::new(100.0)?,
-                SYNTHETIC,
-            )?;
-        }
-        packet.start(
-            amount(bed, Space::Cells, Species::Glucose),
-            Measure::<Glucose>::new(1.0)?,
-            SYNTHETIC,
-        )?;
-        packet.start(
-            amount(bed, Space::Cells, Species::Oxygen),
-            Measure::<Oxygen>::new(10.0)?,
-            SYNTHETIC,
-        )?;
-        packet.start(
-            amount(bed, Space::Cells, Species::CarbonDioxide),
-            Measure::<CarbonDioxide>::new(6.0)?,
-            SYNTHETIC,
-        )?;
-        packet.start(
-            amount(bed, Space::Thermal, Species::Energy),
-            Measure::<Energy>::new(150.0)?,
-            SYNTHETIC,
-        )?;
-        packet.start(
-            RowKind::Algebraic(Slot {
-                law: LawName {
-                    owner: "FL",
-                    local: "paid pump work",
-                },
-                at: Context::Site(bed),
-            }),
-            Measure::<Rate<Energy>>::new(work)?,
-            SYNTHETIC,
-        )?;
-    }
-    packet.start(
-        amount(built.root, Space::Thermal, Species::Energy),
-        Measure::<Energy>::new(200.0)?,
-        SYNTHETIC,
-    )?;
-    Ok(packet)
-}
-
-fn pump_certificate(body: &CompiledBody) -> Result<CertificatePolicy, AdmissionError> {
-    let windows = SlidingWindows::new(NonZeroU64::new(60 * SECOND).expect("positive"), END_S * SECOND)
-        .expect("windows");
-    let basis = body.conserved_basis();
-    let quantities = basis.ids().map(|quantity| {
-        let (floor, relative) = (Measure::new(1e-9)?, Measure::new(1e-12)?);
-        match quantity.book() {
-            Book::Element(_) => QuantityPolicy::element(quantity, floor, relative, Measure::new(1e4)?),
-            Book::Charge => QuantityPolicy::charge(quantity, Measure::<Charge>::new(1e-9)?, relative),
-            Book::Energy | Book::Of(Species::Energy) => QuantityPolicy::new(
-                quantity,
-                Measure::<Energy>::new(1e-9)?,
-                relative,
-                Measure::<Energy>::new(1e4)?,
-            ),
-            Book::Of(Species::Water) => QuantityPolicy::new(
-                quantity,
-                Measure::<Water>::new(1e-9)?,
-                relative,
-                Measure::<Water>::new(1e4)?,
-            ),
-            Book::Of(Species::Sodium) => QuantityPolicy::new(
-                quantity,
-                Measure::<Sodium>::new(1e-9)?,
-                relative,
-                Measure::<Sodium>::new(1e4)?,
-            ),
-            Book::Of(Species::Potassium) => QuantityPolicy::new(
-                quantity,
-                Measure::<Potassium>::new(1e-9)?,
-                relative,
-                Measure::<Potassium>::new(1e4)?,
-            ),
-            Book::Of(Species::Glucose) => QuantityPolicy::new(
-                quantity,
-                Measure::<Glucose>::new(1e-9)?,
-                relative,
-                Measure::<Glucose>::new(1e4)?,
-            ),
-            Book::Of(Species::Oxygen) => QuantityPolicy::new(
-                quantity,
-                Measure::<Oxygen>::new(1e-9)?,
-                relative,
-                Measure::<Oxygen>::new(1e4)?,
-            ),
-            Book::Of(Species::CarbonDioxide) => QuantityPolicy::new(
-                quantity,
-                Measure::<CarbonDioxide>::new(1e-9)?,
-                relative,
-                Measure::<CarbonDioxide>::new(1e4)?,
-            ),
-            Book::Of(_) => Err(AdmissionError::QuantityDimension { quantity }),
-        }
-    });
-    let quantities = quantities.collect::<Result<Vec<_>, _>>()?;
-    CertificatePolicy::new(basis, quantities, ExpectedDrift::Zero, windows)
-}
-
-fn column_at(body: &CompiledBody, local: &str, bed: SiteId) -> usize {
-    (body.columns().iter())
-        .position(|col| col.origin().local == local && col.context() == Context::Site(bed))
-        .unwrap_or_else(|| panic!("a {local} column at {bed:?}"))
+    Ok((body, [b1, b2], root))
 }
 
 fn pump_ran(variant: PumpVariant) -> Result<PumpSettled, Faulted> {
-    let built = pump_built(variant).unwrap_or_else(|refused| panic!("{variant:?} refused: {refused:?}"));
-    let body = &built.body;
+    let (body, beds, root) = pump_built(variant).unwrap();
     assert!(
         body.columns()
             .iter()
-            .all(|col| col.receipt().is_none_or(|r| r.boundary() != "chemical energy"))
+            .all(|c| c.receipt().is_none_or(|r| r.boundary() != "chemical energy"))
     );
-    let (store, core) = (MemoryStore::default(), ReferenceIntegrator::new(10 * SECOND));
-    let packet = pump_packet(&built, variant).expect("a packet");
-    let session = admit_fixture(
-        body,
-        packet,
-        BoundaryPort::new(Vec::new()).expect("no event"),
-        &core,
-        &store,
-    )
-    .unwrap_or_else(|refused| panic!("{variant:?} not admitted: {refused:?}"));
-    let amounts = || (body.rows().iter()).filter(|row| matches!(row.kind(), RowKind::Amount { .. }));
-    let session = match run_until(session, SimTime::from_ns(END_S * SECOND)) {
-        Ok(session) => session,
-        Err(faulted) => {
-            let refused = match faulted.fault().last_refusal() {
-                Some(NumericalRefusal::TrialDomain { source }) => {
-                    match body.refusal_sources()[source.index()] {
-                        RefusalSource::Row { row } => Some(body.rows()[row.index()].kind()),
-                        _ => None,
-                    }
-                }
-                _ => None,
-            };
-            let view = faulted.record().accepted();
-            let lowest = amounts()
-                .map(|row| lead(view.value(row.id())))
-                .fold(f64::INFINITY, |low, held| if held < low { held } else { low });
-            return Err(Faulted {
-                kind: faulted.fault().kind(),
-                refused,
-                lowest,
-            });
-        }
-    };
-    certify(
-        &session.conservation(),
-        &pump_certificate(body).expect("a policy"),
-    )
-    .unwrap_or_else(|failed| {
-        panic!(
-            "{variant:?} uncertified: {:?} {:?}",
-            failed.check(),
-            failed.quantity()
+    let mut p = ParameterPacket::new();
+    add_common_bench_params(&mut p).unwrap();
+    let epk = 10.0;
+    for (bed, wk) in beds.into_iter().zip(variant.work) {
+        p.synthetic(
+            key("fl.test-pump-k-rate"),
+            Binding::Site(bed),
+            measure::<Rate<Potassium>>(wk / epk),
+            SYNTHETIC,
         )
-    });
-    let (from, to) = (
-        extents(body, &session, FROM_S * SECOND),
-        extents(body, &session, END_S * SECOND),
-    );
-    let rate_at = |local, bed| {
-        let at = column_at(body, local, bed);
-        (to[at] - from[at]) / (END_S - FROM_S) as f64
+        .unwrap();
+    }
+    p.synthetic(
+        key("fl.test-na-per-k"),
+        Binding::Body,
+        measure::<Quotient<Sodium, Potassium>>(1.5),
+        SYNTHETIC,
+    )
+    .unwrap();
+    p.synthetic(
+        key("fl.test-energy-per-k"),
+        Binding::Body,
+        measure::<Quotient<Energy, Potassium>>(epk),
+        SYNTHETIC,
+    )
+    .unwrap();
+    p.synthetic(
+        key("fl.test-ion-leak-speed"),
+        Binding::Body,
+        measure::<Rate<Dimensionless>>(0.1),
+        SYNTHETIC,
+    )
+    .unwrap();
+    if variant.raised {
+        p.synthetic(
+            key("mt.test-glucose-per-energy"),
+            Binding::Body,
+            measure::<Quotient<Glucose, Energy>>(1.0 / GLUCOSE_ENERGY),
+            SYNTHETIC,
+        )
+        .unwrap();
+    }
+    for (bed, wk) in beds.into_iter().zip(variant.work) {
+        for sp in [Space::Interstitium, Space::Cells] {
+            p.start(amt(bed, sp, Species::Water), measure::<Water>(1_000.0), SYNTHETIC)
+                .unwrap();
+            p.start(amt(bed, sp, Species::Sodium), measure::<Sodium>(100.0), SYNTHETIC)
+                .unwrap();
+            p.start(
+                amt(bed, sp, Species::Potassium),
+                measure::<Potassium>(100.0),
+                SYNTHETIC,
+            )
+            .unwrap();
+        }
+        p.start(
+            amt(bed, Space::Cells, Species::Glucose),
+            measure::<Glucose>(1.0),
+            SYNTHETIC,
+        )
+        .unwrap();
+        p.start(
+            amt(bed, Space::Cells, Species::Oxygen),
+            measure::<Oxygen>(10.0),
+            SYNTHETIC,
+        )
+        .unwrap();
+        p.start(
+            amt(bed, Space::Cells, Species::CarbonDioxide),
+            measure::<CarbonDioxide>(6.0),
+            SYNTHETIC,
+        )
+        .unwrap();
+        p.start(
+            amt(bed, Space::Thermal, Species::Energy),
+            measure::<Energy>(150.0),
+            SYNTHETIC,
+        )
+        .unwrap();
+        let alg = RowKind::Algebraic(Slot {
+            law: LawName {
+                owner: "FL",
+                local: "paid pump work",
+            },
+            at: Context::Site(bed),
+        });
+        p.start(alg, measure::<Rate<Energy>>(wk), SYNTHETIC).unwrap();
+    }
+    p.start(
+        amt(root, Space::Thermal, Species::Energy),
+        measure::<Energy>(200.0),
+        SYNTHETIC,
+    )
+    .unwrap();
+
+    let (core, store) = (ReferenceIntegrator::new(10 * SECOND), MemoryStore::default());
+    let (s, from, to, receipt_over_run) = run_bench(&body, p, &core, &store)?;
+    let rate_at = |loc, bed| {
+        let idx = body
+            .columns()
+            .iter()
+            .position(|c| c.origin().local == loc && c.context() == Context::Site(bed))
+            .unwrap();
+        (to[idx] - from[idx]) / (END_S - FROM_S) as f64
     };
-    let receipt_over_run = (body.columns().iter().enumerate())
-        .filter(|(_, col)| col.receipt().is_some_and(|r| r.boundary() == "chemical energy"))
-        .map(|(at, _)| to[at])
-        .sum();
-    let view = session.record().accepted();
-    let heat_at = |bed| {
-        amounts()
-            .find(|row| {
-                row.kind()
-                    == RowKind::Amount {
-                        site: bed,
-                        space: Space::Thermal,
-                        species: Species::Energy,
-                    }
-            })
-            .map(|row| lead(view.value(row.id())))
-            .expect("the bed's heat")
-    };
-    let [b0, b1] = built.beds;
+    let [b0, b1] = beds;
     Ok(PumpSettled {
         mean_burn_energy: [
             rate_at("cell burn", b0) * GLUCOSE_ENERGY,
@@ -1033,94 +788,111 @@ fn pump_ran(variant: PumpVariant) -> Result<PumpSettled, Faulted> {
         ],
         mean_to_core: [rate_at("bed heat", b0), rate_at("bed heat", b1)],
         mean_pump_work: [rate_at("paid pump work", b0), rate_at("paid pump work", b1)],
-        bed_heat_at_end: [heat_at(b0), heat_at(b1)],
+        bed_heat_at_end: [heat_at_end(&body, &s, b0), heat_at_end(&body, &s, b1)],
         receipt_over_run,
     })
 }
 
 #[test]
-fn each_beds_paid_pump_work_is_paid_by_its_own_fuel_with_no_chemical_energy_receipt() {
+fn with_the_burn_raised_by_the_work_the_beds_heat_passes_the_burn_less_the_work_to_the_core_store() {
+    for work in [WORK, 2.0 * WORK] {
+        let paid = ran(Variant {
+            paid: true,
+            work,
+            raised: true,
+        })
+        .unwrap();
+        let less = paid.mean_burn_energy - work;
+        assert!((paid.mean_to_core - less).abs() <= 1e-6 * less && paid.receipt_over_run == 0.0);
+    }
+
+    // Unraised burn lowers bed heat by work / BED_HEAT_SPEED; excessive work faults at bed heat >= 0.
+    let rcpt = ran(Variant {
+        paid: false,
+        work: WORK,
+        raised: false,
+    })
+    .unwrap();
+    assert!((rcpt.receipt_over_run - WORK * END_S as f64).abs() <= 1e-9 * rcpt.receipt_over_run);
+    for work in [WORK, 2.0 * WORK] {
+        let paid = ran(Variant {
+            paid: true,
+            work,
+            raised: false,
+        })
+        .unwrap();
+        let lower = rcpt.bed_heat_at_end - work / BED_HEAT_SPEED;
+        assert!((paid.bed_heat_at_end - lower).abs() <= 1e-6 * lower && paid.receipt_over_run == 0.0);
+    }
+    let past_v = Variant {
+        paid: true,
+        work: PAST_THE_BURN,
+        raised: true,
+    };
+    let flt = ran(past_v).unwrap_err();
+    let bed = built(past_v).unwrap().1;
+    assert_eq!(
+        (flt.kind, flt.refused),
+        (
+            EngineFaultKind::NoAdmissibleStep,
+            Some(amt(bed, Space::Thermal, Species::Energy))
+        )
+    );
+    assert!(flt.lowest >= 0.0);
+
+    // Per-bed paid pump work isolation, unraised pump heat settlement, and excessive pump work refusal.
     let base = pump_ran(PumpVariant {
         work: [WORK, WORK],
         raised: true,
     })
-    .expect("base settled");
-    let doubled = pump_ran(PumpVariant {
+    .unwrap();
+    let dbl = pump_ran(PumpVariant {
         work: [2.0 * WORK, WORK],
         raised: true,
     })
-    .expect("doubled settled");
-    for (label, settled, works) in [
-        ("base", &base, [WORK, WORK]),
-        ("doubled", &doubled, [2.0 * WORK, WORK]),
-    ] {
-        assert_eq!(settled.receipt_over_run, 0.0, "{label}: {settled:?}");
-        for (i, work) in works.into_iter().enumerate() {
-            let less = settled.mean_burn_energy[i] - work;
+    .unwrap();
+    for (st, wks) in [(&base, [WORK, WORK]), (&dbl, [2.0 * WORK, WORK])] {
+        assert_eq!(st.receipt_over_run, 0.0);
+        for (i, w) in wks.into_iter().enumerate() {
+            let less = st.mean_burn_energy[i] - w;
             assert!(
-                (settled.mean_pump_work[i] - work).abs() <= 1e-9 * work,
-                "{label} bed {i}: {settled:?}"
-            );
-            assert!(
-                (settled.mean_to_core[i] - less).abs() <= 1e-6 * less,
-                "{label} bed {i}: {settled:?}"
+                (st.mean_pump_work[i] - w).abs() <= 1e-9 * w
+                    && (st.mean_to_core[i] - less).abs() <= 1e-6 * less
             );
         }
     }
-    assert!(
-        doubled.mean_burn_energy[0] > base.mean_burn_energy[0] + 0.5 * WORK,
-        "bed 0 burn rises when bed 0 pump doubles: {base:?} vs {doubled:?}"
-    );
-    assert!(
-        (doubled.mean_burn_energy[1] - base.mean_burn_energy[1]).abs() <= 1e-9 * base.mean_burn_energy[1],
-        "bed 1 burn stays unmoved when only bed 0 pump doubles: {base:?} vs {doubled:?}"
-    );
-    assert!(
-        (doubled.bed_heat_at_end[1] - base.bed_heat_at_end[1]).abs() <= 1e-9 * base.bed_heat_at_end[1],
-        "bed 1 heat stays unmoved when only bed 0 pump doubles: {base:?} vs {doubled:?}"
-    );
-}
+    assert!(dbl.mean_burn_energy[0] > base.mean_burn_energy[0] + 0.5 * WORK);
+    assert!((dbl.mean_burn_energy[1] - base.mean_burn_energy[1]).abs() <= 1e-9 * base.mean_burn_energy[1]);
+    assert!((dbl.bed_heat_at_end[1] - base.bed_heat_at_end[1]).abs() <= 1e-9 * base.bed_heat_at_end[1]);
 
-#[test]
-fn with_the_burn_not_raised_each_beds_heat_settles_lower_by_its_pump_work_over_heat_speed() {
     let zero = pump_ran(PumpVariant {
         work: [0.0, 0.0],
         raised: false,
     })
-    .expect("zero settled");
-    let working = pump_ran(PumpVariant {
+    .unwrap();
+    let wkg = pump_ran(PumpVariant {
         work: [WORK, 2.0 * WORK],
         raised: false,
     })
-    .expect("working settled");
-    assert_eq!(zero.receipt_over_run, 0.0);
-    assert_eq!(working.receipt_over_run, 0.0);
-    for (i, work) in [WORK, 2.0 * WORK].into_iter().enumerate() {
-        let lower = zero.bed_heat_at_end[i] - work / BED_HEAT_SPEED;
-        assert!(
-            (working.bed_heat_at_end[i] - lower).abs() <= 1e-6 * lower,
-            "bed {i}: {working:?} against {lower}"
-        );
+    .unwrap();
+    assert_eq!((zero.receipt_over_run, wkg.receipt_over_run), (0.0, 0.0));
+    for (i, w) in [WORK, 2.0 * WORK].into_iter().enumerate() {
+        let lower = zero.bed_heat_at_end[i] - w / BED_HEAT_SPEED;
+        assert!((wkg.bed_heat_at_end[i] - lower).abs() <= 1e-6 * lower);
     }
-}
 
-#[test]
-fn pump_work_past_what_a_bed_can_burn_is_refused_at_that_beds_heat_with_no_store_below_zero() {
-    let variant = PumpVariant {
+    let pv = PumpVariant {
         work: [PAST_THE_BURN, WORK],
         raised: true,
     };
-    let faulted = match pump_ran(variant) {
-        Err(faulted) => faulted,
-        Ok(settled) => panic!("{variant:?} settled: {settled:?}"),
-    };
-    let bed_one = pump_built(variant).expect("a body").beds[0];
-    assert_eq!(faulted.kind, EngineFaultKind::NoAdmissibleStep, "{faulted:?}");
-    let heat = RowKind::Amount {
-        site: bed_one,
-        space: Space::Thermal,
-        species: Species::Energy,
-    };
-    assert_eq!(faulted.refused, Some(heat), "{faulted:?}");
-    assert!(faulted.lowest >= 0.0, "a store at {}", faulted.lowest);
+    let p_flt = pump_ran(pv).unwrap_err();
+    let b0 = pump_built(pv).unwrap().1[0];
+    assert_eq!(
+        (p_flt.kind, p_flt.refused),
+        (
+            EngineFaultKind::NoAdmissibleStep,
+            Some(amt(b0, Space::Thermal, Species::Energy))
+        )
+    );
+    assert!(p_flt.lowest >= 0.0);
 }

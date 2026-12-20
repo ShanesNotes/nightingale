@@ -1,544 +1,393 @@
 use core::num::{NonZeroU32, NonZeroU64};
 use ng_contract::*;
 
-fn measure<U>(value: f64) -> Measure<U> {
-    Measure::new(value).unwrap()
+fn measure<U>(v: f64) -> Measure<U> {
+    Measure::new(v).unwrap()
 }
 
-fn admit(periodic: bool) -> Result<(), InitializationFailure> {
+fn ns_body(
+    build: impl FnOnce(&mut FragmentBuilder<'_, Nervous>, RateClass) -> Result<(), AdmissionError>,
+) -> Result<CompiledBody, AdmissionError> {
     let mut map = AnatomyBuilder::new();
     map.site::<TissueSite>(
         "synthetic body",
         Position::new(measure(0.0), measure(0.0), measure(0.0)),
     );
-    let body = assemble(Schema::new(map.finish()?)?, |mut body| {
-        let (mut ns, _) = body.nervous()?.parts();
+    assemble(Schema::new(map.finish()?)?, |mut b| {
+        let (mut ns, _) = b.nervous()?.parts();
+        build(&mut ns, RateClass::new(RateBand::Reflex, 1_000_000_000)?)?;
+        b.add(ns.finish());
+        b.compile()
+    })
+}
+
+fn ring_cycle() -> Result<Cycle, AdmissionError> {
+    Cycle::new(
+        NonZeroU64::new(2_000_000_000).unwrap(),
+        NonZeroU32::new(2).unwrap(),
+    )
+}
+
+fn stage_factors(
+    body: &CompiledBody,
+    keys: &[&'static str],
+    start: f64,
+) -> Result<bool, InitializationFailure> {
+    let mut pkt = ParameterPacket::periodic(ring_cycle()?);
+    for &k in keys {
+        pkt.synthetic(
+            ParameterKey::new(k),
+            Binding::Body,
+            measure::<Dimensionless>(0.5),
+            "synthetic",
+        )?;
+    }
+    pkt.start_rest(body, |_| start, "synthetic")?;
+    let sys = body.initialization(
+        body.bind(pkt)?,
+        BoundaryPort::new(Vec::new())?,
+        InitializationRequest::at(SimTime::from_ns(0)),
+    )?;
+    let ws = sys.workspace();
+    let (_, block) = sys.stage(&ws, ws.legs_of(0)[0])?;
+    Ok(sys.factor(&block).is_ok())
+}
+
+fn admit_fixed_zero(periodic: bool) -> Result<(), InitializationFailure> {
+    let body = ns_body(|ns, _| {
         let x = ns.algebraic::<Dimensionless>("x", Admissible::finite());
         let y = ns.algebraic::<Dimensionless>("y", Admissible::finite());
         let p = ns.parameter::<Dimensionless>(ParameterKey::new("synthetic p"), Admissible::finite());
-        let class = RateClass::new(RateBand::Minutes, 1_000_000_000)?;
+        let cls = RateClass::new(RateBand::Minutes, 1_000_000_000)?;
         for (row, other) in [(&x, &y), (&y, &x)] {
-            let residual = ns.kernel(|mut k| {
-                let own = k.algebraic(row);
-                let other = k.algebraic(other);
-                let coefficient = k.parameter(&p);
-                let scaled = k.scale(other, coefficient);
-                let value = k.add(own, scaled);
-                k.finish(value, ns.every_mode(), class)
+            let res = ns.kernel(|mut k| {
+                let (own, oth, c) = (k.algebraic(row), k.algebraic(other), k.parameter(&p));
+                let sc = k.scale(oth, c);
+                let v = k.add(own, sc);
+                k.finish(v, ns.every_mode(), cls)
             });
-            ns.residual(row, residual);
+            ns.residual(row, res);
         }
-        body.add(ns.finish());
-        body.compile()
+        Ok(())
     })?;
-    let mut packet = if periodic {
-        ParameterPacket::periodic(Cycle::new(
-            NonZeroU64::new(2_000_000_000).unwrap(),
-            NonZeroU32::new(2).unwrap(),
-        )?)
+    let mut pkt = if periodic {
+        ParameterPacket::periodic(ring_cycle()?)
     } else {
         ParameterPacket::new()
     };
-    packet.synthetic(
+    pkt.synthetic(
         ParameterKey::new("synthetic p"),
         Binding::Body,
         measure::<Dimensionless>(0.0),
-        "synthetic",
+        "s",
     )?;
-    packet.start_rest(&body, |_| 0.0, "synthetic exact root")?;
-    let system = body.initialization(
-        body.bind(packet)?,
+    pkt.start_rest(&body, |_| 0.0, "s")?;
+    let sys = body.initialization(
+        body.bind(pkt)?,
         BoundaryPort::new(vec![])?,
         InitializationRequest::at(SimTime::from_ns(0)),
     )?;
-    let exact = system.workspace();
-    assert!(system.evaluate(&exact)?.iter().all(|value| *value == 0.0));
-    let jacobian = system.linearize(&exact)?;
-    let view = jacobian.view();
-    let size = view.row_offsets().len() - 1;
-    let mut dense = vec![vec![0.0; size + 1]; size];
-    for (row, entries) in dense.iter_mut().enumerate() {
-        for index in view.row_offsets()[row]..view.row_offsets()[row + 1] {
-            entries[view.columns()[index].index()] += view.values()[index];
+    let ws = sys.workspace();
+    assert!(sys.evaluate(&ws)?.iter().all(|v| *v == 0.0));
+    let jac = sys.linearize(&ws)?;
+    let vw = jac.view();
+    let sz = vw.row_offsets().len() - 1;
+    let mut dense = vec![vec![0.0; sz + 1]; sz];
+    for (r, entries) in dense.iter_mut().enumerate() {
+        for idx in vw.row_offsets()[r]..vw.row_offsets()[r + 1] {
+            entries[vw.columns()[idx].index()] += vw.values()[idx];
         }
     }
-    assert_eq!(
-        eliminate(dense).unwrap(),
-        vec![0.0; size],
-        "the full Jacobian is invertible"
-    );
-    let history = MethodHistory::new(
-        Digest::of_canonical(b"synthetic history"),
-        SimTime::from_ns(0),
-        vec![],
-    );
-    system.admit(exact, history)?;
+    assert_eq!(eliminate(dense).unwrap(), vec![0.0; sz]);
+    sys.admit(
+        ws,
+        MethodHistory::new(Digest::of_canonical(b"h"), SimTime::from_ns(0), vec![]),
+    )?;
     Ok(())
 }
 
-#[test]
-fn a_body_with_a_zero_on_its_fixed_path_is_admitted_at_an_instant() {
-    admit(false).expect("identity Jacobian");
-}
-
-#[test]
-fn a_ring_with_a_zero_on_its_fixed_path_is_read_whole_and_admitted() {
-    admit(true).expect("identity Jacobian at every point");
-}
-
 fn two_closed_rows(shared: bool, second_first: bool) -> Result<CompiledBody, AdmissionError> {
-    let mut map = AnatomyBuilder::new();
-    map.site::<TissueSite>(
-        "synthetic body",
-        Position::new(measure(0.0), measure(0.0), measure(0.0)),
-    );
-    assemble(Schema::new(map.finish()?)?, |mut body| {
-        let (mut ns, _) = body.nervous()?.parts();
-        let class = RateClass::new(RateBand::Reflex, 1_000_000_000)?;
-        let e1 = ns.state::<Dimensionless>("e1", Admissible::finite());
-        let e2 = ns.state::<Dimensionless>("e2", Admissible::finite());
-        let p1 = ns.algebraic::<Rate<Dimensionless>>("p1", Admissible::finite());
-        let p2 = ns.algebraic::<Rate<Dimensionless>>("p2", Admissible::finite());
-        let t1 = ns.parameter::<Dimensionless>(ParameterKey::new("t1"), Admissible::finite());
-        let t2 = ns.parameter::<Dimensionless>(ParameterKey::new("t2"), Admissible::finite());
+    ns_body(|ns, cls| {
+        let (e1, e2) = (
+            ns.state::<Dimensionless>("e1", Admissible::finite()),
+            ns.state::<Dimensionless>("e2", Admissible::finite()),
+        );
+        let (p1, p2) = (
+            ns.algebraic::<Rate<Dimensionless>>("p1", Admissible::finite()),
+            ns.algebraic::<Rate<Dimensionless>>("p2", Admissible::finite()),
+        );
+        let (t1, t2) = (
+            ns.parameter::<Dimensionless>(ParameterKey::new("t1"), Admissible::finite()),
+            ns.parameter::<Dimensionless>(ParameterKey::new("t2"), Admissible::finite()),
+        );
         let first = ns.kernel(|mut k| {
-            let (one, two, zero) = (k.algebraic(&p1), k.algebraic(&p2), k.zero());
-            let both = k.add(one, two);
-            let out = k.subtract(zero, both);
-            k.finish(out, ns.every_mode(), class)
+            let (o, t, z) = (k.algebraic(&p1), k.algebraic(&p2), k.zero());
+            let both = k.add(o, t);
+            let out = k.subtract(z, both);
+            k.finish(out, ns.every_mode(), cls)
         });
         ns.memory_rate(&e1, first);
         let second = ns.kernel(|mut k| {
-            let (two, zero) = (k.algebraic(&p2), k.zero());
-            let out = k.subtract(zero, two);
-            k.finish(out, ns.every_mode(), class)
+            let (t, z) = (k.algebraic(&p2), k.zero());
+            let out = k.subtract(z, t);
+            k.finish(out, ns.every_mode(), cls)
         });
         ns.memory_rate(&e2, second);
-        let hold_one = ns.kernel(|mut k| {
-            let (held, goal) = (k.state(&e1), k.parameter(&t1));
-            let gap = k.subtract(held, goal);
-            k.finish(gap, ns.every_mode(), class)
+        let h1 = ns.kernel(|mut k| {
+            let (h, g) = (k.state(&e1), k.parameter(&t1));
+            let gap = k.subtract(h, g);
+            k.finish(gap, ns.every_mode(), cls)
         });
-        let hold_two = ns.kernel(|mut k| {
-            let (one, two, goal) = (k.state(&e1), k.state(&e2), k.parameter(&t2));
-            let held = if shared { k.add(one, two) } else { two };
-            let gap = k.subtract(held, goal);
-            k.finish(gap, ns.every_mode(), class)
+        let h2 = ns.kernel(|mut k| {
+            let (o, t, g) = (k.state(&e1), k.state(&e2), k.parameter(&t2));
+            let h = if shared { k.add(o, t) } else { t };
+            let gap = k.subtract(h, g);
+            k.finish(gap, ns.every_mode(), cls)
         });
         if second_first {
-            ns.closes(&p2, hold_two);
-            ns.closes(&p1, hold_one);
+            ns.closes(&p2, h2);
+            ns.closes(&p1, h1);
         } else {
-            ns.closes(&p1, hold_one);
-            ns.closes(&p2, hold_two);
+            ns.closes(&p1, h1);
+            ns.closes(&p2, h2);
         }
-        body.add(ns.finish());
-        body.compile()
+        Ok(())
+    })
+}
+
+fn crossed(second_first: bool) -> Result<CompiledBody, AdmissionError> {
+    ns_body(|ns, cls| {
+        let (e1, e2) = (
+            ns.state::<Dimensionless>("e1", Admissible::finite()),
+            ns.state::<Dimensionless>("e2", Admissible::finite()),
+        );
+        let (p1, p2) = (
+            ns.algebraic::<Rate<Dimensionless>>("p1", Admissible::finite()),
+            ns.algebraic::<Rate<Dimensionless>>("p2", Admissible::finite()),
+        );
+        let (t1, t2) = (
+            ns.parameter::<Dimensionless>(ParameterKey::new("t1"), Admissible::finite()),
+            ns.parameter::<Dimensionless>(ParameterKey::new("t2"), Admissible::finite()),
+        );
+        for (st, apart) in [(&e1, false), (&e2, true)] {
+            let pays = ns.kernel(|mut k| {
+                let (o, t, z) = (k.algebraic(&p1), k.algebraic(&p2), k.zero());
+                let out = if apart { k.subtract(t, o) } else { k.add(o, t) };
+                let out = if apart { out } else { k.subtract(z, out) };
+                k.finish(out, ns.every_mode(), cls)
+            });
+            ns.memory_rate(st, pays);
+        }
+        let h1 = ns.kernel(|mut k| {
+            let (o, t, g) = (k.state(&e1), k.state(&e2), k.parameter(&t1));
+            let h = k.add(o, t);
+            let gap = k.subtract(h, g);
+            k.finish(gap, ns.every_mode(), cls)
+        });
+        let h2 = ns.kernel(|mut k| {
+            let (o, t, g) = (k.state(&e1), k.state(&e2), k.parameter(&t2));
+            let h = k.subtract(o, t);
+            let gap = k.subtract(h, g);
+            k.finish(gap, ns.every_mode(), cls)
+        });
+        if second_first {
+            ns.closes(&p2, h2);
+            ns.closes(&p1, h1);
+        } else {
+            ns.closes(&p1, h1);
+            ns.closes(&p2, h2);
+        }
+        Ok(())
     })
 }
 
 #[test]
 fn two_closed_rows_that_read_one_store_factor_over_the_bodys_elimination() -> Result<(), InitializationFailure>
 {
-    for (shared, second_first) in [(false, false), (false, true), (true, false), (true, true)] {
-        let body = two_closed_rows(shared, second_first)?;
-        let declared_first = two_closed_rows(shared, false)?.model_hash();
-        assert_eq!(
-            body.model_hash(),
-            declared_first,
-            "shared {shared}, second first {second_first}"
-        );
-        let cycle = Cycle::new(
-            NonZeroU64::new(2_000_000_000).unwrap(),
-            NonZeroU32::new(2).unwrap(),
-        )?;
-        let mut packet = ParameterPacket::periodic(cycle);
-        for key in ["t1", "t2"] {
-            packet.synthetic(
-                ParameterKey::new(key),
-                Binding::Body,
-                measure::<Dimensionless>(0.5),
-                "synthetic",
-            )?;
-        }
-        packet.start_rest(&body, |_| 1.0, "synthetic")?;
-        let port = BoundaryPort::new(Vec::new())?;
-        let request = InitializationRequest::at(SimTime::from_ns(0));
-        let system = body.initialization(body.bind(packet)?, port, request)?;
-        let workspace = system.workspace();
-        let (_, block) = system.stage(&workspace, workspace.legs_of(0)[0])?;
-        assert!(
-            system.factor(&block).is_ok(),
-            "shared {shared}, second first {second_first}"
-        );
+    for (shared, sf) in [(false, false), (false, true), (true, false), (true, true)] {
+        let body = two_closed_rows(shared, sf)?;
+        assert_eq!(body.model_hash(), two_closed_rows(shared, false)?.model_hash());
+        assert!(stage_factors(&body, &["t1", "t2"], 1.0)?);
     }
     Ok(())
 }
 
-fn stage_factors(body: &CompiledBody, keys: &[&'static str]) -> Result<bool, InitializationFailure> {
-    let cycle = Cycle::new(
-        NonZeroU64::new(2_000_000_000).unwrap(),
-        NonZeroU32::new(2).unwrap(),
-    )?;
-    let mut packet = ParameterPacket::periodic(cycle);
-    for &key in keys {
-        packet.synthetic(
-            ParameterKey::new(key),
-            Binding::Body,
-            measure::<Dimensionless>(0.5),
-            "synthetic",
-        )?;
-    }
-    packet.start_rest(body, |_| 1.0, "synthetic")?;
-    let port = BoundaryPort::new(Vec::new())?;
-    let request = InitializationRequest::at(SimTime::from_ns(0));
-    let system = body.initialization(body.bind(packet)?, port, request)?;
-    let workspace = system.workspace();
-    let (_, block) = system.stage(&workspace, workspace.legs_of(0)[0])?;
-    Ok(system.factor(&block).is_ok())
-}
-
 #[test]
-fn two_closed_rows_only_one_store_can_hold_are_refused() -> Result<(), AdmissionError> {
-    let mut map = AnatomyBuilder::new();
-    map.site::<TissueSite>(
-        "synthetic body",
-        Position::new(measure(0.0), measure(0.0), measure(0.0)),
-    );
-    let compiled = assemble(Schema::new(map.finish()?)?, |mut body| {
-        let (mut ns, _) = body.nervous()?.parts();
-        let class = RateClass::new(RateBand::Reflex, 1_000_000_000)?;
+fn fixed_path_zeros_crossed_stores_and_closed_row_singularity_matrix() -> Result<(), InitializationFailure> {
+    admit_fixed_zero(false)?;
+    admit_fixed_zero(true)?;
+
+    let (fwd, bwd) = (crossed(false)?, crossed(true)?);
+    assert_eq!(fwd.model_hash(), bwd.model_hash());
+    assert!(stage_factors(&fwd, &["t1", "t2"], 1.0)? && stage_factors(&bwd, &["t1", "t2"], 1.0)?);
+
+    let sing = |local| {
+        Some(AdmissionError::Compile(CompileDefect::StructuralSingularity {
+            law: LawName { owner: "NS", local },
+        }))
+    };
+
+    let one_store = ns_body(|ns, cls| {
         let e = ns.state::<Dimensionless>("e", Admissible::finite());
-        let p1 = ns.algebraic::<Rate<Dimensionless>>("p1", Admissible::finite());
-        let p2 = ns.algebraic::<Rate<Dimensionless>>("p2", Admissible::finite());
+        let (p1, p2) = (
+            ns.algebraic::<Rate<Dimensionless>>("p1", Admissible::finite()),
+            ns.algebraic::<Rate<Dimensionless>>("p2", Admissible::finite()),
+        );
         let pays = ns.kernel(|mut k| {
-            let (one, two, zero) = (k.algebraic(&p1), k.algebraic(&p2), k.zero());
-            let both = k.add(one, two);
-            let out = k.subtract(zero, both);
-            k.finish(out, ns.every_mode(), class)
+            let (o, t, z) = (k.algebraic(&p1), k.algebraic(&p2), k.zero());
+            let both = k.add(o, t);
+            let out = k.subtract(z, both);
+            k.finish(out, ns.every_mode(), cls)
         });
         ns.memory_rate(&e, pays);
         for (row, key) in [(&p1, "t1"), (&p2, "t2")] {
-            let goal = ns.parameter::<Dimensionless>(ParameterKey::new(key), Admissible::finite());
-            let hold = ns.kernel(|mut k| {
-                let (held, goal) = (k.state(&e), k.parameter(&goal));
-                let gap = k.subtract(held, goal);
-                k.finish(gap, ns.every_mode(), class)
+            let g = ns.parameter::<Dimensionless>(ParameterKey::new(key), Admissible::finite());
+            let h = ns.kernel(|mut k| {
+                let (held, gl) = (k.state(&e), k.parameter(&g));
+                let gap = k.subtract(held, gl);
+                k.finish(gap, ns.every_mode(), cls)
             });
-            ns.closes(row, hold);
+            ns.closes(row, h);
         }
-        body.add(ns.finish());
-        body.compile()
+        Ok(())
     });
-    let law = LawName {
-        owner: "NS",
-        local: "p2",
-    };
-    assert_eq!(
-        compiled.err(),
-        Some(AdmissionError::Compile(CompileDefect::StructuralSingularity {
-            law
-        }))
-    );
-    Ok(())
-}
+    assert_eq!(one_store.err(), sing("p2"));
 
-fn crossed(second_first: bool) -> Result<CompiledBody, AdmissionError> {
-    let mut map = AnatomyBuilder::new();
-    map.site::<TissueSite>(
-        "synthetic body",
-        Position::new(measure(0.0), measure(0.0), measure(0.0)),
-    );
-    assemble(Schema::new(map.finish()?)?, |mut body| {
-        let (mut ns, _) = body.nervous()?.parts();
-        let class = RateClass::new(RateBand::Reflex, 1_000_000_000)?;
-        let e1 = ns.state::<Dimensionless>("e1", Admissible::finite());
-        let e2 = ns.state::<Dimensionless>("e2", Admissible::finite());
-        let p1 = ns.algebraic::<Rate<Dimensionless>>("p1", Admissible::finite());
-        let p2 = ns.algebraic::<Rate<Dimensionless>>("p2", Admissible::finite());
-        let t1 = ns.parameter::<Dimensionless>(ParameterKey::new("t1"), Admissible::finite());
-        let t2 = ns.parameter::<Dimensionless>(ParameterKey::new("t2"), Admissible::finite());
-        for (store, apart) in [(&e1, false), (&e2, true)] {
-            let pays = ns.kernel(|mut k| {
-                let (one, two, zero) = (k.algebraic(&p1), k.algebraic(&p2), k.zero());
-                let out = if apart {
-                    k.subtract(two, one)
-                } else {
-                    k.add(one, two)
-                };
-                let out = if apart { out } else { k.subtract(zero, out) };
-                k.finish(out, ns.every_mode(), class)
-            });
-            ns.memory_rate(store, pays);
-        }
-        let mut holds = Vec::new();
-        for (goal, apart) in [(&t1, false), (&t2, true)] {
-            holds.push(ns.kernel(|mut k| {
-                let (one, two, goal) = (k.state(&e1), k.state(&e2), k.parameter(goal));
-                let held = if apart {
-                    k.subtract(one, two)
-                } else {
-                    k.add(one, two)
-                };
-                let gap = k.subtract(held, goal);
-                k.finish(gap, ns.every_mode(), class)
-            }));
-        }
-        let [first, second] = <[_; 2]>::try_from(holds).ok().expect("two holds");
-        if second_first {
-            ns.closes(&p2, second);
-            ns.closes(&p1, first);
-        } else {
-            ns.closes(&p1, first);
-            ns.closes(&p2, second);
-        }
-        body.add(ns.finish());
-        body.compile()
-    })
-}
-
-#[test]
-fn two_closed_rows_either_store_could_hold_take_the_same_stores_in_either_order()
--> Result<(), InitializationFailure> {
-    let (forward, backward) = (crossed(false)?, crossed(true)?);
-    assert_eq!(forward.model_hash(), backward.model_hash());
-    for body in [&forward, &backward] {
-        assert!(stage_factors(body, &["t1", "t2"])?);
-    }
-    Ok(())
-}
-
-#[test]
-fn a_closed_row_that_reads_no_store_is_refused() -> Result<(), AdmissionError> {
-    let mut map = AnatomyBuilder::new();
-    map.site::<TissueSite>(
-        "synthetic body",
-        Position::new(measure(0.0), measure(0.0), measure(0.0)),
-    );
-    let compiled = assemble(Schema::new(map.finish()?)?, |mut body| {
-        let (mut ns, _) = body.nervous()?.parts();
-        let class = RateClass::new(RateBand::Reflex, 1_000_000_000)?;
-        let p = ns.algebraic::<Dimensionless>("p", Admissible::finite());
-        let q = ns.algebraic::<Dimensionless>("q", Admissible::finite());
+    let no_store = ns_body(|ns, cls| {
+        let (p, q) = (
+            ns.algebraic::<Dimensionless>("p", Admissible::finite()),
+            ns.algebraic::<Dimensionless>("q", Admissible::finite()),
+        );
         let both = ns.kernel(|mut k| {
-            let (one, two) = (k.algebraic(&p), k.algebraic(&q));
-            let sum = k.add(one, two);
-            k.finish(sum, ns.every_mode(), class)
+            let (o, t) = (k.algebraic(&p), k.algebraic(&q));
+            let s = k.add(o, t);
+            k.finish(s, ns.every_mode(), cls)
         });
         ns.closes(&p, both);
         let one = ns.kernel(|mut k| {
-            let value = k.algebraic(&p);
-            k.finish(value, ns.every_mode(), class)
+            let v = k.algebraic(&p);
+            k.finish(v, ns.every_mode(), cls)
         });
         ns.residual(&q, one);
-        body.add(ns.finish());
-        body.compile()
+        Ok(())
     });
-    let law = LawName {
-        owner: "NS",
-        local: "p",
-    };
-    assert_eq!(
-        compiled.err(),
-        Some(AdmissionError::Compile(CompileDefect::StructuralSingularity {
-            law
-        }))
-    );
-    Ok(())
-}
+    assert_eq!(no_store.err(), sing("p"));
 
-#[test]
-fn a_closed_row_keeps_its_own_unknown_when_another_row_could_take_it() -> Result<(), InitializationFailure> {
-    let mut map = AnatomyBuilder::new();
-    map.site::<TissueSite>(
-        "synthetic body",
-        Position::new(measure(0.0), measure(0.0), measure(0.0)),
-    );
-    let body = assemble(Schema::new(map.finish()?)?, |mut body| {
-        let (mut ns, _) = body.nervous()?.parts();
-        let class = RateClass::new(RateBand::Reflex, 1_000_000_000)?;
+    let keeps_own = ns_body(|ns, cls| {
         let e = ns.state::<Dimensionless>("e", Admissible::finite());
-        let p = ns.algebraic::<Dimensionless>("p", Admissible::finite());
-        let q = ns.algebraic::<Dimensionless>("q", Admissible::finite());
+        let (p, q) = (
+            ns.algebraic::<Dimensionless>("p", Admissible::finite()),
+            ns.algebraic::<Dimensionless>("q", Admissible::finite()),
+        );
         let s = ns.parameter::<Rate<Dimensionless>>(ParameterKey::new("s"), Admissible::positive());
         let pays = ns.kernel(|mut k| {
-            let (speed, held) = (k.parameter(&s), k.algebraic(&p));
-            let rate = k.scale(speed, held);
-            k.finish(rate, ns.every_mode(), class)
+            let (sp, h) = (k.parameter(&s), k.algebraic(&p));
+            let r = k.scale(sp, h);
+            k.finish(r, ns.every_mode(), cls)
         });
         ns.memory_rate(&e, pays);
         let hold = ns.kernel(|mut k| {
-            let (store, other) = (k.state(&e), k.algebraic(&q));
-            let sum = k.add(store, other);
-            k.finish(sum, ns.every_mode(), class)
+            let (st, oth) = (k.state(&e), k.algebraic(&q));
+            let sm = k.add(st, oth);
+            k.finish(sm, ns.every_mode(), cls)
         });
         ns.closes(&p, hold);
-        let follows = ns.kernel(|mut k| {
-            let (own, held) = (k.algebraic(&q), k.algebraic(&p));
-            let gap = k.subtract(own, held);
-            k.finish(gap, ns.every_mode(), class)
+        let fol = ns.kernel(|mut k| {
+            let (own, h) = (k.algebraic(&q), k.algebraic(&p));
+            let gap = k.subtract(own, h);
+            k.finish(gap, ns.every_mode(), cls)
         });
-        ns.residual(&q, follows);
-        body.add(ns.finish());
-        body.compile()
+        ns.residual(&q, fol);
+        Ok(())
     })?;
-    let cycle = Cycle::new(
-        NonZeroU64::new(2_000_000_000).unwrap(),
-        NonZeroU32::new(2).unwrap(),
+    let mut k_pkt = ParameterPacket::periodic(ring_cycle()?);
+    k_pkt.synthetic(
+        ParameterKey::new("s"),
+        Binding::Body,
+        measure::<Rate<Dimensionless>>(0.5),
+        "s",
     )?;
-    let mut packet = ParameterPacket::periodic(cycle);
-    let speed = measure::<Rate<Dimensionless>>(0.5);
-    packet.synthetic(ParameterKey::new("s"), Binding::Body, speed, "synthetic")?;
-    packet.start_rest(&body, |_| 0.0, "synthetic")?;
-    let port = BoundaryPort::new(Vec::new())?;
-    let request = InitializationRequest::at(SimTime::from_ns(0));
-    let system = body.initialization(body.bind(packet)?, port, request)?;
-    let workspace = system.workspace();
-    let (_, block) = system.stage(&workspace, workspace.legs_of(0)[0])?;
-    assert!(system.factor(&block).is_ok());
-    Ok(())
-}
-
-#[test]
-fn a_closed_row_whose_store_reads_its_unknown_through_an_algebraic_row_is_admitted()
--> Result<(), InitializationFailure> {
-    let mut map = AnatomyBuilder::new();
-    map.site::<TissueSite>(
-        "synthetic body",
-        Position::new(measure(0.0), measure(0.0), measure(0.0)),
-    );
-    let body = assemble(Schema::new(map.finish()?)?, |mut body| {
-        let (mut ns, _) = body.nervous()?.parts();
-        let class = RateClass::new(RateBand::Reflex, 1_000_000_000)?;
-        let e = ns.state::<Dimensionless>("e", Admissible::finite());
-        let p = ns.algebraic::<Rate<Dimensionless>>("p", Admissible::finite());
-        let q = ns.algebraic::<Rate<Dimensionless>>("q", Admissible::finite());
-        let pays = ns.kernel(|mut k| {
-            let flow = k.algebraic(&q);
-            k.finish(flow, ns.every_mode(), class)
-        });
-        ns.memory_rate(&e, pays);
-        let follows = ns.kernel(|mut k| {
-            let (own, held) = (k.algebraic(&q), k.algebraic(&p));
-            let gap = k.subtract(own, held);
-            k.finish(gap, ns.every_mode(), class)
-        });
-        ns.residual(&q, follows);
-        let hold = ns.kernel(|mut k| {
-            let store = k.state(&e);
-            k.finish(store, ns.every_mode(), class)
-        });
-        ns.closes(&p, hold);
-        body.add(ns.finish());
-        body.compile()
-    })?;
-    let cycle = Cycle::new(
-        NonZeroU64::new(2_000_000_000).unwrap(),
-        NonZeroU32::new(2).unwrap(),
+    k_pkt.start_rest(&keeps_own, |_| 0.0, "s")?;
+    let k_sys = keeps_own.initialization(
+        keeps_own.bind(k_pkt)?,
+        BoundaryPort::new(Vec::new())?,
+        InitializationRequest::at(SimTime::from_ns(0)),
     )?;
-    let mut packet = ParameterPacket::periodic(cycle);
-    packet.start_rest(&body, |_| 0.0, "synthetic exact root")?;
-    let port = BoundaryPort::new(Vec::new())?;
-    let request = InitializationRequest::at(SimTime::from_ns(0));
-    let system = body.initialization(body.bind(packet)?, port, request)?;
-    let exact = system.workspace();
-    assert!(system.evaluate(&exact)?.iter().all(|value| *value == 0.0));
-    let history = MethodHistory::new(
-        Digest::of_canonical(b"synthetic history"),
-        SimTime::from_ns(0),
-        vec![],
-    );
-    system.admit(exact, history)?;
-    Ok(())
-}
+    let k_ws = k_sys.workspace();
+    assert!(k_sys.factor(&k_sys.stage(&k_ws, k_ws.legs_of(0)[0])?.1).is_ok());
 
-#[test]
-fn a_closed_row_whose_unknown_moves_no_store_it_reads_is_refused() -> Result<(), AdmissionError> {
-    let mut map = AnatomyBuilder::new();
-    map.site::<TissueSite>(
-        "synthetic body",
-        Position::new(measure(0.0), measure(0.0), measure(0.0)),
-    );
-    let compiled = assemble(Schema::new(map.finish()?)?, |mut body| {
-        let (mut ns, _) = body.nervous()?.parts();
-        let class = RateClass::new(RateBand::Reflex, 1_000_000_000)?;
-        let e = ns.state::<Dimensionless>("e", Admissible::finite());
-        let p = ns.algebraic::<Rate<Dimensionless>>("p", Admissible::finite());
-        let q = ns.algebraic::<Rate<Dimensionless>>("q", Admissible::finite());
-        let pays = ns.kernel(|mut k| {
-            let flow = k.algebraic(&q);
-            k.finish(flow, ns.every_mode(), class)
-        });
-        ns.memory_rate(&e, pays);
-        let rests = ns.kernel(|mut k| {
-            let own = k.algebraic(&q);
-            k.finish(own, ns.every_mode(), class)
-        });
-        ns.residual(&q, rests);
-        let hold = ns.kernel(|mut k| {
-            let store = k.state(&e);
-            k.finish(store, ns.every_mode(), class)
-        });
-        ns.closes(&p, hold);
-        body.add(ns.finish());
-        body.compile()
-    });
-    let law = LawName {
-        owner: "NS",
-        local: "p",
+    let through_alg = |read_p: bool| {
+        ns_body(|ns, cls| {
+            let e = ns.state::<Dimensionless>("e", Admissible::finite());
+            let (p, q) = (
+                ns.algebraic::<Rate<Dimensionless>>("p", Admissible::finite()),
+                ns.algebraic::<Rate<Dimensionless>>("q", Admissible::finite()),
+            );
+            let pays = ns.kernel(|mut k| {
+                let f = k.algebraic(&q);
+                k.finish(f, ns.every_mode(), cls)
+            });
+            ns.memory_rate(&e, pays);
+            let q_law = ns.kernel(|mut k| {
+                let own = k.algebraic(&q);
+                let v = if read_p {
+                    let h = k.algebraic(&p);
+                    k.subtract(own, h)
+                } else {
+                    own
+                };
+                k.finish(v, ns.every_mode(), cls)
+            });
+            ns.residual(&q, q_law);
+            let hold = ns.kernel(|mut k| {
+                let st = k.state(&e);
+                k.finish(st, ns.every_mode(), cls)
+            });
+            ns.closes(&p, hold);
+            Ok(())
+        })
     };
-    assert_eq!(
-        compiled.err(),
-        Some(AdmissionError::Compile(CompileDefect::StructuralSingularity {
-            law
-        }))
-    );
-    Ok(())
-}
+    let adm_b = through_alg(true)?;
+    let mut a_pkt = ParameterPacket::periodic(ring_cycle()?);
+    a_pkt.start_rest(&adm_b, |_| 0.0, "s")?;
+    let a_sys = adm_b.initialization(
+        adm_b.bind(a_pkt)?,
+        BoundaryPort::new(Vec::new())?,
+        InitializationRequest::at(SimTime::from_ns(0)),
+    )?;
+    let a_ws = a_sys.workspace();
+    assert!(a_sys.evaluate(&a_ws)?.iter().all(|v| *v == 0.0));
+    a_sys.admit(
+        a_ws,
+        MethodHistory::new(Digest::of_canonical(b"h"), SimTime::from_ns(0), vec![]),
+    )?;
+    assert_eq!(through_alg(false).err(), sing("p"));
 
-#[test]
-fn a_closed_row_whose_unknown_reaches_its_store_only_through_another_store_is_refused()
--> Result<(), AdmissionError> {
-    let mut map = AnatomyBuilder::new();
-    map.site::<TissueSite>(
-        "synthetic body",
-        Position::new(measure(0.0), measure(0.0), measure(0.0)),
-    );
-    let compiled = assemble(Schema::new(map.finish()?)?, |mut body| {
-        let (mut ns, _) = body.nervous()?.parts();
-        let class = RateClass::new(RateBand::Reflex, 1_000_000_000)?;
-        let e = ns.state::<Dimensionless>("e", Admissible::finite());
-        let f = ns.state::<Dimensionless>("f", Admissible::finite());
+    let two_hops = ns_body(|ns, cls| {
+        let (e, f) = (
+            ns.state::<Dimensionless>("e", Admissible::finite()),
+            ns.state::<Dimensionless>("f", Admissible::finite()),
+        );
         let p = ns.algebraic::<Rate<Dimensionless>>("p", Admissible::finite());
         let s = ns.parameter::<Rate<Dimensionless>>(ParameterKey::new("s"), Admissible::positive());
-        let follows = ns.kernel(|mut k| {
-            let (speed, other) = (k.parameter(&s), k.state(&f));
-            let rate = k.scale(speed, other);
-            k.finish(rate, ns.every_mode(), class)
+        let fol = ns.kernel(|mut k| {
+            let (sp, oth) = (k.parameter(&s), k.state(&f));
+            let r = k.scale(sp, oth);
+            k.finish(r, ns.every_mode(), cls)
         });
-        ns.memory_rate(&e, follows);
+        ns.memory_rate(&e, fol);
         let pays = ns.kernel(|mut k| {
-            let flow = k.algebraic(&p);
-            k.finish(flow, ns.every_mode(), class)
+            let fl = k.algebraic(&p);
+            k.finish(fl, ns.every_mode(), cls)
         });
         ns.memory_rate(&f, pays);
         let hold = ns.kernel(|mut k| {
-            let store = k.state(&e);
-            k.finish(store, ns.every_mode(), class)
+            let st = k.state(&e);
+            k.finish(st, ns.every_mode(), cls)
         });
         ns.closes(&p, hold);
-        body.add(ns.finish());
-        body.compile()
+        Ok(())
     });
-    let law = LawName {
-        owner: "NS",
-        local: "p",
-    };
-    assert_eq!(
-        compiled.err(),
-        Some(AdmissionError::Compile(CompileDefect::StructuralSingularity {
-            law
-        }))
-    );
+    assert_eq!(two_hops.err(), sing("p"));
     Ok(())
 }

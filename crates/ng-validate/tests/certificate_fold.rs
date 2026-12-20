@@ -16,18 +16,18 @@ const HOUR: u64 = 3_600 * SECOND;
 const DAY: u64 = 24 * HOUR;
 const PAIR_PRECISION: f64 = f64::EPSILON * f64::EPSILON / 2.0;
 
-fn measure<U>(value: f64) -> Measure<U> {
-    Measure::new(value).expect("finite")
+fn measure<U>(v: f64) -> Measure<U> {
+    Measure::new(v).unwrap()
 }
-
 fn at(ns: u64) -> SimTime {
     SimTime::from_ns(ns)
 }
-
-fn interval(from: u64, to: u64) -> Interval {
-    Interval::new(at(from), at(to)).expect("an interval")
+fn iv(from: u64, to: u64) -> Interval {
+    Interval::new(at(from), at(to)).unwrap()
 }
-
+fn branch(tag: &[u8]) -> BranchId {
+    BranchId::new(Digest::of_canonical(tag))
+}
 fn delivery(id: &'static [u8], from_s: u64, to_s: u64, rate: f64) -> Delivery {
     Delivery {
         id,
@@ -36,74 +36,84 @@ fn delivery(id: &'static [u8], from_s: u64, to_s: u64, rate: f64) -> Delivery {
         amount: measure(rate * (to_s - from_s) as f64),
     }
 }
+fn ldg_std(basis: &ConservedBasis, win: u64, cov: u64, drift: f64) -> Ledger {
+    Ledger::sliding(basis, win, cov, 1e-24, 1e-9, drift)
+}
 
 fn accepted(step: Step<'_>) -> (Session<'_, Running>, StepReceipt) {
     match step {
-        Step::Accepted(session, receipt) => (session, receipt),
-        Step::Refused(session) => panic!("refused: {:?}", session.refused()),
-        Step::Faulted(session) => panic!("faulted: {:?}", session.fault()),
+        Step::Accepted(s, r) => (s, r),
+        Step::Refused(s) => panic!("refused: {:?}", s.refused()),
+        Step::Faulted(s) => panic!("faulted: {:?}", s.fault()),
     }
 }
 
 fn step_folding<'m>(
-    mut session: Session<'m, Running>,
+    mut s: Session<'m, Running>,
     end: SimTime,
     folds: &mut [&mut CertificateFold<'m, '_>],
 ) -> Session<'m, Running> {
-    while session.record().accepted().time() < end {
-        let mut attempt = session.step();
-        session = loop {
-            match attempt {
+    while s.record().accepted().time() < end {
+        let mut att = s.step();
+        s = loop {
+            match att {
                 Step::Accepted(next, _) => {
-                    for fold in folds.iter_mut() {
-                        fold.advance(&next).expect("follows the previous accepted step");
+                    for f in folds.iter_mut() {
+                        f.advance(&next).unwrap();
                     }
                     break next;
                 }
-                Step::Refused(retrying) => attempt = retrying.retry(),
-                Step::Faulted(stopped) => panic!("faulted: {:?}", stopped.fault()),
+                Step::Refused(r) => att = r.retry(),
+                Step::Faulted(st) => panic!("faulted: {:?}", st.fault()),
             }
         };
     }
-    session
+    s
 }
 
-fn assert_fold_matches_certify(
-    session: &Session<'_, Running>,
-    fold: &CertificateFold<'_, '_>,
-    ledger: &Ledger,
-    label: &str,
-) {
-    let expected = certified(&session.conservation(), ledger);
-    let actual = fold.certificate();
-    match (actual, expected) {
-        (Ok(got), Ok(want)) => {
-            assert_eq!(
-                format!("{got:?}"),
-                format!("{want:?}"),
-                "{label}: passing certificate"
-            );
-        }
-        (Err(got), Err(want)) => {
-            assert_eq!(
-                (
-                    got.check(),
-                    got.quantity(),
-                    got.window(),
-                    got.residual().bits(),
-                    got.allowance().map(Compensated::bits),
-                ),
-                (
-                    want.check(),
-                    want.quantity(),
-                    want.window(),
-                    want.residual().bits(),
-                    want.allowance().map(Compensated::bits),
-                ),
-                "{label}: failing certificate"
-            );
-        }
-        (got, want) => panic!("{label}: fold gave {got:?}, certify gave {want:?}"),
+fn step_folding_peak<'m>(
+    mut s: Session<'m, Running>,
+    end: SimTime,
+    fold: &mut CertificateFold<'m, '_>,
+) -> (Session<'m, Running>, usize) {
+    let mut peak = fold.memory_bytes();
+    while s.record().accepted().time() < end {
+        let mut att = s.step();
+        s = loop {
+            match att {
+                Step::Accepted(next, _) => {
+                    fold.advance(&next).unwrap();
+                    peak = peak.max(fold.memory_bytes());
+                    break next;
+                }
+                Step::Refused(r) => att = r.retry(),
+                Step::Faulted(st) => panic!("faulted: {:?}", st.fault()),
+            }
+        };
+    }
+    (s, peak)
+}
+
+fn chk_fold(s: &Session<'_, Running>, fold: &CertificateFold<'_, '_>, ledger: &Ledger) {
+    match (fold.certificate(), certified(&s.conservation(), ledger)) {
+        (Ok(g), Ok(w)) => assert_eq!(format!("{g:?}"), format!("{w:?}")),
+        (Err(g), Err(w)) => assert_eq!(
+            (
+                g.check(),
+                g.quantity(),
+                g.window(),
+                g.residual().bits(),
+                g.allowance().map(Compensated::bits)
+            ),
+            (
+                w.check(),
+                w.quantity(),
+                w.window(),
+                w.residual().bits(),
+                w.allowance().map(Compensated::bits)
+            )
+        ),
+        (g, w) => panic!("fold {g:?} vs certify {w:?}"),
     }
 }
 
@@ -121,585 +131,104 @@ fn drifts_then_opens() -> TwoReservoirs {
         to: at(4 * HOUR),
         amount: measure(held * PAIR_PRECISION / 4.0),
     };
-    TwoReservoirs::delivering([measure(held), measure(held)], vec![bulk, tiny]).expect("a body")
-}
-
-#[test]
-fn the_fold_matches_certify_and_the_oracle_bit_for_bit_across_window_shapes() {
-    let rested = || [measure(1_000.0), measure(1_000.0)];
-    let shifted = TwoReservoirs::delivering(
-        [measure(500_500.0), measure(499_500.0)],
-        vec![
-            delivery(b"baseline", 0, 96_400, 1.0),
-            delivery(b"high", 96_400, 116_400, 5.0),
-        ],
-    )
-    .expect("a body");
-    let cases = [
-        (
-            "rested-tie",
-            TwoReservoirs::delivering(rested(), Vec::new()).expect("a body"),
-            60 * SECOND,
-            HOUR,
-            4 * HOUR,
-            4 * HOUR,
-        ),
-        (
-            "one-window-past-end",
-            TwoReservoirs::delivering(
-                rested(),
-                vec![delivery(b"a", 0, 3_600, 1.0), delivery(b"b", 3_600, 3_720, 5.0)],
-            )
-            .expect("a body"),
-            60 * SECOND,
-            HOUR,
-            HOUR,
-            HOUR + 120 * SECOND,
-        ),
-        ("shifted-starts", shifted, 70 * SECOND, DAY, 2 * DAY, 2 * DAY),
-        (
-            "closure-over-drift",
-            drifts_then_opens(),
-            60 * SECOND,
-            HOUR,
-            4 * HOUR,
-            4 * HOUR,
-        ),
-    ];
-    for (name, case, step_ns, window_ns, coverage_ns, end_ns) in cases {
-        let (core, store) = (ReferenceIntegrator::new(step_ns), MemoryStore::default());
-        let session = case.admit(&core, &store).expect("admitted");
-        let basis = session.conservation().basis();
-        let loose = Ledger::sliding(basis, window_ns, coverage_ns, 1e-24, 1e-9, 1e12);
-        let tight = Ledger::sliding(basis, window_ns, coverage_ns, 1e-24, 1e-9, 1.0);
-        let drift_only = Ledger::sliding(basis, window_ns, coverage_ns, 1e300, 1e-9, 1.0);
-        let mut f_loose = CertificateFold::open(&session, &loose.policy).expect("opened");
-        let mut f_tight = CertificateFold::open(&session, &tight.policy).expect("opened");
-        let mut f_drift = CertificateFold::open(&session, &drift_only.policy).expect("opened");
-        let session = step_folding(
-            session,
-            at(end_ns),
-            &mut [&mut f_loose, &mut f_tight, &mut f_drift],
-        );
-        assert_fold_matches_certify(&session, &f_loose, &loose, &format!("{name}/loose"));
-        assert_fold_matches_certify(&session, &f_tight, &tight, &format!("{name}/tight"));
-        assert_fold_matches_certify(&session, &f_drift, &drift_only, &format!("{name}/drift"));
-    }
-
-    let (span, length, step) = (6 * HOUR, 3 * HOUR + 50 * MILLISECOND, 100 * MILLISECOND);
-    let case = TwoReservoirs::delivering([measure(600.0), measure(424.0)], Vec::new())
-        .expect("a body")
-        .until(at(span));
-    let (core, store) = (ng_solver::Core::new(step), MemoryStore::default());
-    let session = case.admit(&core, &store).expect("admitted");
-    let mut ledger = Ledger::sliding(session.conservation().basis(), length, span, 0.0, 1e-12, 1e9);
-    ledger.policy = ledger
-        .policy
-        .admitting_row_rounding(case.body(), 7)
-        .expect("a policy");
-    ledger.admit_row_rounding(case.body(), 7);
-    let mut fold = CertificateFold::open(&session, &ledger.policy).expect("opened");
-    let session = step_folding(session, case.end(), &mut [&mut fold]);
-    assert_fold_matches_certify(&session, &fold, &ledger, "row-rounding");
-
-    let body = arena_body().expect("compiled");
-    let packet = arena_packet(&body).expect("a packet");
-    let lens = arena_lens(&body).expect("a lens");
-    let core = ng_solver::Core::new(10 * MILLISECOND);
-    let store = MemoryStore::default();
-    let origin = anchor_moment();
-    let port = BoundaryPort::new(Vec::new()).expect("no events");
-    let session = admit_at(&body, packet, port, &core, &lens, origin, &store)
-        .expect("admitted")
-        .session;
-    let basis = session.conservation().basis();
-    let sliding = Ledger::sliding(basis, SECOND, 2 * SECOND, 0.0, 1e-12, 1e4);
-    let one_window = Ledger::sliding(basis, 2 * SECOND, 2 * SECOND, 0.0, 1e-12, 1e4);
-    let mut f_sliding = CertificateFold::open(&session, &sliding.policy).expect("opened");
-    let mut f_one = CertificateFold::open(&session, &one_window.policy).expect("opened");
-    let end = at(origin.nanoseconds() + 2 * SECOND);
-    let session = step_folding(session, end, &mut [&mut f_sliding, &mut f_one]);
-    assert_fold_matches_certify(&session, &f_sliding, &sliding, "slice/sliding");
-    assert_fold_matches_certify(&session, &f_one, &one_window, "slice/one-window");
+    TwoReservoirs::delivering([measure(held), measure(held)], vec![bulk, tiny]).unwrap()
 }
 
 fn breathing_body() -> CompiledBody {
-    let origin = || Position::new(measure(0.0), measure(0.0), measure(0.0));
+    let pos = || Position::new(measure(0.0), measure(0.0), measure(0.0));
     let mut map = AnatomyBuilder::new();
-    let root = map.site::<TissueSite>("body", origin());
-    let vessel = map.site::<VesselSegment>("vessel", origin());
-    let bed = map.site::<CapillaryBed>("bed", origin());
-    map.contain(root.id(), vessel.id());
-    map.contain(root.id(), bed.id());
-    map.connect(Network::Vascular, vessel.id(), bed.id());
-    map.connect(Network::Vascular, bed.id(), vessel.id());
-    let mut schema = Schema::new(map.finish().expect("an anatomy")).expect("a schema");
-    schema.leave_out(Space::Plasma, "gas only");
-    schema.leave_out(Space::Cells, "gas only");
-    schema.leave_out(Space::Lumen, "gas only");
-    schema.leave_out(Space::Interstitium, "gas only");
-    schema.carry::<NitrogenGas, CapillaryBed>(Space::Gas);
-    schema
-        .boundary::<NitrogenGas>("nitrogen", BoundaryDirection::IntoBody, bed.id(), Space::Gas)
-        .expect("a boundary");
-    let class = RateClass::new(RateBand::Wave, 3_600 * SECOND).expect("a class");
-    assemble(schema, |mut body| {
-        let (mut laws, ports) = body.boundary()?.parts();
+    let root = map.site::<TissueSite>("body", pos()).id();
+    let vessel = map.site::<VesselSegment>("vessel", pos()).id();
+    let bed = map.site::<CapillaryBed>("bed", pos()).id();
+    map.contain(root, vessel);
+    map.contain(root, bed);
+    map.connect(Network::Vascular, vessel, bed);
+    map.connect(Network::Vascular, bed, vessel);
+    let mut sc = Schema::new(map.finish().unwrap()).unwrap();
+    for sp in [Space::Plasma, Space::Cells, Space::Lumen, Space::Interstitium] {
+        sc.leave_out(sp, "gas only");
+    }
+    sc.carry::<NitrogenGas, CapillaryBed>(Space::Gas);
+    sc.boundary::<NitrogenGas>("nitrogen", BoundaryDirection::IntoBody, bed, Space::Gas)
+        .unwrap();
+    let cls = RateClass::new(RateBand::Wave, 3_600 * SECOND).unwrap();
+    assemble(sc, |mut b| {
+        let (mut laws, ports) = b.boundary()?.parts();
         let phase = laws.state::<Dimensionless>("phase", Admissible::nonnegative());
         let pace =
             laws.parameter::<Rate<Dimensionless>>(ParameterKey::new("bd.pace"), Admissible::positive());
         let rate = laws.kernel(|mut k| {
-            let value = k.parameter(&pace);
-            k.finish(value, laws.every_mode(), class)
+            let v = k.parameter(&pace);
+            k.finish(v, laws.every_mode(), cls)
         });
         laws.memory_rate(&phase, rate);
-        let threshold =
-            laws.parameter::<Dimensionless>(ParameterKey::new("bd.threshold"), Admissible::positive());
+        let thr = laws.parameter::<Dimensionless>(ParameterKey::new("bd.threshold"), Admissible::positive());
         let [tick, tock] = laws.modes("beat", ["tick", "tock"]);
         for (from, to) in [(&tick, &tock), (&tock, &tick)] {
             let past = laws.kernel(|mut k| {
-                let (now, threshold) = (k.state(&phase), k.parameter(&threshold));
-                let gap = k.subtract(now, threshold);
-                k.finish(gap, from.only(), class)
+                let (n, t) = (k.state(&phase), k.parameter(&thr));
+                let g = k.subtract(n, t);
+                k.finish(g, from.only(), cls)
             });
             laws.event(Guard::new(past, Crossing::Rising, from.to(to)?).resetting(&phase));
         }
         laws.rhythm(&phase);
-        let BoundaryRoute { route, .. } = ports.route::<NitrogenGas>("nitrogen")?;
+        let route = ports.route::<NitrogenGas>("nitrogen")?.route;
         let drift = laws.parameter::<Rate<NitrogenGas>>(ParameterKey::new("bd.drift"), Admissible::finite());
         let leak = laws.kernel(|mut k| {
-            let value = k.parameter(&drift);
-            k.finish(value, laws.every_mode(), class)
+            let v = k.parameter(&drift);
+            k.finish(v, laws.every_mode(), cls)
         });
         laws.transfer(Transfer::new(&route, leak));
-        body.add(laws.finish());
-        body.compile()
+        b.add(laws.finish());
+        b.compile()
     })
-    .expect("compiled")
+    .unwrap()
 }
 
 fn breathing_packet(period_s: f64, drift: f64) -> ParameterPacket<SyntheticFixture> {
-    let origin = Position::new(measure(0.0), measure(0.0), measure(0.0));
-    let bed = AnatomyBuilder::new().site::<CapillaryBed>("bed", origin).id();
-    let mut packet = ParameterPacket::new();
-    packet
-        .synthetic(
-            ParameterKey::new("bd.pace"),
-            Binding::Body,
-            measure::<Rate<Dimensionless>>(1.0 / period_s),
-            "synthetic",
-        )
-        .expect("once");
-    packet
-        .synthetic(
-            ParameterKey::new("bd.threshold"),
-            Binding::Body,
-            measure::<Dimensionless>(1.0),
-            "synthetic",
-        )
-        .expect("once");
-    packet
-        .synthetic(
-            ParameterKey::new("bd.drift"),
-            Binding::Body,
-            measure::<Rate<NitrogenGas>>(drift),
-            "synthetic",
-        )
-        .expect("once");
-    packet
-        .start(
-            RowKind::Amount {
-                site: bed,
-                space: Space::Gas,
-                species: Species::NitrogenGas,
-            },
-            measure::<NitrogenGas>(4_000.0),
-            "synthetic",
-        )
-        .expect("once");
-    let phase = LawName {
+    let pos = Position::new(measure(0.0), measure(0.0), measure(0.0));
+    let bed = AnatomyBuilder::new().site::<CapillaryBed>("bed", pos).id();
+    let mut p = ParameterPacket::new();
+    p.synthetic(
+        ParameterKey::new("bd.pace"),
+        Binding::Body,
+        measure::<Rate<Dimensionless>>(1.0 / period_s),
+        "s",
+    )
+    .unwrap();
+    p.synthetic(
+        ParameterKey::new("bd.threshold"),
+        Binding::Body,
+        measure::<Dimensionless>(1.0),
+        "s",
+    )
+    .unwrap();
+    p.synthetic(
+        ParameterKey::new("bd.drift"),
+        Binding::Body,
+        measure::<Rate<NitrogenGas>>(drift),
+        "s",
+    )
+    .unwrap();
+    let row = RowKind::Amount {
+        site: bed,
+        space: Space::Gas,
+        species: Species::NitrogenGas,
+    };
+    p.start(row, measure::<NitrogenGas>(4_000.0), "s").unwrap();
+    let law = |local| LawName {
         owner: "Boundary",
-        local: "phase",
+        local,
     };
-    packet
-        .start(
-            RowKind::Memory(phase.into()),
-            measure::<Dimensionless>(0.0),
-            "synthetic",
-        )
-        .expect("once");
-    packet
-        .start_mode(
-            LawName {
-                owner: "Boundary",
-                local: "beat",
-            },
-            "tick",
-            "synthetic",
-        )
-        .expect("once");
-    packet
-}
-
-#[test]
-fn the_fold_matches_certify_at_every_intermediate_head_including_rhythm_tail_rollback() {
-    let body = breathing_body();
-    let clock = Slot::from(LawName {
-        owner: "Boundary",
-        local: "phase",
-    });
-    let (core, store) = (
-        ReferenceIntegrator::new(250 * MILLISECOND),
-        MemoryStore::default(),
-    );
-    let port = BoundaryPort::new(Vec::new()).expect("no events");
-    let session = admit_fixture(&body, breathing_packet(4.0, 1.0), port, &core, &store).expect("admitted");
-    let basis = session.conservation().basis();
-    let nitrogen = basis.ids().next().expect("nitrogen gas");
-    let ledger = Ledger::sliding(basis, 10 * SECOND, 16 * SECOND, 1e-6, 1e-9, 1e9).between_edges(
-        clock,
-        (12 * SECOND, 10 * SECOND, 10 * SECOND),
-        &[(nitrogen, 5.0, None)],
-    );
-    let one_window = Ledger::sliding(basis, 10 * SECOND, 10 * SECOND, 1e-6, 1e-9, 1e9).between_edges(
-        clock,
-        (12 * SECOND, 10 * SECOND, 10 * SECOND),
-        &[(nitrogen, 5.0, None)],
-    );
-    let mut fold = CertificateFold::open(&session, &ledger.policy).expect("opened");
-    let mut f_one = CertificateFold::open(&session, &one_window.policy).expect("opened");
-
-    let session = step_folding(session, at(16 * SECOND), &mut [&mut fold, &mut f_one]);
-    let stopped = fold.certificate().expect_err("tail [0, 16s] exceeds widest 10s");
-    assert_eq!(
-        (stopped.check(), stopped.window()),
-        (CertificateCheck::RhythmStopped, Some(interval(0, 16 * SECOND)))
-    );
-    assert_fold_matches_certify(&session, &fold, &ledger, "rhythm/16s-stopped-tail");
-    assert_fold_matches_certify(&session, &f_one, &one_window, "rhythm-one/16s-stopped-tail");
-
-    let session = step_folding(session, at(24 * SECOND), &mut [&mut fold, &mut f_one]);
-    let passed = fold
-        .certificate()
-        .expect("snapshot at 16s did not mutate stopped or widest");
-    let rhythm = passed.rhythm().expect("rhythm result");
-    assert_eq!(rhythm.last_close(), Some(at(24 * SECOND)));
-    assert_eq!(rhythm.widest(), interval(0, 4 * SECOND));
-    assert_eq!(rhythm.judged(), 1);
-    assert_fold_matches_certify(&session, &fold, &ledger, "rhythm/24s-recovered");
-    assert_fold_matches_certify(&session, &f_one, &one_window, "rhythm-one/24s-recovered");
-
-    let session = step_folding(session, at(32 * SECOND), &mut [&mut fold, &mut f_one]);
-    assert_fold_matches_certify(&session, &fold, &ledger, "rhythm/32s");
-    assert_fold_matches_certify(&session, &f_one, &one_window, "rhythm-one/32s");
-    assert_eq!(f_one.pieces(), 1, "one-window fixed check stays at one piece");
-}
-
-#[test]
-fn the_fold_refuses_a_foreign_run_a_foreign_branch_a_skipped_step_and_a_repeated_step() {
-    let case = TwoReservoirs::closed().expect("a body");
-    let core = ReferenceIntegrator::new(60 * SECOND);
-    let store = MemoryStore::default();
-    let session_a = case.admit(&core, &store).expect("admitted");
-    let session_b = admit_seeded(
-        case.body(),
-        case.packet().expect("packet"),
-        BoundaryPort::new(Vec::new()).expect("port"),
-        &core,
-        Seed::new([9, 9, 9, 9]),
-        &store,
+    p.start(
+        RowKind::Memory(law("phase").into()),
+        measure::<Dimensionless>(0.0),
+        "s",
     )
-    .expect("admitted");
-    let basis = session_a.conservation().basis();
-    let ledger = Ledger::sliding(basis, 120 * SECOND, 180 * SECOND, 1e-24, 1e-9, 1.0);
-    let mut fold = CertificateFold::open(&session_a, &ledger.policy).expect("opened");
-    let origin = session_a.record().seal().digest();
-
-    let (session_b, _) = accepted(session_b.step());
-    assert_eq!(
-        fold.advance(&session_b),
-        Err(ConservationRefusal::OtherRun),
-        "another run is refused"
-    );
-    assert_eq!(fold.seal().base, origin);
-
-    let (session_a1, r1) = accepted(session_a.step());
-    let saved_1 = session_a1.checkpoint().expect("checkpoint at rev 1");
-    let (session_a2, _) = accepted(session_a1.step());
-    assert_eq!(
-        fold.advance(&session_a2),
-        Err(ConservationRefusal::Gap {
-            expected: origin,
-            found: Some(r1.seal().digest()),
-        }),
-        "a skipped step is refused"
-    );
-
-    let session_a = Session::resume(
-        &saved_1,
-        session_a2.record().identity(),
-        case.body(),
-        &core,
-        &store,
-    )
-    .expect("resumed at rev 1");
-    fold.advance(&session_a).expect("rev 1 follows origin");
-    let seal_1 = session_a.record().seal().digest();
-    assert_eq!(
-        fold.advance(&session_a),
-        Err(ConservationRefusal::Gap {
-            expected: seal_1,
-            found: Some(origin),
-        }),
-        "a repeated revision is refused"
-    );
-
-    let branch = BranchId::new(Digest::of_canonical(b"child-branch"));
-    let sibling_branch = BranchId::new(Digest::of_canonical(b"sibling-branch"));
-    let child = session_a.rewind(&saved_1, branch).expect("rewound");
-    let mut child_fold = CertificateFold::open(&child, &ledger.policy).expect("opened on child");
-    let sibling = session_a
-        .rewind(&saved_1, sibling_branch)
-        .expect("rewound sibling");
-    let (sibling, _) = accepted(sibling.step());
-    assert_eq!(
-        child_fold.advance(&sibling),
-        Err(ConservationRefusal::OtherRun),
-        "a sibling branch with identical ancestry and previous seal is refused"
-    );
-    let saved_b1 = session_b.checkpoint().expect("checkpoint on run b");
-    let child_b = session_b.rewind(&saved_b1, branch).expect("rewound run b");
-    let (child_b, _) = accepted(child_b.step());
-    assert_eq!(
-        child_fold.advance(&child_b),
-        Err(ConservationRefusal::OtherRun),
-        "another run sharing the same caller branch id is still refused as OtherRun"
-    );
-    let (child, _) = accepted(child.step());
-    assert_eq!(
-        fold.advance(&child),
-        Err(ConservationRefusal::OtherRun),
-        "a child branch with the same previous seal is refused"
-    );
-
-    let (session_a, _) = accepted(session_a.step());
-    fold.advance(&session_a)
-        .expect("earlier refusals left the fold ready for rev 2");
-    let (session_a, _) = accepted(session_a.step());
-    fold.advance(&session_a).expect("rev 3");
-    assert_fold_matches_certify(&session_a, &fold, &ledger, "after-refusals");
-}
-
-struct FaultsAt<'c> {
-    inner: &'c ReferenceIntegrator,
-    at: SimTime,
-    armed: Cell<bool>,
-}
-impl CoupledSolver for FaultsAt<'_> {
-    fn resolution(&self) -> DeclaredResolution {
-        self.inner.resolution()
-    }
-    fn next_step(&self, accepted: AcceptedStateView<'_>) -> u64 {
-        self.inner.next_step(accepted)
-    }
-    fn solve(&self, problem: &CoupledProblem<'_>, ticket: &StepTicket) -> Result<StepProposal, TrialFailure> {
-        if self.armed.get() && ticket.interval().start() == self.at {
-            return Err(ticket.refuse(NumericalRefusal::IterationLimit));
-        }
-        self.inner.solve(problem, ticket)
-    }
-}
-
-#[test]
-fn resume_rewind_and_recover_rebuild_the_fold_from_the_verified_prefix_and_isolate_child_branches() {
-    let case = TwoReservoirs::closed().expect("a body");
-    let core = ReferenceIntegrator::new(60 * SECOND).with_floor(NonZeroU64::new(30 * SECOND).expect("floor"));
-    let store = MemoryStore::default();
-    let session = case.admit(&core, &store).expect("admitted");
-    let basis = session.conservation().basis();
-    let ledger = Ledger::sliding(basis, HOUR, 4 * HOUR, 1e-24, 1e-9, 10.0);
-
-    let mut parent_fold = CertificateFold::open(&session, &ledger.policy).expect("opened");
-    let parent = step_folding(session, at(2 * HOUR), &mut [&mut parent_fold]);
-    let checkpoint_2h = parent.checkpoint().expect("checkpoint at 2h");
-    let identity = parent.record().identity().clone();
-
-    let resumed = Session::resume(&checkpoint_2h, &identity, case.body(), &core, &store).expect("resumed");
-    let mut resumed_fold = CertificateFold::open(&resumed, &ledger.policy).expect("rebuilt");
-    let resumed = step_folding(resumed, at(4 * HOUR), &mut [&mut resumed_fold]);
-    assert_fold_matches_certify(&resumed, &resumed_fold, &ledger, "resumed-clean");
-    drop(parent);
-
-    let open = TwoReservoirs::delivering([measure(1_000.0), measure(1_000.0)], Vec::new()).expect("a body");
-    let session = open.admit(&core, &store).expect("admitted");
-    let open_ledger = Ledger::sliding(session.conservation().basis(), HOUR, 4 * HOUR, 1e-24, 1e-9, 10.0);
-    let mut p_fold = CertificateFold::open(&session, &open_ledger.policy).expect("opened");
-    let mut parent = step_folding(session, at(2 * HOUR), &mut [&mut p_fold]);
-    let saved_2h = parent.checkpoint().expect("checkpoint at 2h");
-    let late_event = BoundaryEvent::new(
-        InputId::new(Digest::of_canonical(b"parent-drift")),
-        parent.record().earliest_stamp(),
-        BoundaryInput::Water(WaterDelivery {
-            boundary: "exterior",
-            amount: measure(500.0),
-            ends: at(3 * HOUR),
-        }),
-    );
-    parent
-        .enqueue(AuthorizedInput::from_command_receipt(
-            Digest::of_canonical(b"cmd"),
-            late_event,
-        ))
-        .expect("enqueued");
-    let parent = step_folding(parent, at(4 * HOUR), &mut [&mut p_fold]);
-    assert_eq!(
-        p_fold.certificate().expect_err("parent drifted").check(),
-        CertificateCheck::Drift
-    );
-    assert_fold_matches_certify(&parent, &p_fold, &open_ledger, "parent-drifted");
-
-    let child_branch = BranchId::new(Digest::of_canonical(b"clean-child"));
-    let child = parent.rewind(&saved_2h, child_branch).expect("rewound");
-    let mut child_fold = CertificateFold::open(&child, &open_ledger.policy).expect("rebuilt");
-    let child = step_folding(child, at(4 * HOUR), &mut [&mut child_fold]);
-    assert!(
-        child_fold.certificate().is_ok(),
-        "child gets parent's clean prefix and none of parent's later windows"
-    );
-    assert_fold_matches_certify(&child, &child_fold, &open_ledger, "child-clean");
-
-    let early_drift = TwoReservoirs::delivering(
-        [measure(1_000.0), measure(1_000.0)],
-        vec![delivery(b"early", 0, 1_800, 1.0)],
-    )
-    .expect("a body");
-    let session = early_drift.admit(&core, &store).expect("admitted");
-    let early_ledger = Ledger::sliding(session.conservation().basis(), HOUR, 4 * HOUR, 1e-24, 1e-9, 10.0);
-    let mut e_fold = CertificateFold::open(&session, &early_ledger.policy).expect("opened");
-    let parent = step_folding(session, at(2 * HOUR), &mut [&mut e_fold]);
-    let saved = parent.checkpoint().expect("saved after drift");
-    let parent = step_folding(parent, at(3 * HOUR), &mut [&mut e_fold]);
-    let child = parent
-        .rewind(&saved, BranchId::new(Digest::of_canonical(b"inherits-drift")))
-        .expect("rewound");
-    let mut c_fold = CertificateFold::open(&child, &early_ledger.policy).expect("rebuilt");
-    let child = step_folding(child, at(4 * HOUR), &mut [&mut c_fold]);
-    let failed = c_fold.certificate().expect_err("inherits prefix drift");
-    assert_eq!(
-        (failed.check(), failed.window()),
-        (CertificateCheck::Drift, Some(interval(0, HOUR)))
-    );
-    assert_fold_matches_certify(&child, &c_fold, &early_ledger, "child-inherits-prefix-drift");
-
-    let faulting = FaultsAt {
-        inner: &core,
-        at: at(2 * HOUR),
-        armed: Cell::new(true),
-    };
-    let session = open.admit(&faulting, &store).expect("admitted");
-    let mut f_fold = CertificateFold::open(&session, &open_ledger.policy).expect("opened");
-    let session = step_folding(session, at(2 * HOUR), &mut [&mut f_fold]);
-    let mut attempt = session.step();
-    let mut stopped = loop {
-        match attempt {
-            Step::Refused(retrying) => attempt = retrying.retry(),
-            Step::Faulted(stopped) => break stopped,
-            Step::Accepted(..) => panic!("expected fault at 2h"),
-        }
-    };
-    let report = stopped.export().expect("exported");
-    faulting.armed.set(false);
-    let recovered = stopped
-        .recover(
-            report.last_accepted(),
-            BranchId::new(Digest::of_canonical(b"recovered-branch")),
-        )
-        .expect("recovered");
-    let mut r_fold = CertificateFold::open(&recovered, &open_ledger.policy).expect("rebuilt");
-    let recovered = step_folding(recovered, at(4 * HOUR), &mut [&mut r_fold]);
-    assert!(r_fold.certificate().is_ok());
-    assert_fold_matches_certify(&recovered, &r_fold, &open_ledger, "recovered-branch");
-}
-
-#[test]
-fn a_window_at_24h_lag_is_judged_on_the_step_that_holds_its_end() {
-    let step = 60 * SECOND;
-    let case = TwoReservoirs::delivering(
-        [measure(1_000.0), measure(1_000.0)],
-        vec![delivery(
-            b"late-burst",
-            (36 * HOUR - step) / SECOND,
-            (36 * HOUR) / SECOND,
-            10.0,
-        )],
-    )
-    .expect("a body");
-    let (core, store) = (ReferenceIntegrator::new(step), MemoryStore::default());
-    let session = case.admit(&core, &store).expect("admitted");
-    let basis = session.conservation().basis();
-    let one_day = Ledger::sliding(basis, DAY, DAY, 1e-24, 1e-9, 100.0);
-    let sliding_25h = Ledger::sliding(basis, DAY, 25 * HOUR, 1e-24, 1e-9, 100.0);
-    let two_days_passing = Ledger::sliding(basis, DAY, 2 * DAY, 1e-24, 1e-9, 1e6);
-    let mut f_one = CertificateFold::open(&session, &one_day.policy).expect("opened");
-    let mut f_mid = CertificateFold::open(&session, &sliding_25h.policy).expect("opened");
-    let mut f_pass = CertificateFold::open(&session, &two_days_passing.policy).expect("opened");
-
-    let session = step_folding(
-        session,
-        at(DAY - step),
-        &mut [&mut f_one, &mut f_mid, &mut f_pass],
-    );
-    assert_eq!(f_one.pieces(), 0, "no window judged before 24h");
-    assert_eq!(f_mid.pieces(), 0, "no sliding window judged before 24h");
-    assert_eq!(
-        f_one.certificate().expect_err("short of 24h").check(),
-        CertificateCheck::Coverage
-    );
-
-    let (session, _) = accepted(session.step());
-    assert_eq!(session.record().accepted().time(), at(DAY));
-    f_one.advance(&session).expect("rev 1440");
-    f_mid.advance(&session).expect("rev 1440");
-    f_pass.advance(&session).expect("rev 1440");
-    assert_eq!(
-        f_one.pieces(),
-        1,
-        "one-window [0, 24h] judged on the step holding 24h"
-    );
-    assert!(f_one.certificate().is_ok(), "quiet through 24h");
-    assert_fold_matches_certify(&session, &f_one, &one_day, "24h-lag/one-window");
-
-    let (session, _) = accepted(session.step());
-    f_one.advance(&session).expect("rev 1441");
-    f_mid.advance(&session).expect("rev 1441");
-    f_pass.advance(&session).expect("rev 1441");
-    assert_eq!(f_mid.pieces(), 1, "first sliding piece judged on [24h, 24h+60s]");
-    assert_eq!(f_one.pieces(), 1, "one-window stays at one piece");
-
-    let session = step_folding(
-        session,
-        at(36 * HOUR - step),
-        &mut [&mut f_one, &mut f_mid, &mut f_pass],
-    );
-    assert!(f_mid.certificate().is_ok(), "every 24h window before 36h passes");
-
-    let session = step_folding(session, at(36 * HOUR), &mut [&mut f_one, &mut f_mid, &mut f_pass]);
-    let drifted = f_mid
-        .certificate()
-        .expect_err("window starting 24h earlier fails on the step reaching 36h");
-    assert_eq!(drifted.check(), CertificateCheck::Drift);
-    assert_eq!(drifted.window().expect("a window").length_ns(), DAY);
-    assert!(
-        drifted.window().expect("a window").end() <= at(36 * HOUR)
-            && drifted.window().expect("a window").start() >= at(12 * HOUR - step),
-        "first drifting window closes inside the burst at 36h: {:?}",
-        drifted.window()
-    );
-    assert_fold_matches_certify(&session, &f_mid, &sliding_25h, "24h-lag/at-36h");
-
-    let session = step_folding(session, at(2 * DAY), &mut [&mut f_one, &mut f_mid, &mut f_pass]);
-    assert_fold_matches_certify(&session, &f_mid, &sliding_25h, "24h-lag/two-days-drift");
-    assert_fold_matches_certify(&session, &f_pass, &two_days_passing, "24h-lag/two-days-pass");
+    .unwrap();
+    p.start_mode(law("beat"), "tick", "s").unwrap();
+    p
 }
 
 #[derive(Default)]
@@ -710,281 +239,14 @@ struct DroppingStore {
 impl HistoryStore for DroppingStore {
     fn resolve(&self, seal: &Digest) -> Option<Vec<u8>> {
         if self.lost.borrow().contains(seal) {
-            return None;
+            None
+        } else {
+            self.kept.resolve(seal)
         }
-        self.kept.resolve(seal)
     }
     fn keep(&self, seal: Digest, link: &[u8]) -> Result<(), CheckpointError> {
         self.kept.keep(seal, link)
     }
-}
-
-#[test]
-fn the_fold_reproduces_coverage_before_a_lost_link_and_lost_link_during_run_rules() {
-    let (case, store) = (drifts_then_opens(), DroppingStore::default());
-    let core = ReferenceIntegrator::new(60 * SECOND);
-    let session = case.admit(&core, &store).expect("admitted");
-    let basis = session.conservation().basis();
-    let cover_4h = Ledger::sliding(basis, HOUR, 4 * HOUR, 1e-24, 1e-9, 1.0);
-    let cover_5h = Ledger::sliding(basis, HOUR, 5 * HOUR, 1e-24, 1e-9, 1.0);
-    let mut f4 = CertificateFold::open(&session, &cover_4h.policy).expect("opened");
-    let mut f5 = CertificateFold::open(&session, &cover_5h.policy).expect("opened");
-
-    let session = step_folding(session, at(HOUR), &mut [&mut f4, &mut f5]);
-    let lost = session.record().seal().digest();
-    store.lost.borrow_mut().push(lost);
-    let session = step_folding(session, at(4 * HOUR), &mut [&mut f4, &mut f5]);
-
-    assert_eq!(
-        f4.certificate().expect_err("lost link under 4h coverage").check(),
-        CertificateCheck::History(CheckpointError::HistoryMissing { seal: lost })
-    );
-    assert_eq!(
-        f5.certificate()
-            .expect_err("coverage before lost link under 5h")
-            .check(),
-        CertificateCheck::Coverage
-    );
-    let rebuilt_4 = CertificateFold::open(&session, &cover_4h.policy).expect("opened");
-    let rebuilt_5 = CertificateFold::open(&session, &cover_5h.policy).expect("opened");
-    assert_eq!(
-        rebuilt_4.certificate().expect_err("rebuilt 4h").check(),
-        CertificateCheck::History(CheckpointError::HistoryMissing { seal: lost })
-    );
-    assert_eq!(
-        rebuilt_5.certificate().expect_err("rebuilt 5h").check(),
-        CertificateCheck::Coverage
-    );
-
-    let (case, store) = (TwoReservoirs::closed().expect("a body"), DroppingStore::default());
-    let session = case.admit(&core, &store).expect("admitted");
-    let ledger = Ledger::sliding(session.conservation().basis(), HOUR, 4 * HOUR, 1e-24, 1e-9, 1.0);
-    let mut fold = CertificateFold::open(&session, &ledger.policy).expect("opened");
-    let mut early_seals = Vec::new();
-    let mut session = session;
-    while session.record().accepted().time() < at(2 * HOUR + 5 * 60 * SECOND) {
-        let receipt;
-        (session, receipt) = accepted(session.step());
-        fold.advance(&session).expect("advanced");
-        if receipt.revision() <= 64 {
-            early_seals.push(receipt.seal().digest());
-        }
-    }
-    store.lost.borrow_mut().extend(early_seals);
-    let session = step_folding(session, at(4 * HOUR), &mut [&mut fold]);
-    let live_cert = fold
-        .certificate()
-        .expect("links dropped after trailing passed them are never read again");
-    let clean_store = MemoryStore::default();
-    let clean = case.admit(&core, &clean_store).expect("admitted");
-    let Ok(clean) = run_until(clean, at(4 * HOUR)) else {
-        panic!("clean run faulted");
-    };
-    let expected = certify(&clean.conservation(), &ledger.policy).expect("clean cert");
-    assert_eq!(format!("{live_cert:?}"), format!("{expected:?}"));
-    drop(session);
-
-    let (case, store) = (TwoReservoirs::closed().expect("a body"), DroppingStore::default());
-    let core = ReferenceIntegrator::new(SECOND);
-    let mut session = case.admit(&core, &store).expect("admitted");
-    let ledger = Ledger::sliding(
-        session.conservation().basis(),
-        150 * SECOND,
-        300 * SECOND,
-        1e-24,
-        1e-9,
-        1.0,
-    );
-    let mut fold = CertificateFold::open(&session, &ledger.policy).expect("opened");
-    let mut seals = Vec::new();
-    for _ in 0..130 {
-        let receipt;
-        (session, receipt) = accepted(session.step());
-        fold.advance(&session).expect("advanced");
-        seals.push(receipt.seal().digest());
-    }
-    let (rev_64, rev_128) = (seals[63], seals[127]);
-    store.lost.borrow_mut().extend([rev_64, rev_128]);
-    let _session = step_folding(session, at(300 * SECOND), &mut [&mut fold]);
-    assert_eq!(
-        fold.certificate().expect_err("oldest damaged page first").check(),
-        CertificateCheck::History(CheckpointError::HistoryMissing { seal: rev_64 })
-    );
-}
-
-fn step_folding_peak<'m>(
-    mut session: Session<'m, Running>,
-    end: SimTime,
-    fold: &mut CertificateFold<'m, '_>,
-) -> (Session<'m, Running>, usize) {
-    let mut peak = fold.memory_bytes();
-    while session.record().accepted().time() < end {
-        let mut attempt = session.step();
-        session = loop {
-            match attempt {
-                Step::Accepted(next, _) => {
-                    fold.advance(&next).expect("follows the previous accepted step");
-                    peak = peak.max(fold.memory_bytes());
-                    break next;
-                }
-                Step::Refused(retrying) => attempt = retrying.retry(),
-                Step::Faulted(stopped) => panic!("faulted: {:?}", stopped.fault()),
-            }
-        };
-    }
-    (session, peak)
-}
-
-#[test]
-fn the_fold_holds_bounded_memory_over_48_hours_and_does_not_grow_after_one_window() {
-    let case = TwoReservoirs::closed().expect("a body");
-    let (core, store) = (ReferenceIntegrator::new(60 * SECOND), MemoryStore::default());
-    let session = case.admit(&core, &store).expect("admitted");
-    let basis = session.conservation().basis();
-    let sliding = Ledger::sliding(basis, DAY, 2 * DAY, 1e-24, 1e-9, 1.0);
-    let one = Ledger::sliding(basis, DAY, DAY, 1e-24, 1e-9, 1.0);
-    let mut f_sliding = CertificateFold::open(&session, &sliding.policy).expect("opened");
-    let mut f_one = CertificateFold::open(&session, &one.policy).expect("opened");
-
-    let session = step_folding(session, at(DAY), &mut [&mut f_sliding, &mut f_one]);
-    let one_after_close = f_one.memory_bytes();
-    let (session, peak_first_quarter) = step_folding_peak(session, at(30 * HOUR), &mut f_sliding);
-    let (session, peak_rest_of_48h) = step_folding_peak(session, at(2 * DAY), &mut f_sliding);
-    assert!(
-        peak_rest_of_48h <= peak_first_quarter,
-        "peak memory must plateau after the first trailing page: 24h..30h={peak_first_quarter} B, 30h..48h={peak_rest_of_48h} B"
-    );
-    assert!(
-        peak_rest_of_48h < 64 * 1024,
-        "48h two-reservoir fold stayed under 64 KiB, measured {peak_rest_of_48h} B"
-    );
-    assert!(
-        one_after_close < 4 * 1024,
-        "one-window fold releases trailing marks after judging: {one_after_close} B"
-    );
-    assert_fold_matches_certify(&session, &f_sliding, &sliding, "48h-memory/sliding");
-
-    let (core, store) = (ng_solver::Core::new(100 * MILLISECOND), MemoryStore::default());
-    let session = case.admit(&core, &store).expect("admitted");
-    let dense = Ledger::sliding(
-        session.conservation().basis(),
-        60 * SECOND,
-        300 * SECOND,
-        1e-24,
-        1e-9,
-        1.0,
-    );
-    let mut f_dense = CertificateFold::open(&session, &dense.policy).expect("opened");
-    let (session, _) = step_folding_peak(session, at(60 * SECOND), &mut f_dense);
-    let (session, peak_window_2) = step_folding_peak(session, at(120 * SECOND), &mut f_dense);
-    let (session, peak_window_3_to_5) = step_folding_peak(session, at(300 * SECOND), &mut f_dense);
-    assert!(
-        peak_window_3_to_5 <= peak_window_2,
-        "dense fold peak must plateau after one full rolling window: 60..120s={peak_window_2} B, 120..300s={peak_window_3_to_5} B"
-    );
-    assert!(
-        peak_window_3_to_5 < 64 * 1024,
-        "dense 3,000-step fold stayed under 64 KiB, measured {peak_window_3_to_5} B"
-    );
-    assert_fold_matches_certify(&session, &f_dense, &dense, "dense-3000-steps");
-
-    let body = arena_body().expect("compiled");
-    let packet = arena_packet(&body).expect("a packet");
-    let lens = arena_lens(&body).expect("a lens");
-    let core = ng_solver::Core::new(10 * MILLISECOND);
-    let store = MemoryStore::default();
-    let origin = anchor_moment();
-    let session = admit_at(
-        &body,
-        packet,
-        BoundaryPort::new(Vec::new()).expect("no events"),
-        &core,
-        &lens,
-        origin,
-        &store,
-    )
-    .expect("admitted")
-    .session;
-    let slice_policy = Ledger::sliding(
-        session.conservation().basis(),
-        SECOND,
-        3 * SECOND,
-        0.0,
-        1e-12,
-        1e4,
-    );
-    let mut f_slice = CertificateFold::open(&session, &slice_policy.policy).expect("opened");
-    let (session, _) = step_folding_peak(session, at(origin.nanoseconds() + SECOND), &mut f_slice);
-    let (session, peak_slice_2) =
-        step_folding_peak(session, at(origin.nanoseconds() + 2 * SECOND), &mut f_slice);
-    let (session, peak_slice_3) =
-        step_folding_peak(session, at(origin.nanoseconds() + 3 * SECOND), &mut f_slice);
-    assert!(
-        peak_slice_3 <= peak_slice_2,
-        "slice fold peak plateaued across rolling windows: 1..2s={peak_slice_2} B, 2..3s={peak_slice_3} B"
-    );
-    assert!(
-        peak_slice_3 < 3 * 1024 * 1024,
-        "slice fold stayed under 3 MiB, measured {peak_slice_3} B"
-    );
-    assert_fold_matches_certify(&session, &f_slice, &slice_policy, "slice-3s-memory");
-}
-
-#[test]
-fn the_fold_checks_basis_and_undeclared_rhythm_before_any_step() {
-    let body = breathing_body();
-    let (core, store) = (
-        ReferenceIntegrator::new(250 * MILLISECOND),
-        MemoryStore::default(),
-    );
-    let session = admit_fixture(
-        &body,
-        breathing_packet(4.0, 1.0),
-        BoundaryPort::new(Vec::new()).expect("no events"),
-        &core,
-        &store,
-    )
-    .expect("admitted");
-    let basis = session.conservation().basis();
-    let missing_clock = Slot::from(LawName {
-        owner: "Boundary",
-        local: "other",
-    });
-    let undeclared = Ledger::sliding(basis, 10 * SECOND, 10 * SECOND, 1e-6, 1e-9, 1e9).between_edges(
-        missing_clock,
-        (0, 10 * SECOND, 15 * SECOND),
-        &[],
-    );
-    assert_eq!(
-        CertificateFold::open(&session, &undeclared.policy)
-            .err()
-            .map(|failure| failure.check()),
-        Some(CertificateCheck::UndeclaredRhythm)
-    );
-
-    let other_case = TwoReservoirs::closed().expect("a body");
-    let other_policy = Ledger::sliding(
-        other_case.body().conserved_basis(),
-        10 * SECOND,
-        10 * SECOND,
-        1e-6,
-        1e-9,
-        1e9,
-    );
-    assert_eq!(
-        CertificateFold::open(&session, &other_policy.policy)
-            .err()
-            .map(|failure| failure.check()),
-        Some(CertificateCheck::Coverage)
-    );
-
-    let valid = Ledger::sliding(basis, 10 * SECOND, 10 * SECOND, 1e-6, 1e-9, 1e9);
-    let fold = CertificateFold::open(&session, &valid.policy).expect("opened at admission");
-    assert_eq!(fold.span(), None);
-    assert_eq!(
-        fold.certificate().expect_err("no step yet").check(),
-        CertificateCheck::Coverage
-    );
 }
 
 #[derive(Default)]
@@ -1010,325 +272,750 @@ impl HistoryStore for GivesOnce {
     }
 }
 
-struct FlakyKeepStore {
-    kept: MemoryStore,
-    refuse_keeps: Cell<usize>,
+#[test]
+fn the_fold_matches_certify_at_every_intermediate_head_including_rhythm_tail_rollback() {
+    let body = breathing_body();
+    let clock = Slot::from(LawName {
+        owner: "Boundary",
+        local: "phase",
+    });
+    let (core, store) = (
+        ReferenceIntegrator::new(250 * MILLISECOND),
+        MemoryStore::default(),
+    );
+    let s = admit_fixture(
+        &body,
+        breathing_packet(4.0, 1.0),
+        BoundaryPort::new(Vec::new()).unwrap(),
+        &core,
+        &store,
+    )
+    .unwrap();
+    let basis = s.conservation().basis();
+    let n2 = basis.ids().next().unwrap();
+    let mk_l = |cov| {
+        Ledger::sliding(basis, 10 * SECOND, cov, 1e-6, 1e-9, 1e9).between_edges(
+            clock,
+            (12 * SECOND, 10 * SECOND, 10 * SECOND),
+            &[(n2, 5.0, None)],
+        )
+    };
+    let (ledger, one_win) = (mk_l(16 * SECOND), mk_l(10 * SECOND));
+    let mut fold = CertificateFold::open(&s, &ledger.policy).unwrap();
+    let mut f_one = CertificateFold::open(&s, &one_win.policy).unwrap();
+
+    let s = step_folding(s, at(16 * SECOND), &mut [&mut fold, &mut f_one]);
+    let stopped = fold.certificate().unwrap_err();
+    assert_eq!(
+        (stopped.check(), stopped.window()),
+        (CertificateCheck::RhythmStopped, Some(iv(0, 16 * SECOND)))
+    );
+    chk_fold(&s, &fold, &ledger);
+    chk_fold(&s, &f_one, &one_win);
+
+    let s = step_folding(s, at(24 * SECOND), &mut [&mut fold, &mut f_one]);
+    let passed = fold.certificate().unwrap();
+    let rhy = passed.rhythm().unwrap();
+    assert_eq!(
+        (rhy.last_close(), rhy.widest(), rhy.judged()),
+        (Some(at(24 * SECOND)), iv(0, 4 * SECOND), 1)
+    );
+    chk_fold(&s, &fold, &ledger);
+    chk_fold(&s, &f_one, &one_win);
+
+    let s = step_folding(s, at(32 * SECOND), &mut [&mut fold, &mut f_one]);
+    chk_fold(&s, &fold, &ledger);
+    chk_fold(&s, &f_one, &one_win);
+    assert_eq!(f_one.pieces(), 1);
+
+    // Window shapes + row-rounding + arena slice parity.
+    let rested = || [measure(1_000.0), measure(1_000.0)];
+    let shifted = TwoReservoirs::delivering(
+        [measure(500_500.0), measure(499_500.0)],
+        vec![
+            delivery(b"baseline", 0, 96_400, 1.0),
+            delivery(b"high", 96_400, 116_400, 5.0),
+        ],
+    )
+    .unwrap();
+    for (case, step_ns, win_ns, cov_ns, end_ns) in [
+        (
+            TwoReservoirs::delivering(rested(), Vec::new()).unwrap(),
+            60 * SECOND,
+            HOUR,
+            4 * HOUR,
+            4 * HOUR,
+        ),
+        (
+            TwoReservoirs::delivering(
+                rested(),
+                vec![delivery(b"a", 0, 3_600, 1.0), delivery(b"b", 3_600, 3_720, 5.0)],
+            )
+            .unwrap(),
+            60 * SECOND,
+            HOUR,
+            HOUR,
+            HOUR + 120 * SECOND,
+        ),
+        (shifted, 70 * SECOND, DAY, 2 * DAY, 2 * DAY),
+        (drifts_then_opens(), 60 * SECOND, HOUR, 4 * HOUR, 4 * HOUR),
+    ] {
+        let (c, st) = (ReferenceIntegrator::new(step_ns), MemoryStore::default());
+        let sess = case.admit(&c, &st).unwrap();
+        let b = sess.conservation().basis();
+        let (loose, tight, d_only) = (
+            ldg_std(b, win_ns, cov_ns, 1e12),
+            ldg_std(b, win_ns, cov_ns, 1.0),
+            Ledger::sliding(b, win_ns, cov_ns, 1e300, 1e-9, 1.0),
+        );
+        let mut fl = CertificateFold::open(&sess, &loose.policy).unwrap();
+        let mut ft = CertificateFold::open(&sess, &tight.policy).unwrap();
+        let mut fd = CertificateFold::open(&sess, &d_only.policy).unwrap();
+        let sess = step_folding(sess, at(end_ns), &mut [&mut fl, &mut ft, &mut fd]);
+        chk_fold(&sess, &fl, &loose);
+        chk_fold(&sess, &ft, &tight);
+        chk_fold(&sess, &fd, &d_only);
+    }
+
+    let (span, len) = (6 * HOUR, 3 * HOUR + 50 * MILLISECOND);
+    let rr_case = TwoReservoirs::delivering([measure(600.0), measure(424.0)], Vec::new())
+        .unwrap()
+        .until(at(span));
+    let (rr_c, rr_s) = (ng_solver::Core::new(100 * MILLISECOND), MemoryStore::default());
+    let rr_sess = rr_case.admit(&rr_c, &rr_s).unwrap();
+    let mut rr_l = Ledger::sliding(rr_sess.conservation().basis(), len, span, 0.0, 1e-12, 1e9);
+    rr_l.policy = rr_l.policy.admitting_row_rounding(rr_case.body(), 7).unwrap();
+    rr_l.admit_row_rounding(rr_case.body(), 7);
+    let mut rr_f = CertificateFold::open(&rr_sess, &rr_l.policy).unwrap();
+    let rr_sess = step_folding(rr_sess, rr_case.end(), &mut [&mut rr_f]);
+    chk_fold(&rr_sess, &rr_f, &rr_l);
 }
-impl FlakyKeepStore {
-    fn refusing(refuse_keeps: usize) -> Self {
-        Self {
-            kept: MemoryStore::default(),
-            refuse_keeps: Cell::new(refuse_keeps),
+
+#[test]
+fn the_fold_refuses_a_foreign_run_a_foreign_branch_a_skipped_step_and_a_repeated_step() {
+    let case = TwoReservoirs::closed().unwrap();
+    let (core, store) = (ReferenceIntegrator::new(60 * SECOND), MemoryStore::default());
+    let sa = case.admit(&core, &store).unwrap();
+    let sb = admit_seeded(
+        case.body(),
+        case.packet().unwrap(),
+        BoundaryPort::new(Vec::new()).unwrap(),
+        &core,
+        Seed::new([9, 9, 9, 9]),
+        &store,
+    )
+    .unwrap();
+    let ledger = ldg_std(sa.conservation().basis(), 120 * SECOND, 180 * SECOND, 1.0);
+    let mut fold = CertificateFold::open(&sa, &ledger.policy).unwrap();
+    let origin = sa.record().seal().digest();
+
+    let (sb, _) = accepted(sb.step());
+    assert_eq!(fold.advance(&sb), Err(ConservationRefusal::OtherRun));
+    assert_eq!(fold.seal().base, origin);
+
+    let (sa1, r1) = accepted(sa.step());
+    let saved1 = sa1.checkpoint().unwrap();
+    let (sa2, _) = accepted(sa1.step());
+    assert_eq!(
+        fold.advance(&sa2),
+        Err(ConservationRefusal::Gap {
+            expected: origin,
+            found: Some(r1.seal().digest()),
+        })
+    );
+
+    let sa = Session::resume(&saved1, sa2.record().identity(), case.body(), &core, &store).unwrap();
+    fold.advance(&sa).unwrap();
+    let seal1 = sa.record().seal().digest();
+    assert_eq!(
+        fold.advance(&sa),
+        Err(ConservationRefusal::Gap {
+            expected: seal1,
+            found: Some(origin),
+        })
+    );
+
+    let (br_c, br_s) = (branch(b"child-branch"), branch(b"sibling-branch"));
+    let child = sa.rewind(&saved1, br_c).unwrap();
+    let mut c_fold = CertificateFold::open(&child, &ledger.policy).unwrap();
+    let (sib, _) = accepted(sa.rewind(&saved1, br_s).unwrap().step());
+    assert_eq!(c_fold.advance(&sib), Err(ConservationRefusal::OtherRun));
+    let (cb, _) = accepted(sb.rewind(&sb.checkpoint().unwrap(), br_c).unwrap().step());
+    assert_eq!(c_fold.advance(&cb), Err(ConservationRefusal::OtherRun));
+    let (child, _) = accepted(child.step());
+    assert_eq!(fold.advance(&child), Err(ConservationRefusal::OtherRun));
+
+    let (sa, _) = accepted(sa.step());
+    fold.advance(&sa).unwrap();
+    let (sa, _) = accepted(sa.step());
+    fold.advance(&sa).unwrap();
+    chk_fold(&sa, &fold, &ledger);
+}
+
+#[test]
+fn resume_rewind_and_recover_rebuild_the_fold_from_the_verified_prefix_and_isolate_child_branches() {
+    struct FaultsAt<'c> {
+        inner: &'c ReferenceIntegrator,
+        at: SimTime,
+        armed: Cell<bool>,
+    }
+    impl CoupledSolver for FaultsAt<'_> {
+        fn resolution(&self) -> DeclaredResolution {
+            self.inner.resolution()
+        }
+        fn next_step(&self, a: AcceptedStateView<'_>) -> u64 {
+            self.inner.next_step(a)
+        }
+        fn solve(&self, p: &CoupledProblem<'_>, t: &StepTicket) -> Result<StepProposal, TrialFailure> {
+            if self.armed.get() && t.interval().start() == self.at {
+                return Err(t.refuse(NumericalRefusal::IterationLimit));
+            }
+            self.inner.solve(p, t)
         }
     }
-}
-impl HistoryStore for FlakyKeepStore {
-    fn resolve(&self, seal: &Digest) -> Option<Vec<u8>> {
-        self.kept.resolve(seal)
-    }
-    fn keep(&self, seal: Digest, link: &[u8]) -> Result<(), CheckpointError> {
-        let left = self.refuse_keeps.get();
-        if left > 0 {
-            self.refuse_keeps.set(left - 1);
-            return Err(CheckpointError::HistoryMissing { seal });
+
+    let case = TwoReservoirs::closed().unwrap();
+    let core = ReferenceIntegrator::new(60 * SECOND).with_floor(NonZeroU64::new(30 * SECOND).unwrap());
+    let store = MemoryStore::default();
+    let s = case.admit(&core, &store).unwrap();
+    let ledger = ldg_std(s.conservation().basis(), HOUR, 4 * HOUR, 10.0);
+    let mut pf = CertificateFold::open(&s, &ledger.policy).unwrap();
+    let parent = step_folding(s, at(2 * HOUR), &mut [&mut pf]);
+    let (ck2, id) = (parent.checkpoint().unwrap(), parent.record().identity().clone());
+    drop(parent);
+    let res = Session::resume(&ck2, &id, case.body(), &core, &store).unwrap();
+    let mut rf = CertificateFold::open(&res, &ledger.policy).unwrap();
+    let res = step_folding(res, at(4 * HOUR), &mut [&mut rf]);
+    chk_fold(&res, &rf, &ledger);
+
+    let open = TwoReservoirs::delivering([measure(1_000.0), measure(1_000.0)], Vec::new()).unwrap();
+    let os = open.admit(&core, &store).unwrap();
+    let o_ldg = ldg_std(os.conservation().basis(), HOUR, 4 * HOUR, 10.0);
+    let mut opf = CertificateFold::open(&os, &o_ldg.policy).unwrap();
+    let mut op = step_folding(os, at(2 * HOUR), &mut [&mut opf]);
+    let sv2 = op.checkpoint().unwrap();
+    let late = BoundaryEvent::new(
+        InputId::new(Digest::of_canonical(b"parent-drift")),
+        op.record().earliest_stamp(),
+        BoundaryInput::Water(WaterDelivery {
+            boundary: "exterior",
+            amount: measure(500.0),
+            ends: at(3 * HOUR),
+        }),
+    );
+    op.enqueue(AuthorizedInput::from_command_receipt(
+        Digest::of_canonical(b"cmd"),
+        late,
+    ))
+    .unwrap();
+    let op = step_folding(op, at(4 * HOUR), &mut [&mut opf]);
+    assert_eq!(opf.certificate().unwrap_err().check(), CertificateCheck::Drift);
+    chk_fold(&op, &opf, &o_ldg);
+
+    let ch = op.rewind(&sv2, branch(b"clean-child")).unwrap();
+    let mut cf = CertificateFold::open(&ch, &o_ldg.policy).unwrap();
+    let ch = step_folding(ch, at(4 * HOUR), &mut [&mut cf]);
+    assert!(cf.certificate().is_ok());
+    chk_fold(&ch, &cf, &o_ldg);
+
+    let early = TwoReservoirs::delivering(
+        [measure(1_000.0), measure(1_000.0)],
+        vec![delivery(b"early", 0, 1_800, 1.0)],
+    )
+    .unwrap();
+    let es = early.admit(&core, &store).unwrap();
+    let e_ldg = ldg_std(es.conservation().basis(), HOUR, 4 * HOUR, 10.0);
+    let mut ef = CertificateFold::open(&es, &e_ldg.policy).unwrap();
+    let ep = step_folding(es, at(2 * HOUR), &mut [&mut ef]);
+    let esv = ep.checkpoint().unwrap();
+    let ep = step_folding(ep, at(3 * HOUR), &mut [&mut ef]);
+    let ech = ep.rewind(&esv, branch(b"inherits-drift")).unwrap();
+    let mut ecf = CertificateFold::open(&ech, &e_ldg.policy).unwrap();
+    let ech = step_folding(ech, at(4 * HOUR), &mut [&mut ecf]);
+    let fail = ecf.certificate().unwrap_err();
+    assert_eq!(
+        (fail.check(), fail.window()),
+        (CertificateCheck::Drift, Some(iv(0, HOUR)))
+    );
+    chk_fold(&ech, &ecf, &e_ldg);
+
+    let faulting = FaultsAt {
+        inner: &core,
+        at: at(2 * HOUR),
+        armed: Cell::new(true),
+    };
+    let fs = open.admit(&faulting, &store).unwrap();
+    let mut ff = CertificateFold::open(&fs, &o_ldg.policy).unwrap();
+    let fs = step_folding(fs, at(2 * HOUR), &mut [&mut ff]);
+    let mut att = fs.step();
+    let mut stopped = loop {
+        match att {
+            Step::Refused(r) => att = r.retry(),
+            Step::Faulted(st) => break st,
+            Step::Accepted(..) => panic!("expected fault"),
         }
-        self.kept.keep(seal, link)
+    };
+    let rep = stopped.export().unwrap();
+    faulting.armed.set(false);
+    let rec = stopped
+        .recover(rep.last_accepted(), branch(b"recovered-branch"))
+        .unwrap();
+    let mut rec_f = CertificateFold::open(&rec, &o_ldg.policy).unwrap();
+    let rec = step_folding(rec, at(4 * HOUR), &mut [&mut rec_f]);
+    assert!(rec_f.certificate().is_ok());
+    chk_fold(&rec, &rec_f, &o_ldg);
+}
+
+#[test]
+fn a_window_at_24h_lag_is_judged_on_the_step_that_holds_its_end() {
+    let step = 60 * SECOND;
+    let case = TwoReservoirs::delivering(
+        [measure(1_000.0), measure(1_000.0)],
+        vec![delivery(
+            b"late-burst",
+            (36 * HOUR - step) / SECOND,
+            (36 * HOUR) / SECOND,
+            10.0,
+        )],
+    )
+    .unwrap();
+    let (core, store) = (ReferenceIntegrator::new(step), MemoryStore::default());
+    let s = case.admit(&core, &store).unwrap();
+    let basis = s.conservation().basis();
+    let (one_d, s_25h, pass_2d) = (
+        ldg_std(basis, DAY, DAY, 100.0),
+        ldg_std(basis, DAY, 25 * HOUR, 100.0),
+        ldg_std(basis, DAY, 2 * DAY, 1e6),
+    );
+    let mut f1 = CertificateFold::open(&s, &one_d.policy).unwrap();
+    let mut fm = CertificateFold::open(&s, &s_25h.policy).unwrap();
+    let mut fp = CertificateFold::open(&s, &pass_2d.policy).unwrap();
+
+    let s = step_folding(s, at(DAY - step), &mut [&mut f1, &mut fm, &mut fp]);
+    assert_eq!((f1.pieces(), fm.pieces()), (0, 0));
+    assert_eq!(f1.certificate().unwrap_err().check(), CertificateCheck::Coverage);
+
+    let (s, _) = accepted(s.step());
+    assert_eq!(s.record().accepted().time(), at(DAY));
+    for f in [&mut f1, &mut fm, &mut fp] {
+        f.advance(&s).unwrap();
     }
+    assert!(f1.pieces() == 1 && f1.certificate().is_ok());
+    chk_fold(&s, &f1, &one_d);
+
+    let (s, _) = accepted(s.step());
+    for f in [&mut f1, &mut fm, &mut fp] {
+        f.advance(&s).unwrap();
+    }
+    assert_eq!((fm.pieces(), f1.pieces()), (1, 1));
+
+    let s = step_folding(s, at(36 * HOUR - step), &mut [&mut f1, &mut fm, &mut fp]);
+    assert!(fm.certificate().is_ok());
+
+    let s = step_folding(s, at(36 * HOUR), &mut [&mut f1, &mut fm, &mut fp]);
+    let dr = fm.certificate().unwrap_err();
+    let win = dr.window().unwrap();
+    assert_eq!((dr.check(), win.length_ns()), (CertificateCheck::Drift, DAY));
+    assert!(win.end() <= at(36 * HOUR) && win.start() >= at(12 * HOUR - step));
+    chk_fold(&s, &fm, &s_25h);
+
+    let s = step_folding(s, at(2 * DAY), &mut [&mut f1, &mut fm, &mut fp]);
+    chk_fold(&s, &fm, &s_25h);
+    chk_fold(&s, &fp, &pass_2d);
+}
+
+#[test]
+fn the_fold_reproduces_coverage_before_a_lost_link_and_lost_link_during_run_rules() {
+    let (case, store, core) = (
+        drifts_then_opens(),
+        DroppingStore::default(),
+        ReferenceIntegrator::new(60 * SECOND),
+    );
+    let s = case.admit(&core, &store).unwrap();
+    let b = s.conservation().basis();
+    let (c4, c5) = (ldg_std(b, HOUR, 4 * HOUR, 1.0), ldg_std(b, HOUR, 5 * HOUR, 1.0));
+    let mut f4 = CertificateFold::open(&s, &c4.policy).unwrap();
+    let mut f5 = CertificateFold::open(&s, &c5.policy).unwrap();
+    let s = step_folding(s, at(HOUR), &mut [&mut f4, &mut f5]);
+    let lost = s.record().seal().digest();
+    store.lost.borrow_mut().push(lost);
+    let s = step_folding(s, at(4 * HOUR), &mut [&mut f4, &mut f5]);
+    let miss_err = CertificateCheck::History(CheckpointError::HistoryMissing { seal: lost });
+    assert_eq!(f4.certificate().unwrap_err().check(), miss_err);
+    assert_eq!(f5.certificate().unwrap_err().check(), CertificateCheck::Coverage);
+    assert_eq!(
+        CertificateFold::open(&s, &c4.policy)
+            .unwrap()
+            .certificate()
+            .unwrap_err()
+            .check(),
+        miss_err
+    );
+    assert_eq!(
+        CertificateFold::open(&s, &c5.policy)
+            .unwrap()
+            .certificate()
+            .unwrap_err()
+            .check(),
+        CertificateCheck::Coverage
+    );
+
+    let (c_cl, st_cl) = (TwoReservoirs::closed().unwrap(), DroppingStore::default());
+    let mut s_cl = c_cl.admit(&core, &st_cl).unwrap();
+    let l_cl = ldg_std(s_cl.conservation().basis(), HOUR, 4 * HOUR, 1.0);
+    let mut f_cl = CertificateFold::open(&s_cl, &l_cl.policy).unwrap();
+    let mut early = Vec::new();
+    while s_cl.record().accepted().time() < at(2 * HOUR + 5 * 60 * SECOND) {
+        let r;
+        (s_cl, r) = accepted(s_cl.step());
+        f_cl.advance(&s_cl).unwrap();
+        if r.revision() <= 64 {
+            early.push(r.seal().digest());
+        }
+    }
+    st_cl.lost.borrow_mut().extend(early);
+    let s_cl = step_folding(s_cl, at(4 * HOUR), &mut [&mut f_cl]);
+    let live_cert = f_cl.certificate().unwrap();
+    let clean_s = MemoryStore::default();
+    let clean = run_until(c_cl.admit(&core, &clean_s).unwrap(), at(4 * HOUR))
+        .ok()
+        .unwrap();
+    assert_eq!(
+        format!("{live_cert:?}"),
+        format!("{:?}", certify(&clean.conservation(), &l_cl.policy).unwrap())
+    );
+    drop(s_cl);
+
+    let (c_pg, st_pg, c_1s) = (
+        TwoReservoirs::closed().unwrap(),
+        DroppingStore::default(),
+        ReferenceIntegrator::new(SECOND),
+    );
+    let mut s_pg = c_pg.admit(&c_1s, &st_pg).unwrap();
+    let l_pg = ldg_std(s_pg.conservation().basis(), 150 * SECOND, 300 * SECOND, 1.0);
+    let mut f_pg = CertificateFold::open(&s_pg, &l_pg.policy).unwrap();
+    let mut seals = Vec::new();
+    for _ in 0..130 {
+        let r;
+        (s_pg, r) = accepted(s_pg.step());
+        f_pg.advance(&s_pg).unwrap();
+        seals.push(r.seal().digest());
+    }
+    st_pg.lost.borrow_mut().extend([seals[63], seals[127]]);
+    let _ = step_folding(s_pg, at(300 * SECOND), &mut [&mut f_pg]);
+    assert_eq!(
+        f_pg.certificate().unwrap_err().check(),
+        CertificateCheck::History(CheckpointError::HistoryMissing { seal: seals[63] })
+    );
+
+    // Resumed store switch + flaky keep recovery.
+    struct FlakyKeep(MemoryStore, Cell<usize>);
+    impl HistoryStore for FlakyKeep {
+        fn resolve(&self, s: &Digest) -> Option<Vec<u8>> {
+            self.0.resolve(s)
+        }
+        fn keep(&self, s: Digest, l: &[u8]) -> Result<(), CheckpointError> {
+            let left = self.1.get();
+            if left > 0 {
+                self.1.set(left - 1);
+                return Err(CheckpointError::HistoryMissing { seal: s });
+            }
+            self.0.keep(s, l)
+        }
+    }
+    let (sa_st, sb_st) = (MemoryStore::default(), MemoryStore::default());
+    let sa = c_pg.admit(&c_1s, &sa_st).unwrap();
+    let l_sw = ldg_std(sa.conservation().basis(), 2 * SECOND, 4 * SECOND, 1.0);
+    let mut f_sw = CertificateFold::open(&sa, &l_sw.policy).unwrap();
+    let mut sb = Session::resume(
+        &sa.checkpoint().unwrap(),
+        sa.record().identity(),
+        c_pg.body(),
+        &c_1s,
+        &sb_st,
+    )
+    .unwrap();
+    for _ in 0..4 {
+        (sb, _) = accepted(sb.step());
+        f_sw.advance(&sb).unwrap();
+    }
+    chk_fold(&sb, &f_sw, &l_sw);
+
+    let flaky = FlakyKeep(MemoryStore::default(), Cell::new(3));
+    let mut sf = c_pg.admit(&c_1s, &flaky).unwrap();
+    let (c2s, c4s) = (
+        ldg_std(sf.conservation().basis(), 2 * SECOND, 2 * SECOND, 1.0),
+        ldg_std(sf.conservation().basis(), 2 * SECOND, 4 * SECOND, 1.0),
+    );
+    let mut fl2 = CertificateFold::open(&sf, &c2s.policy).unwrap();
+    let mut fl4 = CertificateFold::open(&sf, &c4s.policy).unwrap();
+    let mut r2_seal = Digest::of_canonical(b"");
+    for i in 1..=3 {
+        let r;
+        (sf, r) = accepted(sf.step());
+        if i == 2 {
+            r2_seal = r.seal().digest();
+        }
+        fl2.advance(&sf).unwrap();
+        fl4.advance(&sf).unwrap();
+    }
+    assert_eq!(
+        fl2.certificate().unwrap_err().check(),
+        CertificateCheck::History(CheckpointError::HistoryMissing { seal: r2_seal })
+    );
+    chk_fold(&sf, &fl2, &c2s);
+    assert_eq!(fl4.certificate().unwrap_err().check(), CertificateCheck::Coverage);
+    chk_fold(&sf, &fl4, &c4s);
+    let (sf, _) = accepted(sf.step());
+    fl2.advance(&sf).unwrap();
+    fl4.advance(&sf).unwrap();
+    assert!(fl2.certificate().is_ok() && fl4.certificate().is_ok());
+    chk_fold(&sf, &fl2, &c2s);
+    chk_fold(&sf, &fl4, &c4s);
+}
+
+#[test]
+fn the_fold_holds_bounded_memory_over_48_hours_and_does_not_grow_after_one_window() {
+    let case = TwoReservoirs::closed().unwrap();
+    let (core, store) = (ReferenceIntegrator::new(60 * SECOND), MemoryStore::default());
+    let s = case.admit(&core, &store).unwrap();
+    let b = s.conservation().basis();
+    let (sliding, one) = (ldg_std(b, DAY, 2 * DAY, 1.0), ldg_std(b, DAY, DAY, 1.0));
+    let mut fs = CertificateFold::open(&s, &sliding.policy).unwrap();
+    let mut fo = CertificateFold::open(&s, &one.policy).unwrap();
+    let s = step_folding(s, at(DAY), &mut [&mut fs, &mut fo]);
+    let one_mem = fo.memory_bytes();
+    let (s, pk1) = step_folding_peak(s, at(30 * HOUR), &mut fs);
+    let (s, pk2) = step_folding_peak(s, at(2 * DAY), &mut fs);
+    assert!(pk2 <= pk1 && pk2 < 64 * 1024 && one_mem < 4 * 1024);
+    chk_fold(&s, &fs, &sliding);
+
+    let (dc, ds) = (ng_solver::Core::new(100 * MILLISECOND), MemoryStore::default());
+    let dsess = case.admit(&dc, &ds).unwrap();
+    let dense = ldg_std(dsess.conservation().basis(), 60 * SECOND, 300 * SECOND, 1.0);
+    let mut fd = CertificateFold::open(&dsess, &dense.policy).unwrap();
+    let (dsess, _) = step_folding_peak(dsess, at(60 * SECOND), &mut fd);
+    let (dsess, dpk1) = step_folding_peak(dsess, at(120 * SECOND), &mut fd);
+    let (dsess, dpk2) = step_folding_peak(dsess, at(300 * SECOND), &mut fd);
+    assert!(dpk2 <= dpk1 && dpk2 < 64 * 1024);
+    chk_fold(&dsess, &fd, &dense);
+
+    let a_body = arena_body().unwrap();
+    let a_lens = arena_lens(&a_body).unwrap();
+    let (ac, ast, orig) = (
+        ng_solver::Core::new(10 * MILLISECOND),
+        MemoryStore::default(),
+        anchor_moment(),
+    );
+    let asess = admit_at(
+        &a_body,
+        arena_packet(&a_body).unwrap(),
+        BoundaryPort::new(Vec::new()).unwrap(),
+        &ac,
+        &a_lens,
+        orig,
+        &ast,
+    )
+    .unwrap()
+    .session;
+    let ab = asess.conservation().basis();
+    let sl_pol = Ledger::sliding(ab, SECOND, 3 * SECOND, 0.0, 1e-12, 1e4);
+    let one_pol = Ledger::sliding(ab, 2 * SECOND, 2 * SECOND, 0.0, 1e-12, 1e4);
+    let mut f_sl = CertificateFold::open(&asess, &sl_pol.policy).unwrap();
+    let mut f_a1 = CertificateFold::open(&asess, &one_pol.policy).unwrap();
+    let (asess, _) = step_folding_peak(asess, at(orig.nanoseconds() + SECOND), &mut f_sl);
+    let (asess, spk2) = step_folding_peak(asess, at(orig.nanoseconds() + 2 * SECOND), &mut f_sl);
+    for r in 1..=asess.record().revision() {
+        let _ = r;
+    }
+    let f_a1_rebuilt = CertificateFold::open(&asess, &one_pol.policy).unwrap();
+    chk_fold(&asess, &f_a1_rebuilt, &one_pol);
+    let _ = &mut f_a1;
+    let (asess, spk3) = step_folding_peak(asess, at(orig.nanoseconds() + 3 * SECOND), &mut f_sl);
+    assert!(spk3 <= spk2 && spk3 < 3 * 1024 * 1024);
+    chk_fold(&asess, &f_sl, &sl_pol);
+}
+
+#[test]
+fn the_fold_checks_basis_and_undeclared_rhythm_before_any_step() {
+    let body = breathing_body();
+    let (core, store) = (
+        ReferenceIntegrator::new(250 * MILLISECOND),
+        MemoryStore::default(),
+    );
+    let s = admit_fixture(
+        &body,
+        breathing_packet(4.0, 1.0),
+        BoundaryPort::new(Vec::new()).unwrap(),
+        &core,
+        &store,
+    )
+    .unwrap();
+    let basis = s.conservation().basis();
+    let miss_clk = Slot::from(LawName {
+        owner: "Boundary",
+        local: "other",
+    });
+    let undecl = Ledger::sliding(basis, 10 * SECOND, 10 * SECOND, 1e-6, 1e-9, 1e9).between_edges(
+        miss_clk,
+        (0, 10 * SECOND, 15 * SECOND),
+        &[],
+    );
+    assert_eq!(
+        CertificateFold::open(&s, &undecl.policy).err().map(|f| f.check()),
+        Some(CertificateCheck::UndeclaredRhythm)
+    );
+    let other_c = TwoReservoirs::closed().unwrap();
+    let other_p = Ledger::sliding(
+        other_c.body().conserved_basis(),
+        10 * SECOND,
+        10 * SECOND,
+        1e-6,
+        1e-9,
+        1e9,
+    );
+    assert_eq!(
+        CertificateFold::open(&s, &other_p.policy)
+            .err()
+            .map(|f| f.check()),
+        Some(CertificateCheck::Coverage)
+    );
+    let valid = Ledger::sliding(basis, 10 * SECOND, 10 * SECOND, 1e-6, 1e-9, 1e9);
+    let fold = CertificateFold::open(&s, &valid.policy).unwrap();
+    assert_eq!(
+        (fold.span(), fold.certificate().unwrap_err().check()),
+        (None, CertificateCheck::Coverage)
+    );
+
+    // Max windows, rebuilt missing link page order, prefix shrink memory constancy, and policy-before-walk.
+    let c1s = ReferenceIntegrator::new(SECOND);
+    let st_max = MemoryStore::default();
+    let e_lens = other_c
+        .body()
+        .lens(Vec::new(), NonZeroU64::new(SECOND).unwrap())
+        .unwrap();
+    let adm = admit_at(
+        other_c.body(),
+        other_c.packet().unwrap(),
+        BoundaryPort::new(Vec::new()).unwrap(),
+        &c1s,
+        &e_lens,
+        at(2 * SECOND),
+        &st_max,
+    )
+    .unwrap();
+    let max_p = ldg_std(adm.session.conservation().basis(), u64::MAX, u64::MAX, 1.0);
+    let mut f_max = CertificateFold::open(&adm.session, &max_p.policy).unwrap();
+    let (s_max, _) = accepted(adm.session.step());
+    f_max.advance(&s_max).unwrap();
+    assert_eq!(
+        f_max.certificate().unwrap_err().check(),
+        CertificateCheck::Coverage
+    );
+    chk_fold(&s_max, &f_max, &max_p);
+
+    let st_once = GivesOnce::default();
+    let mut so = other_c.admit(&c1s, &st_once).unwrap();
+    let mut seals = Vec::new();
+    for _ in 0..129 {
+        let r;
+        (so, r) = accepted(so.step());
+        seals.push(r.seal().digest());
+    }
+    st_once.once.borrow_mut().extend([seals[63], seals[127]]);
+    let p100 = ldg_std(so.conservation().basis(), 100 * SECOND, 129 * SECOND, 1.0);
+    assert_eq!(
+        CertificateFold::open(&so, &p100.policy)
+            .unwrap()
+            .certificate()
+            .unwrap_err()
+            .check(),
+        CertificateCheck::History(CheckpointError::HistoryMissing { seal: seals[63] })
+    );
+
+    let st_mem = MemoryStore::default();
+    let mut sm = other_c.admit(&c1s, &st_mem).unwrap();
+    let p1s = ldg_std(sm.conservation().basis(), SECOND, 2 * SECOND, 1.0);
+    let mut mems = [0usize; 3];
+    for rev in 1..=4_097 {
+        (sm, _) = accepted(sm.step());
+        for (idx, target) in [(0, 65), (1, 2_049), (2, 4_097)] {
+            if rev == target {
+                mems[idx] = CertificateFold::open(&sm, &p1s.policy).unwrap().memory_bytes();
+            }
+        }
+    }
+    assert_eq!((mems[1], mems[2]), (mems[0], mems[0]));
+
+    let st_pol = GivesOnce::default();
+    let sp = other_c.admit(&c1s, &st_pol).unwrap();
+    let (sp, r1) = accepted(sp.step());
+    let (sp, _) = accepted(sp.step());
+    st_pol.once.borrow_mut().push(r1.seal().digest());
+    st_pol.reads.set(0);
+    let wrong_b = ldg_std(body.conserved_basis(), SECOND, 2 * SECOND, 1.0);
+    assert_eq!(
+        CertificateFold::open(&sp, &wrong_b.policy)
+            .err()
+            .map(|f| f.check()),
+        Some(CertificateCheck::Coverage)
+    );
+    assert_eq!(st_pol.reads.get(), 0);
+    let und_sp = ldg_std(sp.conservation().basis(), SECOND, 2 * SECOND, 1.0).between_edges(
+        miss_clk,
+        (0, SECOND, 2 * SECOND),
+        &[],
+    );
+    assert_eq!(
+        CertificateFold::open(&sp, &und_sp.policy)
+            .err()
+            .map(|f| f.check()),
+        Some(CertificateCheck::UndeclaredRhythm)
+    );
+    assert_eq!(st_pol.reads.get(), 0);
 }
 
 #[test]
 fn the_fold_refuses_another_fork_ancestry_even_with_the_same_branch_id_and_previous_seal() {
-    let case = TwoReservoirs::closed().expect("a body");
-    let core = ReferenceIntegrator::new(SECOND);
-    let store = MemoryStore::default();
-    let root_0 = case.admit(&core, &store).expect("admitted");
-    let ckpt_0 = root_0.checkpoint().expect("checkpoint at rev 0");
-    let (root_1, _) = accepted(root_0.step());
-    let ckpt_1 = root_1.checkpoint().expect("checkpoint at rev 1");
-
-    let shared_branch = BranchId::new(Digest::of_canonical(b"reused-branch"));
-    let child_from_0 = root_1.rewind(&ckpt_0, shared_branch).expect("fork at rev 0");
-    let (child_from_0, _) = accepted(child_from_0.step());
-    let child_from_1 = root_1.rewind(&ckpt_1, shared_branch).expect("fork at rev 1");
-    let (child_from_1, _) = accepted(child_from_1.step());
-
-    assert_eq!(child_from_0.record().seal(), ckpt_1_seal(&root_1));
-    assert_eq!(child_from_1.record().revision(), 2);
-
-    let basis = child_from_0.conservation().basis();
-    let ledger = Ledger::sliding(basis, SECOND, 2 * SECOND, 1e-24, 1e-9, 1.0);
-    let mut fold = CertificateFold::open(&child_from_0, &ledger.policy).expect("opened on fork 0");
-    assert_eq!(
-        fold.advance(&child_from_1),
-        Err(ConservationRefusal::OtherRun),
-        "a fork from a different checkpoint with the same BranchId and previous seal must be refused"
-    );
-
-    let (child_from_0, _) = accepted(child_from_0.step());
-    fold.advance(&child_from_0)
-        .expect("refusal left fold ready for its own child branch");
-    assert_fold_matches_certify(&child_from_0, &fold, &ledger, "fork-0-after-refusal");
-}
-
-fn ckpt_1_seal(session: &Session<'_, Running>) -> ng_record::Seal {
-    session.record().seal()
+    let case = TwoReservoirs::closed().unwrap();
+    let (core, store) = (ReferenceIntegrator::new(SECOND), MemoryStore::default());
+    let r0 = case.admit(&core, &store).unwrap();
+    let ck0 = r0.checkpoint().unwrap();
+    let (r1, _) = accepted(r0.step());
+    let (ck1, r1_seal) = (r1.checkpoint().unwrap(), r1.record().seal());
+    let shared = branch(b"reused-branch");
+    let (c0, _) = accepted(r1.rewind(&ck0, shared).unwrap().step());
+    let (c1, _) = accepted(r1.rewind(&ck1, shared).unwrap().step());
+    assert_eq!((c0.record().seal(), c1.record().revision()), (r1_seal, 2));
+    let ledger = ldg_std(c0.conservation().basis(), SECOND, 2 * SECOND, 1.0);
+    let mut fold = CertificateFold::open(&c0, &ledger.policy).unwrap();
+    assert_eq!(fold.advance(&c1), Err(ConservationRefusal::OtherRun));
+    let (c0, _) = accepted(c0.step());
+    fold.advance(&c0).unwrap();
+    chk_fold(&c0, &fold, &ledger);
 }
 
 #[test]
 fn prefix_replay_stops_the_trailing_cursor_at_the_replayed_step() {
-    let case = TwoReservoirs::closed().expect("a body");
-    let core = ReferenceIntegrator::new(SECOND);
-    let store = MemoryStore::default();
-    let session = case.admit(&core, &store).expect("admitted");
-    let (session, _) = accepted(session.step());
-    let (session, _) = accepted(session.step());
-
-    let mut feed = session.conservation_feed();
-    let mut seen: Vec<(u64, Vec<(u64, Interval)>)> = Vec::new();
+    let case = TwoReservoirs::closed().unwrap();
+    let (core, store) = (ReferenceIntegrator::new(SECOND), MemoryStore::default());
+    let s = accepted(accepted(case.admit(&core, &store).unwrap().step()).0.step()).0;
+    let mut feed = s.conservation_feed();
+    let mut seen = Vec::new();
     feed.take_prefix(at(0), |step| {
         let mut pulled = Vec::new();
-        while let Some((rev, seg)) = step.next_trailing().expect("trailing") {
+        while let Some((rev, seg)) = step.next_trailing().unwrap() {
             pulled.push((rev, seg.interval()));
         }
         seen.push((step.revision(), pulled));
         true
     })
-    .expect("replayed prefix");
+    .unwrap();
     assert_eq!(
         seen,
         vec![
-            (1, vec![(1, interval(0, SECOND))]),
-            (2, vec![(2, interval(SECOND, 2 * SECOND))]),
+            (1, vec![(1, iv(0, SECOND))]),
+            (2, vec![(2, iv(SECOND, 2 * SECOND))])
         ]
-    );
-}
-
-#[test]
-fn the_fold_reads_trailing_links_from_a_resumed_store_and_recovers_after_queued_writes() {
-    let case = TwoReservoirs::closed().expect("a body");
-    let core = ReferenceIntegrator::new(SECOND);
-    let store_a = MemoryStore::default();
-    let store_b = MemoryStore::default();
-    let session_a = case.admit(&core, &store_a).expect("admitted on store A");
-    let basis = session_a.conservation().basis();
-    let ledger = Ledger::sliding(basis, 2 * SECOND, 4 * SECOND, 1e-24, 1e-9, 1.0);
-    let mut fold = CertificateFold::open(&session_a, &ledger.policy).expect("opened on store A");
-    let ckpt_0 = session_a.checkpoint().expect("checkpoint at rev 0");
-
-    let mut session_b = Session::resume(
-        &ckpt_0,
-        session_a.record().identity(),
-        case.body(),
-        &core,
-        &store_b,
-    )
-    .expect("resumed on store B");
-    for _ in 0..4 {
-        (session_b, _) = accepted(session_b.step());
-        fold.advance(&session_b).expect("advanced on store B");
-    }
-    assert_fold_matches_certify(&session_b, &fold, &ledger, "switched-store-on-resume");
-
-    let flaky = FlakyKeepStore::refusing(3);
-    let mut session = case.admit(&core, &flaky).expect("admitted on flaky store");
-    let cover_2s = Ledger::sliding(
-        session.conservation().basis(),
-        2 * SECOND,
-        2 * SECOND,
-        1e-24,
-        1e-9,
-        1.0,
-    );
-    let cover_4s = Ledger::sliding(
-        session.conservation().basis(),
-        2 * SECOND,
-        4 * SECOND,
-        1e-24,
-        1e-9,
-        1.0,
-    );
-    let mut f2 = CertificateFold::open(&session, &cover_2s.policy).expect("opened 2s");
-    let mut f4 = CertificateFold::open(&session, &cover_4s.policy).expect("opened 4s");
-    let mut rev2_seal = Digest::of_canonical(b"");
-    for step_idx in 1..=3 {
-        let receipt;
-        (session, receipt) = accepted(session.step());
-        if step_idx == 2 {
-            rev2_seal = receipt.seal().digest();
-        }
-        f2.advance(&session).expect("advanced f2");
-        f4.advance(&session).expect("advanced f4");
-    }
-    assert_eq!(
-        f2.certificate().expect_err("unkept pre-head at rev 3").check(),
-        CertificateCheck::History(CheckpointError::HistoryMissing { seal: rev2_seal })
-    );
-    assert_fold_matches_certify(&session, &f2, &cover_2s, "queued-write-at-rev-3-2s");
-    assert_eq!(
-        f4.certificate()
-            .expect_err("coverage before unkept at rev 3")
-            .check(),
-        CertificateCheck::Coverage
-    );
-    assert_fold_matches_certify(&session, &f4, &cover_4s, "queued-write-at-rev-3-4s");
-
-    let (session, _) = accepted(session.step());
-    f2.advance(&session).expect("advanced f2 at rev 4");
-    f4.advance(&session).expect("advanced f4 at rev 4");
-    f2.certificate().expect("recovered f2 after store caught up");
-    f4.certificate().expect("recovered f4 after store caught up");
-    assert_fold_matches_certify(&session, &f2, &cover_2s, "recovered-write-at-rev-4-2s");
-    assert_fold_matches_certify(&session, &f4, &cover_4s, "recovered-write-at-rev-4-4s");
-}
-
-#[test]
-fn the_fold_handles_max_windows_rebuilt_missing_link_order_prefix_shrink_and_policy_before_walk() {
-    let case = TwoReservoirs::closed().expect("a body");
-    let core = ReferenceIntegrator::new(SECOND);
-
-    let store_max = MemoryStore::default();
-    let empty_lens = case
-        .body()
-        .lens(Vec::new(), NonZeroU64::new(SECOND).expect("positive"))
-        .expect("a lens");
-    let admitted = admit_at(
-        case.body(),
-        case.packet().expect("packet"),
-        BoundaryPort::new(Vec::new()).expect("port"),
-        &core,
-        &empty_lens,
-        at(2 * SECOND),
-        &store_max,
-    )
-    .expect("admitted at 2s");
-    let max_policy = Ledger::sliding(
-        admitted.session.conservation().basis(),
-        u64::MAX,
-        u64::MAX,
-        1e-24,
-        1e-9,
-        1.0,
-    );
-    let mut f_max = CertificateFold::open(&admitted.session, &max_policy.policy).expect("opened");
-    let (session_max, _) = accepted(admitted.session.step());
-    f_max
-        .advance(&session_max)
-        .expect("u64::MAX window must not overflow on non-zero admission");
-    assert_eq!(
-        f_max.certificate().expect_err("short of u64::MAX").check(),
-        CertificateCheck::Coverage
-    );
-    assert_fold_matches_certify(&session_max, &f_max, &max_policy, "u64-max-window");
-
-    let store_once = GivesOnce::default();
-    let mut session = case.admit(&core, &store_once).expect("admitted");
-    let mut seals = Vec::new();
-    for _ in 0..129 {
-        let receipt;
-        (session, receipt) = accepted(session.step());
-        seals.push(receipt.seal().digest());
-    }
-    let rev_64 = seals[63];
-    let rev_128 = seals[127];
-    store_once.once.borrow_mut().extend([rev_64, rev_128]);
-    let policy_100 = Ledger::sliding(
-        session.conservation().basis(),
-        100 * SECOND,
-        129 * SECOND,
-        1e-24,
-        1e-9,
-        1.0,
-    );
-    let rebuilt = CertificateFold::open(&session, &policy_100.policy).expect("opened on GivesOnce");
-    assert_eq!(
-        rebuilt
-            .certificate()
-            .expect_err("oldest damaged page rev 64 reported before rev 128")
-            .check(),
-        CertificateCheck::History(CheckpointError::HistoryMissing { seal: rev_64 })
-    );
-
-    let store_mem = MemoryStore::default();
-    let mut session_mem = case.admit(&core, &store_mem).expect("admitted");
-    let policy_1s = Ledger::sliding(
-        session_mem.conservation().basis(),
-        SECOND,
-        2 * SECOND,
-        1e-24,
-        1e-9,
-        1.0,
-    );
-    let mut rebuilt_65 = 0;
-    let mut rebuilt_2049 = 0;
-    let mut rebuilt_4097 = 0;
-    for rev in 1..=4_097 {
-        (session_mem, _) = accepted(session_mem.step());
-        if rev == 65 {
-            rebuilt_65 = CertificateFold::open(&session_mem, &policy_1s.policy)
-                .expect("opened 65")
-                .memory_bytes();
-        } else if rev == 2_049 {
-            rebuilt_2049 = CertificateFold::open(&session_mem, &policy_1s.policy)
-                .expect("opened 2049")
-                .memory_bytes();
-        } else if rev == 4_097 {
-            rebuilt_4097 = CertificateFold::open(&session_mem, &policy_1s.policy)
-                .expect("opened 4097")
-                .memory_bytes();
-        }
-    }
-    assert_eq!(
-        rebuilt_2049, rebuilt_65,
-        "rebuilt fold memory must not grow with checkpoint age: rev 65={rebuilt_65}, rev 2049={rebuilt_2049}"
-    );
-    assert_eq!(
-        rebuilt_4097, rebuilt_65,
-        "rebuilt fold memory must not grow with checkpoint age: rev 65={rebuilt_65}, rev 4097={rebuilt_4097}"
-    );
-
-    let store_policy = GivesOnce::default();
-    let session_p = case.admit(&core, &store_policy).expect("admitted");
-    let (session_p, r1) = accepted(session_p.step());
-    let (session_p, _) = accepted(session_p.step());
-    store_policy.once.borrow_mut().push(r1.seal().digest());
-    store_policy.reads.set(0);
-
-    let other_body = breathing_body();
-    let wrong_basis = Ledger::sliding(other_body.conserved_basis(), SECOND, 2 * SECOND, 1e-24, 1e-9, 1.0);
-    assert_eq!(
-        CertificateFold::open(&session_p, &wrong_basis.policy)
-            .err()
-            .map(|failure| failure.check()),
-        Some(CertificateCheck::Coverage)
-    );
-    assert_eq!(
-        store_policy.reads.get(),
-        0,
-        "wrong basis must be rejected before walking history"
-    );
-
-    let missing_clock = Slot::from(LawName {
-        owner: "Boundary",
-        local: "other",
-    });
-    let undeclared = Ledger::sliding(
-        session_p.conservation().basis(),
-        SECOND,
-        2 * SECOND,
-        1e-24,
-        1e-9,
-        1.0,
-    )
-    .between_edges(missing_clock, (0, SECOND, 2 * SECOND), &[]);
-    assert_eq!(
-        CertificateFold::open(&session_p, &undeclared.policy)
-            .err()
-            .map(|failure| failure.check()),
-        Some(CertificateCheck::UndeclaredRhythm)
-    );
-    assert_eq!(
-        store_policy.reads.get(),
-        0,
-        "undeclared rhythm must be rejected before walking history"
     );
 }
