@@ -31,6 +31,25 @@ pub fn declare_in_the_whole_body<'b>(scope: RenalScope<'b>) -> Result<Fragment<'
     declare_with(scope, true)
 }
 
+/// The slice's laws together with urea reclaim, for fixtures that test urea handling without the volume hormones.
+pub fn declare_with_urea<'b>(scope: RenalScope<'b>) -> Result<Fragment<'b, Renal>, AdmissionError> {
+    let (mut rn, ports) = scope.parts();
+    let class = RateClass::new(RateBand::Reflex, TUBULE_NS)?;
+    let lumen = lumen_pressure(&mut rn, &ports, class);
+    filtration::declare(&mut rn, &ports, &lumen, class);
+    tubular_flow::declare(&mut rn, &ports, &lumen, class);
+    let water_share = reclaim_water::declare(&mut rn, &ports, class);
+    reclaim_urea::declare(&mut rn, &ports, &water_share, class);
+    let sodium = ports.reclaim::<Sodium>(&mut rn);
+    let potassium = ports.reclaim::<Potassium>(&mut rn);
+    let transport = Saturable::declare(&mut rn);
+    reclaim_sodium::declare(&mut rn, &sodium, &transport, class);
+    reclaim_potassium::declare(&mut rn, &sodium, &potassium, &transport, class);
+    reclaim_chloride::declare(&mut rn, &ports, &sodium, &potassium, &transport, class);
+    feedback(&mut rn, &ports, class)?;
+    Ok(rn.finish())
+}
+
 fn declare_with<'b>(scope: RenalScope<'b>, whole_body: bool) -> Result<Fragment<'b, Renal>, AdmissionError> {
     let (mut rn, ports) = scope.parts();
     let class = RateClass::new(RateBand::Reflex, TUBULE_NS)?;
