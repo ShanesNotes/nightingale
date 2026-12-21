@@ -763,21 +763,22 @@ fn build_packet(
         .is_ok(),
         "volume-hormone packet constants violate safe gain or clock bounds"
     );
-    const {
-        assert!(
-            CELL_WATER_CONDUCTANCE > 0.0
-                && PUMP_VMAX > 0.0
-                && PUMP_KM_K > 0.0
-                && PUMP_KM_NA > 0.0
-                && PUMP_NA_PER_K > 0.0
-                && PUMP_ENERGY_PER_K > 0.0
-                && PUMP_LEAK_K >= 0.0
-                && PUMP_LEAK_NA_PER_K >= 0.0
-                && PUMP_SODIUM_PER_POTASSIUM > 0.0
-                && PUMP_CHARGE_RESTORE > 0.0,
-            "cell-water and pump packet constants must be valid"
-        );
-    }
+    assert!(
+        validate_cell_water_bounds(
+            CELL_WATER_CONDUCTANCE,
+            PUMP_VMAX,
+            PUMP_KM_K,
+            PUMP_KM_NA,
+            PUMP_NA_PER_K,
+            PUMP_ENERGY_PER_K,
+            PUMP_LEAK_K,
+            PUMP_LEAK_NA_PER_K,
+            PUMP_SODIUM_PER_POTASSIUM,
+            PUMP_CHARGE_RESTORE,
+        )
+        .is_ok(),
+        "cell-water and pump packet constants violate safe bounds"
+    );
     let rate = AnchorId::new("heart rate");
     let phase = LawName {
         owner: Cardiovascular::CARD,
@@ -2385,6 +2386,139 @@ fn validate_volume_hormone_bounds(
         return Err("reclaim natriuretic peptide gain must stay strictly below 1");
     }
     Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn validate_cell_water_bounds(
+    cell_water_conductance: f64,
+    pump_vmax: f64,
+    pump_km_k: f64,
+    pump_km_na: f64,
+    pump_na_per_k: f64,
+    pump_energy_per_k: f64,
+    pump_leak_k: f64,
+    pump_leak_na_per_k: f64,
+    sodium_per_potassium: f64,
+    pump_charge_restore: f64,
+) -> Result<(), &'static str> {
+    for (name, value) in [
+        ("cell water conductance", cell_water_conductance),
+        ("pump vmax", pump_vmax),
+        ("pump km k", pump_km_k),
+        ("pump km na", pump_km_na),
+        ("pump na per k", pump_na_per_k),
+        ("pump energy per k", pump_energy_per_k),
+        ("pump charge restore", pump_charge_restore),
+    ] {
+        if !(value.is_finite() && value > 0.0) {
+            return Err(match name {
+                "cell water conductance" => "cell water conductance must be finite and positive",
+                "pump vmax" => "pump vmax must be finite and positive",
+                "pump km k" => "pump potassium half-point must be finite and positive",
+                "pump km na" => "pump sodium half-point must be finite and positive",
+                "pump na per k" => "pump stoichiometry must be finite and positive",
+                "pump energy per k" => "pump energy per potassium must be finite and positive",
+                _ => "pump charge restore must be finite and positive",
+            });
+        }
+    }
+    if !(pump_leak_k.is_finite() && pump_leak_k >= 0.0) {
+        return Err("pump potassium leak must be finite and nonnegative");
+    }
+    if !(pump_leak_na_per_k.is_finite() && pump_leak_na_per_k >= 0.0) {
+        return Err("pump sodium-to-potassium leak ratio must be finite and nonnegative");
+    }
+    if sodium_per_potassium != 1.0 {
+        return Err("sodium-per-potassium conversion must be exactly 1.0");
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod cell_water_packet_tests {
+    use super::*;
+
+    #[test]
+    fn cell_water_constants_pass_and_nonunity_conversion_is_rejected() {
+        assert!(
+            validate_cell_water_bounds(
+                CELL_WATER_CONDUCTANCE,
+                PUMP_VMAX,
+                PUMP_KM_K,
+                PUMP_KM_NA,
+                PUMP_NA_PER_K,
+                PUMP_ENERGY_PER_K,
+                PUMP_LEAK_K,
+                PUMP_LEAK_NA_PER_K,
+                PUMP_SODIUM_PER_POTASSIUM,
+                PUMP_CHARGE_RESTORE,
+            )
+            .is_ok()
+        );
+        for bad_unit in [1.0 + f64::EPSILON, 1.5, 0.5, 0.0, f64::NAN] {
+            assert!(
+                validate_cell_water_bounds(
+                    CELL_WATER_CONDUCTANCE,
+                    PUMP_VMAX,
+                    PUMP_KM_K,
+                    PUMP_KM_NA,
+                    PUMP_NA_PER_K,
+                    PUMP_ENERGY_PER_K,
+                    PUMP_LEAK_K,
+                    PUMP_LEAK_NA_PER_K,
+                    bad_unit,
+                    PUMP_CHARGE_RESTORE,
+                )
+                .is_err(),
+                "expected rejection for sodium_per_potassium={bad_unit:?}"
+            );
+        }
+        assert!(
+            validate_cell_water_bounds(
+                0.0,
+                PUMP_VMAX,
+                PUMP_KM_K,
+                PUMP_KM_NA,
+                PUMP_NA_PER_K,
+                PUMP_ENERGY_PER_K,
+                PUMP_LEAK_K,
+                PUMP_LEAK_NA_PER_K,
+                PUMP_SODIUM_PER_POTASSIUM,
+                PUMP_CHARGE_RESTORE,
+            )
+            .is_err()
+        );
+        assert!(
+            validate_cell_water_bounds(
+                CELL_WATER_CONDUCTANCE,
+                0.0,
+                PUMP_KM_K,
+                PUMP_KM_NA,
+                PUMP_NA_PER_K,
+                PUMP_ENERGY_PER_K,
+                PUMP_LEAK_K,
+                PUMP_LEAK_NA_PER_K,
+                PUMP_SODIUM_PER_POTASSIUM,
+                PUMP_CHARGE_RESTORE,
+            )
+            .is_err()
+        );
+        assert!(
+            validate_cell_water_bounds(
+                CELL_WATER_CONDUCTANCE,
+                PUMP_VMAX,
+                PUMP_KM_K,
+                PUMP_KM_NA,
+                PUMP_NA_PER_K,
+                PUMP_ENERGY_PER_K,
+                PUMP_LEAK_K,
+                PUMP_LEAK_NA_PER_K,
+                PUMP_SODIUM_PER_POTASSIUM,
+                0.0,
+            )
+            .is_err()
+        );
+    }
 }
 
 #[cfg(test)]

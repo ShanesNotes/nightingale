@@ -925,6 +925,10 @@ fn regularized_pump_leak_balances_local_current_handles_empty_donors_and_pays_bu
 
     let mut empty_ki_def = deficit.clone();
     empty_ki_def.k_int = 0.0;
+    assert!(
+        empty_ki_def.a_cell > empty_ki_def.na_cell + empty_ki_def.k_cell,
+        "empty K_int case must keep inward restoring gradient"
+    );
     let rk0 = eval_point(&body, &beds, root, 1.0, &empty_ki_def);
     assert!(
         rk0.rate(bed, Space::Cells, Species::Potassium) <= 0.0,
@@ -933,6 +937,11 @@ fn regularized_pump_leak_balances_local_current_handles_empty_donors_and_pays_bu
 
     let mut empty_kc_exc = excess.clone();
     empty_kc_exc.k_cell = 0.0;
+    empty_kc_exc.a_cell = empty_kc_exc.na_cell - 5.0 * base.v_cell;
+    assert!(
+        empty_kc_exc.a_cell < empty_kc_exc.na_cell + empty_kc_exc.k_cell,
+        "empty K_cell case must keep outward restoring gradient"
+    );
     let rkc0 = eval_point(&body, &beds, root, 1.0, &empty_kc_exc);
     assert!(
         rkc0.rate(bed, Space::Cells, Species::Potassium) >= 0.0,
@@ -941,6 +950,11 @@ fn regularized_pump_leak_balances_local_current_handles_empty_donors_and_pays_bu
 
     let mut empty_nac_exc = excess.clone();
     empty_nac_exc.na_cell = 0.0;
+    empty_nac_exc.a_cell = empty_nac_exc.k_cell - 5.0 * base.v_cell;
+    assert!(
+        empty_nac_exc.a_cell < empty_nac_exc.na_cell + empty_nac_exc.k_cell,
+        "empty Na_cell case must keep outward restoring gradient"
+    );
     let rnac0 = eval_point(&body, &beds, root, 1.0, &empty_nac_exc);
     assert!(
         rnac0.rate(bed, Space::Cells, Species::Sodium) >= 0.0,
@@ -949,6 +963,10 @@ fn regularized_pump_leak_balances_local_current_handles_empty_donors_and_pays_bu
 
     let mut empty_nai_def = deficit.clone();
     empty_nai_def.na_int = 0.0;
+    assert!(
+        empty_nai_def.a_cell > empty_nai_def.na_cell + empty_nai_def.k_cell,
+        "empty Na_int case must keep inward restoring gradient"
+    );
     let rnai0 = eval_point(&body, &beds, root, 1.0, &empty_nai_def);
     assert!(
         rnai0.rate(bed, Space::Cells, Species::Sodium) <= 0.0,
