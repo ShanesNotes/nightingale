@@ -819,7 +819,7 @@ fn table(
         ("ns.vagal-rest", 0.0),
         ("rn.feedback-rest", 1.0),
         ("rn.feedback-gain", 0.6),
-        ("rn.feedback-middle", 0.5),
+        ("rn.feedback-middle", FEEDBACK_MIDDLE),
     ] {
         set::<Dimensionless>(packet, key, body, value)?;
     }
@@ -870,15 +870,15 @@ fn table(
     set::<Rate<Dimensionless>>(packet, "en.wall-stress-speed", body, 0.1)?;
     set::<Rate<Dimensionless>>(packet, "en.natriuretic-peptide-clearance", body, 5e-4)?;
     set::<Rate<Vasopressin>>(packet, "en.avp-rate", body, 0.78)?;
-    set::<Dimensionless>(packet, "en.avp-day-cosine", body, 0.1)?;
-    set::<Dimensionless>(packet, "en.avp-day-sine", body, 0.05)?;
+    set::<Dimensionless>(packet, "en.avp-day-cosine", body, AVP_DAY_COSINE)?;
+    set::<Dimensionless>(packet, "en.avp-day-sine", body, AVP_DAY_SINE)?;
     set::<Concentration<Osmoles>>(packet, "ns.avp-threshold", body, 225.0)?;
     set::<Concentration<Osmoles>>(packet, "ns.avp-scale", body, 5.0)?;
     set::<Concentration<Osmoles>>(packet, "ns.avp-width", body, 1.0)?;
     set::<Volume>(packet, "ns.avp-volume-reference", body, 350.0)?;
     set::<Quotient<Concentration<Osmoles>, Volume>>(packet, "ns.avp-volume-slope", body, 0.05)?;
-    set::<Dimensionless>(packet, "rn.filtration-day-cosine", body, -0.05)?;
-    set::<Dimensionless>(packet, "rn.filtration-day-sine", body, 0.0)?;
+    set::<Dimensionless>(packet, "rn.filtration-day-cosine", body, FILTRATION_DAY_COSINE)?;
+    set::<Dimensionless>(packet, "rn.filtration-day-sine", body, FILTRATION_DAY_SINE)?;
     set::<Pressure>(packet, "rn.reclaim-pressure", body, 6.5)?;
     set::<Rate<Dimensionless>>(packet, "rn.peritubular-pressure-speed", body, 0.1)?;
     set::<Deviation<Pressure>>(packet, "rn.reclaim-pressure-width", body, 1.0)?;
@@ -1067,7 +1067,9 @@ fn table(
     }
     set::<Conductance<Water>>(packet, "rn.filtration", urinary, 0.1186)?;
     set::<Resistance>(packet, "rn.tubule-resistance", urinary, 5.0)?;
-    for (from, water_least, water_most, half) in [(tubule, 0.8, 0.8, 200.0), (duct, 0.5, 0.99, 1e5)] {
+    for (from, water_least, water_most, half) in
+        [(tubule, 0.8, 0.8, 200.0), (duct, 0.5, 0.99, DUCT_SODIUM_HALF)]
+    {
         let at = edge(from, peritubular);
         set::<Dimensionless>(packet, "rn.water-least", at, water_least)?;
         set::<Dimensionless>(packet, "rn.water-most", at, water_most)?;
@@ -1075,11 +1077,16 @@ fn table(
         set::<Chloride>(packet, "rn.chloride-half", at, 1.0)?;
     }
     let (e_tub, e_duct) = (edge(tubule, peritubular), edge(duct, peritubular));
-    set::<Rate<Sodium>>(packet, "rn.sodium-capacity", e_duct, 3_250.0)?;
-    set::<Dimensionless>(packet, "rn.reclaim-pressure-gain", body, 0.2)?;
+    set::<Rate<Sodium>>(packet, "rn.sodium-capacity", e_duct, DUCT_SODIUM_CAPACITY)?;
+    set::<Dimensionless>(packet, "rn.reclaim-pressure-gain", body, RECLAIM_PRESSURE_GAIN)?;
     set::<Dimensionless>(packet, "rn.reclaim-angiotensin-gain", body, 0.2)?;
     set::<Dimensionless>(packet, "rn.reclaim-aldosterone-gain", body, 0.2)?;
-    set::<Dimensionless>(packet, "rn.reclaim-natriuretic-peptide-gain", body, 0.2)?;
+    set::<Dimensionless>(
+        packet,
+        "rn.reclaim-natriuretic-peptide-gain",
+        body,
+        RECLAIM_NATRIURETIC_PEPTIDE_GAIN,
+    )?;
     set::<Rate<Potassium>>(packet, "rn.potassium-secretion", e_tub, 0.0)?;
     set::<Rate<Potassium>>(packet, "rn.potassium-secretion", e_duct, 0.02)?;
     set::<Rate<Water>>(packet, "rn.potassium-secretion-flow", body, 0.4)?;
@@ -2051,5 +2058,40 @@ impl PumpJunction {
             c = self.store - v - b;
         }
         [v, c, b]
+    }
+}
+
+const FEEDBACK_MIDDLE: f64 = 0.5;
+const AVP_DAY_COSINE: f64 = 0.1;
+const AVP_DAY_SINE: f64 = 0.05;
+const FILTRATION_DAY_COSINE: f64 = -0.05;
+const FILTRATION_DAY_SINE: f64 = 0.0;
+const DUCT_SODIUM_HALF: f64 = 1e5;
+const DUCT_SODIUM_CAPACITY: f64 = 3_250.0;
+const RECLAIM_PRESSURE_GAIN: f64 = 0.2;
+const RECLAIM_NATRIURETIC_PEPTIDE_GAIN: f64 = 0.2;
+
+#[cfg(test)]
+mod volume_hormone_packet_tests {
+    use super::*;
+
+    #[test]
+    fn whole_body_packet_respects_safe_clock_and_pressure_gain_bounds() {
+        for (ac, as_) in [
+            (FILTRATION_DAY_COSINE, FILTRATION_DAY_SINE),
+            (AVP_DAY_COSINE, AVP_DAY_SINE),
+        ] {
+            assert!(
+                ac * ac + as_ * as_ < 1.0,
+                "clock amplitudes ({ac}, {as_}) leave the unit disk"
+            );
+        }
+        const {
+            assert!(RECLAIM_PRESSURE_GAIN < 2.0);
+            assert!(RECLAIM_NATRIURETIC_PEPTIDE_GAIN < 1.0);
+        }
+        assert_eq!(FEEDBACK_MIDDLE, 0.5);
+        assert_eq!(DUCT_SODIUM_HALF, 1e5);
+        assert_eq!(DUCT_SODIUM_CAPACITY, 3_250.0);
     }
 }
