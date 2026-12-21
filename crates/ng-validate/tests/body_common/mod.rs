@@ -368,6 +368,7 @@ pub enum Leak {
     Vasopressin,
 }
 impl Leak {
+    #[allow(dead_code)]
     pub fn size(self) -> f64 {
         match self {
             Leak::Oxygen => 6e1,
