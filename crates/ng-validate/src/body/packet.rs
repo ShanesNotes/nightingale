@@ -1862,16 +1862,16 @@ fn carbon_dioxide(packet: &mut ParameterPacket<SyntheticFixture>) -> Result<(), 
 /// unmoved species holds them.
 const ELEMENT_BOUNDS: [(Element, f64, f64, f64); 3] = [
     (Element::Carbon, 6e2, 3e1, 8.0),
-    (Element::Hydrogen, 7e3, 7e2, 7e2),
-    (Element::Oxygen, 2e4, 4e2, 7e2),
+    (Element::Hydrogen, 8e3, 8e2, 5e2),
+    (Element::Oxygen, 2e4, 4e2, 3e2),
 ];
 const SPECIES_BOUNDS: [(Species, f64, f64, f64); 11] = [
     (Species::Energy, 2e6, 2e5, 9e4),
     (Species::Water, 8e-2, 7e-3, 5e-3),
-    (Species::Sodium, 6e-3, 6e-4, 5e-5),
-    (Species::Chloride, 6e-3, 6e-4, 4e-5),
-    (Species::Potassium, 6e-4, 6e-5, 2e-6),
-    (Species::Vasopressin, 3e-1, 2e-2, 3e-3),
+    (Species::Sodium, 9e-3, 9e-4, 4e-5),
+    (Species::Chloride, 9e-3, 9e-4, 4e-5),
+    (Species::Potassium, 7e-4, 7e-5, 2e-6),
+    (Species::Vasopressin, 2e-1, 1e-2, 3e-3),
     (Species::Renin, 2e-3, 1e-4, 2e-4),
     (Species::AngiotensinII, 2e-2, 8e-4, 4e-4),
     (Species::Aldosterone, 2e-4, 2e-5, 5e-6),

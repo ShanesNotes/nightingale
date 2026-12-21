@@ -1378,10 +1378,10 @@ fn the_bodys_own_drift_bounds_are_its_stated_ones() -> Result<(), AdmissionError
         species: [
             (Species::Energy, 2e6),
             (Species::Water, 8e-2 * 55_508.0),
-            (Species::Sodium, 6e-3),
-            (Species::Chloride, 6e-3),
-            (Species::Potassium, 6e-4),
-            (Species::Vasopressin, 3e-1),
+            (Species::Sodium, 9e-3),
+            (Species::Chloride, 9e-3),
+            (Species::Potassium, 7e-4),
+            (Species::Vasopressin, 2e-1),
             (Species::Renin, 2e-3),
             (Species::AngiotensinII, 2e-2),
             (Species::Aldosterone, 2e-4),
@@ -1390,7 +1390,7 @@ fn the_bodys_own_drift_bounds_are_its_stated_ones() -> Result<(), AdmissionError
         ],
         elements: [
             (Element::Carbon, 6e2),
-            (Element::Hydrogen, 7e3),
+            (Element::Hydrogen, 8e3),
             (Element::Oxygen, 2e4),
         ],
     };
