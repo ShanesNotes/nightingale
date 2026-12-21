@@ -26,7 +26,7 @@ pub(super) fn metabolism(body: &mut Assembly<'_>) -> Result<(), AdmissionError> 
     let work: MyocardialWorkAndBedFlow<Reads<'_, Metabolism>> = laws.receive();
     let breathing: WorkOfBreathing<Reads<'_, Metabolism>> = laws.receive();
     let shiver: ShiverDrive<Reads<'_, Metabolism>> = laws.receive();
-    burn(&mut laws, &cells, Some(work), Some(breathing), Some(shiver))?;
+    burn(&mut laws, &cells, Some(work), Some(breathing), Some(shiver), None)?;
     bed_heat(&mut laws, &ports)?;
     tissue_heat(&mut laws, &ports)?;
     body.add(laws.finish());

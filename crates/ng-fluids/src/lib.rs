@@ -3,6 +3,7 @@
 
 use ng_contract::*;
 
+mod cell_water;
 mod exchange_albumin;
 mod exchange_chloride;
 mod exchange_hormones;
@@ -10,6 +11,7 @@ mod exchange_potassium;
 mod exchange_sodium;
 mod interstitial_pressure;
 mod lymph;
+mod pump;
 mod shared;
 mod starling;
 mod whole_body;
@@ -65,5 +67,17 @@ pub fn volume_hormone_exchange<'b>(
         Admissible::positive(),
     );
     exchange_hormones::declare(fl, ports, water, &wall, class);
+    Ok(())
+}
+
+/// Osmotic cell-water transfer, regularized electroneutral sodium-potassium pump-leak exchange, and bed-paid pump work.
+/// Kept separate from `declare` and `declare_in_the_whole_body` until wired into the whole body.
+pub fn declare_cell_water<'b>(
+    fl: &mut FragmentBuilder<'b, Fluids>,
+    ports: &FluidsPorts<'b>,
+) -> Result<(), AdmissionError> {
+    let class = RateClass::new(RateBand::Reflex, EXCHANGE_NS)?;
+    let water = cell_water::declare(fl, ports, class);
+    pump::declare(fl, ports, water, class);
     Ok(())
 }

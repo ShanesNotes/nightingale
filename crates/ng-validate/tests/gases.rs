@@ -432,7 +432,7 @@ fn compiled(cells: Cells) -> Result<CompiledBody, AdmissionError> {
             Cells::HeldUse | Cells::HeldUseAtAStatedDebt => {}
             Cells::SecondReader => second_reader(&mut mt, &gases)?,
             Cells::Burning | Cells::BurningUnderTwoCards | Cells::BurningInTheLoop => {
-                burn(&mut mt, &cell_o2, None, None, None)?
+                burn(&mut mt, &cell_o2, None, None, None, None)?
             }
             Cells::OneMixedBurn => {
                 let at = Space::Cells;
