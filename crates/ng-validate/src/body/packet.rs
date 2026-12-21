@@ -1849,14 +1849,10 @@ fn carbon_dioxide(packet: &mut ParameterPacket<SyntheticFixture>) -> Result<(), 
 /// that admission holds it at, and vasopressin's drift and settling rate carry the sweat, whose water the run that
 /// lowers the gland's maximal rate does not part from its heat (body ticket 12).
 /// Energy's figures are sized by native-contract 85's rule from the reference run, which includes the airway's latent
-/// heat (body ticket 12), and are sized again when body tickets 13 to 16 land. The payers of the stroke work and of the
-/// work of breathing take a hydrogen bound of their own, since their cells settle as their works do, and each is judged
-/// on its own. So does the liver's: its cells trade their fuels with the blood (body ticket 14), so their hydrogen is
-/// one quantity with the blood's fuels, which with no meal only the held feeds and the held water drain at the liver's
-/// cells move (`holds/mt.rs`). The liver's cell membrane joins the glucose outside the cells, which follows the body's
-/// water as evaporation's forcing leaves the mean that admission holds it at, to its cells' glucose, which the held
-/// glucose feed answers. So the figure is taken in the reference run's last windows, where it is still growing, and a
-/// longer run leaves the bound as it leaves the salts' (body tickets 16 and 17). Nitrogen keeps the slice's
+/// heat (body ticket 12), and are sized again when body tickets 13 to 17 land. With cell water connected across all
+/// beds, hydrogen is unified into one body-wide `Element::Hydrogen` combination alongside body water (sized from the
+/// 300 s reference run), and water's oxygen atom enters `Element::Oxygen`; only static cavities remain in
+/// `Book::Of(Species::Water)`. Nitrogen keeps the slice's
 /// bound for an element, since the body's own intake carries no amino acids and the reference run moves none to size
 /// one on. Oxygen and carbon dioxide as species keep only held pools that never move, so the slice's bound for an
 /// unmoved species holds them.

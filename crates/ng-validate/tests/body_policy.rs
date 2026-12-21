@@ -526,3 +526,50 @@ fn the_shiver_drive_is_zero_at_a_zero_command_rises_under_one_between_listed_com
     }
     Ok(())
 }
+
+#[test]
+fn element_edge_rates_pass_combination_sites_to_drift_table() -> Result<(), AdmissionError> {
+    struct SiteSensitive(EdgeWindows);
+    impl DriftTable for SiteSensitive {
+        fn names(&self, _: Species) -> bool {
+            false
+        }
+        fn drift<Q: Substance>(&self) -> Result<Measure<Q>, AdmissionError> {
+            Measure::new(1.0)
+        }
+        fn edges(&self) -> Option<EdgeWindows> {
+            Some(self.0)
+        }
+        fn element_rate(
+            &self,
+            _: Element,
+            at: &[SiteId],
+        ) -> Result<Option<[Measure<Rate<Atoms>>; 2]>, AdmissionError> {
+            let value = if at.is_empty() { 10.0 } else { 20.0 };
+            Ok(Some([Measure::new(value)?, Measure::new(value)?]))
+        }
+    }
+
+    let body = whole_body()?;
+    let window = NonZeroU64::new(10 * SECOND).expect("a window");
+    let sliding = SlidingWindows::new(window, 60 * SECOND)?;
+    let stated = body_certificate(&body, sliding)?;
+    let (edges, _) = stated.edges().expect("windows between breath edges");
+    let policy = certificate_with(&body, sliding, &SiteSensitive(edges))?;
+    let (_, rates) = policy.edges().expect("edge rates");
+    let element_rates: Vec<_> = rates
+        .iter()
+        .filter(|rate| matches!(rate.quantity().book(), Book::Element(_)))
+        .collect();
+    assert!(!element_rates.is_empty(), "whole body has element combinations");
+    for rate in element_rates {
+        assert_eq!(lead(rate.settled()), 20.0, "{:?}", rate.quantity());
+        assert_eq!(
+            lead(rate.settling().expect("settling rate")),
+            20.0,
+            "{:?}",
+            rate.quantity()
+        );
+    }
+    Ok(())
+}

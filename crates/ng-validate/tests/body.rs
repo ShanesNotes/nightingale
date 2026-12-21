@@ -819,7 +819,34 @@ fn fl_crosses_each_wall_with_only_the_species_body_01_gives_it() -> Result<(), A
             [Space::Thermal, Space::Thermal] => "pump work",
             ref other => panic!("{:?} moves {other:?}", column.origin()),
         };
-        let (bed, _, species) = ends[0];
+        let (bed, _, species) = if wall == "pump work" {
+            let terms = column.terms();
+            assert_eq!(terms.len(), 2, "pump work column has two thermal endpoints");
+            let mut donor = None;
+            let mut sink = None;
+            for &(row, coeff) in terms {
+                let end = pool_of(&body, row);
+                assert_eq!((end.1, end.2), (Space::Thermal, Species::Energy));
+                if coeff == -1 {
+                    donor = Some(end);
+                } else if coeff == 1 {
+                    sink = Some(end);
+                } else {
+                    panic!("unexpected pump work coefficient {coeff} on {:?}", end.0);
+                }
+            }
+            let sink = sink.expect("pump work core sink");
+            assert_eq!(sink.0.key(), "body", "pump work transfers into core body");
+            let donor = donor.expect("pump work bed donor");
+            let zero = || Measure::new(0.0);
+            let expected_bed = AnatomyBuilder::new()
+                .site::<CapillaryBed>(donor.0.key(), Position::new(zero()?, zero()?, zero()?))
+                .id();
+            assert_eq!(donor.0, expected_bed, "pump work drains a bed");
+            donor
+        } else {
+            ends[0]
+        };
         let (laws, beds) = crossings.entry((wall, species)).or_default();
         laws.insert(column.origin().local);
         beds.insert(bed.key());
@@ -866,7 +893,7 @@ fn fl_crosses_each_wall_with_only_the_species_body_01_gives_it() -> Result<(), A
         lymph: AngiotensinII by {"lymph"} at 11 beds
         lymph: Aldosterone by {"lymph"} at 11 beds
         lymph: NatriureticPeptide by {"lymph"} at 11 beds
-        pump work: Energy by {"paid pump work"} at 1 beds
+        pump work: Energy by {"paid pump work"} at 11 beds
     "#]]
     .assert_eq(&(pin.join("\n") + "\n"));
     Ok(())

@@ -2271,7 +2271,7 @@ fn the_first_second_of_the_body_on_ng_solver_stays_where_it_was(start: &Start) {
         packet 4a395613aaee9a0bb1b2652afab97a57d7c82b73b4e9b9b90a9e77a8d22ef5a6
         seal 6bd8a1739b315ca3c2cdcde5a940f9cb23ff8ceb5bec92d6f1b42ea8064bb1aa
         steps 198
-        viscosity over its reference at the start 0.000018041
+        viscosity over its reference at the start 1.001425708
     "#]]
     .assert_eq(&pin);
     expect![[r#"
@@ -2290,7 +2290,7 @@ fn the_first_second_of_the_body_on_ng_solver_stays_where_it_was(start: &Start) {
 
 /// The coronary bed's inflow edge has no tone and no fall, so only viscosity and its bed's debt move its resistance
 /// from the packet's.
-const CORONARY_RESISTANCE: f64 = 1.4 / 0.1;
+const CORONARY_RESISTANCE: f64 = 1.4 / 0.1 / WATER_PER_VOLUME;
 const CORONARY_DEBT: (f64, f64) = (0.5, 8e-3);
 
 struct Edge {
@@ -2330,7 +2330,7 @@ impl Edge {
             to: coronary,
         };
         Self {
-            hematocrit: lumen(Species::Hemoglobin) / lumen(Species::Water) / 5.0,
+            hematocrit: lumen(Species::Hemoglobin) / (lumen(Species::Water) / WATER_PER_VOLUME) / 5.0,
             viscosity: value(field("HC", "viscosity", Context::Body)),
             drop: pressure(arteries) - pressure(coronary),
             flow: value(field("CV", "circulation", edge)),
@@ -3323,8 +3323,8 @@ fn each_bed_burns_its_demand_and_rests_where_the_packet_puts_it(start: &Start) {
 }
 
 /// A bed's rest at its oxygen demand `D` from the laws' forms, where the packet's rest takes the bed's design demand:
-/// the held feeds `k (N_set - N)` meet the burns' glucose `g D / 6` and fatty acids `(1 - g) D / 23`, the held drain
-/// `k_w (W - W_set)` meets their water, and the bed heat's way to the core store, `J = E k_h`, meets their energy.
+/// the held feeds `k (N_set - N)` meet the burns' glucose `g D / 6` and fatty acids `(1 - g) D / 23`, and the bed
+/// heat's way to the core store, `J = E k_h`, meets their energy.
 fn rest_at_demand(start: &Start, species: Species, demand: f64) -> f64 {
     let value = |name| lead(parameter(start, name));
     let share = value("mt.glucose-share");
@@ -3332,9 +3332,6 @@ fn rest_at_demand(start: &Start, species: Species, demand: f64) -> f64 {
     match species {
         Species::Glucose => value("mt.cell-glucose-set") - glucose / value("mt.feed-speed"),
         Species::FattyAcids => value("mt.cell-fatty-acid-set") - fat / value("mt.feed-speed"),
-        Species::Water => {
-            value("mt.cell-water-set") + (6.0 * glucose + 16.0 * fat) / value("mt.cell-water-speed")
-        }
         _ => demand / value("mt.oxygen-per-energy") / value("mt.bed-heat-speed"),
     }
 }
