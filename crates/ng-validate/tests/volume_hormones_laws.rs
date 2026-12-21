@@ -456,7 +456,7 @@ fn packet(body: &CompiledBody, point: &Point) -> Result<ParameterPacket<Syntheti
         ("rn.renin-sympathetic-gain", RENIN_NERVE_GAIN),
         ("rn.renin-angiotensin-gain", RENIN_ANGIOTENSIN_GAIN),
         ("rn.renin-macula-gain", RENIN_MACULA_GAIN),
-        ("rn.logistic-middle", MIDDLE),
+        ("rn.feedback-middle", MIDDLE),
     ] {
         set::<Dimensionless>(p, s, key, whole, point.key(key, value))?;
     }
@@ -1354,4 +1354,24 @@ fn a_negative_rate_gain_or_threshold_is_refused() -> Result<(), InitializationFa
         "ns.avp-volume-slope",
     ];
     each_refused(&at_or_above_zero, -0.0625)
+}
+
+#[test]
+fn off_axis_avp_clock_stays_positive_for_safe_amplitudes_and_reverses_outside_unit_disk()
+-> Result<(), InitializationFailure> {
+    let body = bench()?;
+    let entering = |cosine: f64, sine: f64, hour: u64| -> Result<f64, InitializationFailure> {
+        let point = Point {
+            hour,
+            ..Point::base()
+                .with("en.avp-day-cosine", cosine)
+                .with("en.avp-day-sine", sine)
+        };
+        Ok(read(&body, &point)?.rate(VEINS, Species::Vasopressin))
+    };
+    assert!(entering(0.0, 0.0, 15)? > 0.0);
+    assert!(entering(0.375, -0.125, 15)? > 0.0);
+    assert_eq!(entering(1.0, 0.0, 12)?, 0.0);
+    assert!(entering(0.75, 0.75, 15)? < 0.0);
+    Ok(())
 }

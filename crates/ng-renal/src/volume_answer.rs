@@ -19,7 +19,7 @@ pub(crate) fn declare<'b>(
     filtration::declare_on_the_clock(rn, ports, lumen, class);
     // Research 14 centers each logistic on its value at zero, one half. A kernel holds no number, so the packet does.
     let middle = rn.parameter::<Dimensionless>(
-        ParameterKey::new("rn.logistic-middle"),
+        ParameterKey::new("rn.feedback-middle"),
         Admissible::unit_interval(),
     );
     renin::declare(rn, ports, &middle, class);

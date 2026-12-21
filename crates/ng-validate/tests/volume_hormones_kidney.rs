@@ -522,7 +522,7 @@ fn packet(body: &CompiledBody, point: &Point) -> Result<ParameterPacket<Syntheti
     for (key, value) in [
         ("rn.filtration-day-cosine", DAY_COSINE),
         ("rn.filtration-day-sine", DAY_SINE),
-        ("rn.logistic-middle", MIDDLE),
+        ("rn.feedback-middle", MIDDLE),
         ("rn.renin-macula-gain", RENIN_MACULA_GAIN),
         ("rn.renin-sympathetic-gain", RENIN_NERVE_GAIN),
         ("rn.renin-angiotensin-gain", RENIN_ANGIOTENSIN_GAIN),
@@ -1507,7 +1507,7 @@ fn a_negative_rate_gain_or_floor_is_refused() -> Result<(), InitializationFailur
         "rn.potassium-secretion-aldosterone-gain",
         "rn.potassium-secretion-flow-gain",
         "rn.potassium-secretion-flow-least",
-        "rn.logistic-middle",
+        "rn.feedback-middle",
     ];
     each_refused(&at_or_above_zero, -0.0625)
 }
@@ -1517,7 +1517,81 @@ fn a_gain_that_could_turn_a_rate_negative_is_refused_over_one() -> Result<(), In
     let at_most_one = [
         "rn.renin-angiotensin-gain",
         "rn.reclaim-natriuretic-peptide-gain",
-        "rn.logistic-middle",
+        "rn.feedback-middle",
     ];
     each_refused(&at_most_one, 1.0625)
+}
+
+#[test]
+fn off_axis_filtration_clock_stays_positive_for_safe_amplitudes_and_reverses_outside_unit_disk()
+-> Result<(), InitializationFailure> {
+    let body = bench()?;
+    let at_time = |cosine: f64, sine: f64, hour: u64| -> Result<f64, InitializationFailure> {
+        let point = Point {
+            hour,
+            ..Point::base()
+                .with("rn.filtration-day-cosine", cosine)
+                .with("rn.filtration-day-sine", sine)
+        };
+        filtered(&body, &point)
+    };
+    assert!(at_time(0.0, 0.0, 15)? > 0.0);
+    assert!(at_time(0.375, -0.125, 15)? > 0.0);
+    assert_eq!(at_time(1.0, 0.0, 12)?, 0.0);
+    assert!(at_time(0.75, 0.75, 15)? < 0.0);
+    Ok(())
+}
+
+#[test]
+fn sodium_pressure_factor_stays_positive_under_safe_packet_gains() -> Result<(), InitializationFailure> {
+    let body = bench()?;
+    let edge = &EDGES[0];
+    for memory in [0.0, 6.0, 15.0, 100.0] {
+        let point = Point {
+            memory,
+            ..Point::base()
+                .with("rn.reclaim-pressure-gain", 0.25)
+                .with("rn.reclaim-natriuretic-peptide-gain", 0.5)
+                .with("rn.feedback-middle", 0.5)
+        };
+        let rate = -read(&body, &point)?.rate(edge.lumen, Space::Lumen, Species::Sodium);
+        assert!(
+            rate > 0.0,
+            "expected positive reclaim at memory {memory}, got {rate}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn zero_plasma_potassium_refuses_secretion_even_when_capacity_is_zero() -> Result<(), InitializationFailure> {
+    let body = bench()?;
+    let rows: Vec<RowKind> = body.rows().iter().map(|row| row.kind()).collect();
+    let store = MemoryStore::default();
+    let lens = body.lens(Vec::new(), NonZeroU64::MIN.saturating_add(SECOND - 1))?;
+    for capacity in [0.0, 1.0] {
+        let point = Point::base()
+            .holding(PERITUBULAR, Space::Plasma, Species::Potassium, 0.0)
+            .with("rn.potassium-secretion", capacity);
+        let probe = Probe {
+            inner: ReferenceIntegrator::new(SECOND),
+            algebraic: (rows.iter())
+                .map(|kind| matches!(kind, RowKind::Algebraic(_)))
+                .collect(),
+            out: RefCell::new(None),
+        };
+        let admitted = admit_solved(
+            &body,
+            packet(&body, &point)?,
+            clock(point.hour)?,
+            &probe,
+            &lens,
+            &store,
+        );
+        assert!(
+            matches!(admitted, Err(InitializationFailure::Undefined { .. })),
+            "expected Undefined refusal at potassium-secretion={capacity}"
+        );
+    }
+    Ok(())
 }
