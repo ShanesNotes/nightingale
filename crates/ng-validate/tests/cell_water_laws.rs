@@ -35,6 +35,7 @@ const DEFAULT_E_PER_K: f64 = 5.0;
 const DEFAULT_PK: f64 = 0.5;
 const DEFAULT_RHO: f64 = 0.2;
 const DEFAULT_UNIT_NA_PER_K: f64 = 1.0;
+const DEFAULT_CHARGE_RESTORE: f64 = 10.0;
 
 const DEFAULT_O2_PER_E: f64 = 1e-4;
 const DEFAULT_BASAL_O2: f64 = 0.5;
@@ -153,6 +154,8 @@ struct Params {
     pk: f64,
     rho: f64,
     unit_na_per_k: f64,
+    charge_restore: f64,
+    a_cell: f64,
     basal_o2: f64,
     o2_per_e: f64,
     bed_heat_speed: f64,
@@ -180,6 +183,8 @@ impl Default for Params {
             pk: DEFAULT_PK,
             rho: DEFAULT_RHO,
             unit_na_per_k: DEFAULT_UNIT_NA_PER_K,
+            charge_restore: DEFAULT_CHARGE_RESTORE,
+            a_cell: 135.0 * V_CELL,
             basal_o2: DEFAULT_BASAL_O2,
             o2_per_e: DEFAULT_O2_PER_E,
             bed_heat_speed: DEFAULT_BED_HEAT_SPEED,
@@ -413,6 +418,11 @@ fn build_packet(
     set_beds::<Quotient<Rate<Potassium>, Concentration<Potassium>>>(&mut pkt, beds, "fl.leak-k", p.pk)?;
     set_beds::<Dimensionless>(&mut pkt, beds, "fl.leak-na-per-k", p.rho)?;
     set_body::<Quotient<Sodium, Potassium>>(&mut pkt, "fl.sodium-per-potassium", p.unit_na_per_k)?;
+    set_body::<Quotient<Rate<Potassium>, Concentration<Charge>>>(
+        &mut pkt,
+        "fl.pump-charge-restore",
+        p.charge_restore,
+    )?;
 
     set_body::<Pressure>(&mut pkt, "bc.test-po2", 40.0)?;
     set_body::<Dimensionless>(&mut pkt, "bc.test-sat", 0.9)?;
@@ -453,6 +463,7 @@ fn build_packet(
                     (Space::Cells, Species::Potassium) => p.k_cell,
                     (Space::Interstitium, Species::Sodium) => p.na_int,
                     (Space::Cells, Species::Sodium) => p.na_cell,
+                    (Space::Cells, Species::CellAnion) => p.a_cell,
                     (Space::Interstitium, Species::Urea) => p.urea_int,
                     (Space::Cells, Species::Urea) => p.urea_cell,
                     (Space::Plasma, Species::Oxygen) => 100.0,
@@ -613,8 +624,14 @@ fn expected_pump(p: &Params) -> (f64, f64, f64, f64) {
     let w_ki = c_ki / den;
     let w_nai = (p.rho * c_nai) / den;
     let w_nac = (p.rho * c_nac) / den;
-    let j_k = (w_nai + p.r * w_ki) * j_p + p.pk * (w_nac * c_ki - w_nai * c_kc);
-    let j_na = -p.unit_na_per_k * j_k;
+    let j_exch = (w_nai + p.r * w_ki) * j_p + p.pk * (w_nac * c_ki - w_nai * c_kc);
+    let c_ac = p.a_cell / p.v_cell;
+    let q_diff = c_ac - (c_nac + c_kc);
+    let cap_base = p.charge_restore * q_diff;
+    let g_k = (c_ki / (p.km_k + c_ki)) * (c_kc / (p.km_k + c_kc));
+    let g_na = (c_nac / (p.km_na + c_nac)) * (c_nai / (p.km_na + c_nai));
+    let j_k = j_exch + cap_base * g_k;
+    let j_na = cap_base * g_na * p.unit_na_per_k - j_exch * p.unit_na_per_k;
     let w_pump = p.e_per_k * j_p;
     (j_p, j_k, j_na, w_pump)
 }
@@ -779,6 +796,7 @@ fn regularized_pump_leak_balances_local_current_handles_empty_donors_and_pays_bu
         + ((base.rho * c_nai + base.r * c_ki) / (base.pk * base.rho * c_nai)) * j_p_rest;
     let mut rest = base.clone();
     rest.k_cell = k_c_rest * base.v_cell;
+    rest.a_cell = rest.k_cell + rest.na_cell;
     let rr = eval_point(&body, &beds, root, 1.0, &rest);
     assert!(rr.rate(bed, Space::Cells, Species::Potassium).abs() <= 1e-11);
     assert!(rr.rate(bed, Space::Cells, Species::Sodium).abs() <= 1e-11);
@@ -851,6 +869,7 @@ fn regularized_pump_leak_balances_local_current_handles_empty_donors_and_pays_bu
     ] {
         let mut q = base.clone();
         mutate(&mut q);
+        q.a_cell = q.k_cell + q.na_cell;
         let rq = eval_point(&body, &beds, root, 1.0, &q);
         let jk = rq.rate(bed, Space::Cells, Species::Potassium);
         let jna = rq.rate(bed, Space::Cells, Species::Sodium);
@@ -876,6 +895,65 @@ fn regularized_pump_leak_balances_local_current_handles_empty_donors_and_pays_bu
             assert!(jk == 0.0 && jna == 0.0 && wp == 0.0, "all zero exact zero");
         }
     }
+
+    let mut excess = base.clone();
+    excess.a_cell = base.k_cell + base.na_cell - 5.0 * base.v_cell;
+    let re = eval_point(&body, &beds, root, 1.0, &excess);
+    let (_, want_jk_e, want_jna_e, _) = expected_pump(&excess);
+    assert_close(
+        "excess cation J_K",
+        re.rate(bed, Space::Cells, Species::Potassium),
+        want_jk_e,
+    );
+    assert_close(
+        "excess cation J_Na",
+        re.rate(bed, Space::Cells, Species::Sodium),
+        want_jna_e,
+    );
+    assert!(
+        re.rate(bed, Space::Cells, Species::Potassium) + re.rate(bed, Space::Cells, Species::Sodium) < 0.0,
+        "excess cell cations must restore outward"
+    );
+
+    let mut deficit = base.clone();
+    deficit.a_cell = base.k_cell + base.na_cell + 5.0 * base.v_cell;
+    let rd = eval_point(&body, &beds, root, 1.0, &deficit);
+    assert!(
+        rd.rate(bed, Space::Cells, Species::Potassium) + rd.rate(bed, Space::Cells, Species::Sodium) > 0.0,
+        "cell cation deficit must restore inward"
+    );
+
+    let mut empty_ki_def = deficit.clone();
+    empty_ki_def.k_int = 0.0;
+    let rk0 = eval_point(&body, &beds, root, 1.0, &empty_ki_def);
+    assert!(
+        rk0.rate(bed, Space::Cells, Species::Potassium) <= 0.0,
+        "empty K_int does not pull inward"
+    );
+
+    let mut empty_kc_exc = excess.clone();
+    empty_kc_exc.k_cell = 0.0;
+    let rkc0 = eval_point(&body, &beds, root, 1.0, &empty_kc_exc);
+    assert!(
+        rkc0.rate(bed, Space::Cells, Species::Potassium) >= 0.0,
+        "empty K_cell does not pull outward"
+    );
+
+    let mut empty_nac_exc = excess.clone();
+    empty_nac_exc.na_cell = 0.0;
+    let rnac0 = eval_point(&body, &beds, root, 1.0, &empty_nac_exc);
+    assert!(
+        rnac0.rate(bed, Space::Cells, Species::Sodium) >= 0.0,
+        "empty Na_cell does not pull outward"
+    );
+
+    let mut empty_nai_def = deficit.clone();
+    empty_nai_def.na_int = 0.0;
+    let rnai0 = eval_point(&body, &beds, root, 1.0, &empty_nai_def);
+    assert!(
+        rnai0.rate(bed, Space::Cells, Species::Sodium) <= 0.0,
+        "empty Na_int does not pull inward"
+    );
 }
 
 #[test]
@@ -886,7 +964,7 @@ fn micromole_water_fixture_matches_unit_partial_volume_scaling() {
     let (body_b, beds_b, root_b) = bench(pv_b).expect("bench B");
 
     let mut p = Params::default();
-    p.extra_cell.push((Species::CellAnion, 200.0));
+    p.a_cell = p.k_cell + p.na_cell + 200.0;
     p.extra_int.push((Species::Chloride, 150.0));
 
     let ra = eval_point(&body_a, &beds_a, root_a, pv_a, &p);

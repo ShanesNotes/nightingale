@@ -9,12 +9,19 @@ struct PumpParams<'b> {
     leak_k: SiteParameter<'b, Fluids, CapillaryBed, Quotient<Rate<Potassium>, Concentration<Potassium>>>,
     leak_na_per_k: SiteParameter<'b, Fluids, CapillaryBed, Dimensionless>,
     sodium_per_potassium: Parameter<'b, Fluids, Quotient<Sodium, Potassium>>,
+    charge_restore: Parameter<'b, Fluids, Quotient<Rate<Potassium>, Concentration<Charge>>>,
 }
 
 struct MembraneRoutes<'b> {
     water: SiteRoute<'b, Fluids, CapillaryBed, Water>,
     potassium: SiteRoute<'b, Fluids, CapillaryBed, Potassium>,
     sodium: SiteRoute<'b, Fluids, CapillaryBed, Sodium>,
+}
+
+struct MembraneFlux<'b, 'k> {
+    exchange: Expr<'b, 'k, Fluids, Rate<Potassium>>,
+    restore_k: Expr<'b, 'k, Fluids, Rate<Potassium>>,
+    restore_na_in_k: Expr<'b, 'k, Fluids, Rate<Potassium>>,
 }
 
 fn concentration<'b, 'k, Q: Substance>(
@@ -29,6 +36,16 @@ fn concentration<'b, 'k, Q: Substance>(
     k.as_dimension::<_, Concentration<Q>>(ratio)
 }
 
+fn half_gate<'b, 'k, Q: Substance>(
+    k: &mut Kernel<'b, 'k, Fluids, CapillaryBed>,
+    conc: Expr<'b, 'k, Fluids, Concentration<Q>>,
+    half: Expr<'b, 'k, Fluids, Concentration<Q>>,
+) -> Expr<'b, 'k, Fluids, Dimensionless> {
+    let den = k.add(half, conc);
+    let frac = k.divide(conc, den);
+    k.as_dimension::<_, Dimensionless>(frac)
+}
+
 fn gated_pump_rate<'b, 'k>(
     k: &mut Kernel<'b, 'k, Fluids, CapillaryBed>,
     params: &PumpParams<'b>,
@@ -36,45 +53,44 @@ fn gated_pump_rate<'b, 'k>(
     c_nac: Expr<'b, 'k, Fluids, Concentration<Sodium>>,
 ) -> Expr<'b, 'k, Fluids, Rate<Potassium>> {
     let km_k = k.site_parameter(&params.km_k);
-    let k_den = k.add(km_k, c_ki);
-    let k_frac = k.divide(c_ki, k_den);
-    let k_gate = k.as_dimension::<_, Dimensionless>(k_frac);
-
+    let k_gate = half_gate(k, c_ki, km_k);
     let km_na = k.site_parameter(&params.km_na);
-    let na_den = k.add(km_na, c_nac);
-    let na_frac = k.divide(c_nac, na_den);
-    let na_gate = k.as_dimension::<_, Dimensionless>(na_frac);
-
+    let na_gate = half_gate(k, c_nac, km_na);
     let vmax = k.site_parameter(&params.vmax);
     let after_k = k.scale(vmax, k_gate);
     k.scale(after_k, na_gate)
 }
 
-/// Regularized electroneutral sodium-potassium exchange across the cell membrane, keeping net inward `K+ + Na+` flux
-/// zero without an explicit membrane voltage state. The gross pump rate `J_p` is gated on both interstitial `K+` and
-/// cellular `Na+` so an empty donor never drives negative pools, and `paid_pump_work` charges gross pump energy even
-/// at resting steady state when net ion fluxes cancel.
-fn net_potassium<'b, 'k>(
+/// Regularized electroneutral sodium-potassium exchange across the cell membrane paired with a donor-gated electrostatic
+/// restoring current that keeps intracellular `Na+ + K+` attracted to fixed `CellAnion`. On the neutral manifold
+/// `c_Na,c + c_K,c == c_A,c` the restoring current vanishes and local ion current cancels identically; `paid_pump_work`
+/// charges gross pump energy even at resting steady state.
+fn membrane_flux<'b, 'k>(
     k: &mut Kernel<'b, 'k, Fluids, CapillaryBed>,
     params: &PumpParams<'b>,
     routes: &MembraneRoutes<'b>,
-) -> Expr<'b, 'k, Fluids, Rate<Potassium>> {
+) -> MembraneFlux<'b, 'k> {
     let w_int = routes.water.from_amount::<Water>();
     let w_cell = routes.water.to_amount::<Water>();
     let c_ki = concentration(k, &routes.potassium.from_amount::<Potassium>(), &w_int);
     let c_kc = concentration(k, &routes.potassium.to_amount::<Potassium>(), &w_cell);
     let c_nai = concentration(k, &routes.sodium.from_amount::<Sodium>(), &w_int);
     let c_nac = concentration(k, &routes.sodium.to_amount::<Sodium>(), &w_cell);
+    let c_ac = concentration(k, &routes.water.to_amount::<CellAnion>(), &w_cell);
 
     let j_p = gated_pump_rate(k, params, c_ki, c_nac);
     let rho = k.site_parameter(&params.leak_na_per_k);
     let r = k.parameter(&params.na_per_k);
     let p_k = k.site_parameter(&params.leak_k);
     let km_k = k.site_parameter(&params.km_k);
+    let km_na = k.site_parameter(&params.km_na);
+    let p_cap = k.parameter(&params.charge_restore);
 
     let q_ki = k.as_dimension::<_, Concentration<Charge>>(c_ki);
+    let q_kc = k.as_dimension::<_, Concentration<Charge>>(c_kc);
     let q_nai = k.as_dimension::<_, Concentration<Charge>>(c_nai);
     let q_nac = k.as_dimension::<_, Concentration<Charge>>(c_nac);
+    let q_ac = k.as_dimension::<_, Concentration<Charge>>(c_ac);
     let q_km = k.as_dimension::<_, Concentration<Charge>>(km_k);
 
     let rho_q_nai = k.scale(q_nai, rho);
@@ -99,7 +115,28 @@ fn net_potassium<'b, 'k>(
     let leak_raw = k.multiply(p_k, leak_diff);
     let leak_term = k.as_dimension::<_, Rate<Potassium>>(leak_raw);
 
-    k.add(pump_term, leak_term)
+    let exchange = k.add(pump_term, leak_term);
+
+    let q_cat = k.add(q_nac, q_kc);
+    let q_diff = k.subtract(q_ac, q_cat);
+    let cap_raw = k.multiply(p_cap, q_diff);
+    let cap_base = k.as_dimension::<_, Rate<Potassium>>(cap_raw);
+
+    let k_i_gate = half_gate(k, c_ki, km_k);
+    let k_c_gate = half_gate(k, c_kc, km_k);
+    let g_k = k.scale(k_i_gate, k_c_gate);
+    let na_c_gate = half_gate(k, c_nac, km_na);
+    let na_i_gate = half_gate(k, c_nai, km_na);
+    let g_na = k.scale(na_c_gate, na_i_gate);
+
+    let restore_k = k.scale(cap_base, g_k);
+    let restore_na_in_k = k.scale(cap_base, g_na);
+
+    MembraneFlux {
+        exchange,
+        restore_k,
+        restore_na_in_k,
+    }
 }
 
 pub(crate) fn declare<'b>(
@@ -133,6 +170,10 @@ pub(crate) fn declare<'b>(
         ),
         sodium_per_potassium: fl
             .parameter::<Quotient<Sodium, Potassium>>(key("fl.sodium-per-potassium"), Admissible::positive()),
+        charge_restore: fl.parameter::<Quotient<Rate<Potassium>, Concentration<Charge>>>(
+            key("fl.pump-charge-restore"),
+            Admissible::positive(),
+        ),
     };
     let routes = MembraneRoutes {
         water,
@@ -142,18 +183,20 @@ pub(crate) fn declare<'b>(
     let paid = ports.paid_pump_work(fl);
 
     let k_rate = fl.site_kernel(|mut k| {
-        let j_k = net_potassium(&mut k, &params, &routes);
+        let flux = membrane_flux(&mut k, &params, &routes);
+        let j_k = k.add(flux.exchange, flux.restore_k);
         k.finish(j_k, fl.every_mode(), class)
     });
     fl.transfer_at(&routes.potassium, k_rate);
 
     let na_rate = fl.site_kernel(|mut k| {
-        let j_k = net_potassium(&mut k, &params, &routes);
+        let flux = membrane_flux(&mut k, &params, &routes);
         let unit = k.parameter(&params.sodium_per_potassium);
-        let product = k.multiply(j_k, unit);
-        let sodium = k.as_dimension::<_, Rate<Sodium>>(product);
-        let zero = k.zero::<Rate<Sodium>>();
-        let j_na = k.subtract(zero, sodium);
+        let exch_raw = k.multiply(flux.exchange, unit);
+        let exch_na = k.as_dimension::<_, Rate<Sodium>>(exch_raw);
+        let cap_raw = k.multiply(flux.restore_na_in_k, unit);
+        let cap_na = k.as_dimension::<_, Rate<Sodium>>(cap_raw);
+        let j_na = k.subtract(cap_na, exch_na);
         k.finish(j_na, fl.every_mode(), class)
     });
     fl.transfer_at(&routes.sodium, na_rate);

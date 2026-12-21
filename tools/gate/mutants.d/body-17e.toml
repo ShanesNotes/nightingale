@@ -46,8 +46,8 @@ test = "-p ng-validate --test cell_water_laws regularized_pump_leak_balances_loc
 [[mutant]]
 name = "body-17e-flips-zero-current-sodium-sign"
 path = "crates/ng-fluids/src/pump.rs"
-old = '''        let j_na = k.subtract(zero, sodium);'''
-new = '''        let j_na = k.add(zero, sodium);'''
+old = '''        let j_na = k.subtract(cap_na, exch_na);'''
+new = '''        let j_na = k.add(cap_na, exch_na);'''
 test = "-p ng-validate --test cell_water_laws regularized_pump_leak_balances_local_current_handles_empty_donors_and_pays_burn"
 
 [[mutant]]
@@ -86,3 +86,11 @@ new = '''            Creatinine,
             Urea,
         );'''
 test = "-p ng-validate --test cell_water_laws every_osmotic_species_moves_water_and_urea_is_excluded"
+
+[[mutant]]
+name = "body-17e-drops-charge-restore"
+path = "crates/ng-fluids/src/pump.rs"
+old = '''    let q_diff = k.subtract(q_ac, q_cat);'''
+new = '''    let _ = (q_ac, q_cat);
+    let q_diff = k.zero::<Concentration<Charge>>();'''
+test = "-p ng-validate --test cell_water_laws regularized_pump_leak_balances_local_current_handles_empty_donors_and_pays_burn"
