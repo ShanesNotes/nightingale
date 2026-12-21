@@ -403,3 +403,49 @@ new = '''let (gain, nerve) = (k.parameter(&angiotensin), k.at_junction(&beta));
         let raised = k.add(most, term);
         let (gain, fed_back) = (k.parameter(&sympathetic), k.at_site_in(&at1));'''
 test = "-p ng-validate --test volume_hormones_kidney renin_is_secreted_at_research_14s_form"
+
+[[mutant]]
+name = "body-17-starling-keeps-back-angiotensin-ii"
+path = "crates/ng-fluids/src/starling.rs"
+old = '''    route.keeps_back::<Cortisol>(fl);'''
+new = '''    route.keeps_back::<Cortisol>(fl);
+    route.keeps_back::<AngiotensinII>(fl);'''
+test = "-p ng-validate --test volume_hormones_body whole_body_places_volume_hormones_receptors_arrows_and_renal_answer"
+
+[[mutant]]
+name = "body-17-drops-glomerular-bound-angiotensin-ii"
+path = "crates/ng-validate/src/body/schema.rs"
+old = '''    schema.pool::<AngiotensinII>(site::<CapillaryBed>("glomerular bed")?, Space::Bound)?;'''
+new = ''''''
+test = "-p ng-validate --test volume_hormones_body whole_body_places_volume_hormones_receptors_arrows_and_renal_answer"
+
+[[mutant]]
+name = "body-17-drops-arrow-79-atrial-wall-stress"
+path = "crates/ng-cardiovascular/src/lib.rs"
+old = '''        wall_stress::atrial_wall_stress(&mut cv, &ports, &pressure, wave);'''
+new = '''        let _ = &pressure;'''
+test = "-p ng-validate --test volume_hormones_body whole_body_places_volume_hormones_receptors_arrows_and_renal_answer"
+
+[[mutant]]
+name = "body-17-drops-arrow-89-vasopressin-drive"
+path = "crates/ng-nervous/src/lib.rs"
+old = '''        vasopressin_drive::declare(&mut ns, &ports, reflex);'''
+new = ''''''
+test = "-p ng-validate --test volume_hormones_body whole_body_places_volume_hormones_receptors_arrows_and_renal_answer"
+
+[[mutant]]
+name = "body-17-drops-volume-answer-renin"
+path = "crates/ng-renal/src/lib.rs"
+old = '''    if whole_body {
+        volume_answer::declare(&mut rn, &ports, &lumen, class);'''
+new = '''    if whole_body {
+        let _ = &lumen;'''
+test = "-p ng-validate --test volume_hormones_body whole_body_places_volume_hormones_receptors_arrows_and_renal_answer"
+
+[[mutant]]
+name = "body-17-restores-held-interstitial-angiotensin-ii"
+path = "crates/ng-validate/src/body/holds/en.rs"
+old = '''        .pool::<Cortisol, CapillaryBed>(Space::Interstitium);'''
+new = '''        .pool::<Cortisol, CapillaryBed>(Space::Interstitium)
+        .pool::<AngiotensinII, CapillaryBed>(Space::Interstitium);'''
+test = "-p ng-validate --test body the_hold_table_is_the_compiled_bodys_coverage_manifest_row_for_row"
