@@ -1,6 +1,5 @@
 use ng_contract::*;
 
-/// The filtration route and its pressure-driven base flow.
 struct Filter<'b> {
     filtration: EdgeRoute<'b, Renal, Water, FilterEdge>,
     blood: ReadPort<'b, Renal, PerSite<Blood, Pressure>>,

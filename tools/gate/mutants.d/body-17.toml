@@ -552,3 +552,19 @@ path = "crates/ng-cardiovascular/src/wall_stress.rs"
 old = '''        let across = k.subtract(inside, outside);'''
 new = '''        let across = k.subtract(outside, inside);'''
 test = "-p ng-validate --test body_volume_hormones lying_down_raises_the_natriuretic_peptide"
+
+[[mutant]]
+name = "body-17-drops-potassium-secretion-flow-gain"
+path = "crates/ng-renal/src/volume_answer.rs"
+old = '''        let moved = k.scale(off, gain);
+        let sum = k.add(usual, moved);'''
+new = '''        let _ = (off, gain);
+        let sum = usual;'''
+test = "-p ng-validate --test body_volume_hormones every_volume_hormone_loop_link_moves_its_reader_in_the_loop_direction_at_admitted_start"
+
+[[mutant]]
+name = "body-17-drops-salt-meal-delivery"
+path = "crates/ng-contract/src/boundary.rs"
+old = '''            .filter(|(_, amount)| *amount > 0.0)'''
+new = '''            .filter(|(place, amount)| *amount > 0.0 && *place != 1)'''
+test = "-p ng-validate --test body_volume_hormones a_salt_meal_delivers_sodium_and_chloride_into_the_gut_ledger"

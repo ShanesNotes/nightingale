@@ -18,7 +18,7 @@ const NIGHT_START_S: u64 = 16 * 3_600;
 const HOUR_S: u64 = 3_600;
 const POSTURE_SETTLE_S: u64 = 10;
 const POSTURE_END_S: u64 = 120;
-const STRESS_WINDOW_S: u64 = 10;
+const STRESS_WINDOW_S: u64 = 15;
 const PRESSURE_WARM_S: u64 = 5;
 const PRESSURE_END_S: u64 = 20;
 const PRESSURE_SCALE: f64 = 1.15;
@@ -339,24 +339,50 @@ fn pressure_natriuresis_raises_sodium_excretion_with_hormones_held() {
     let anchor = anchor_moment();
     let columns = every_column(body);
     let arteries = site::<VesselSegment>("systemic arteries");
+    let peritubular = site::<CapillaryBed>("peritubular bed");
     let duct = site::<VesselSegment>("collecting duct");
+    let bladder = site::<VesselSegment>("bladder");
     let art_p_row =
         body.rows()[slot_idx_at_site(body, Cardiovascular::CARD, "blood pressure", arteries)].id();
     let pt_p_row = body.rows()[slot_idx(body, Renal::CARD, "peritubular pressure")].id();
     let p_mem_row = body.rows()[slot_idx(body, Renal::CARD, "peritubular pressure memory")].id();
+    let v2_row = body
+        .rows()
+        .iter()
+        .find(|row| {
+            matches!(
+                row.kind(),
+                RowKind::Algebraic(slot)
+                    if slot.law.owner == Receptor::CARD
+                        && slot.law.local.contains("vasopressin")
+                        && slot.at == Context::Site(peritubular)
+            )
+        })
+        .expect("peritubular vasopressin effect row")
+        .id();
 
     let is_urine = |_: &str, local: &str| local == "urine";
     let is_reclaim = |owner: &str, local: &str| owner == Renal::CARD && local == "reclaim sodium";
+    let is_reclaim_h2o = |owner: &str, local: &str| owner == Renal::CARD && local == "reclaim water";
+    let is_tubular = |owner: &str, local: &str| owner == Renal::CARD && local == "tubular flow";
     let duct_out =
         |s: SiteId, of: Species, sp: Space| s == duct && of == Species::Sodium && sp == Space::Lumen;
+    let bladder_in =
+        |s: SiteId, of: Species, sp: Space| s == bladder && of == Species::Sodium && sp == Space::Lumen;
+    let duct_out_h2o =
+        |s: SiteId, of: Species, sp: Space| s == duct && of == Species::Water && sp == Space::Lumen;
+    let bladder_in_h2o =
+        |s: SiteId, of: Species, sp: Space| s == bladder && of == Species::Water && sp == Space::Lumen;
 
-    let run = |scale: f64| -> (f64, f64, f64, f64, f64) {
+    let run = |scale: f64| -> (f64, f64, f64, f64, f64, f64, f64, f64) {
         let store = KeepsNothing;
         let port = BoundaryPort::new(WholeBody::anchored(anchor)).expect("anchored");
-        let packet = body_packet_with_hormones_held_and_arterial_load(body, scale).expect("packet");
+        let packet = body_packet_with_hormones_held_and_arterial_load(body, finite::<Dimensionless>(scale))
+            .expect("packet");
         let mut session = admit_at(body, packet, port, &core, &lens, anchor, &store)
             .expect("admitted")
             .session;
+        let v2_start = lead(session.record().accepted().value(v2_row));
         let warm_ns = anchor.nanoseconds() + PRESSURE_WARM_S * SECOND;
         let end_ns = anchor.nanoseconds() + PRESSURE_END_S * SECOND;
 
@@ -364,17 +390,20 @@ fn pressure_natriuresis_raises_sodium_excretion_with_hormones_held() {
         let mut art_sum = 0.0_f64;
         let mut pt_sum = 0.0_f64;
         let mut weight_ns = 0_u64;
-        let mut warm_mark: Option<(f64, f64)> = None;
+        let mut warm_mark: Option<(f64, f64, f64, f64, f64)> = None;
 
         while session.record().accepted().time().nanoseconds() < end_ns {
             session = accepted(session);
-            let head = session.conservation().head().expect("head");
             let view = session.record().accepted();
             let now_ns = view.time().nanoseconds();
             if warm_mark.is_none() && now_ns >= warm_ns {
+                let head = session.conservation().head().expect("head");
                 let u = -exchange_at_ns(body, &head, &columns, warm_ns, is_urine, Species::Sodium);
                 let d = -exchange_at_ns_in(body, &head, &columns, warm_ns, is_reclaim, duct_out);
-                warm_mark = Some((u, d));
+                let b = exchange_at_ns_in(body, &head, &columns, warm_ns, is_tubular, bladder_in);
+                let dh = -exchange_at_ns_in(body, &head, &columns, warm_ns, is_reclaim_h2o, duct_out_h2o);
+                let bh = exchange_at_ns_in(body, &head, &columns, warm_ns, is_tubular, bladder_in_h2o);
+                warm_mark = Some((u, d, b, dh, bh));
             }
             let lo = prev_ns.max(warm_ns);
             let hi = now_ns.min(end_ns);
@@ -386,25 +415,66 @@ fn pressure_natriuresis_raises_sodium_excretion_with_hormones_held() {
             }
             prev_ns = now_ns;
         }
+        let v2_end = lead(session.record().accepted().value(v2_row));
+        assert!(
+            (v2_end - v2_start).abs() < 1e-4,
+            "E_V2 must remain constant during the run with vasopressin held: scale={scale}, start={v2_start:.6}, end={v2_end:.6}"
+        );
         let head = session.conservation().head().expect("head");
-        let (u0, d0) = warm_mark.expect("warm mark");
+        let (u0, d0, b0, dh0, bh0) = warm_mark.expect("warm mark");
         let u1 = -exchange_at_ns(body, &head, &columns, end_ns, is_urine, Species::Sodium);
         let d1 = -exchange_at_ns_in(body, &head, &columns, end_ns, is_reclaim, duct_out);
+        let b1 = exchange_at_ns_in(body, &head, &columns, end_ns, is_tubular, bladder_in);
+        let dh1 = -exchange_at_ns_in(body, &head, &columns, end_ns, is_reclaim_h2o, duct_out_h2o);
+        let bh1 = exchange_at_ns_in(body, &head, &columns, end_ns, is_tubular, bladder_in_h2o);
         let p_art = art_sum / weight_ns as f64;
         let p_pt = pt_sum / weight_ns as f64;
         let p_mem = lead(session.record().accepted().value(p_mem_row));
         let urine_na = u1 - u0;
         let duct_reclaimed_na = d1 - d0;
+        let duct_to_bladder_na = b1 - b0;
+        let duct_reclaimed_h2o = dh1 - dh0;
+        let duct_to_bladder_h2o = bh1 - bh0;
         assert!(
-            duct_reclaimed_na > 0.0 && urine_na > 0.0,
-            "expected positive duct reclaim and urinary sodium: duct={duct_reclaimed_na:.4e}, urine={urine_na:.4e}"
+            duct_reclaimed_na > 0.0
+                && duct_to_bladder_na > 0.0
+                && urine_na > 0.0
+                && duct_reclaimed_h2o > 0.0
+                && duct_to_bladder_h2o > 0.0,
+            "expected positive duct reclaim, duct-to-bladder outflow, and urinary sodium/water: duct_na={duct_reclaimed_na:.4e}, bladder_na={duct_to_bladder_na:.4e}, urine_na={urine_na:.4e}, duct_h2o={duct_reclaimed_h2o:.4e}, bladder_h2o={duct_to_bladder_h2o:.4e}"
         );
-        let duct_reclaim_frac = duct_reclaimed_na / (duct_reclaimed_na + urine_na);
-        (p_art, p_pt, p_mem, urine_na, duct_reclaim_frac)
+        let duct_reclaim_frac = duct_reclaimed_na / (duct_reclaimed_na + duct_to_bladder_na);
+        let duct_h2o_frac = duct_reclaimed_h2o / (duct_reclaimed_h2o + duct_to_bladder_h2o);
+        (
+            p_art,
+            p_pt,
+            p_mem,
+            urine_na,
+            duct_reclaim_frac,
+            duct_h2o_frac,
+            v2_start,
+            v2_end,
+        )
     };
 
-    let (base_art, base_pt, base_mem, base_urine, base_frac) = run(1.0);
-    let (high_art, high_pt, high_mem, high_urine, high_frac) = run(PRESSURE_SCALE);
+    let (base_art, base_pt, base_mem, base_urine, base_frac, base_h2o_frac, base_v2_start, base_v2_end) =
+        run(1.0);
+    let (high_art, high_pt, high_mem, high_urine, high_frac, high_h2o_frac, high_v2_start, high_v2_end) =
+        run(PRESSURE_SCALE);
+    assert!(
+        (high_v2_start - base_v2_start).abs() < 1e-3 && (high_v2_end - base_v2_end).abs() < 1e-3,
+        "E_V2 must match across passes with vasopressin held: start ({base_v2_start:.6} vs {high_v2_start:.6}), end ({base_v2_end:.6} vs {high_v2_end:.6})"
+    );
+    assert!(
+        (high_h2o_frac - base_h2o_frac).abs() < 1e-3,
+        "collecting-duct water reclaim fraction must stay constant with vasopressin held: base={base_h2o_frac:.6}, high={high_h2o_frac:.6}"
+    );
+    assert!(
+        (base_frac - high_frac) > 5.0 * (high_h2o_frac - base_h2o_frac).abs(),
+        "sodium reclaim drop must dwarf any residual collecting-duct water reclaim shift: na_drop={:.6}, h2o_shift={:.6}",
+        base_frac - high_frac,
+        (high_h2o_frac - base_h2o_frac).abs()
+    );
     assert!(
         high_art > base_art,
         "arterial load must raise mean arterial pressure: base={base_art:.4}, high={high_art:.4}"
@@ -448,6 +518,8 @@ fn every_volume_hormone_loop_link_moves_its_reader_in_the_loop_direction_at_admi
         Species::NatriureticPeptide,
     );
     let pt_anp = amount_idx(body, "peritubular bed", Space::Bound, Species::NatriureticPeptide);
+    let pt_k = amount_idx(body, "peritubular bed", Space::Plasma, Species::Potassium);
+    let pt_avp_p = amount_idx(body, "peritubular bed", Space::Plasma, Species::Vasopressin);
     let pt_avp = amount_idx(body, "peritubular bed", Space::Bound, Species::Vasopressin);
     let art_ang_p_free = amount_idx(body, "systemic arteries", Space::Lumen, Species::AngiotensinII);
     let art_ang = amount_idx(body, "systemic arteries", Space::Bound, Species::AngiotensinII);
@@ -485,9 +557,9 @@ fn every_volume_hormone_loop_link_moves_its_reader_in_the_loop_direction_at_admi
             false,
         ),
         (
-            "renal junction NE UP -> glomerular renin plasma rate UP",
-            glom_ne,
-            1.1,
+            "macula densa Na DOWN -> glomerular renin plasma rate UP",
+            tub_na,
+            0.9,
             glom_renin,
             true,
             true,
@@ -669,6 +741,14 @@ fn every_volume_hormone_loop_link_moves_its_reader_in_the_loop_direction_at_admi
             true,
         ),
         (
+            "peritubular free AVP UP -> peritubular bound rate UP",
+            pt_avp_p,
+            1.2,
+            pt_avp,
+            true,
+            true,
+        ),
+        (
             "peritubular AVP Bound UP -> duct water lumen rate DOWN",
             pt_avp,
             1.2,
@@ -677,11 +757,11 @@ fn every_volume_hormone_loop_link_moves_its_reader_in_the_loop_direction_at_admi
             true,
         ),
         (
-            "tubular water UP -> collecting duct K lumen rate UP",
+            "tubular water UP -> peritubular plasma K rate DOWN",
             tub_h2o,
             1.15,
-            duct_k,
-            true,
+            pt_k,
+            false,
             true,
         ),
     ];
@@ -722,6 +802,7 @@ fn lying_down_raises_the_natriuretic_peptide() {
     let wall_mem_row = body.rows()[slot_idx(body, Endocrine::CARD, "atrial wall stress memory")].id();
     let wall_stress_row =
         body.rows()[slot_idx_containing(body, Cardiovascular::CARD, "atrial_wall_stress")].id();
+    let heart_phase_row = body.rows()[slot_idx(body, Cardiovascular::CARD, "phase")].id();
 
     let is_anp_sec =
         |owner: &str, local: &str| owner == Endocrine::CARD && local == "natriuretic peptide secretion";
@@ -754,16 +835,22 @@ fn lying_down_raises_the_natriuretic_peptide() {
         let end_ns = anchor.nanoseconds() + POSTURE_END_S * SECOND;
 
         let mut prev_ns = session.record().accepted().time().nanoseconds();
-        let mut stress_sum = 0.0_f64;
-        let mut weight_ns = 0_u64;
+        let mut prev_phase = lead(session.record().accepted().value(heart_phase_row));
+        let mut beat_open = false;
+        let mut beat_sum = 0.0_f64;
+        let mut beat_weight = 0_u64;
+        let mut committed_sum = 0.0_f64;
+        let mut committed_weight = 0_u64;
+        let mut complete_beats = 0_u64;
         let mut mark: Option<(f64, f64)> = None;
 
         while session.record().accepted().time().nanoseconds() < end_ns {
             session = accepted(session);
-            let head = session.conservation().head().expect("head");
             let view = session.record().accepted();
             let now_ns = view.time().nanoseconds();
+            let phase = lead(view.value(heart_phase_row));
             if mark.is_none() && now_ns >= start_ns {
+                let head = session.conservation().head().expect("head");
                 let s0 = exchange_at_ns(
                     body,
                     &head,
@@ -782,15 +869,30 @@ fn lying_down_raises_the_natriuretic_peptide() {
                 );
                 mark = Some((s0, c0));
             }
-            let lo = prev_ns.max(win_ns);
-            let hi = now_ns.min(end_ns);
-            if hi > lo {
-                let dt = hi - lo;
-                stress_sum += lead(view.value(wall_stress_row)) * dt as f64;
-                weight_ns += dt;
+            if now_ns >= win_ns {
+                if beat_open && now_ns > prev_ns {
+                    let dt = now_ns - prev_ns;
+                    beat_sum += lead(view.value(wall_stress_row)) * dt as f64;
+                    beat_weight += dt;
+                }
+                if phase < prev_phase {
+                    if beat_open && beat_weight > 0 {
+                        committed_sum += beat_sum;
+                        committed_weight += beat_weight;
+                        complete_beats += 1;
+                    }
+                    beat_open = true;
+                    beat_sum = 0.0;
+                    beat_weight = 0;
+                }
             }
             prev_ns = now_ns;
+            prev_phase = phase;
         }
+        assert!(
+            complete_beats >= 8 && committed_weight > 0,
+            "expected at least 8 complete beats for posture stress average, got {complete_beats}"
+        );
         let head = session.conservation().head().expect("head");
         let (s0, c0) = mark.expect("start mark");
         let s1 = exchange_at_ns(
@@ -809,7 +911,7 @@ fn lying_down_raises_the_natriuretic_peptide() {
             is_anp_clr,
             Species::NatriureticPeptide,
         );
-        let stress_mean = stress_sum / weight_ns as f64;
+        let stress_mean = committed_sum / committed_weight as f64;
         let mem = lead(session.record().accepted().value(wall_mem_row));
         let anp = sum_species(body, &session, Species::NatriureticPeptide);
         (stress_mean, mem, s1 - s0, c1 - c0, anp)
@@ -894,14 +996,19 @@ fn a_salt_load_is_excreted_over_twenty_four_hours() {
             hourly_na.push((24, sum_species(body, &session, Species::Sodium)));
         }
         let head = session.conservation().head().expect("head");
+        let final_ns = session.record().accepted().time().nanoseconds();
+        assert!(
+            final_ns >= end_ns && final_ns - end_ns <= LONGEST_STEP,
+            "final time {final_ns} must lie within one step of end {end_ns}"
+        );
         let final_na = sum_species(body, &session, Species::Sodium);
         let final_cl = sum_species(body, &session, Species::Chloride);
         let flows = |sp: Species| {
             [
-                exchange_at_ns(body, &head, &columns, end_ns, is_gut, sp),
-                exchange_at_ns(body, &head, &columns, end_ns, is_urine, sp),
-                exchange_at_ns(body, &head, &columns, end_ns, is_sweat, sp),
-                exchange_at_ns(body, &head, &columns, end_ns, is_feces, sp),
+                exchange_at_ns(body, &head, &columns, final_ns, is_gut, sp),
+                exchange_at_ns(body, &head, &columns, final_ns, is_urine, sp),
+                exchange_at_ns(body, &head, &columns, final_ns, is_sweat, sp),
+                exchange_at_ns(body, &head, &columns, final_ns, is_feces, sp),
             ]
         };
         Pass {
@@ -922,12 +1029,12 @@ fn a_salt_load_is_excreted_over_twenty_four_hours() {
     let extra_gut_na = load.na_flows[0] - ctrl.na_flows[0];
     let extra_gut_cl = load.cl_flows[0] - ctrl.cl_flows[0];
     assert!(
-        (extra_gut_na - SALT_LOAD).abs() <= 0.01 * SALT_LOAD,
-        "extra gut sodium delivery {extra_gut_na:.4} must match load {SALT_LOAD}"
+        (extra_gut_na - SALT_LOAD).abs() <= 1e-4 * SALT_LOAD,
+        "extra gut sodium delivery {extra_gut_na:.6} must match load {SALT_LOAD}"
     );
     assert!(
-        (extra_gut_cl - SALT_LOAD).abs() <= 0.01 * SALT_LOAD,
-        "extra gut chloride delivery {extra_gut_cl:.4} must match load {SALT_LOAD}"
+        (extra_gut_cl - SALT_LOAD).abs() <= 1e-4 * SALT_LOAD,
+        "extra gut chloride delivery {extra_gut_cl:.6} must match load {SALT_LOAD}"
     );
 
     for (label, pass) in [("control", &ctrl), ("load", &load)] {
@@ -942,15 +1049,15 @@ fn a_salt_load_is_excreted_over_twenty_four_hours() {
     let extra_urine_na = -(load.na_flows[1] - ctrl.na_flows[1]);
     let extra_urine_cl = -(load.cl_flows[1] - ctrl.cl_flows[1]);
     assert!(
-        extra_urine_na > 0.85 * SALT_LOAD && extra_urine_cl > 0.85 * SALT_LOAD,
-        "excess urinary clearance must clear bulk of load: na={extra_urine_na:.4}, cl={extra_urine_cl:.4}"
+        extra_urine_na > 0.85 * extra_gut_na && extra_urine_cl > 0.85 * extra_gut_cl,
+        "excess urinary clearance must clear bulk of delivered load: na={extra_urine_na:.4}/{extra_gut_na:.4}, cl={extra_urine_cl:.4}/{extra_gut_cl:.4}"
     );
 
     let excess_na = load.final_na - ctrl.final_na;
     let excess_cl = load.final_cl - ctrl.final_cl;
     assert!(
-        excess_na < 0.10 * SALT_LOAD && excess_cl < 0.10 * SALT_LOAD,
-        "after 24 h, excess must be < 10% of load {SALT_LOAD}: na={excess_na:.4}, cl={excess_cl:.4}"
+        excess_na < 0.10 * extra_gut_na && excess_cl < 0.10 * extra_gut_cl,
+        "after 24 h, excess must be < 10% of delivered load: na={excess_na:.4}/{extra_gut_na:.4}, cl={excess_cl:.4}/{extra_gut_cl:.4}"
     );
 }
 
@@ -981,9 +1088,9 @@ fn night_urine_flow_falls_below_the_days() {
     let mut urine_at_night_start: Option<f64> = None;
     while session.record().accepted().time().nanoseconds() < end_ns {
         session = accepted(session);
-        let head = session.conservation().head().expect("head");
         let now_ns = session.record().accepted().time().nanoseconds();
         if urine_at_night_start.is_none() && now_ns >= night_ns {
+            let head = session.conservation().head().expect("head");
             urine_at_night_start = Some(-exchange_at_ns(
                 body,
                 &head,
@@ -1003,5 +1110,67 @@ fn night_urine_flow_falls_below_the_days() {
     assert!(
         day_flow > 0.0 && night_flow > 0.0 && night_flow < day_flow,
         "night urine flow {night_flow:.6e} must be positive and fall below day urine flow {day_flow:.6e}"
+    );
+}
+
+#[test]
+fn a_salt_meal_delivers_sodium_and_chloride_into_the_gut_ledger() {
+    let body = &whole_body().expect("whole body compiles");
+    let core = ng_solver::Core::new(LONGEST_STEP);
+    let lens = body_lens(body).expect("body lens");
+    let anchor = anchor_moment();
+    let columns = every_column(body);
+    let end_ns = anchor.nanoseconds() + 12 * SECOND;
+    let is_gut = |owner: &str, local: &str| owner == Boundary::CARD && local.starts_with("gut ");
+
+    let run = |with_load: bool| -> (f64, f64) {
+        let store = KeepsNothing;
+        let port = BoundaryPort::new(WholeBody::anchored(anchor)).expect("anchored");
+        let mut session = admit_at(
+            body,
+            body_packet(body).expect("body packet"),
+            port,
+            &core,
+            &lens,
+            anchor,
+            &store,
+        )
+        .expect("admitted")
+        .session;
+        if with_load {
+            let meal = Meal::new(at(10))
+                .with(finite::<Sodium>(SALT_LOAD))
+                .with(finite::<Chloride>(SALT_LOAD));
+            enqueue(
+                &mut session,
+                BoundaryEvent::new(
+                    InputId::new(Digest::of_canonical(b"salt-meal-fast")),
+                    at(2),
+                    BoundaryInput::Meal(meal),
+                ),
+            );
+        }
+        while session.record().accepted().time().nanoseconds() < end_ns {
+            session = accepted(session);
+        }
+        let head = session.conservation().head().expect("head");
+        let final_ns = session.record().accepted().time().nanoseconds();
+        (
+            exchange_at_ns(body, &head, &columns, final_ns, is_gut, Species::Sodium),
+            exchange_at_ns(body, &head, &columns, final_ns, is_gut, Species::Chloride),
+        )
+    };
+
+    let (ctrl_na, ctrl_cl) = run(false);
+    let (load_na, load_cl) = run(true);
+    let extra_na = load_na - ctrl_na;
+    let extra_cl = load_cl - ctrl_cl;
+    assert!(
+        (extra_na - SALT_LOAD).abs() <= 1e-4 * SALT_LOAD,
+        "extra gut sodium delivery {extra_na:.6} must match load {SALT_LOAD}"
+    );
+    assert!(
+        (extra_cl - SALT_LOAD).abs() <= 1e-4 * SALT_LOAD,
+        "extra gut chloride delivery {extra_cl:.6} must match load {SALT_LOAD}"
     );
 }

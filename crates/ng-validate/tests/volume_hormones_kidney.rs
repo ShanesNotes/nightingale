@@ -931,8 +931,8 @@ fn delivered(point: &Point, edge: &Edge) -> f64 {
 }
 
 /// Research 14: `J_K = J1 exp(n ln(c_K / c_ref)) (1 + S_al E_MR) f_q`, with `f_q = smooth_max(1 + S_q (q / q_ref - 1),
-/// f_min, w)`, taken from potassium's crossing. The fixture's powers are whole, so the test multiplies. Beside the net
-/// rate, the size of its terms.
+/// f_min, w)`, scaled by the donor plasma-chloride safeguard `A_Cl / (K_Cl + A_Cl)` and taken from potassium's
+/// crossing. The fixture's powers are whole, so the test multiplies. Beside the net rate, the size of its terms.
 fn potassium(point: &Point, edge: &Edge) -> [f64; 2] {
     let back = crossed(point, edge, Species::Potassium);
     let over = point.concentration(edge.bed, Space::Plasma, Species::Potassium) / POTASSIUM_REFERENCE;
@@ -1643,9 +1643,9 @@ fn zero_plasma_potassium_refuses_secretion_even_when_capacity_is_zero() -> Resul
         match admitted {
             Err(InitializationFailure::Undefined { law }) => {
                 assert_eq!(
-                    law.owner,
-                    Renal::CARD,
-                    "expected renal law refusal at potassium-secretion={capacity}, got {law:?}"
+                    (law.owner, law.local),
+                    (Renal::CARD, "reclaim chloride"),
+                    "expected RN:reclaim chloride refusal at potassium-secretion={capacity}, got {law:?}"
                 );
             }
             Err(other) => {
@@ -1654,5 +1654,12 @@ fn zero_plasma_potassium_refuses_secretion_even_when_capacity_is_zero() -> Resul
             Ok(_) => panic!("expected Undefined refusal at potassium-secretion={capacity}, got Ok"),
         }
     }
+    let zero_cap = read(&body, &Point::base().with("rn.potassium-secretion", 0.0))?;
+    let high_cap = read(&body, &Point::base().with("rn.potassium-secretion", 1.0))?;
+    assert!(
+        reclaimed(&high_cap, &EDGES[1], Species::Potassium)
+            < reclaimed(&zero_cap, &EDGES[1], Species::Potassium),
+        "positive-potassium control must show duct secretion override changes net reclaim"
+    );
     Ok(())
 }

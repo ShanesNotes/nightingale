@@ -169,9 +169,11 @@ impl<'b> SodiumAnswer<'b> {
 /// `f_q = smooth_max(1 + S_q (q / q_ref - 1), f_min, w)` (research 14, the row 'Potassium secretion' and 'Delivery
 /// enters potassium secretion'). `c_K` is the potassium concentration of the plasma the edge runs into. `q` is the
 /// flow into the edge's lumen, which is the flow past the macula densa only on the edge after it, so `J1` is each
-/// edge's own. The flow factor is written `(q_ref + S_q (q - q_ref)) / q_ref`. The secreted potassium leaves the
-/// plasma for the lumen on potassium's reclaim edge, as that reclaim less `J_K`: the contract's secretion passage
-/// draws on the bed's cells, which hold no chloride to pair with it.
+/// edge's own. The flow factor is written `(q_ref + S_q (q - q_ref)) / q_ref`. As a model safeguard reusing
+/// `rn.chloride-half`, `J_K` is also multiplied by `A_Cl / (K_Cl + A_Cl)` on the receiving bed's plasma chloride so
+/// secretion stops when donor plasma chloride is empty. The secreted potassium leaves the plasma for the lumen on
+/// potassium's reclaim edge, as that reclaim less `J_K`: the contract's secretion passage draws on the bed's cells,
+/// which hold no chloride to pair with it.
 struct PotassiumSecretion<'b> {
     most: EdgeParameter<'b, Renal, Rate<Potassium>, ReclaimEdge>,
     power: Gain<'b>,

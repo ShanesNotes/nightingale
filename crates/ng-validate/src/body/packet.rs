@@ -665,12 +665,17 @@ pub fn body_packet_breath_at_rest(
     )
 }
 
-/// The body's packet with renal hormone reclaim gains zeroed and the mean arterial pressure anchor scaled by
+/// The body's packet with all renal hormone reclaim gains (`angiotensin`, `aldosterone`, `natriuretic peptide`, and
+/// potassium-secretion `aldosterone`) zeroed and the mean arterial pressure anchor scaled by
 /// `arterial_pressure_scale`, so arterial and renal pressures move together with hormone effects held.
+/// Collecting-duct water reclaim keeps its periodic water-balance range `(0.5, 0.99)` so admission can close total
+/// body water against the standing intake while `E_V2` and collecting-duct water reclaim fraction stay constant across
+/// the test window (verified directly by the pressure-natriuresis test).
 pub fn body_packet_with_hormones_held_and_arterial_load(
     body: &CompiledBody,
-    arterial_pressure_scale: f64,
+    arterial_pressure_scale: Measure<Dimensionless>,
 ) -> Result<ParameterPacket<SyntheticFixture>, AdmissionError> {
+    let arterial_pressure_scale = f64::from_bits(Compensated::of(&arterial_pressure_scale).bits()[0]);
     packet_of(
         body,
         Measure::new(-1.0)?,
