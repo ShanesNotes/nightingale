@@ -2,6 +2,7 @@ use ng_contract::*;
 use ng_validate::*;
 
 const WATER: f64 = 100.0;
+const WATER_PER_VOLUME: f64 = 55_508.0;
 const PRESSURES: (f64, f64) = (100.0, 10.0);
 const BEDS: [&str; 11] = [
     "pulmonary bed",
@@ -138,7 +139,7 @@ fn cv_pressures(body: &CompiledBody) -> Vec<(usize, f64)> {
 
 fn saturated(body: &CompiledBody) -> Vec<(usize, f64)> {
     BEDS.iter()
-        .map(|b| (index(body, cells(b, Species::Water)), 1_000.0))
+        .map(|b| (index(body, cells(b, Species::Water)), 1_000.0 * WATER_PER_VOLUME))
         .chain(
             BEDS.iter()
                 .map(|b| (index(body, cells(b, Species::Oxygen)), 10_000.0)),
@@ -168,7 +169,7 @@ fn viscosity_exponents_whole_body_scope_and_all_circulation_edges() -> Result<()
     );
     let h_trials = |hs: &[f64]| -> Vec<Vec<(usize, f64)>> {
         hs.iter()
-            .map(|h| vec![(w, WATER), (hb, 5.0 * h * WATER), (fld, 1.0)])
+            .map(|h| vec![(w, WATER * WATER_PER_VOLUME), (hb, 5.0 * h * WATER), (fld, 1.0)])
             .collect()
     };
     let pkt1 = body_packet_at_viscosity_exponent(&body, Measure::new(1.0)?)?;

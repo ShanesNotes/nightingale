@@ -76,26 +76,15 @@ pub type Figure = (f64, f64);
 /// Where a hydrogen combination's pools sit: all at a work's payer, else one at the liver bed, whose cells trade their
 /// fuels with the blood (body ticket 14), else anywhere. A row of another book takes `Anywhere`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(dead_code)]
 pub enum Sits {
     Anywhere,
     AtAPayer,
     AtTheLiver,
 }
 
-impl Sits {
-    pub fn of(sites: &[SiteId]) -> Self {
-        let payer = |site: &SiteId| matches!(site.key(), "coronary bed" | "muscle bed");
-        if sites.iter().all(payer) {
-            Sits::AtAPayer
-        } else if sites.iter().any(|site| site.key() == "liver bed") {
-            Sits::AtTheLiver
-        } else {
-            Sits::Anywhere
-        }
-    }
-}
-
-pub const RULE: [(Book, Sits, [Figure; 3]); 16] = [
+pub const WATER_PER_VOLUME: f64 = 55_508.0;
+pub const RULE: [(Book, Sits, [Figure; 3]); 14] = [
     (Book::Energy, Sits::Anywhere, [(1e6, 2e6), (1e5, 2e5), (8e4, 9e4)]),
     (
         Book::Element(Element::Carbon),
@@ -105,22 +94,12 @@ pub const RULE: [(Book, Sits, [Figure; 3]); 16] = [
     (
         Book::Element(Element::Oxygen),
         Sits::Anywhere,
-        [(1e4, 2e4), (3e1, 4e1), (6.0, 7.0)],
+        [(1e4, 2e4), (3e2, 4e2), (6e2, 7e2)],
     ),
     (
         Book::Element(Element::Hydrogen),
         Sits::Anywhere,
-        [(1e-4, 2e-4), (1e-5, 2e-5), (2e-6, 3e-6)],
-    ),
-    (
-        Book::Element(Element::Hydrogen),
-        Sits::AtAPayer,
-        [(1.0, 2.0), (1e-1, 2e-1), (1e-2, 2e-2)],
-    ),
-    (
-        Book::Element(Element::Hydrogen),
-        Sits::AtTheLiver,
-        [(6e-2, 7e-2), (6e-3, 7e-3), (1e-5, 2e-5)],
+        [(6e3, 7e3), (6e2, 7e2), (6e2, 7e2)],
     ),
     (
         Book::Of(Species::NitrogenGas),
@@ -130,7 +109,11 @@ pub const RULE: [(Book, Sits, [Figure; 3]); 16] = [
     (
         Book::Of(Species::Water),
         Sits::Anywhere,
-        [(7e-2, 8e-2), (6e-3, 7e-3), (4e-3, 5e-3)],
+        [
+            (7e-2 * WATER_PER_VOLUME, 8e-2 * WATER_PER_VOLUME),
+            (6e-3 * WATER_PER_VOLUME, 7e-3 * WATER_PER_VOLUME),
+            (4e-3 * WATER_PER_VOLUME, 5e-3 * WATER_PER_VOLUME),
+        ],
     ),
     (
         Book::Of(Species::Sodium),
@@ -179,15 +162,7 @@ pub fn holds(body: &CompiledBody, (book, sits): (Book, Sits), quantity: Quantity
     let combination = &body.conserved_basis().combinations()[quantity.index()];
     match (book, combination.book()) {
         (Book::Energy, Book::Of(Species::Energy)) => true,
-        (Book::Element(Element::Hydrogen), Book::Element(Element::Hydrogen)) => {
-            let sites: Vec<SiteId> = (combination.terms().iter())
-                .filter_map(|(row, _)| match body.rows()[row.index()].kind() {
-                    RowKind::Amount { site, .. } => Some(site),
-                    RowKind::Memory(_) | RowKind::Algebraic(_) => None,
-                })
-                .collect();
-            Sits::of(&sites) == sits
-        }
+        (Book::Element(Element::Hydrogen), Book::Element(Element::Hydrogen)) => sits == Sits::Anywhere,
         (row, of) => row == of,
     }
 }

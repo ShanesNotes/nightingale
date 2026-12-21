@@ -510,18 +510,6 @@ fn each_hold_names_the_ticket_that_releases_it_and_its_body_01_line() {
         MS Pool(Calcium, Interstitium, Class(CapillaryBed)) Ticket(19, "FL") 01:MI-05, 01:NT-04
         MS Pool(Magnesium, Interstitium, Class(CapillaryBed)) Ticket(19, "FL") 01:MI-05, 01:NT-04
         MS Pool(Phosphate, Interstitium, Class(CapillaryBed)) Ticket(19, "FL") 01:MI-05, 01:NT-04
-        BC Pool(Sodium, Cells, Class(CapillaryBed)) Ticket(17, "FL") 01:NA-04
-        BC Pool(Potassium, Cells, Tissue(Muscle)) Ticket(15, "FL") 01:KA-04, 01:RL-15
-        BC Pool(Potassium, Cells, Tissue(Fat)) Ticket(15, "FL") 01:KA-04, 01:RL-15
-        BC Pool(Potassium, Cells, Tissue(Lung)) Ticket(17, "FL") 01:KA-05
-        BC Pool(Potassium, Cells, Tissue(Gut)) Ticket(17, "FL") 01:KA-05
-        BC Pool(Potassium, Cells, Tissue(Glomerulus)) Ticket(17, "FL") 01:KA-05
-        BC Pool(Potassium, Cells, Tissue(Tubule)) Ticket(17, "FL") 01:KA-05
-        BC Pool(Potassium, Cells, Tissue(Brain)) Ticket(17, "FL") 01:KA-05
-        BC Pool(Potassium, Cells, Tissue(Heart)) Ticket(17, "FL") 01:KA-05
-        BC Pool(Potassium, Cells, Tissue(Liver)) Ticket(17, "FL") 01:KA-05
-        BC Pool(Potassium, Cells, Tissue(Skin)) Ticket(17, "FL") 01:KA-05
-        BC Pool(Potassium, Cells, Tissue(Bone)) Ticket(17, "FL") 01:KA-05
         BC Pool(CellAnion, Cells, Class(CapillaryBed)) Kept 01:NT-02, 01:SP-19
         BC Pool(DietBase, Cells, Class(CapillaryBed)) Ticket(18, "MT") 01:FA-05, 01:RL-18
         BC Pool(Ammonium, Cells, Tissue(Tubule)) Ticket(18, "RN") 01:FU-24, 01:NI-05, 01:SP-15
@@ -530,37 +518,26 @@ fn each_hold_names_the_ticket_that_releases_it_and_its_body_01_line() {
         BC Pool(FixedAcid, Interstitium, Class(CapillaryBed)) Ticket(18, "FL") 01:FA-02, 01:RL-18
         MT Route("pulmonary bed glucose feed") Ticket(16, "MT") 01:FU-05
         MT Route("pulmonary bed fatty acid feed") Ticket(16, "MT") 01:FU-15
-        MT Route("pulmonary bed cell water out") Ticket(17, "FL") 01:WA-08, 01:RL-17
         MT Route("gut bed glucose feed") Ticket(16, "MT") 01:FU-05
         MT Route("gut bed fatty acid feed") Ticket(16, "MT") 01:FU-15
-        MT Route("gut bed cell water out") Ticket(17, "FL") 01:WA-08, 01:RL-17
         MT Route("muscle bed glucose feed") Ticket(16, "MT") 01:FU-05
         MT Route("muscle bed fatty acid feed") Ticket(16, "MT") 01:FU-15
-        MT Route("muscle bed cell water out") Ticket(17, "FL") 01:WA-08, 01:RL-17
         MT Route("glomerular bed glucose feed") Ticket(16, "MT") 01:FU-05
         MT Route("glomerular bed fatty acid feed") Ticket(16, "MT") 01:FU-15
-        MT Route("glomerular bed cell water out") Ticket(17, "FL") 01:WA-08, 01:RL-17
         MT Route("peritubular bed glucose feed") Ticket(16, "MT") 01:FU-05
         MT Route("peritubular bed fatty acid feed") Ticket(16, "MT") 01:FU-15
-        MT Route("peritubular bed cell water out") Ticket(17, "FL") 01:WA-08, 01:RL-17
         MT Route("brain bed glucose feed") Ticket(16, "MT") 01:FU-05
         MT Route("brain bed fatty acid feed") Ticket(16, "MT") 01:FU-15
-        MT Route("brain bed cell water out") Ticket(17, "FL") 01:WA-08, 01:RL-17
         MT Route("coronary bed glucose feed") Ticket(16, "MT") 01:FU-05
         MT Route("coronary bed fatty acid feed") Ticket(16, "MT") 01:FU-15
-        MT Route("coronary bed cell water out") Ticket(17, "FL") 01:WA-08, 01:RL-17
         MT Route("liver bed glucose feed") Ticket(16, "MT") 01:FU-05
         MT Route("liver bed fatty acid feed") Ticket(16, "MT") 01:FU-15
-        MT Route("liver bed cell water out") Ticket(17, "FL") 01:WA-08, 01:RL-17
         MT Route("fat bed glucose feed") Ticket(16, "MT") 01:FU-05
         MT Route("fat bed fatty acid feed") Ticket(16, "MT") 01:FU-15
-        MT Route("fat bed cell water out") Ticket(17, "FL") 01:WA-08, 01:RL-17
         MT Route("skin bed glucose feed") Ticket(16, "MT") 01:FU-05
         MT Route("skin bed fatty acid feed") Ticket(16, "MT") 01:FU-15
-        MT Route("skin bed cell water out") Ticket(17, "FL") 01:WA-08, 01:RL-17
         MT Route("bone bed glucose feed") Ticket(16, "MT") 01:FU-05
         MT Route("bone bed fatty acid feed") Ticket(16, "MT") 01:FU-15
-        MT Route("bone bed cell water out") Ticket(17, "FL") 01:WA-08, 01:RL-17
         MT Pool(FattyAcids, Interstitium, Class(CapillaryBed)) Ticket(9, "FL") 01:FL-02, 01:SP-08
         MT Pool(Triglyceride, Cells, Tissue(Fat)) Ticket(16, "MT") 01:FU-14, 01:RL-16
         MT Pool(Glycerol, Cells, Tissue(Fat)) Ticket(16, "MT") 01:FU-14
@@ -629,9 +606,9 @@ fn the_hold_table_is_the_compiled_bodys_coverage_manifest_row_for_row() -> Resul
         HOLD_TABLE.len() - routes
     );
     expect![[r#"
-        holds 100: routes 54, pools 46
-        by card {"BC": 18, "EN": 12, "GI": 7, "HC": 6, "HP": 7, "MS": 14, "MT": 36}
-        by ticket {"09": 1, "15": 9, "16": 36, "17": 21, "18": 6, "19": 14, "20": 3, "21": 9, "kept": 1}
+        holds 77: routes 43, pools 34
+        by card {"BC": 6, "EN": 12, "GI": 7, "HC": 6, "HP": 7, "MS": 14, "MT": 25}
+        by ticket {"09": 1, "15": 7, "16": 36, "18": 6, "19": 14, "20": 3, "21": 9, "kept": 1}
     "#]]
     .assert_eq(&pin);
     Ok(())
@@ -839,6 +816,7 @@ fn fl_crosses_each_wall_with_only_the_species_body_01_gives_it() -> Result<(), A
             [Space::Plasma, Space::Interstitium] => "capillary wall",
             [Space::Interstitium, Space::Cells] => "cell membrane",
             [Space::Interstitium, Space::Lumen] => "lymph",
+            [Space::Thermal, Space::Thermal] => "pump work",
             ref other => panic!("{:?} moves {other:?}", column.origin()),
         };
         let (bed, _, species) = ends[0];
@@ -870,6 +848,9 @@ fn fl_crosses_each_wall_with_only_the_species_body_01_gives_it() -> Result<(), A
         capillary wall: AngiotensinII by {"exchange angiotensin II", "starling"} at 11 beds
         capillary wall: Aldosterone by {"exchange aldosterone", "starling"} at 11 beds
         capillary wall: NatriureticPeptide by {"exchange natriuretic peptide", "starling"} at 11 beds
+        cell membrane: Water by {"cell membrane water"} at 11 beds
+        cell membrane: Sodium by {"cell membrane sodium"} at 11 beds
+        cell membrane: Potassium by {"cell membrane potassium"} at 11 beds
         cell membrane: Urea by {"cell membrane urea"} at 1 beds
         lymph: Water by {"lymph"} at 11 beds
         lymph: Sodium by {"lymph"} at 11 beds
@@ -885,6 +866,7 @@ fn fl_crosses_each_wall_with_only_the_species_body_01_gives_it() -> Result<(), A
         lymph: AngiotensinII by {"lymph"} at 11 beds
         lymph: Aldosterone by {"lymph"} at 11 beds
         lymph: NatriureticPeptide by {"lymph"} at 11 beds
+        pump work: Energy by {"paid pump work"} at 1 beds
     "#]]
     .assert_eq(&(pin.join("\n") + "\n"));
     Ok(())
@@ -1115,10 +1097,10 @@ fn the_whole_body_holds_its_rows_columns_and_digests() -> Result<(), AdmissionEr
         hex(stated),
     );
     expect![[r#"
-        rows 1511 {"algebraic": 218, "amount": 1269, "memory": 24}, columns 1772, jacobian nonzeros 11932, blocks 317, largest block 1014, parameter slots 951, conserved combinations 287, held pools 225, held route columns 54
-        model hash c559109ec0694773c26c943db332933358fe2c342bc75b58f7eb4fccb64012e1
-        conserved basis 13bb2a1c5b39db3539a6811cde1dea7a5eae3a2116bd8193b5b7ec2d3716aa1f
-        stated packet 13fb570751db0d16d92e25fccbc13f3c6291dfa9b4fdfe54d23d4d00b4196c0f
+        rows 1522 {"algebraic": 229, "amount": 1269, "memory": 24}, columns 1805, jacobian nonzeros 12868, blocks 285, largest block 1057, parameter slots 1019, conserved combinations 254, held pools 203, held route columns 43
+        model hash 81abc50083f937f941428e1015fdcdbc88f0f0a5fd32e64babbc5ad4e6a960a7
+        conserved basis eb05e7b733464ebfcb4f22f99a67b8f93a3d4cbf5543a5738ad2a9fe042f6dd4
+        stated packet 9cfee67d310f69c5a0be5c8ac34894b7e212f604d114eabb9c296d86449c51b1
     "#]].assert_eq(&pin);
     Ok(())
 }
@@ -1368,8 +1350,6 @@ fn the_bodys_own_drift_bounds_are_its_stated_ones() -> Result<(), AdmissionError
     struct Stated {
         species: [(Species, f64); 11],
         elements: [(Element, f64); 3],
-        payer_hydrogen: f64,
-        liver_hydrogen: f64,
     }
     impl DriftTable for Stated {
         fn names(&self, species: Species) -> bool {
@@ -1379,17 +1359,11 @@ fn the_bodys_own_drift_bounds_are_its_stated_ones() -> Result<(), AdmissionError
             let named = self.species.iter().find(|(named, _)| *named == Q::SPECIES);
             Measure::new(named.map_or(f64::NAN, |(_, drift)| *drift))
         }
-        fn element(&self, element: Element, at: &[SiteId]) -> Result<Option<Measure<Atoms>>, AdmissionError> {
-            if element == Element::Hydrogen
-                && at
-                    .iter()
-                    .all(|site| matches!(site.key(), "coronary bed" | "muscle bed"))
-            {
-                return Measure::new(self.payer_hydrogen).map(Some);
-            }
-            if element == Element::Hydrogen && at.iter().any(|site| site.key() == "liver bed") {
-                return Measure::new(self.liver_hydrogen).map(Some);
-            }
+        fn element(
+            &self,
+            element: Element,
+            _at: &[SiteId],
+        ) -> Result<Option<Measure<Atoms>>, AdmissionError> {
             let named = self.elements.iter().find(|(named, _)| *named == element);
             named.map(|(_, drift)| Measure::new(*drift)).transpose()
         }
@@ -1403,7 +1377,7 @@ fn the_bodys_own_drift_bounds_are_its_stated_ones() -> Result<(), AdmissionError
     let stated = Stated {
         species: [
             (Species::Energy, 2e6),
-            (Species::Water, 8e-2),
+            (Species::Water, 8e-2 * 55_508.0),
             (Species::Sodium, 6e-3),
             (Species::Chloride, 6e-3),
             (Species::Potassium, 6e-4),
@@ -1416,11 +1390,9 @@ fn the_bodys_own_drift_bounds_are_its_stated_ones() -> Result<(), AdmissionError
         ],
         elements: [
             (Element::Carbon, 6e2),
-            (Element::Hydrogen, 2e-4),
+            (Element::Hydrogen, 7e3),
             (Element::Oxygen, 2e4),
         ],
-        payer_hydrogen: 2.0,
-        liver_hydrogen: 7e-2,
     };
     // The body's policy also states windows between breath edges, which `body_run`'s RULE holds, so its drift bounds
     // are compared one combination at a time.
@@ -1447,16 +1419,6 @@ fn the_bodys_own_drift_bounds_are_its_stated_ones() -> Result<(), AdmissionError
             let named = moved.elements[index].0;
             assert_ne!(policy, digest(&moved)?, "{named:?} times {by}");
         }
-        let moved = Stated {
-            payer_hydrogen: stated.payer_hydrogen * by,
-            ..stated
-        };
-        assert_ne!(policy, digest(&moved)?, "the payer's hydrogen times {by}");
-        let moved = Stated {
-            liver_hydrogen: stated.liver_hydrogen * by,
-            ..stated
-        };
-        assert_ne!(policy, digest(&moved)?, "the liver's hydrogen times {by}");
     }
     Ok(())
 }

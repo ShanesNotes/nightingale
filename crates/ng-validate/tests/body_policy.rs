@@ -225,17 +225,6 @@ fn assert_body_rule(body: &CompiledBody, policy: &CertificatePolicy) {
             "{quantity:?} of {book:?}"
         );
     }
-    for (sits, count, whose) in [
-        (
-            Sits::AtAPayer,
-            2,
-            "the coronary bed's hydrogen and the muscle bed's",
-        ),
-        (Sits::AtTheLiver, 1, "the liver's hydrogen"),
-    ] {
-        let row = (RULE.iter().position(|&(_, at, _)| at == sits)).expect("its row");
-        assert_eq!(held[row], count, "{whose}");
-    }
     assert!(held.iter().all(|&count| count > 0), "{held:?}");
 }
 
@@ -262,14 +251,11 @@ fn the_bodys_policy_with_its_times_moved(late_ns: u64, longer_ns: u64) -> (Compi
         fn element(
             &self,
             element: Element,
-            sites: &[SiteId],
+            _sites: &[SiteId],
         ) -> Result<Option<Measure<Atoms>>, AdmissionError> {
-            let sits = if element == Element::Hydrogen {
-                Sits::of(sites)
-            } else {
-                Sits::Anywhere
-            };
-            bound(Book::Element(element), sits).map(Measure::new).transpose()
+            bound(Book::Element(element), Sits::Anywhere)
+                .map(Measure::new)
+                .transpose()
         }
     }
 

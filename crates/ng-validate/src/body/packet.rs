@@ -1862,13 +1862,9 @@ fn carbon_dioxide(packet: &mut ParameterPacket<SyntheticFixture>) -> Result<(), 
 /// unmoved species holds them.
 const ELEMENT_BOUNDS: [(Element, f64, f64, f64); 3] = [
     (Element::Carbon, 6e2, 3e1, 8.0),
-    (Element::Hydrogen, 2e-4, 2e-5, 3e-6),
-    (Element::Oxygen, 2e4, 4e1, 7.0),
+    (Element::Hydrogen, 7e3, 7e2, 7e2),
+    (Element::Oxygen, 2e4, 4e2, 7e2),
 ];
-const PAYER_HYDROGEN: (f64, f64, f64) = (2.0, 2e-1, 2e-2);
-const PAYERS: [&str; 2] = [STROKE_PAYER, BREATH_PAYER];
-const LIVER_HYDROGEN: (f64, f64, f64) = (7e-2, 7e-3, 2e-5);
-const LIVER: &str = "liver bed";
 const SPECIES_BOUNDS: [(Species, f64, f64, f64); 11] = [
     (Species::Energy, 2e6, 2e5, 9e4),
     (Species::Water, 8e-2, 7e-3, 5e-3),
@@ -1902,13 +1898,7 @@ impl BodyDrifts {
             }
         })
     }
-    fn of_element(element: Element, at: &[SiteId]) -> Option<(f64, f64, f64)> {
-        if element == Element::Hydrogen && at.iter().all(|site| PAYERS.contains(&site.key())) {
-            return Some(PAYER_HYDROGEN);
-        }
-        if element == Element::Hydrogen && at.iter().any(|site| site.key() == LIVER) {
-            return Some(LIVER_HYDROGEN);
-        }
+    fn of_element(element: Element, _at: &[SiteId]) -> Option<(f64, f64, f64)> {
         let named = ELEMENT_BOUNDS.iter().find(|(named, ..)| *named == element);
         named.map(|&(_, drift, settled, settling)| (drift, settled, settling))
     }

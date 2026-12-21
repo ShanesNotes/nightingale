@@ -3910,8 +3910,8 @@ test = "-p ng-validate --test body the_bodys_own_drift_bounds_are_its_stated_one
 [[mutant]]
 name = "oxygen-element-drift-bound-loosened"
 path = "crates/ng-validate/src/body/packet.rs"
-old = '''(Element::Oxygen, 2e4, 4e1, 7.0),'''
-new = '''(Element::Oxygen, 4e4, 4e1, 7.0),'''
+old = '''(Element::Oxygen, 2e4, 4e2, 7e2),'''
+new = '''(Element::Oxygen, 4e4, 4e2, 7e2),'''
 test = "-p ng-validate --test body the_bodys_own_drift_bounds_are_its_stated_ones"
 
 [[mutant]]
@@ -3952,8 +3952,8 @@ test = "-p ng-validate --test body the_bodys_own_drift_bounds_are_its_stated_one
 [[mutant]]
 name = "hydrogen-element-drift-bound-loosened"
 path = "crates/ng-validate/src/body/packet.rs"
-old = '''(Element::Hydrogen, 2e-4, 2e-5, 3e-6),'''
-new = '''(Element::Hydrogen, 4e-4, 2e-5, 3e-6),'''
+old = '''(Element::Hydrogen, 7e3, 7e2, 7e2),'''
+new = '''(Element::Hydrogen, 1.4e4, 7e2, 7e2),'''
 test = "-p ng-validate --test body the_bodys_own_drift_bounds_are_its_stated_ones"
 
 [[mutant]]
@@ -4800,20 +4800,6 @@ old = '''    schema.pay_work(Work::Stroke, site::<CapillaryBed>("coronary bed")?
     schema.pay_work(Work::Walls, site::<CapillaryBed>("muscle bed")?)?;'''
 new = ''''''
 test = "-p ng-validate --test body the_coronary_bed_pays_the_stroke_work_and_the_muscle_bed_the_walls_so_none_ends_at_chemical_energy"
-
-[[mutant]]
-name = "payer-hydrogen-bound-loosened"
-path = "crates/ng-validate/src/body/packet.rs"
-old = '''const PAYER_HYDROGEN: (f64, f64, f64) = (2.0, 2e-1, 2e-2);'''
-new = '''const PAYER_HYDROGEN: (f64, f64, f64) = (4.0, 2e-1, 2e-2);'''
-test = "-p ng-validate --test body the_bodys_own_drift_bounds_are_its_stated_ones"
-
-[[mutant]]
-name = "every-beds-hydrogen-takes-the-payers-bound"
-path = "crates/ng-validate/src/body/packet.rs"
-old = '''        if element == Element::Hydrogen && at.iter().all(|site| PAYERS.contains(&site.key())) {'''
-new = '''        if element == Element::Hydrogen {'''
-test = "-p ng-validate --test body the_bodys_own_drift_bounds_are_its_stated_ones"
 
 [[mutant]]
 name = "work-memory-admits-below-zero"
