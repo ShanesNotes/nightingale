@@ -212,7 +212,7 @@ fn body_01() -> Vec<Row> {
             ],
         ),
         row(
-            "01:SP-27, 17 volume hormones with bound pools at the peritubular bed",
+            "01:SP-26, 17 volume hormones with bound pools at the peritubular bed",
             &[Aldosterone, NatriureticPeptide],
             &[OUTSIDE_CELLS, &[(&["peritubular bed"], Space::Bound)]],
         ),
@@ -1115,8 +1115,8 @@ fn the_whole_body_holds_its_rows_columns_and_digests() -> Result<(), AdmissionEr
         hex(stated),
     );
     expect![[r#"
-        rows 1511 {"algebraic": 218, "amount": 1269, "memory": 24}, columns 1772, jacobian nonzeros 11927, blocks 317, largest block 1014, parameter slots 951, conserved combinations 287, held pools 225, held route columns 54
-        model hash 961ef3be27e292c027e26146eb36907fab412e793acdedf3c3ab24aa2dd991f8
+        rows 1511 {"algebraic": 218, "amount": 1269, "memory": 24}, columns 1772, jacobian nonzeros 11932, blocks 317, largest block 1014, parameter slots 951, conserved combinations 287, held pools 225, held route columns 54
+        model hash c559109ec0694773c26c943db332933358fe2c342bc75b58f7eb4fccb64012e1
         conserved basis 13bb2a1c5b39db3539a6811cde1dea7a5eae3a2116bd8193b5b7ec2d3716aa1f
         stated packet 0ed2355884103f80649592b229eb335e104f7ce1568ffc197504769035e51cca
     "#]].assert_eq(&pin);

@@ -247,6 +247,8 @@ impl<'b> PotassiumSecretion<'b> {
         let (least, width) = (k.parameter(&self.least), k.parameter(&self.width));
         let by_flow = k.smooth_max(by_flow, least, width);
         let secreted = k.scale(by_aldosterone, by_flow);
+        let gate = transport.plasma_chloride_gate(k, sodium);
+        let secreted = k.scale(secreted, gate);
         k.subtract(back, secreted)
     }
 }

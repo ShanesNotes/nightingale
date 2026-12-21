@@ -66,7 +66,7 @@ const LUMENS: [(&str, f64, f64, [f64; 3]); 2] = [
 const AT_THE_NERVE: f64 = 1.0;
 
 /// One reclaim edge: the lumen it leaves, the bed it runs into, the transporter's capacity and its two
-/// half-saturations there, and the most potassium the edge secretes. Only the duct secretes.
+/// half-saturations there, and its potassium secretion scale coefficient. Only the duct secretes.
 struct Edge {
     lumen: &'static str,
     bed: &'static str,
@@ -517,7 +517,12 @@ fn packet(body: &CompiledBody, point: &Point) -> Result<ParameterPacket<Syntheti
         set::<Rate<Sodium>>(p, s, "rn.sodium-capacity", along, edge.capacity)?;
         set::<Sodium>(p, s, "rn.sodium-half", along, edge.half)?;
         set::<Chloride>(p, s, "rn.chloride-half", along, edge.chloride_half)?;
-        set::<Rate<Potassium>>(p, s, "rn.potassium-secretion", along, edge.secretion)?;
+        let secretion = if edge.lumen == DUCT {
+            point.key("rn.potassium-secretion", edge.secretion)
+        } else {
+            edge.secretion
+        };
+        set::<Rate<Potassium>>(p, s, "rn.potassium-secretion", along, secretion)?;
     }
     for (key, value) in [
         ("rn.filtration-day-cosine", DAY_COSINE),
@@ -944,7 +949,9 @@ fn potassium(point: &Point, edge: &Edge) -> [f64; 2] {
     let flow = delivered(point, edge) / FLOW;
     let by_flow = smooth_max(1.0 + gain * (flow - 1.0), FLOW_LEAST, FLOW_WIDTH);
     let flow_size = 1.0 + gain * (flow.abs() + 1.0) + FLOW_LEAST + FLOW_WIDTH;
-    let secreted = edge.secretion * by_potassium * by_aldosterone * by_flow;
+    let plasma_cl = point.amount(edge.bed, Space::Plasma, Species::Chloride);
+    let cl_gate = plasma_cl / (edge.chloride_half + plasma_cl);
+    let secreted = edge.secretion * by_potassium * by_aldosterone * by_flow * cl_gate;
     let size = back + edge.secretion * by_potassium * (1.0 + SECRETION_GAIN) * flow_size;
     [back - secreted, size]
 }
@@ -955,9 +962,10 @@ fn potassium(point: &Point, edge: &Edge) -> [f64; 2] {
 /// under two units in its last place each, and the exponential adds one.
 const POWER_OPERATIONS: u32 = 3 * (CONCENTRATION_OPERATIONS + 1) + 6;
 /// The crossing, the power, aldosterone's effect and its factor, the flow factor's four and its smooth maximum's
-/// eight, the three products of the secreted rate with one for the flow read through its row, and the difference.
+/// eight, the plasma-chloride gate's three, the three products of the secreted rate with one for the flow read through
+/// its row, and the difference.
 const POTASSIUM_OPERATIONS: u32 =
-    CROSSED_OPERATIONS + POWER_OPERATIONS + EFFECT_OPERATIONS + 2 + 4 + 8 + 3 + 1 + 1;
+    CROSSED_OPERATIONS + POWER_OPERATIONS + EFFECT_OPERATIONS + 2 + 4 + 8 + 3 + 3 + 1 + 1;
 
 fn hormone_crosses(hormone: Species) -> Result<(), InitializationFailure> {
     let body = bench()?;
@@ -1564,6 +1572,50 @@ fn sodium_pressure_factor_stays_positive_under_safe_packet_gains() -> Result<(),
 }
 
 #[test]
+fn empty_plasma_chloride_stops_potassium_and_chloride_secretion() -> Result<(), InitializationFailure> {
+    let body = bench()?;
+    let point = Point::base()
+        .holding(MEDULLARY, Space::Plasma, Species::Chloride, 0.0)
+        .holding(DUCT, Space::Lumen, Species::Chloride, 0.0);
+    let r = read(&body, &point)?;
+    let k_rate = r.rate(MEDULLARY, Space::Plasma, Species::Potassium);
+    let cl_rate = r.rate(MEDULLARY, Space::Plasma, Species::Chloride);
+    assert_eq!(k_rate, 0.0, "empty donor plasma Cl must stop K secretion");
+    assert_eq!(cl_rate, 0.0, "empty donor plasma Cl must stop Cl withdrawal");
+    Ok(())
+}
+
+#[test]
+fn nearly_empty_plasma_chloride_scales_secretion_proportionally() -> Result<(), InitializationFailure> {
+    let body = bench()?;
+    let edge = &EDGES[1];
+    let tiny_cl = 1e-6;
+    let base_point = Point::base().holding(DUCT, Space::Lumen, Species::Chloride, 0.0);
+    let tiny_point = base_point
+        .clone()
+        .holding(MEDULLARY, Space::Plasma, Species::Chloride, tiny_cl);
+    let base_r = read(&body, &base_point)?;
+    let tiny_r = read(&body, &tiny_point)?;
+    let base_cl_loss = -base_r.rate(MEDULLARY, Space::Plasma, Species::Chloride);
+    let tiny_cl_loss = -tiny_r.rate(MEDULLARY, Space::Plasma, Species::Chloride);
+    let want = potassium(&tiny_point, edge);
+    let k_reclaimed = reclaimed(&tiny_r, edge, Species::Potassium);
+    near(
+        "nearly empty donor K secretion",
+        k_reclaimed,
+        want,
+        POTASSIUM_OPERATIONS,
+    );
+    assert!(
+        tiny_cl_loss > 0.0
+            && tiny_cl_loss < base_cl_loss
+            && tiny_cl_loss <= (tiny_cl / edge.chloride_half) * (base_cl_loss * 2.0),
+        "tiny plasma Cl loss {tiny_cl_loss:e} must scale down sharply from base {base_cl_loss:e}"
+    );
+    Ok(())
+}
+
+#[test]
 fn zero_plasma_potassium_refuses_secretion_even_when_capacity_is_zero() -> Result<(), InitializationFailure> {
     let body = bench()?;
     let rows: Vec<RowKind> = body.rows().iter().map(|row| row.kind()).collect();
@@ -1571,7 +1623,7 @@ fn zero_plasma_potassium_refuses_secretion_even_when_capacity_is_zero() -> Resul
     let lens = body.lens(Vec::new(), NonZeroU64::MIN.saturating_add(SECOND - 1))?;
     for capacity in [0.0, 1.0] {
         let point = Point::base()
-            .holding(PERITUBULAR, Space::Plasma, Species::Potassium, 0.0)
+            .holding(MEDULLARY, Space::Plasma, Species::Potassium, 0.0)
             .with("rn.potassium-secretion", capacity);
         let probe = Probe {
             inner: ReferenceIntegrator::new(SECOND),
@@ -1588,10 +1640,19 @@ fn zero_plasma_potassium_refuses_secretion_even_when_capacity_is_zero() -> Resul
             &lens,
             &store,
         );
-        assert!(
-            matches!(admitted, Err(InitializationFailure::Undefined { .. })),
-            "expected Undefined refusal at potassium-secretion={capacity}"
-        );
+        match admitted {
+            Err(InitializationFailure::Undefined { law }) => {
+                assert_eq!(
+                    law.owner,
+                    Renal::CARD,
+                    "expected renal law refusal at potassium-secretion={capacity}, got {law:?}"
+                );
+            }
+            Err(other) => {
+                panic!("expected Undefined refusal at potassium-secretion={capacity}, got {other:?}")
+            }
+            Ok(_) => panic!("expected Undefined refusal at potassium-secretion={capacity}, got Ok"),
+        }
     }
     Ok(())
 }

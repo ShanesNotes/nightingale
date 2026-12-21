@@ -1,8 +1,5 @@
 extern crate alloc;
 
-#[allow(dead_code)]
-mod body_common;
-
 use core::cell::RefCell;
 use core::num::NonZeroU64;
 use ng_contract::*;
@@ -87,19 +84,46 @@ fn whole_body_places_volume_hormones_receptors_arrows_and_renal_answer() -> Resu
         assert!(found, "missing wired law {owner}:{local_part}");
     }
 
-    let filter_col = columns
+    let filter_cols: Vec<&Column> = columns
         .iter()
-        .find(|col| {
-            col.origin() == FluidRoute::Filtration.law()
-                && moves_species_at(&body, col, "glomerular bed", Space::Plasma, Species::Water)
-                && moves_species_at(&body, col, "renal tubule", Space::Lumen, Species::Water)
-        })
-        .expect("glomerular filtration column");
-    for hormone in VOLUME_HORMONES {
-        assert!(
-            !moves_species_at(&body, filter_col, "renal tubule", Space::Lumen, hormone),
-            "filtration must retain {hormone:?}"
-        );
+        .filter(|col| col.origin() == FluidRoute::Filtration.law())
+        .collect();
+    assert!(!filter_cols.is_empty(), "expected at least one filtration column");
+    let sign_at = |col: &Column, site_key: &str, space: Space, species: Species| -> Option<i64> {
+        let target = amount_row(&body, site_key, space, species)?;
+        col.terms()
+            .iter()
+            .find_map(|&(row, sign)| (row == target).then_some(sign))
+    };
+    let water_ok = filter_cols.iter().any(|col| {
+        sign_at(col, "glomerular bed", Space::Plasma, Species::Water).is_some_and(|s| s < 0)
+            && sign_at(col, "renal tubule", Space::Lumen, Species::Water).is_some_and(|s| s > 0)
+    });
+    assert!(
+        water_ok,
+        "expected water filtration column from glomerular bed plasma to renal tubule lumen"
+    );
+    let sodium_ok = filter_cols.iter().any(|col| {
+        sign_at(col, "glomerular bed", Space::Plasma, Species::Sodium).is_some_and(|s| s < 0)
+            && sign_at(col, "renal tubule", Space::Lumen, Species::Sodium).is_some_and(|s| s > 0)
+    });
+    assert!(sodium_ok, "expected sodium filtration positive-control column");
+    let rows = body.rows();
+    for retained in [
+        Species::AngiotensinII,
+        Species::Aldosterone,
+        Species::NatriureticPeptide,
+        Species::Renin,
+        Species::Vasopressin,
+        Species::Albumin,
+    ] {
+        for col in &filter_cols {
+            let leaks = col.terms().iter().any(|&(row, sign)| {
+                sign != 0
+                    && matches!(rows[row.index()].kind(), RowKind::Amount { species, .. } if species == retained)
+            });
+            assert!(!leaks, "filtration column {col:?} must retain {retained:?}");
+        }
     }
 
     for lumen_key in ["renal tubule", "collecting duct"] {

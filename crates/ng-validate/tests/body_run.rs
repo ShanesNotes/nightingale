@@ -17,8 +17,8 @@ use ng_record::{AuthorizedInput, Checkpoint, Curve, Running, Session, Step};
 use ng_validate::*;
 
 const LONGEST_STEP: u64 = 10 * MILLISECOND;
-const PACKET: &str = "baef372fd239b11c86bac79b0933e2ec09386f3b8ad346b268f77657cd6d4668";
-const ADMITTED_SEAL: &str = "405803a8a53a6bcae0cf7c4d3a6c0b6c35cee3ad8b59250344aaac66ba3ceae4";
+const PACKET: &str = "f5967c47c962cc5e4af93b40f4312445d30c2b856b3367960411d3566cb5fdb7";
+const ADMITTED_SEAL: &str = "28e7ef0f9446d26c61c2e2611bf11b157b214be950ed94eb6d1ed8925fb916c5";
 
 /// The body's admission costs minutes, so one solve serves every check, each from a checkpoint of the admitted start.
 struct Start {
@@ -242,7 +242,7 @@ fn the_body_admits_at_06_55(start: &Start) {
     assert_eq!(hex(start.identity.packet().digest()), PACKET);
     assert_eq!(hex(start.session().record().seal().digest()), ADMITTED_SEAL);
     expect![[r#"
-        aortic valve shuts 0.285427455 s into the beat, leg veins 0.283648309 s
+        aortic valve shuts 0.285427455 s into the beat, leg veins 0.283648310 s
     "#]]
     .assert_eq(&closings(&start.provenance));
     let force = value(start, &start.session(), field("MS", "pump_force", Context::Body));
@@ -956,7 +956,7 @@ fn line(worst: f64, figures: &Figures) -> String {
     )
 }
 
-const ADMITTED_CLOSINGS: &str = "aortic valve shuts 0.285427455 s into the beat, leg veins 0.283648309 s\n";
+const ADMITTED_CLOSINGS: &str = "aortic valve shuts 0.285427455 s into the beat, leg veins 0.283648310 s\n";
 
 /// No rest law reads the drive scale, so both admissions shut each valve at the same instants, and every row but the
 /// scale and every parameter admission calibrates, matched by key and binding, admits within admission's tolerance of
@@ -2266,23 +2266,23 @@ fn the_first_second_of_the_body_on_ng_solver_stays_where_it_was(start: &Start) {
         record.revision()
     );
     expect![[r#"
-        packet baef372fd239b11c86bac79b0933e2ec09386f3b8ad346b268f77657cd6d4668
-        seal e8fbb0460836636a2edfa988fcbe11fa0d53233bccff8f303556c5133fdd4424
+        packet f5967c47c962cc5e4af93b40f4312445d30c2b856b3367960411d3566cb5fdb7
+        seal 8a7dfb756c9d11331eb90335a62cf8929194a8007286e76d1913ed09aa7447e1
         steps 198
         viscosity over its reference at the start 1.001293810
     "#]]
     .assert_eq(&pin);
     expect![[r#"
-         100.355239 ms  arterial pressure 134.687811  right atrial pressure 2.916206  portal vein pressure 6.261474  leg vein pressure 3.573316  heart rate 1.063997  sympathetic traffic 0.786544  filtration 1.662933  urine 0.013614  wall power 24624.165624  aortic flow 0.000000
-         201.245685 ms  arterial pressure 127.042486  right atrial pressure 3.363454  portal vein pressure 6.418256  leg vein pressure 3.748674  heart rate 1.081251  sympathetic traffic 0.085829  filtration 2.116214  urine 0.013614  wall power 15607.405775  aortic flow 39.580781
-         302.682315 ms  arterial pressure 118.713014  right atrial pressure 3.772662  portal vein pressure 6.200285  leg vein pressure 3.936386  heart rate 1.047361  sympathetic traffic 0.016372  filtration 2.356636  urine 0.013614  wall power 38278.609294  aortic flow 0.000000
-         402.679553 ms  arterial pressure 109.437437  right atrial pressure 3.272700  portal vein pressure 5.951946  leg vein pressure 4.277744  heart rate 1.004836  sympathetic traffic 0.012318  filtration 2.419412  urine 0.013614  wall power 14064.998604  aortic flow 0.000000
-         503.928288 ms  arterial pressure 100.953099  right atrial pressure 1.523151  portal vein pressure 5.695471  leg vein pressure 3.973400  heart rate 0.970428  sympathetic traffic 0.023166  filtration 2.353280  urine 0.013614  wall power 12044.343807  aortic flow 0.000000
-         608.059522 ms  arterial pressure 93.017521  right atrial pressure 0.914720  portal vein pressure 5.392301  leg vein pressure 3.269310  heart rate 0.947633  sympathetic traffic 0.075335  filtration 2.191685  urine 0.013614  wall power 8651.726373  aortic flow 0.000000
-         708.059522 ms  arterial pressure 86.027651  right atrial pressure 0.823868  portal vein pressure 5.145061  leg vein pressure 2.683856  heart rate 0.940749  sympathetic traffic 0.263887  filtration 1.989484  urine 0.013614  wall power 6323.174197  aortic flow 0.000000
-         808.059522 ms  arterial pressure 79.586828  right atrial pressure 0.976442  portal vein pressure 5.093950  leg vein pressure 2.419970  heart rate 0.952688  sympathetic traffic 0.644599  filtration 1.770789  urine 0.013614  wall power 4947.540636  aortic flow 0.000000
-         908.059522 ms  arterial pressure 73.665158  right atrial pressure 1.213024  portal vein pressure 5.321978  leg vein pressure 2.490909  heart rate 0.983031  sympathetic traffic 0.905596  filtration 1.551431  urine 0.013614  wall power 3990.199778  aortic flow 0.000000
-        1000.419972 ms  arterial pressure 68.632334  right atrial pressure 1.437535  portal vein pressure 5.653376  leg vein pressure 2.663985  heart rate 1.021907  sympathetic traffic 0.977797  filtration 1.357645  urine 0.013614  wall power 3121.614121  aortic flow 0.000000
+         100.355239 ms  arterial pressure 134.687811  right atrial pressure 2.916206  portal vein pressure 6.261474  leg vein pressure 3.573316  heart rate 1.063997  sympathetic traffic 0.786544  filtration 1.662933  urine 0.013614  wall power 24624.165472  aortic flow 0.000000
+         201.245687 ms  arterial pressure 127.042486  right atrial pressure 3.363454  portal vein pressure 6.418256  leg vein pressure 3.748674  heart rate 1.081251  sympathetic traffic 0.085829  filtration 2.116214  urine 0.013614  wall power 15607.405627  aortic flow 39.580784
+         302.682315 ms  arterial pressure 118.713015  right atrial pressure 3.772662  portal vein pressure 6.200285  leg vein pressure 3.936386  heart rate 1.047361  sympathetic traffic 0.016372  filtration 2.356636  urine 0.013614  wall power 38278.609316  aortic flow 0.000000
+         402.679553 ms  arterial pressure 109.437437  right atrial pressure 3.272700  portal vein pressure 5.951946  leg vein pressure 4.277744  heart rate 1.004836  sympathetic traffic 0.012318  filtration 2.419412  urine 0.013614  wall power 14064.998632  aortic flow 0.000000
+         503.928288 ms  arterial pressure 100.953099  right atrial pressure 1.523151  portal vein pressure 5.695471  leg vein pressure 3.973400  heart rate 0.970428  sympathetic traffic 0.023166  filtration 2.353280  urine 0.013614  wall power 12044.343853  aortic flow 0.000000
+         608.059522 ms  arterial pressure 93.017521  right atrial pressure 0.914720  portal vein pressure 5.392301  leg vein pressure 3.269310  heart rate 0.947633  sympathetic traffic 0.075335  filtration 2.191685  urine 0.013614  wall power 8651.726423  aortic flow 0.000000
+         708.059522 ms  arterial pressure 86.027651  right atrial pressure 0.823868  portal vein pressure 5.145061  leg vein pressure 2.683856  heart rate 0.940749  sympathetic traffic 0.263887  filtration 1.989484  urine 0.013614  wall power 6323.174234  aortic flow 0.000000
+         808.059522 ms  arterial pressure 79.586828  right atrial pressure 0.976442  portal vein pressure 5.093950  leg vein pressure 2.419970  heart rate 0.952688  sympathetic traffic 0.644599  filtration 1.770789  urine 0.013614  wall power 4947.540650  aortic flow 0.000000
+         908.059522 ms  arterial pressure 73.665158  right atrial pressure 1.213024  portal vein pressure 5.321978  leg vein pressure 2.490909  heart rate 0.983031  sympathetic traffic 0.905596  filtration 1.551431  urine 0.013614  wall power 3990.199770  aortic flow 0.000000
+        1000.419972 ms  arterial pressure 68.632334  right atrial pressure 1.437535  portal vein pressure 5.653376  leg vein pressure 2.663985  heart rate 1.021907  sympathetic traffic 0.977797  filtration 1.357645  urine 0.013614  wall power 3121.614101  aortic flow 0.000000
     "#]].assert_eq(&trace);
 }
 
@@ -3565,7 +3565,7 @@ fn the_whole_body_admits_runs_its_first_minute_and_holds_its_pins() {
         highest alveolar oxygen 102.643 (4.106 times P50) at 2.025 s: plasma oxygen pressure 100.919 (4.037 times P50), bound 0.971091 of capacity
         work of breathing: stated 5786.9, over two whole breaths from 45.001 s 5828.5
         alveolar water over whole breaths from 20.001 s: 1.00009 of the saturated vapour share
-        drive scale at admission 1.007418278519; over the first beat, to 0.998941536 s, 0.999994891851 by the trapezoid and 1.000010973175 from the set points
+        drive scale at admission 1.007418278558; over the first beat, to 0.998941536 s, 0.999994891848 by the trapezoid and 1.000010973175 from the set points
         Energy: worst 6.0031e5, from admission 6.0030e5, steady 5.1851e5, inside a breath 5.3708e5
         Element(Carbon): worst 7.6750e1, from admission 7.6722e1, steady 1.1679e1, inside a breath 2.1947e2
         Element(Oxygen): worst 1.9211e3, from admission 1.9171e3, steady 3.0049e1, inside a breath 4.7294e3
@@ -3617,9 +3617,9 @@ fn the_held_body_matches_admission_and_the_awake_loop_drives_ventilation() {
         report += &every_link_moves_its_reader_the_way_the_loop_needs(&start, &watch, &held_watch);
     }
     expect![[r#"
-        controlled admission: aortic valve shuts 0.285427455 s into the beat, leg veins 0.283648309 s
-        held admission: aortic valve shuts 0.285427455 s into the beat, leg veins 0.283648309 s
-        largest difference over every row but the drive scale 1.240e-9, 1.075e-2 of admission's tolerance, at Some(Amount { site: SiteId { key: "muscle bed", class: CapillaryBed }, space: Interstitium, species: AngiotensinII }); over the 3 calibrated parameters 4.388e-11, 1.698e-13 of its value and 1.634e-3 of admission's tolerance, at Some(Parameter { key: ParameterKey { key: "rn.sodium-capacity" }, binding: Edge { from: SiteId { key: "renal tubule", class: VesselSegment }, to: SiteId { key: "peritubular bed", class: CapillaryBed } } })
+        controlled admission: aortic valve shuts 0.285427455 s into the beat, leg veins 0.283648310 s
+        held admission: aortic valve shuts 0.285427455 s into the beat, leg veins 0.283648310 s
+        largest difference over every row but the drive scale 3.721e-9, 5.752e-2 of admission's tolerance, at Some(Amount { site: SiteId { key: "muscle bed", class: CapillaryBed }, space: Interstitium, species: Aldosterone }); over the 3 calibrated parameters 1.167e-12, 3.891e-12 of its value and 1.133e-3 of admission's tolerance, at Some(Parameter { key: ParameterKey { key: "cv.resistance" }, binding: Edge { from: SiteId { key: "systemic arteries", class: VesselSegment }, to: SiteId { key: "glomerular bed", class: CapillaryBed } } })
         held run: the drive scale and latched drive peak hold their rest's bits at all 11677 accepted steps; R(1) 1, D(1) 1
         held Energy: worst 5.9402e5, from admission 5.9400e5, steady 5.0752e5, inside a breath 5.3004e5
         held Element(Carbon): worst 7.2392e1, from admission 7.2364e1, steady 1.1282e1, inside a breath 2.1603e2
@@ -3684,11 +3684,11 @@ fn the_sleeping_branch_wakes_and_holds_the_reference_runs_pins() {
         the last whole breath from 290.003 s to 295.003 s: alveolar water 1.000089 of the saturated vapour share
         awake again from 150 s to 300 s; over whole breaths from 160 s, 27 breaths, the drive scale 1.025988 and the breath 5.0000 s, against 1.001268 and 5.0000 s awake and 0.868786 and 5.0000 s asleep
         the lung's interstitial water over 10 whole breaths: +2.7289e-5 a second from 5.000 s to 55.001 s, -2.5466e-4 after waking from 150.002 s to 200.002 s, -4.7099e-5 on the reference run from 245.003 s to 295.003 s, 0.1850 of the waking peak against 0.5
-        the set point asleep at 06:55 from 35.000 s to 55.001 s: moves -4.992505184e-5 a second, its form -4.997500393e-5 to -4.987515174e-5
+        the set point asleep at 06:55 from 35.000 s to 55.001 s: moves -4.992505185e-5 a second, its form -4.997500393e-5 to -4.987515174e-5
         the set point asleep at 06:56 from 65.001 s to 115.002 s: moves -4.951995108e-5 a second, its form -4.964386470e-5 to -4.939626234e-5
-        the set point asleep at 06:57 from 125.001 s to 145.002 s: moves -4.911534120e-5 a second, its form -4.916448355e-5 to -4.906625009e-5
-        the set point awake at 06:57 from 155.002 s to 175.002 s: moves 9.568314460e-7 a second, its form 9.577888430e-7 to 9.558751514e-7
-        the set point awake at 06:58 from 185.002 s to 235.003 s: moves 1.135455036e-6 a second, its form 1.138296264e-6 to 1.132618932e-6
+        the set point asleep at 06:57 from 125.001 s to 145.002 s: moves -4.911534124e-5 a second, its form -4.916448355e-5 to -4.906625009e-5
+        the set point awake at 06:57 from 155.002 s to 175.002 s: moves 9.568314489e-7 a second, its form 9.577888432e-7 to 9.558751516e-7
+        the set point awake at 06:58 from 185.002 s to 235.003 s: moves 1.135455040e-6 a second, its form 1.138296264e-6 to 1.132618932e-6
         the set point awake at 06:59 from 245.000 s to 295.003 s: moves 1.312542922e-6 a second, its form 1.315827438e-6 to 1.309264345e-6
         reference run: 59 breath edges from 5.000 s to 295.003 s, 57 windows between edges, the widest gap 5.0001 s to 155.002 s, the widest stretch 5.0004 s to 5.000 s
         Energy: ten seconds 7.2436e5 from 152.038 s, inside a breath 6.2686e5; between edges 7.2191e4 a second from 150.002 s to 160.002 s, before the settling time 4.4128e4 from 15.001 s to 25.001 s
@@ -3699,7 +3699,7 @@ fn the_sleeping_branch_wakes_and_holds_the_reference_runs_pins() {
         Element(Hydrogen) at the liver: ten seconds 3.2168e-2 from 290.000 s; between edges 3.0554e-3 a second from 285.003 s to 295.003 s, before the settling time 6.6525e-6 from 5.000 s to 15.001 s
         Of(NitrogenGas): ten seconds 3.6279e3 from 0.051 s, inside a breath 9.9130e3; between edges 9.8113e0 a second from 155.002 s to 165.002 s, before the settling time 1.7467e0 from 15.001 s to 25.001 s
         Of(Water): ten seconds 3.5035e-2 from 152.131 s, inside a breath 2.8955e-2; between edges 3.4842e-3 a second from 150.002 s to 160.002 s, before the settling time 2.0275e-3 from 15.001 s to 25.001 s
-        Of(Sodium): ten seconds 4.3914e-3 from 290.000 s; between edges 4.3473e-4 a second from 285.003 s to 295.003 s, before the settling time 1.6846e-5 from 15.001 s to 25.001 s
+        Of(Sodium): ten seconds 4.3914e-3 from 290.000 s; between edges 4.3472e-4 a second from 285.003 s to 295.003 s, before the settling time 1.6846e-5 from 15.001 s to 25.001 s
         Of(Chloride): ten seconds 4.7120e-3 from 290.000 s; between edges 4.6690e-4 a second from 285.003 s to 295.003 s, before the settling time 1.5801e-5 from 15.001 s to 25.001 s
         Of(Potassium): ten seconds 3.5375e-4 from 181.737 s; between edges 3.5368e-5 a second from 180.002 s to 190.002 s, before the settling time 1.0447e-6 from 15.001 s to 25.001 s
         Of(Vasopressin): ten seconds 7.8744e-2 from 139.677 s, inside a breath 1.0288e-1; between edges 7.7744e-3 a second from 140.002 s to 150.002 s, before the settling time 1.3256e-3 from 10.000 s to 20.001 s
@@ -4587,9 +4587,9 @@ fn over_admissions_cycle_each_tissue_heat_stores_transfers_net_within_its_tolera
         MethodHistory::new(core.resolution().policy(), at, Vec::new()),
     )?;
     expect![[r#"
-        body: nets +2.193e-10 over the cycle against 1.31441e-1
-        skin heat site: nets -1.583e-10 over the cycle against 2e-3
-        conducting airway: nets -7.449e-11 over the cycle against 2e-3
+        body: nets +2.867e-10 over the cycle against 1.31441e-1
+        skin heat site: nets -2.116e-10 over the cycle against 2e-3
+        conducting airway: nets -8.654e-11 over the cycle against 2e-3
     "#]]
     .assert_eq(&report);
     Ok(())
@@ -5727,7 +5727,7 @@ fn in_a_warm_room_the_skin_warms_its_feeder_opens_and_its_bed_takes_more_blood_a
         breath 4: base 20.001 s to 25.001 s, warm 20.000 s to 25.001 s; skin +8.154071e-2 K, flow x1.013915, sweat rate x1.024648
         the skin's temperature: the base pass's spread 1.287335e-3, the least margin over it 19.430 at breath 1
         the feeder's resistance: the base pass's spread 4.114124e-2, the least margin over it 5.927 at breath 1
-        the skin bed's flow: the base pass's spread 4.209900e-4, the least margin over it 16.562 at breath 1
+        the skin bed's flow: the base pass's spread 4.209895e-4, the least margin over it 16.562 at breath 1
         the sweat rate: the base pass's spread 4.352948e-7, the least margin over it 18.107 at breath 1
         the warm pass's feeder at 5.000 s: resistance 5.243504e1, its form 5.243504e1
         the warm pass's feeder at 25.001 s: resistance 5.200493e1, its form 5.200493e1

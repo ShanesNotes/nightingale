@@ -78,7 +78,7 @@ const ATRIAL_WEIGHTS: [f64; 2] = [2.0 / 3.0, 1.0 / 3.0];
 const CHEST_PRESSURE: f64 = -4.0;
 const MEMORY: f64 = 18.0;
 const WALL_STRESS_MEMORY: &str = "atrial wall stress memory";
-/// Where the renal card's memory of the peritubular bed's pressure starts. No law of the fixture reads it.
+/// Initial value for the renal card's peritubular pressure memory.
 const PRESSURE_MEMORY: f64 = 4.5;
 
 /// Angiotensin II's receptor: its sites at the adrenal and at the glomerular bed, and its rates and efficacy.
@@ -1194,12 +1194,22 @@ fn arrow_89s_drive_is_research_14s_form() -> Result<(), InitializationFailure> {
         base.clone().holding(BRAIN, Species::Sodium, 0.125),
         base.clone().holding(BRAIN, Species::Water, 200.0),
         base.clone().holding(VEINS, Species::Water, 6.0),
-        base.holding(BRAIN, Species::Phosphate, 90.0)
+        base.clone()
+            .holding(BRAIN, Species::Phosphate, 90.0)
             .holding(VEINS, Species::Water, 60.0),
     ];
     for point in points {
         near(
             "the vasopressin drive",
+            read(&body, &point)?.drive(),
+            drive(&point),
+            DRIVE_OPERATIONS,
+        );
+    }
+    for (idx, &species) in OSMOTIC.iter().enumerate() {
+        let point = base.clone().holding(BRAIN, species, 47.0 + idx as f64 * 3.0);
+        near(
+            "the vasopressin drive (single osmole)",
             read(&body, &point)?.drive(),
             drive(&point),
             DRIVE_OPERATIONS,
