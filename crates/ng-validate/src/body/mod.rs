@@ -235,7 +235,11 @@ fn assembled(schema: Schema, added: Added) -> Result<CompiledBody, AdmissionErro
         body.add(fragment);
         let fragment = ng_nervous::declare_in_the_whole_body(body.nervous()?)?;
         body.add(fragment);
-        let fragment = ng_receptor::declare(body.receptor()?)?;
+        let held_en = holds::en::endocrine(&mut body)?;
+        let (mut laws, ports) = body.endocrine(Some(held_en))?.parts();
+        ng_endocrine::declare(&mut laws, &ports)?;
+        body.add(laws.finish());
+        let fragment = ng_receptor::declare_in_the_whole_body(body.receptor()?)?;
         body.add(fragment);
         body.compile()
     })

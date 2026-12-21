@@ -321,6 +321,17 @@ fn start_guess(row: RowKind) -> f64 {
                 ) => carbon_dioxide_guess(site.key(), space) * water,
                 (Species::Vasopressin, Space::Bound) => 0.8,
                 (Species::Vasopressin, _) => 0.4 * holds,
+                (
+                    Species::AngiotensinII | Species::Aldosterone | Species::NatriureticPeptide,
+                    Space::Bound,
+                ) => 0.5,
+                (
+                    Species::Renin
+                    | Species::AngiotensinII
+                    | Species::Aldosterone
+                    | Species::NatriureticPeptide,
+                    _,
+                ) => 0.5 * holds,
                 (Species::Energy, Space::Thermal) => 2e7,
                 (Species::Energy, _) => 16_000.0,
                 (_, Space::Vesicle) => 100.0,
@@ -360,6 +371,8 @@ fn start_guess(row: RowKind) -> f64 {
         RowKind::Memory(slot) if slot.law.local == "pump drive" => BODY_RHYTHM.mean_drive(),
         RowKind::Memory(slot) if slot.law.local == "breath work memory" => BODY_RHYTHM.work(),
         RowKind::Memory(slot) if slot.law.local == "thermostat set point" => CORE_REFERENCE,
+        RowKind::Memory(slot) if slot.law.local == "atrial wall stress memory" => 4.0,
+        RowKind::Memory(slot) if slot.law.local == "peritubular pressure memory" => 6.6,
         RowKind::Memory(_) => 0.0,
         RowKind::Algebraic(slot) => {
             let bed = match slot.at {
@@ -535,22 +548,14 @@ where
 }
 
 const ZERO_STAND_INS: &[(&str, Zero)] = &[
-    ("en.aldosterone-clearance", zero::<Aldosterone>),
-    ("en.aldosterone-secretion", zero::<Aldosterone>),
-    ("en.angiotensin-ii-clearance", zero::<AngiotensinII>),
-    ("en.angiotensin-ii-made", zero::<AngiotensinII>),
     ("en.cortisol-clearance", zero::<Cortisol>),
     ("en.cortisol-secretion", zero::<Cortisol>),
     ("en.glucagon-clearance", zero::<Glucagon>),
     ("en.glucagon-secretion", zero::<Glucagon>),
     ("en.insulin-clearance", zero::<Insulin>),
     ("en.insulin-secretion", zero::<Insulin>),
-    ("en.natriuretic-peptide-clearance", zero::<NatriureticPeptide>),
-    ("en.natriuretic-peptide-secretion", zero::<NatriureticPeptide>),
     ("en.parathyroid-hormone-clearance", zero::<ParathyroidHormone>),
     ("en.parathyroid-hormone-secretion", zero::<ParathyroidHormone>),
-    ("en.renin-clearance", zero::<Renin>),
-    ("en.renin-secretion", zero::<Renin>),
     ("gi.feces-amino-acids", zero::<AminoAcids>),
     ("gi.feces-calcium", zero::<Calcium>),
     ("gi.feces-glucose", zero::<Glucose>),
@@ -844,9 +849,51 @@ fn table(
     set::<Quotient<Pressure, Concentration<Albumin>>>(packet, "rn.oncotic-slope", body, 20.0)?;
     set::<Concentration<Sodium>>(packet, "rn.feedback-sodium", body, 30.0)?;
     set::<Concentration<Sodium>>(packet, "rn.feedback-width", body, 5.0)?;
-    set::<Concentration<Sodium>>(packet, "en.avp-sodium", body, 100.0)?;
-    set::<Concentration<Sodium>>(packet, "en.avp-width", body, 2.0)?;
-    set::<Rate<Vasopressin>>(packet, "en.avp-most", body, 2.0)?;
+    set::<Quotient<Rate<Renin>, Concentration<Renin>>>(packet, "en.renin-clearance", body, 0.1)?;
+    set::<Quotient<Rate<AngiotensinII>, Renin>>(packet, "en.angiotensin-ii-per-renin", body, 0.005)?;
+    set::<Quotient<Rate<AngiotensinII>, Concentration<AngiotensinII>>>(
+        packet,
+        "en.angiotensin-ii-clearance",
+        body,
+        0.8,
+    )?;
+    set::<Rate<Aldosterone>>(packet, "en.aldosterone-rate", body, 0.02)?;
+    set::<Dimensionless>(packet, "en.aldosterone-angiotensin-gain", body, 1.0)?;
+    set::<Concentration<Potassium>>(packet, "en.aldosterone-potassium-threshold", body, 4.0)?;
+    set::<Concentration<Potassium>>(packet, "en.aldosterone-potassium-scale", body, 1.0)?;
+    set::<Concentration<Potassium>>(packet, "en.aldosterone-potassium-width", body, 0.2)?;
+    set::<Rate<Dimensionless>>(packet, "en.aldosterone-clearance", body, 1.8e-4)?;
+    set::<Rate<NatriureticPeptide>>(packet, "en.natriuretic-peptide-rate", body, 0.05)?;
+    set::<Pressure>(packet, "en.natriuretic-peptide-threshold", body, 4.0)?;
+    set::<Deviation<Pressure>>(packet, "en.natriuretic-peptide-scale", body, 1.0)?;
+    set::<Deviation<Pressure>>(packet, "en.natriuretic-peptide-width", body, 0.5)?;
+    set::<Rate<Dimensionless>>(packet, "en.wall-stress-speed", body, 0.1)?;
+    set::<Rate<Dimensionless>>(packet, "en.natriuretic-peptide-clearance", body, 5e-4)?;
+    set::<Rate<Vasopressin>>(packet, "en.avp-rate", body, 0.78)?;
+    set::<Dimensionless>(packet, "en.avp-day-cosine", body, 0.1)?;
+    set::<Dimensionless>(packet, "en.avp-day-sine", body, 0.05)?;
+    set::<Concentration<Osmoles>>(packet, "ns.avp-threshold", body, 225.0)?;
+    set::<Concentration<Osmoles>>(packet, "ns.avp-scale", body, 5.0)?;
+    set::<Concentration<Osmoles>>(packet, "ns.avp-width", body, 1.0)?;
+    set::<Volume>(packet, "ns.avp-volume-reference", body, 350.0)?;
+    set::<Quotient<Concentration<Osmoles>, Volume>>(packet, "ns.avp-volume-slope", body, 0.05)?;
+    set::<Dimensionless>(packet, "rn.filtration-day-cosine", body, -0.05)?;
+    set::<Dimensionless>(packet, "rn.filtration-day-sine", body, 0.0)?;
+    set::<Pressure>(packet, "rn.reclaim-pressure", body, 6.5)?;
+    set::<Rate<Dimensionless>>(packet, "rn.peritubular-pressure-speed", body, 0.1)?;
+    set::<Deviation<Pressure>>(packet, "rn.reclaim-pressure-width", body, 1.0)?;
+    set::<Rate<Renin>>(packet, "rn.renin-rate", body, 0.05)?;
+    set::<Dimensionless>(packet, "rn.renin-macula-gain", body, 1.0)?;
+    set::<Concentration<Sodium>>(packet, "rn.renin-sodium", body, 30.0)?;
+    set::<Concentration<Sodium>>(packet, "rn.renin-width", body, 5.0)?;
+    set::<Dimensionless>(packet, "rn.renin-sympathetic-gain", body, 1.0)?;
+    set::<Dimensionless>(packet, "rn.renin-angiotensin-gain", body, 0.5)?;
+    set::<Dimensionless>(packet, "rn.potassium-secretion-power", body, 1.0)?;
+    set::<Concentration<Potassium>>(packet, "rn.potassium-secretion-reference", body, 5.0)?;
+    set::<Dimensionless>(packet, "rn.potassium-secretion-aldosterone-gain", body, 0.5)?;
+    set::<Dimensionless>(packet, "rn.potassium-secretion-flow-gain", body, 0.5)?;
+    set::<Dimensionless>(packet, "rn.potassium-secretion-flow-least", body, 0.1)?;
+    set::<Dimensionless>(packet, "rn.potassium-secretion-flow-width", body, 0.1)?;
     set::<Water>(packet, "bd.bladder-rest", body, 0.0)?;
     set::<Rate<Water>>(packet, "bd.bladder-width", body, 1e-3)?;
 
@@ -1018,16 +1065,24 @@ fn table(
         set::<Elastance>(packet, "rn.lumen-elastance", Binding::Site(at), stiffness)?;
         set::<Volume>(packet, "rn.lumen-volume", Binding::Site(at), rest)?;
     }
-    set::<Conductance<Water>>(packet, "rn.filtration", urinary, 0.12)?;
+    set::<Conductance<Water>>(packet, "rn.filtration", urinary, 0.1186)?;
     set::<Resistance>(packet, "rn.tubule-resistance", urinary, 5.0)?;
-    for (from, water_least, water_most, half) in [(tubule, 0.8, 0.8, 200.0), (duct, 0.5, 0.99, 20.0)] {
+    for (from, water_least, water_most, half) in [(tubule, 0.8, 0.8, 200.0), (duct, 0.5, 0.99, 1e5)] {
         let at = edge(from, peritubular);
         set::<Dimensionless>(packet, "rn.water-least", at, water_least)?;
         set::<Dimensionless>(packet, "rn.water-most", at, water_most)?;
         set::<Sodium>(packet, "rn.sodium-half", at, half)?;
         set::<Chloride>(packet, "rn.chloride-half", at, 1.0)?;
     }
-    set::<Rate<Sodium>>(packet, "rn.sodium-capacity", edge(duct, peritubular), 12.0)?;
+    let (e_tub, e_duct) = (edge(tubule, peritubular), edge(duct, peritubular));
+    set::<Rate<Sodium>>(packet, "rn.sodium-capacity", e_duct, 3_250.0)?;
+    set::<Dimensionless>(packet, "rn.reclaim-pressure-gain", body, 0.2)?;
+    set::<Dimensionless>(packet, "rn.reclaim-angiotensin-gain", body, 0.2)?;
+    set::<Dimensionless>(packet, "rn.reclaim-aldosterone-gain", body, 0.2)?;
+    set::<Dimensionless>(packet, "rn.reclaim-natriuretic-peptide-gain", body, 0.2)?;
+    set::<Rate<Potassium>>(packet, "rn.potassium-secretion", e_tub, 0.0)?;
+    set::<Rate<Potassium>>(packet, "rn.potassium-secretion", e_duct, 0.02)?;
+    set::<Rate<Water>>(packet, "rn.potassium-secretion-flow", body, 0.4)?;
 
     for (release, reuptake, out, back) in [
         ("ns.release-ne", "ns.reuptake-ne", 0.005, 0.25),
@@ -1068,6 +1123,21 @@ fn table(
     set::<Affinity<Concentration<Vasopressin>>>(packet, "rc.avp-on", blood, 0.6)?;
     set::<Rate<Dimensionless>>(packet, "rc.avp-off", blood, 0.1)?;
     set::<Dimensionless>(packet, "rc.avp-efficacy", blood, 2.0)?;
+    set::<AngiotensinII>(packet, "rc.angiotensin-ii-sites", blood, 1.0)?;
+    set::<Affinity<Concentration<AngiotensinII>>>(packet, "rc.angiotensin-ii-on", blood, 0.5)?;
+    set::<Rate<Dimensionless>>(packet, "rc.angiotensin-ii-off", blood, 0.25)?;
+    set::<Dimensionless>(packet, "rc.angiotensin-ii-efficacy", blood, 1.0)?;
+    set::<Aldosterone>(packet, "rc.aldosterone-sites", blood, 1.0)?;
+    set::<Affinity<Concentration<Aldosterone>>>(packet, "rc.aldosterone-on", blood, 0.5)?;
+    set::<Rate<Dimensionless>>(packet, "rc.aldosterone-off", blood, 0.25)?;
+    set::<Dimensionless>(packet, "rc.aldosterone-efficacy", blood, 1.0)?;
+    set::<NatriureticPeptide>(packet, "rc.natriuretic-peptide-sites", blood, 1.0)?;
+    set::<Affinity<Concentration<NatriureticPeptide>>>(packet, "rc.natriuretic-peptide-on", blood, 0.5)?;
+    set::<Rate<Dimensionless>>(packet, "rc.natriuretic-peptide-off", blood, 0.25)?;
+    set::<Dimensionless>(packet, "rc.natriuretic-peptide-efficacy", blood, 1.0)?;
+    let right_atrium = site::<VesselSegment>("right atrium")?;
+    set::<Dimensionless>(packet, "cv.atrial-weight", blood, 0.0)?;
+    set::<Dimensionless>(packet, "cv.atrial-weight", Binding::Site(right_atrium), 1.0)?;
     hematology(packet, exponent)?;
     gases(packet)
 }

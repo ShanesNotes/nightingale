@@ -72,6 +72,7 @@ fn declare_with<'b>(
     if whole_body {
         let carried = ports.heat_carried(&mut cv);
         carriage::carriage(&mut cv, carried, wave);
+        wall_stress::atrial_wall_stress(&mut cv, &ports, &pressure, wave);
     }
     Ok(cv.finish())
 }

@@ -35,19 +35,25 @@ fn declare_with<'b>(scope: RenalScope<'b>, whole_body: bool) -> Result<Fragment<
     let (mut rn, ports) = scope.parts();
     let class = RateClass::new(RateBand::Reflex, TUBULE_NS)?;
     let lumen = lumen_pressure(&mut rn, &ports, class);
-    filtration::declare(&mut rn, &ports, &lumen, class);
+    if !whole_body {
+        filtration::declare(&mut rn, &ports, &lumen, class);
+    }
     tubular_flow::declare(&mut rn, &ports, &lumen, class);
     let water_share = reclaim_water::declare(&mut rn, &ports, class);
     if whole_body {
         reclaim_urea::declare(&mut rn, &ports, &water_share, class);
     }
 
-    let sodium = ports.reclaim::<Sodium>(&mut rn);
-    let potassium = ports.reclaim::<Potassium>(&mut rn);
-    let transport = Saturable::declare(&mut rn);
-    reclaim_sodium::declare(&mut rn, &sodium, &transport, class);
-    reclaim_potassium::declare(&mut rn, &sodium, &potassium, &transport, class);
-    reclaim_chloride::declare(&mut rn, &ports, &sodium, &potassium, &transport, class);
+    if whole_body {
+        volume_answer::declare(&mut rn, &ports, &lumen, class);
+    } else {
+        let sodium = ports.reclaim::<Sodium>(&mut rn);
+        let potassium = ports.reclaim::<Potassium>(&mut rn);
+        let transport = Saturable::declare(&mut rn);
+        reclaim_sodium::declare(&mut rn, &sodium, &transport, class);
+        reclaim_potassium::declare(&mut rn, &sodium, &potassium, &transport, class);
+        reclaim_chloride::declare(&mut rn, &ports, &sodium, &potassium, &transport, class);
+    }
 
     feedback(&mut rn, &ports, class)?;
     Ok(rn.finish())

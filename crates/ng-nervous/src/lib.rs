@@ -55,6 +55,7 @@ fn declare_with<'b>(
         reuptake_norepinephrine::declare(&mut ns, &ports, reflex);
         let scale = chemoreflex::declare(&mut ns, reflex, slow);
         breathing_with(&mut ns, &ports, (&vagal, &scale), Some(&commands.sudomotor))?;
+        vasopressin_drive::declare(&mut ns, &ports, reflex);
     } else {
         release_norepinephrine::declare(&mut ns, &ports, &sympathetic, reflex);
         reuptake_norepinephrine::declare(&mut ns, &ports, reflex);
