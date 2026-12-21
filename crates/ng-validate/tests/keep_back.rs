@@ -94,8 +94,8 @@ fn each_keep_back_line_stops_its_species_on_its_route_and_every_other_species_in
     }
     let pin = format!("{tally:?}\n{released:?}\n");
     expect![[r#"
-        {Starling: (23, [Ammonium], {Water, Sodium, Potassium, Chloride, Albumin, Glucose, Glycerol, AminoAcids, Lactate, Urea}), Lymph: (22, [Ammonium], {Water, Sodium, Potassium, Chloride, Albumin, Glucose, Triglyceride, Glycerol, AminoAcids, Lactate, Urea}), Filtration: (28, [], {Water, Sodium, Potassium, Chloride, Urea})}
-        {Ticket(8, "FL"): 2, Ticket(8, "MT"): 2, Ticket(9, "FL"): 2, Ticket(15, "FL"): 4, Ticket(15, "RN"): 1, Ticket(16, "FL"): 4, Ticket(16, "RN"): 1, Ticket(17, "FL"): 6, Ticket(18, "FL"): 4, Ticket(18, "RN"): 2, Ticket(19, "FL"): 8, Ticket(19, "RN"): 3, Ticket(20, "FL"): 2, Ticket(21, "FL"): 2, Kept: 30}
+        {Starling: (20, [Ammonium], {Water, Sodium, Potassium, Chloride, Albumin, Glucose, Glycerol, AminoAcids, Lactate, Urea, AngiotensinII, Aldosterone, NatriureticPeptide}), Lymph: (19, [Ammonium], {Water, Sodium, Potassium, Chloride, Albumin, Glucose, Triglyceride, Glycerol, AminoAcids, Lactate, Urea, AngiotensinII, Aldosterone, NatriureticPeptide}), Filtration: (28, [], {Water, Sodium, Potassium, Chloride, Urea})}
+        {Ticket(8, "FL"): 2, Ticket(8, "MT"): 2, Ticket(9, "FL"): 2, Ticket(15, "FL"): 4, Ticket(15, "RN"): 1, Ticket(16, "FL"): 4, Ticket(16, "RN"): 1, Ticket(18, "FL"): 4, Ticket(18, "RN"): 2, Ticket(19, "FL"): 8, Ticket(19, "RN"): 3, Ticket(20, "FL"): 2, Ticket(21, "FL"): 2, Kept: 30}
     "#]].assert_eq(&pin);
     Ok(())
 }
@@ -127,9 +127,6 @@ fn each_keep_back_line_names_the_ticket_that_releases_it() {
         Starling Insulin Ticket(15, "FL")
         Starling Glucagon Ticket(15, "FL")
         Starling Renin Kept
-        Starling AngiotensinII Ticket(17, "FL")
-        Starling Aldosterone Ticket(17, "FL")
-        Starling NatriureticPeptide Ticket(17, "FL")
         Starling ParathyroidHormone Ticket(19, "FL")
         Starling Cortisol Ticket(20, "FL")
         Lymph Vasopressin Kept
@@ -149,9 +146,6 @@ fn each_keep_back_line_names_the_ticket_that_releases_it() {
         Lymph Insulin Ticket(15, "FL")
         Lymph Glucagon Ticket(15, "FL")
         Lymph Renin Kept
-        Lymph AngiotensinII Ticket(17, "FL")
-        Lymph Aldosterone Ticket(17, "FL")
-        Lymph NatriureticPeptide Ticket(17, "FL")
         Lymph ParathyroidHormone Ticket(19, "FL")
         Lymph Cortisol Ticket(20, "FL")
         Filtration Albumin Kept

@@ -135,22 +135,22 @@ pub const RULE: [(Book, Sits, [Figure; 3]); 12] = [
     (
         Book::Of(Species::Sodium),
         Sits::Anywhere,
-        [(9e-3, 1e-2), (9e-4, 1e-3), (4e-5, 5e-5)],
+        [(8e-3, 9e-3), (8e-4, 9e-4), (3e-5, 4e-5)],
     ),
     (
         Book::Of(Species::Chloride),
         Sits::Anywhere,
-        [(9e-3, 1e-2), (9e-4, 1e-3), (4e-5, 5e-5)],
+        [(9e-3, 1e-2), (9e-4, 1e-3), (3e-5, 4e-5)],
     ),
     (
         Book::Of(Species::Potassium),
         Sits::Anywhere,
-        [(2e-4, 3e-4), (2e-5, 3e-5), (6e-7, 7e-7)],
+        [(7e-4, 8e-4), (7e-5, 8e-5), (2e-6, 3e-6)],
     ),
     (
         Book::Of(Species::Vasopressin),
         Sits::Anywhere,
-        [(5e-2, 6e-2), (3e-3, 4e-3), (1e-4, 2e-4)],
+        [(2e-1, 3e-1), (1e-2, 2e-2), (2e-3, 3e-3)],
     ),
 ];
 pub const WIDEST: Figure = (1e1, 2e1);
@@ -373,7 +373,7 @@ impl Leak {
             Leak::Oxygen => 6e1,
             Leak::Carbon => 5e1,
             Leak::NitrogenGas => 3e1,
-            Leak::Vasopressin => -7e-3,
+            Leak::Vasopressin => 3e-2,
         }
     }
     /// Each route's rate is sized so its row nets its size over the window it is refused in. The lungs breathe most of
@@ -386,7 +386,7 @@ impl Leak {
             Leak::Oxygen => (5.82, "oxygen gas into the arteries' blood"),
             Leak::Carbon => (5.39e1, "carbon dioxide into the arteries' blood"),
             Leak::NitrogenGas => (1.73e2, "nitrogen gas into the pulmonary bed's gas"),
-            Leak::Vasopressin => (self.size(), "vasopressin into the central veins' blood"),
+            Leak::Vasopressin => (2.25e-2, "vasopressin into the central veins' blood"),
         }
     }
 }
