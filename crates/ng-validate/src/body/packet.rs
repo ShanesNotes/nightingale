@@ -676,25 +676,63 @@ pub fn body_packet_with_hormones_held_and_arterial_load(
     arterial_pressure_scale: Measure<Dimensionless>,
 ) -> Result<ParameterPacket<SyntheticFixture>, AdmissionError> {
     let arterial_pressure_scale = f64::from_bits(Compensated::of(&arterial_pressure_scale).bits()[0]);
-    packet_of(
+    build_packet(
         body,
         Measure::new(-1.0)?,
         [CENTRAL_GAIN, PERIPHERAL_GAIN],
         BODY_RHYTHM.rate,
         EVAPORATION_AMPLITUDE,
         true,
-        (true, arterial_pressure_scale),
+        (true, false, arterial_pressure_scale),
+    )
+}
+
+/// Same as `body_packet_with_hormones_held_and_arterial_load`, with `rn.reclaim-pressure-gain` also zeroed as a
+/// matched pressure-response-disabled control.
+pub fn body_packet_with_hormones_and_pressure_held(
+    body: &CompiledBody,
+    arterial_pressure_scale: Measure<Dimensionless>,
+) -> Result<ParameterPacket<SyntheticFixture>, AdmissionError> {
+    let arterial_pressure_scale = f64::from_bits(Compensated::of(&arterial_pressure_scale).bits()[0]);
+    build_packet(
+        body,
+        Measure::new(-1.0)?,
+        [CENTRAL_GAIN, PERIPHERAL_GAIN],
+        BODY_RHYTHM.rate,
+        EVAPORATION_AMPLITUDE,
+        true,
+        (true, true, arterial_pressure_scale),
     )
 }
 
 fn packet_of(
     body: &CompiledBody,
     exponent: Measure<Dimensionless>,
-    [central, peripheral]: [f64; 2],
+    gains: [f64; 2],
     breath_rate: f64,
     evaporation_amplitude: f64,
     breath_starts: bool,
     (hormones_held, arterial_pressure_scale): (bool, f64),
+) -> Result<ParameterPacket<SyntheticFixture>, AdmissionError> {
+    build_packet(
+        body,
+        exponent,
+        gains,
+        breath_rate,
+        evaporation_amplitude,
+        breath_starts,
+        (hormones_held, false, arterial_pressure_scale),
+    )
+}
+
+fn build_packet(
+    body: &CompiledBody,
+    exponent: Measure<Dimensionless>,
+    [central, peripheral]: [f64; 2],
+    breath_rate: f64,
+    evaporation_amplitude: f64,
+    breath_starts: bool,
+    (hormones_held, pressure_held, arterial_pressure_scale): (bool, bool, f64),
 ) -> Result<ParameterPacket<SyntheticFixture>, AdmissionError> {
     assert!(
         validate_volume_hormone_bounds(
@@ -800,7 +838,13 @@ fn packet_of(
     };
     packet.start_mode(breath, "rest", NOTE)?;
 
-    table(&mut packet, exponent, breath_rate, breath_starts, hormones_held)?;
+    table(
+        &mut packet,
+        exponent,
+        breath_rate,
+        breath_starts,
+        (hormones_held, pressure_held),
+    )?;
     set::<Dimensionless>(&mut packet, "ns.central-gain", Binding::Body, central)?;
     set::<Dimensionless>(&mut packet, "ns.peripheral-gain", Binding::Body, peripheral)?;
     oxygen_per_lactate(&mut packet, body)?;
@@ -834,7 +878,7 @@ fn table(
     exponent: Measure<Dimensionless>,
     breath_rate: f64,
     breath_starts: bool,
-    hormones_held: bool,
+    (hormones_held, pressure_held): (bool, bool),
 ) -> Result<(), AdmissionError> {
     let blood = Binding::Network(Network::Vascular);
     let (urinary, lymph) = (
@@ -1124,7 +1168,12 @@ fn table(
     }
     let (e_tub, e_duct) = (edge(tubule, peritubular), edge(duct, peritubular));
     set::<Rate<Sodium>>(packet, "rn.sodium-capacity", e_duct, DUCT_SODIUM_CAPACITY)?;
-    set::<Dimensionless>(packet, "rn.reclaim-pressure-gain", body, RECLAIM_PRESSURE_GAIN)?;
+    set::<Dimensionless>(
+        packet,
+        "rn.reclaim-pressure-gain",
+        body,
+        if pressure_held { 0.0 } else { RECLAIM_PRESSURE_GAIN },
+    )?;
     set::<Dimensionless>(
         packet,
         "rn.reclaim-angiotensin-gain",
