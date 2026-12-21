@@ -356,13 +356,13 @@ fn pressure_natriuresis_raises_sodium_excretion_with_hormones_held() {
     let columns = every_column(body);
     let arteries = site::<VesselSegment>("systemic arteries");
     let peritubular = site::<CapillaryBed>("peritubular bed");
+    let tubule = site::<VesselSegment>("renal tubule");
     let duct = site::<VesselSegment>("collecting duct");
     let bladder = site::<VesselSegment>("bladder");
     let art_p_row =
         body.rows()[slot_idx_at_site(body, Cardiovascular::CARD, "blood pressure", arteries)].id();
     let pt_p_row = body.rows()[slot_idx(body, Renal::CARD, "peritubular pressure")].id();
     let p_mem_row = body.rows()[slot_idx(body, Renal::CARD, "peritubular pressure memory")].id();
-    let duct_h2o_row = body.rows()[amount_idx(body, "collecting duct", Space::Lumen, Species::Water)].id();
     let v2_row = body
         .rows()
         .iter()
@@ -386,6 +386,8 @@ fn pressure_natriuresis_raises_sodium_excretion_with_hormones_held() {
         |s: SiteId, of: Species, sp: Space| s == duct && of == Species::Sodium && sp == Space::Lumen;
     let bladder_in =
         |s: SiteId, of: Species, sp: Space| s == bladder && of == Species::Sodium && sp == Space::Lumen;
+    let tubule_out_h2o =
+        |s: SiteId, of: Species, sp: Space| s == tubule && of == Species::Water && sp == Space::Lumen;
     let duct_out_h2o =
         |s: SiteId, of: Species, sp: Space| s == duct && of == Species::Water && sp == Space::Lumen;
     let bladder_in_h2o =
@@ -426,7 +428,7 @@ fn pressure_natriuresis_raises_sodium_excretion_with_hormones_held() {
         let mut art_sum = 0.0_f64;
         let mut pt_sum = 0.0_f64;
         let mut weight_ns = 0_u64;
-        let mut warm_mark: Option<(f64, f64, f64, f64, f64, f64)> = None;
+        let mut warm_mark: Option<(f64, f64, f64, f64, f64, f64, f64)> = None;
 
         while session.record().accepted().time().nanoseconds() < end_ns {
             session = accepted(session);
@@ -446,8 +448,9 @@ fn pressure_natriuresis_raises_sodium_excretion_with_hormones_held() {
                 let b = exchange_at_ns_in(body, &head, &columns, warm_ns, is_tubular, bladder_in);
                 let dh = -exchange_at_ns_in(body, &head, &columns, warm_ns, is_reclaim_h2o, duct_out_h2o);
                 let bh = exchange_at_ns_in(body, &head, &columns, warm_ns, is_tubular, bladder_in_h2o);
-                let wh = lead(view.value(duct_h2o_row));
-                warm_mark = Some((u, d, b, dh, bh, wh));
+                let in_h = -exchange_at_ns_in(body, &head, &columns, warm_ns, is_tubular, tubule_out_h2o);
+                let net_h = exchange_at_ns_in(body, &head, &columns, warm_ns, is_tubular, duct_out_h2o);
+                warm_mark = Some((u, d, b, dh, bh, in_h, net_h));
             }
             let lo = prev_ns.max(warm_ns);
             let hi = now_ns.min(end_ns);
@@ -471,13 +474,14 @@ fn pressure_natriuresis_raises_sodium_excretion_with_hormones_held() {
             "E_V2 must stay within a tight band across every accepted step: scale={scale}, pressure_held={pressure_held}, min={v2_min:.6}, max={v2_max:.6}"
         );
         let head = session.conservation().head().expect("head");
-        let (u0, d0, b0, dh0, bh0, wh0) = warm_mark.expect("warm mark");
-        let wh1 = lead(session.record().accepted().value(duct_h2o_row));
+        let (u0, d0, b0, dh0, bh0, in0, net0) = warm_mark.expect("warm mark");
         let u1 = -exchange_at_ns(body, &head, &columns, end_ns, is_urine, Species::Sodium);
         let d1 = -exchange_at_ns_in(body, &head, &columns, end_ns, is_reclaim, duct_out);
         let b1 = exchange_at_ns_in(body, &head, &columns, end_ns, is_tubular, bladder_in);
         let dh1 = -exchange_at_ns_in(body, &head, &columns, end_ns, is_reclaim_h2o, duct_out_h2o);
         let bh1 = exchange_at_ns_in(body, &head, &columns, end_ns, is_tubular, bladder_in_h2o);
+        let in1 = -exchange_at_ns_in(body, &head, &columns, end_ns, is_tubular, tubule_out_h2o);
+        let net1 = exchange_at_ns_in(body, &head, &columns, end_ns, is_tubular, duct_out_h2o);
         let p_art = art_sum / weight_ns as f64;
         let p_pt = pt_sum / weight_ns as f64;
         let p_mem = lead(session.record().accepted().value(p_mem_row));
@@ -486,7 +490,14 @@ fn pressure_natriuresis_raises_sodium_excretion_with_hormones_held() {
         let duct_to_bladder_na = b1 - b0;
         let duct_reclaimed_h2o = dh1 - dh0;
         let duct_to_bladder_h2o = bh1 - bh0;
-        let duct_delivered_h2o = duct_reclaimed_h2o + duct_to_bladder_h2o + (wh1 - wh0);
+        let duct_delivered_h2o = in1 - in0;
+        assert!(
+            ((net1 - net0) + duct_to_bladder_h2o - duct_delivered_h2o).abs() < 1e-9,
+            "tubule->duct delivery must match net duct tubular inflow + duct->bladder outflow: net={:.9}, bladder={:.9}, delivered={:.9}",
+            net1 - net0,
+            duct_to_bladder_h2o,
+            duct_delivered_h2o
+        );
         assert!(
             duct_reclaimed_na > 0.0
                 && duct_to_bladder_na > 0.0
