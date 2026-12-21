@@ -2,12 +2,12 @@ use core::num::{NonZeroU32, NonZeroU64};
 use ng_contract::*;
 
 use super::anatomy::at;
-use super::schema::{BEDS, FAT_ENERGY, GLUCOSE_ENERGY};
+use super::schema::{BEDS, FAT_ENERGY, GLUCOSE_ENERGY, WATER_PER_VOLUME};
 use crate::{CertificatePolicy, DriftTable, EdgeWindows, SlidingWindows};
 
 const SECOND: u64 = 1_000_000_000;
 const POINTS: u32 = 100;
-const FLOW_SIZE: f64 = 20.0;
+const FLOW_SIZE: f64 = 20.0 * WATER_PER_VOLUME;
 const POWER_SIZE: f64 = 1e6;
 const NOTE: &str = "body fixture: synthetic";
 const METHOD: &str = "a synthetic monitor";
@@ -129,8 +129,19 @@ const BED_HEAT_SPEED: f64 = 0.05;
 const FEED_SPEED: f64 = 0.1;
 const GLUCOSE_SET: f64 = 3_000.0;
 const FAT_SET: f64 = 600.0;
-const CELL_WATER: f64 = 1_000.0;
-const WATER_SPEED: f64 = 10.0;
+const CELL_SODIUM: f64 = 24.0;
+const CELL_POTASSIUM: f64 = 81.0;
+const CELL_ANION: f64 = 105.0;
+const CELL_WATER_CONDUCTANCE: f64 = 1.0 * WATER_PER_VOLUME;
+const PUMP_VMAX: f64 = 1.0;
+const PUMP_KM_K: f64 = 2.0;
+const PUMP_KM_NA: f64 = 10.0;
+const PUMP_NA_PER_K: f64 = 1.5;
+const PUMP_ENERGY_PER_K: f64 = 100.0;
+const PUMP_LEAK_K: f64 = 0.011;
+const PUMP_LEAK_NA_PER_K: f64 = 0.1;
+const PUMP_SODIUM_PER_POTASSIUM: f64 = 1.0;
+const PUMP_CHARGE_RESTORE: f64 = 10.0;
 const GLUCOSE_PER_OXYGEN_SHORT: f64 = 1.0 / 6.0;
 const LACTATE_BURN_SPEED: f64 = 0.02;
 const LACTATE_HALF_PRESSURE: f64 = 2.0;
@@ -250,12 +261,12 @@ fn start_guess(row: RowKind) -> f64 {
             site,
             species: Species::Water,
             space: Space::Gas,
-        } if site.key() == "pulmonary bed" => 0.183,
+        } if site.key() == "pulmonary bed" => 0.183 * WATER_PER_VOLUME,
         RowKind::Amount {
             species: Species::Water,
             space: Space::Gas,
             ..
-        } => 0.006,
+        } => 0.006 * WATER_PER_VOLUME,
         RowKind::Amount {
             site,
             species,
@@ -300,7 +311,10 @@ fn start_guess(row: RowKind) -> f64 {
             let water = guess.unwrap_or(1_000.0);
             let holds = if guess.is_some() { water } else { 1.0 };
             match (species, space) {
-                (Species::Water, _) => water,
+                (Species::Water, _) => water * WATER_PER_VOLUME,
+                (Species::Sodium, Space::Cells) => CELL_SODIUM * water,
+                (Species::Potassium, Space::Cells) => CELL_POTASSIUM * water,
+                (Species::CellAnion, Space::Cells) => CELL_ANION * water,
                 (Species::Sodium, _) => 100.0 * holds,
                 (Species::Potassium, _) => 5.0 * holds,
                 (Species::Chloride, _) => 105.0 * holds,
@@ -390,6 +404,7 @@ fn start_guess(row: RowKind) -> f64 {
                 "pump_force" => BODY_RHYTHM.rest_force(),
                 "work_of_breathing" => BODY_RHYTHM.work(),
                 "evaporation" => EVAPORATION_AT_REST,
+                "paid pump work" => 50.0,
                 "core_temperature" => CORE_REFERENCE,
                 "tissue_temperature" if bed == "skin heat site" => SKIN_REFERENCE,
                 "tissue_temperature" => CORE_REFERENCE,
@@ -399,6 +414,8 @@ fn start_guess(row: RowKind) -> f64 {
                 | "shiver_drive"
                 | "sweat rate" => 0.0,
                 "skin arteriole exponent" => 0.0,
+                "circulation" | "sinusoids" | "starling" | "lymph" | "filtration" | "tubular flow"
+                | "urine" => WATER_PER_VOLUME,
                 _ => 1.0,
             }
         }
@@ -413,7 +430,6 @@ fn burn_rest(site: &str, species: Species, space: Space) -> Option<f64> {
     Some(match (species, space) {
         (Species::Glucose, Space::Cells) => GLUCOSE_SET - glucose / FEED_SPEED,
         (Species::FattyAcids, Space::Cells) => FAT_SET - fat / FEED_SPEED,
-        (Species::Water, Space::Cells) => CELL_WATER + (6.0 * glucose + 16.0 * fat) / WATER_SPEED,
         (Species::Energy, Space::Thermal) => basal(site, used) * ENERGY_PER_OXYGEN / BED_HEAT_SPEED,
         (Species::Lactate, Space::Cells) => CELL_LACTATE_AT_REST,
         _ => return None,
@@ -747,6 +763,21 @@ fn build_packet(
         .is_ok(),
         "volume-hormone packet constants violate safe gain or clock bounds"
     );
+    const {
+        assert!(
+            CELL_WATER_CONDUCTANCE > 0.0
+                && PUMP_VMAX > 0.0
+                && PUMP_KM_K > 0.0
+                && PUMP_KM_NA > 0.0
+                && PUMP_NA_PER_K > 0.0
+                && PUMP_ENERGY_PER_K > 0.0
+                && PUMP_LEAK_K >= 0.0
+                && PUMP_LEAK_NA_PER_K >= 0.0
+                && PUMP_SODIUM_PER_POTASSIUM > 0.0
+                && PUMP_CHARGE_RESTORE > 0.0,
+            "cell-water and pump packet constants must be valid"
+        );
+    }
     let rate = AnchorId::new("heart rate");
     let phase = LawName {
         owner: Cardiovascular::CARD,
@@ -787,14 +818,14 @@ fn build_packet(
     packet.calibrated(
         ParameterKey::new("cv.resistance"),
         edge(arteries, glomerular),
-        Measure::<Resistance>::new(0.36)?,
+        Measure::<Resistance>::new(0.36 / WATER_PER_VOLUME)?,
         pressure,
     )?;
     let filtered = AnchorId::new("filtration");
     packet.anchor(mean_anchor(
         filtered,
         filtration_flow()?,
-        Measure::<Rate<Water>>::new(2.0)?,
+        Measure::<Rate<Water>>::new(2.0 * WATER_PER_VOLUME)?,
     ))?;
     packet.calibrated(
         ParameterKey::new("rn.sodium-capacity"),
@@ -855,19 +886,28 @@ fn build_packet(
     sweat(&mut packet)?;
     gut(&mut packet)?;
     liver(&mut packet)?;
+    cell_water_and_pump(&mut packet)?;
     zero_stand_ins(&mut packet, body)?;
     packet.start_rest(body, start_guess, NOTE)?;
     for row in body.rows() {
         let kind = row.kind();
-        if let RowKind::Memory(slot) | RowKind::Algebraic(slot) = kind {
-            match slot.law.local {
+        match kind {
+            RowKind::Amount {
+                species: Species::Water,
+                ..
+            } => packet.row_scale(kind, Measure::<Water>::new(WATER_PER_VOLUME)?)?,
+            RowKind::Memory(slot) | RowKind::Algebraic(slot) => match slot.law.local {
                 "valves" | "circulation" | "sinusoids" => {
                     packet.row_scale(kind, Measure::<Rate<Water>>::new(FLOW_SIZE)?)?
+                }
+                "starling" | "lymph" | "filtration" | "tubular flow" | "urine" | "sweat rate" => {
+                    packet.row_scale(kind, Measure::<Rate<Water>>::new(WATER_PER_VOLUME)?)?
                 }
                 "wall power" => packet.row_scale(kind, Measure::<Rate<Energy>>::new(POWER_SIZE)?)?,
                 "contractile store" => packet.row_scale(kind, Measure::<Energy>::new(CONTRACTILE_SIZE)?)?,
                 _ => {}
-            }
+            },
+            _ => {}
         }
     }
     Ok(packet)
@@ -985,7 +1025,7 @@ fn table(
     set::<Dimensionless>(packet, "rn.potassium-secretion-flow-least", body, 0.1)?;
     set::<Dimensionless>(packet, "rn.potassium-secretion-flow-width", body, 0.1)?;
     set::<Water>(packet, "bd.bladder-rest", body, 0.0)?;
-    set::<Rate<Water>>(packet, "bd.bladder-width", body, 1e-3)?;
+    set::<Rate<Water>>(packet, "bd.bladder-width", body, 1e-3 * WATER_PER_VOLUME)?;
 
     set::<Dimensionless>(packet, "cv.inotropy", blood, 1.0)?;
     set::<Elastance>(packet, "cv.active-elastance", blood, 0.0)?;
@@ -1044,17 +1084,22 @@ fn table(
     ] {
         let at = Binding::Site(site::<CapillaryBed>(key)?);
         wall(packet, at, values)?;
-        set::<Conductance<Water>>(packet, "fl.filtration", at, filtration)?;
+        set::<Conductance<Water>>(packet, "fl.filtration", at, filtration * WATER_PER_VOLUME)?;
         set::<Elastance>(packet, "fl.interstitial-elastance", at, stiffness)?;
         set::<Volume>(packet, "fl.interstitial-volume", at, rest)?;
     }
 
-    set::<Resistance>(packet, "cv.resistance", blood, 0.01)?;
+    set::<Resistance>(packet, "cv.resistance", blood, 0.01 / WATER_PER_VOLUME)?;
     set::<Dimensionless>(packet, "cv.tone-gain", blood, 0.0)?;
     set::<Dimensionless>(packet, "cv.feedback-share", blood, 0.0)?;
-    set::<Inertance>(packet, "cv.inertance", blood, 5e-4)?;
-    set::<Orifice>(packet, "cv.orifice", blood, 5e-5)?;
-    set::<Resistance>(packet, "cv.valve-reading", blood, 0.01)?;
+    set::<Inertance>(packet, "cv.inertance", blood, 5e-4 / WATER_PER_VOLUME)?;
+    set::<Orifice>(
+        packet,
+        "cv.orifice",
+        blood,
+        5e-5 / (WATER_PER_VOLUME * WATER_PER_VOLUME),
+    )?;
+    set::<Resistance>(packet, "cv.valve-reading", blood, 0.01 / WATER_PER_VOLUME)?;
     set::<Pressure>(packet, "cv.opening-head", blood, 0.01)?;
     let veins = site::<VesselSegment>("central veins")?;
     let bed = |key| site::<CapillaryBed>(key);
@@ -1073,7 +1118,12 @@ fn table(
     );
     let arteries = site::<VesselSegment>("systemic arteries")?;
     let glomerular = bed("glomerular bed")?;
-    set::<Orifice>(packet, "cv.orifice", edge(leg_veins, veins), 1e-3)?;
+    set::<Orifice>(
+        packet,
+        "cv.orifice",
+        edge(leg_veins, veins),
+        1e-3 / (WATER_PER_VOLUME * WATER_PER_VOLUME),
+    )?;
     for (from, to, resistance) in [
         (artery, lung, 0.06),
         (lung, pulmonary_vein, 0.03),
@@ -1083,12 +1133,17 @@ fn table(
         (glomerular, peritubular, 2.0),
         (peritubular, veins, 0.2),
     ] {
-        set::<Resistance>(packet, "cv.resistance", edge(from, to), resistance)?;
+        set::<Resistance>(
+            packet,
+            "cv.resistance",
+            edge(from, to),
+            resistance / WATER_PER_VOLUME,
+        )?;
     }
     set::<Dimensionless>(packet, "cv.tone-gain", edge(arteries, glomerular), 60.0)?;
     for (to, resistance) in [(gut, 1.09), (muscle, 1.4)] {
         let at = edge(arteries, to);
-        set::<Resistance>(packet, "cv.resistance", at, resistance)?;
+        set::<Resistance>(packet, "cv.resistance", at, resistance / WATER_PER_VOLUME)?;
         set::<Dimensionless>(packet, "cv.tone-gain", at, 6.0)?;
     }
     for (key, toned) in [
@@ -1099,8 +1154,18 @@ fn table(
         ("bone bed", true),
     ] {
         let new = bed(key)?;
-        set::<Resistance>(packet, "cv.resistance", edge(arteries, new), 1.4 / NEW_BED)?;
-        set::<Resistance>(packet, "cv.resistance", edge(new, veins), 0.5 / NEW_BED)?;
+        set::<Resistance>(
+            packet,
+            "cv.resistance",
+            edge(arteries, new),
+            1.4 / (NEW_BED * WATER_PER_VOLUME),
+        )?;
+        set::<Resistance>(
+            packet,
+            "cv.resistance",
+            edge(new, veins),
+            0.5 / (NEW_BED * WATER_PER_VOLUME),
+        )?;
         if toned {
             set::<Dimensionless>(packet, "cv.tone-gain", edge(arteries, new), 6.0)?;
         }
@@ -1110,23 +1175,38 @@ fn table(
         (liver, veins, 0.05),
         (arteries, liver, 1.4 / NEW_BED),
     ] {
-        set::<Resistance>(packet, "hp.sinusoid-resistance", edge(from, to), resistance)?;
+        set::<Resistance>(
+            packet,
+            "hp.sinusoid-resistance",
+            edge(from, to),
+            resistance / WATER_PER_VOLUME,
+        )?;
     }
     set::<Dimensionless>(packet, "cv.feedback-share", edge(arteries, glomerular), 1.0)?;
 
-    set::<Rate<Water>>(packet, "fl.ion-exchange", beds, 10.0)?;
-    set::<Rate<Water>>(packet, "fl.albumin-leak", beds, 1e-3)?;
+    set::<Rate<Water>>(packet, "fl.ion-exchange", beds, 10.0 * WATER_PER_VOLUME)?;
+    set::<Rate<Water>>(packet, "fl.albumin-leak", beds, 1e-3 * WATER_PER_VOLUME)?;
     set::<Dimensionless>(packet, "fl.albumin-reflection", beds, 0.9)?;
     set::<Dimensionless>(packet, "fl.albumin-reflection", Binding::Site(peritubular), 0.5)?;
-    set::<Conductance<Water>>(packet, "fl.lymph-conductance", lymph, 0.04)?;
-    set::<Conductance<Water>>(packet, "fl.lymph-conductance", edge(glomerular, veins), 0.002)?;
-    set::<Conductance<Water>>(packet, "fl.lymph-conductance", edge(peritubular, veins), 0.005)?;
+    set::<Conductance<Water>>(packet, "fl.lymph-conductance", lymph, 0.04 * WATER_PER_VOLUME)?;
+    set::<Conductance<Water>>(
+        packet,
+        "fl.lymph-conductance",
+        edge(glomerular, veins),
+        0.002 * WATER_PER_VOLUME,
+    )?;
+    set::<Conductance<Water>>(
+        packet,
+        "fl.lymph-conductance",
+        edge(peritubular, veins),
+        0.005 * WATER_PER_VOLUME,
+    )?;
     for key in ["brain bed", "coronary bed", "fat bed", "skin bed", "bone bed"] {
         set::<Conductance<Water>>(
             packet,
             "fl.lymph-conductance",
             edge(bed(key)?, veins),
-            0.04 * NEW_BED,
+            0.04 * NEW_BED * WATER_PER_VOLUME,
         )?;
     }
     // An enclosed bed's threshold is the opening less its enclosure's design pressure, so the body admits where it did.
@@ -1155,8 +1235,8 @@ fn table(
         set::<Elastance>(packet, "rn.lumen-elastance", Binding::Site(at), stiffness)?;
         set::<Volume>(packet, "rn.lumen-volume", Binding::Site(at), rest)?;
     }
-    set::<Conductance<Water>>(packet, "rn.filtration", urinary, 0.1186)?;
-    set::<Resistance>(packet, "rn.tubule-resistance", urinary, 5.0)?;
+    set::<Conductance<Water>>(packet, "rn.filtration", urinary, 0.1186 * WATER_PER_VOLUME)?;
+    set::<Resistance>(packet, "rn.tubule-resistance", urinary, 5.0 / WATER_PER_VOLUME)?;
     for (from, water_least, water_most, half) in
         [(tubule, 0.8, 0.8, 200.0), (duct, 0.5, 0.99, DUCT_SODIUM_HALF)]
     {
@@ -1206,7 +1286,12 @@ fn table(
     )?;
     set::<Rate<Potassium>>(packet, "rn.potassium-secretion", e_tub, 0.0)?;
     set::<Rate<Potassium>>(packet, "rn.potassium-secretion", e_duct, 0.02)?;
-    set::<Rate<Water>>(packet, "rn.potassium-secretion-flow", body, 0.4)?;
+    set::<Rate<Water>>(
+        packet,
+        "rn.potassium-secretion-flow",
+        body,
+        0.4 * WATER_PER_VOLUME,
+    )?;
 
     for (release, reuptake, out, back) in [
         ("ns.release-ne", "ns.reuptake-ne", 0.005, 0.25),
@@ -1407,7 +1492,7 @@ fn tissue_heat(packet: &mut ParameterPacket<SyntheticFixture>, amplitude: f64) -
 fn twins(packet: &mut ParameterPacket<SyntheticFixture>) -> Result<(), AdmissionError> {
     let body = Binding::Body;
     for key in ["mt.latent-heat", "rs.latent-heat"] {
-        set::<Quotient<Rate<Energy>, Rate<Water>>>(packet, key, body, 2.2e7)?;
+        set::<Quotient<Rate<Energy>, Rate<Water>>>(packet, key, body, 2.2e7 / WATER_PER_VOLUME)?;
     }
     for key in ["mt.vapour-reference", "rs.vapour-reference"] {
         set::<Pressure>(packet, key, body, 7.50062)?;
@@ -1492,14 +1577,39 @@ fn skin_bed(packet: &mut ParameterPacket<SyntheticFixture>) -> Result<(), Admiss
 /// across the body's edge and the body's charge holds to its closure.
 fn sweat(packet: &mut ParameterPacket<SyntheticFixture>) -> Result<(), AdmissionError> {
     let body = Binding::Body;
-    set::<Rate<Water>>(packet, "mt.sweat-gland-maximal-rate", body, 0.1)?;
+    set::<Rate<Water>>(
+        packet,
+        "mt.sweat-gland-maximal-rate",
+        body,
+        0.1 * WATER_PER_VOLUME,
+    )?;
     set::<Deviation<Temperature>>(packet, "mt.sweat-width", body, 4.0)?;
     set::<Dimensionless>(packet, "mt.ln-two", body, core::f64::consts::LN_2)?;
     set::<Rate<Energy>>(packet, "mt.evaporation-width", body, 1e3)?;
-    set::<Quotient<Sodium, Water>>(packet, "mt.sweat-sodium-floor", body, SWEAT_FLOOR)?;
-    set::<Quotient<Sodium, Water>>(packet, "mt.sweat-sodium-slope", body, SWEAT_SLOPE)?;
-    set::<Quotient<Chloride, Water>>(packet, "mt.sweat-chloride-floor", body, SWEAT_FLOOR)?;
-    set::<Quotient<Chloride, Water>>(packet, "mt.sweat-chloride-slope", body, SWEAT_SLOPE)
+    set::<Quotient<Sodium, Water>>(
+        packet,
+        "mt.sweat-sodium-floor",
+        body,
+        SWEAT_FLOOR / WATER_PER_VOLUME,
+    )?;
+    set::<Quotient<Sodium, Water>>(
+        packet,
+        "mt.sweat-sodium-slope",
+        body,
+        SWEAT_SLOPE / WATER_PER_VOLUME,
+    )?;
+    set::<Quotient<Chloride, Water>>(
+        packet,
+        "mt.sweat-chloride-floor",
+        body,
+        SWEAT_FLOOR / WATER_PER_VOLUME,
+    )?;
+    set::<Quotient<Chloride, Water>>(
+        packet,
+        "mt.sweat-chloride-slope",
+        body,
+        SWEAT_SLOPE / WATER_PER_VOLUME,
+    )
 }
 
 /// The gut's values, each synthetic with no cited source.
@@ -1528,19 +1638,29 @@ fn gut(packet: &mut ParameterPacket<SyntheticFixture>) -> Result<(), AdmissionEr
     ] {
         set::<Dimensionless>(packet, key, body, 0.05)?;
     }
-    set::<Quotient<Rate<Water>, Concentration<Osmoles>>>(packet, "gi.filtration", body, 1e-2)?;
-    set::<Water>(packet, "gi.reference-water", body, 100.0)?;
+    set::<Quotient<Rate<Water>, Concentration<Osmoles>>>(
+        packet,
+        "gi.filtration",
+        body,
+        1e-2 * WATER_PER_VOLUME,
+    )?;
+    set::<Water>(packet, "gi.reference-water", body, 100.0 * WATER_PER_VOLUME)?;
     set::<Rate<Sodium>>(packet, "gi.sodium-carrier-most", body, 2.0)?;
-    set::<Quotient<Sodium, Water>>(packet, "gi.sodium-carrier-half", body, 50.0)?;
+    set::<Quotient<Sodium, Water>>(packet, "gi.sodium-carrier-half", body, 50.0 / WATER_PER_VOLUME)?;
     set::<Quotient<Sodium, Glucose>>(packet, "gi.sodium-per-glucose", body, 2.0)?;
-    set::<Rate<Water>>(packet, "gi.chloride-clearance", body, 0.02)?;
-    set::<Quotient<Chloride, Water>>(packet, "gi.chloride-half", body, 0.01)?;
-    set::<Rate<Water>>(packet, "gi.drag-width", body, 1e-4)?;
+    set::<Rate<Water>>(packet, "gi.chloride-clearance", body, 0.02 * WATER_PER_VOLUME)?;
+    set::<Quotient<Chloride, Water>>(packet, "gi.chloride-half", body, 0.01 / WATER_PER_VOLUME)?;
+    set::<Rate<Water>>(packet, "gi.drag-width", body, 1e-4 * WATER_PER_VOLUME)?;
     set::<Rate<Glucose>>(packet, "gi.glucose-carrier-most", body, 1.0)?;
-    set::<Quotient<Glucose, Water>>(packet, "gi.glucose-carrier-half", body, 1.0)?;
-    set::<Quotient<Sodium, Water>>(packet, "gi.glucose-carrier-sodium-half", body, 0.01)?;
+    set::<Quotient<Glucose, Water>>(packet, "gi.glucose-carrier-half", body, 1.0 / WATER_PER_VOLUME)?;
+    set::<Quotient<Sodium, Water>>(
+        packet,
+        "gi.glucose-carrier-sodium-half",
+        body,
+        0.01 / WATER_PER_VOLUME,
+    )?;
     set::<Rate<AminoAcids>>(packet, "gi.amino-acid-carrier-most", body, 1.0)?;
-    set::<Quotient<AminoAcids, Water>>(packet, "gi.amino-acid-carrier-half", body, 1.0)?;
+    set::<Quotient<AminoAcids, Water>>(packet, "gi.amino-acid-carrier-half", body, 1.0 / WATER_PER_VOLUME)?;
     set::<Rate<Dimensionless>>(packet, "gi.chyle-rate", body, 1e-3)?;
     set::<Rate<Dimensionless>>(packet, "gi.deferred-absorption", body, 1e-3)?;
     set::<Quotient<Lag, Volume>>(packet, "gi.emptying-a", body, 10.0)?;
@@ -1568,7 +1688,7 @@ fn liver(packet: &mut ParameterPacket<SyntheticFixture>) -> Result<(), Admission
         ("hp.glycogen-made-clearance", 0.02),
         ("hp.amino-acid-clearance", 0.05),
     ] {
-        set::<Rate<Water>>(packet, key, body, value)?;
+        set::<Rate<Water>>(packet, key, body, value * WATER_PER_VOLUME)?;
     }
     for (key, value) in [
         ("hp.insulin-effect-held", 0.5),
@@ -1581,25 +1701,54 @@ fn liver(packet: &mut ParameterPacket<SyntheticFixture>) -> Result<(), Admission
     ] {
         set::<Dimensionless>(packet, key, body, value)?;
     }
-    set::<Quotient<Oxygen, Water>>(packet, "hp.oxygen-half", body, LIVER_OXYGEN_HALF)?;
+    set::<Quotient<Oxygen, Water>>(
+        packet,
+        "hp.oxygen-half",
+        body,
+        LIVER_OXYGEN_HALF / WATER_PER_VOLUME,
+    )?;
     set::<Glycogen>(packet, "hp.glycogen-most", body, 1_000.0)?;
     set::<Rate<Glycogen>>(packet, "hp.glycogen-breakdown-most", body, 0.04)?;
     set::<Glycogen>(packet, "hp.glycogen-breakdown-half", body, 100.0)?;
     type Made<X> = Quotient<Rate<Glucose>, Quotient<X, Water>>;
-    set::<Made<Lactate>>(packet, "hp.glucose-from-lactate", body, 0.01)?;
-    set::<Made<Glycerol>>(packet, "hp.glucose-from-glycerol", body, 0.015)?;
+    set::<Made<Lactate>>(packet, "hp.glucose-from-lactate", body, 0.01 * WATER_PER_VOLUME)?;
+    set::<Made<Glycerol>>(packet, "hp.glucose-from-glycerol", body, 0.015 * WATER_PER_VOLUME)?;
 
     let liver = Binding::Site(site::<CapillaryBed>("liver bed")?);
-    set::<Rate<Water>>(packet, "fl.urea-crossing", liver, 7.0)?;
+    set::<Rate<Water>>(packet, "fl.urea-crossing", liver, 7.0 * WATER_PER_VOLUME)?;
     let peritubular = site::<CapillaryBed>("peritubular bed")?;
     for (from, most, limit) in [("renal tubule", 1.0, 1e-4), ("collecting duct", 0.6, 0.02)] {
         let at = edge(site::<VesselSegment>(from)?, peritubular);
         set::<Dimensionless>(packet, "rn.urea-passed-most", at, most)?;
-        set::<Rate<Water>>(packet, "rn.urea-flow-limit", at, limit)?;
+        set::<Rate<Water>>(packet, "rn.urea-flow-limit", at, limit * WATER_PER_VOLUME)?;
         set::<Dimensionless>(packet, "rn.urea-flow-power", at, 0.5)?;
         set::<Dimensionless>(packet, "rn.urea-width", at, 0.01)?;
     }
     Ok(())
+}
+
+fn cell_water_and_pump(packet: &mut ParameterPacket<SyntheticFixture>) -> Result<(), AdmissionError> {
+    let (body, beds) = (Binding::Body, Binding::Class(Class::CapillaryBed));
+    set::<Quotient<Rate<Water>, Concentration<Osmoles>>>(
+        packet,
+        "fl.cell-water-conductance",
+        beds,
+        CELL_WATER_CONDUCTANCE,
+    )?;
+    set::<Rate<Potassium>>(packet, "fl.pump-vmax", beds, PUMP_VMAX)?;
+    set::<Concentration<Potassium>>(packet, "fl.pump-km", beds, PUMP_KM_K)?;
+    set::<Concentration<Sodium>>(packet, "fl.pump-na-half", beds, PUMP_KM_NA)?;
+    set::<Dimensionless>(packet, "fl.pump-na-per-k", body, PUMP_NA_PER_K)?;
+    set::<Quotient<Energy, Potassium>>(packet, "fl.pump-energy-per-k", body, PUMP_ENERGY_PER_K)?;
+    set::<Quotient<Rate<Potassium>, Concentration<Potassium>>>(packet, "fl.leak-k", beds, PUMP_LEAK_K)?;
+    set::<Dimensionless>(packet, "fl.leak-na-per-k", beds, PUMP_LEAK_NA_PER_K)?;
+    set::<Quotient<Sodium, Potassium>>(packet, "fl.sodium-per-potassium", body, PUMP_SODIUM_PER_POTASSIUM)?;
+    set::<Quotient<Rate<Potassium>, Concentration<Charge>>>(
+        packet,
+        "fl.pump-charge-restore",
+        body,
+        PUMP_CHARGE_RESTORE,
+    )
 }
 
 /// The debt's oxygen to each lactate is the lactate burn's own counts, read from the compiled body.
@@ -1633,8 +1782,6 @@ fn burn(packet: &mut ParameterPacket<SyntheticFixture>) -> Result<(), AdmissionE
     set::<Rate<Dimensionless>>(packet, "mt.feed-speed", body, FEED_SPEED)?;
     set::<Glucose>(packet, "mt.cell-glucose-set", body, GLUCOSE_SET)?;
     set::<FattyAcids>(packet, "mt.cell-fatty-acid-set", body, FAT_SET)?;
-    set::<Water>(packet, "mt.cell-water-set", body, CELL_WATER)?;
-    set::<Rate<Dimensionless>>(packet, "mt.cell-water-speed", body, WATER_SPEED)?;
     set::<Quotient<Glucose, Oxygen>>(
         packet,
         "mt.glucose-per-oxygen-short",
@@ -1742,7 +1889,17 @@ struct BodyDrifts;
 impl BodyDrifts {
     fn of_species(species: Species) -> Option<(f64, f64, f64)> {
         let named = SPECIES_BOUNDS.iter().find(|(named, ..)| *named == species);
-        named.map(|&(_, drift, settled, settling)| (drift, settled, settling))
+        named.map(|&(_, drift, settled, settling)| {
+            if species == Species::Water {
+                (
+                    drift * WATER_PER_VOLUME,
+                    settled * WATER_PER_VOLUME,
+                    settling * WATER_PER_VOLUME,
+                )
+            } else {
+                (drift, settled, settling)
+            }
+        })
     }
     fn of_element(element: Element, at: &[SiteId]) -> Option<(f64, f64, f64)> {
         if element == Element::Hydrogen && at.iter().all(|site| PAYERS.contains(&site.key())) {
@@ -1829,7 +1986,7 @@ fn respiratory(
     set::<Quotient<Volume, NitrogenGas>>(packet, "rs.nitrogen-volume", body, 1.0)?;
     set::<Conductance<Volume>>(packet, "rs.airway-conductance", body, AIRWAY_CONDUCTANCE)?;
     set::<Rate<Volume>>(packet, "rs.airway-mixing", body, MIXING)?;
-    set::<Quotient<Volume, Water>>(packet, "rs.water-volume", body, 24_000.0)?;
+    set::<Quotient<Volume, Water>>(packet, "rs.water-volume", body, 24_000.0 / WATER_PER_VOLUME)?;
     set::<Rate<Volume>>(packet, "rs.alveolar-ventilation", body, alveolar_ventilation())?;
     set::<Rate<Dimensionless>>(packet, "rs.lining-speed", body, LINING_SPEED)?;
     for (key, value) in [

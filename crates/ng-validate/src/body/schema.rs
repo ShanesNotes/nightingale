@@ -18,6 +18,7 @@ macro_rules! processes {
 
 /// Each fuel's energy content, plainly synthetic. The four the liver's reactions add are set so that each of its
 /// reactions warms its bed.
+pub(super) const WATER_PER_VOLUME: f64 = 55_508.0;
 pub(super) const GLUCOSE_ENERGY: f64 = 100_000.0;
 pub(super) const FAT_ENERGY: f64 = 300_000.0;
 pub(super) const LACTATE_ENERGY: f64 = 45_000.0;
@@ -35,7 +36,7 @@ fn site<C: SiteClass>(key: &'static str) -> Result<SiteId, AdmissionError> {
 /// moves it in.
 pub fn body_schema() -> Result<Schema, AdmissionError> {
     let mut schema = Schema::new(body_anatomy()?)?;
-    schema.partial_volume(Measure::new(1.0)?)?;
+    schema.partial_volume(Measure::new(1.0 / WATER_PER_VOLUME)?)?;
     placements! {schema;
         [Sodium, Potassium, Glucose, Magnesium, Phosphate] in [
             Blood: Plasma, Blood: Lumen, CapillaryBed: Interstitium, CapillaryBed: Cells, Urinary: Lumen,
@@ -124,6 +125,7 @@ pub fn body_schema() -> Result<Schema, AdmissionError> {
     }
     schema.pay_work(Work::Stroke, site::<CapillaryBed>("coronary bed")?)?;
     schema.pay_work(Work::Walls, site::<CapillaryBed>("muscle bed")?)?;
+    schema.pay_pumps()?;
     boundaries(&mut schema)?;
     Ok(schema)
 }
@@ -167,19 +169,6 @@ pub(super) const FAT_FEED: [&str; 11] = [
     "skin bed fatty acid feed",
     "bone bed fatty acid feed",
 ];
-pub(super) const CELL_WATER_OUT: [&str; 11] = [
-    "pulmonary bed cell water out",
-    "gut bed cell water out",
-    "muscle bed cell water out",
-    "glomerular bed cell water out",
-    "peritubular bed cell water out",
-    "brain bed cell water out",
-    "coronary bed cell water out",
-    "liver bed cell water out",
-    "fat bed cell water out",
-    "skin bed cell water out",
-    "bone bed cell water out",
-];
 
 pub(super) const OXYGEN_LEAK: &str = "oxygen leak";
 pub(super) const CARBON_LEAK: &str = "carbon dioxide leak";
@@ -220,18 +209,11 @@ fn boundaries(schema: &mut Schema) -> Result<(), AdmissionError> {
     schema.boundary::<Phosphate>("gut phosphate", into, stomach, Space::Lumen)?;
     schema.boundary::<Magnesium>("gut magnesium", into, stomach, Space::Lumen)?;
     schema.boundary::<Iron>("gut iron", into, stomach, Space::Lumen)?;
-    let out = BoundaryDirection::OutOfBody;
     schema.drain("urine", site::<VesselSegment>("bladder")?, Space::Lumen)?;
-    for (((bed, glucose), fat), water) in BEDS
-        .into_iter()
-        .zip(GLUCOSE_FEED)
-        .zip(FAT_FEED)
-        .zip(CELL_WATER_OUT)
-    {
+    for ((bed, glucose), fat) in BEDS.into_iter().zip(GLUCOSE_FEED).zip(FAT_FEED) {
         let bed = site::<CapillaryBed>(bed)?;
         schema.boundary::<Glucose>(glucose, into, bed, Space::Cells)?;
         schema.boundary::<FattyAcids>(fat, into, bed, Space::Cells)?;
-        schema.boundary::<Water>(water, out, bed, Space::Cells)?;
     }
     let lung = site::<CapillaryBed>("pulmonary bed")?;
 

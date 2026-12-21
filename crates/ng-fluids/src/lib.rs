@@ -21,17 +21,26 @@ use interstitial_pressure::interstitial_pressure;
 const EXCHANGE_NS: u64 = 1_000_000_000;
 
 pub fn declare<'b>(scope: FluidsScope<'b>) -> Result<Fragment<'b, Fluids>, AdmissionError> {
-    declare_with(scope, false)
+    declare_with(scope, false, false)
 }
 
 /// The same laws, and the crossings of the solutes that the whole body's schema holds and the slice's does not.
 pub fn declare_in_the_whole_body<'b>(scope: FluidsScope<'b>) -> Result<Fragment<'b, Fluids>, AdmissionError> {
-    declare_with(scope, true)
+    declare_with(scope, true, false)
+}
+
+/// Whole-body fluid laws together with osmotic cell-water transfer, regularized sodium-potassium exchange, and
+/// bed-paid pump work.
+pub fn declare_in_the_whole_body_with_cells<'b>(
+    scope: FluidsScope<'b>,
+) -> Result<Fragment<'b, Fluids>, AdmissionError> {
+    declare_with(scope, true, true)
 }
 
 fn declare_with<'b>(
     scope: FluidsScope<'b>,
     whole_body: bool,
+    with_cells: bool,
 ) -> Result<Fragment<'b, Fluids>, AdmissionError> {
     let (mut fl, ports) = scope.parts();
     let class = RateClass::new(RateBand::Reflex, EXCHANGE_NS)?;
@@ -51,6 +60,9 @@ fn declare_with<'b>(
         whole_body::declare(&mut fl, &ports, &route, &wall, class);
     }
     lymph::declare(&mut fl, &ports, &interstitial, class);
+    if with_cells {
+        declare_cell_water(&mut fl, &ports)?;
+    }
     Ok(fl.finish())
 }
 
