@@ -71,7 +71,6 @@ pub fn volume_hormone_exchange<'b>(
 }
 
 /// Osmotic cell-water transfer, regularized electroneutral sodium-potassium pump-leak exchange, and bed-paid pump work.
-/// Kept separate from `declare` and `declare_in_the_whole_body` until wired into the whole body.
 pub fn declare_cell_water<'b>(
     fl: &mut FragmentBuilder<'b, Fluids>,
     ports: &FluidsPorts<'b>,

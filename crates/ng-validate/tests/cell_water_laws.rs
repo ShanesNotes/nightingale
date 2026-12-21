@@ -1,10 +1,7 @@
-//! Synthetic-assembly verification of osmotic cell-water balance, regularized electroneutral sodium-potassium
-//! pump-leak exchange, and bed-paid pump work wired into `ng_metabolism::burn`.
-//!
-//! Includes a fixture-level comparison between `partial_volume = 1.0` and the micromole liquid-water convention
-//! `partial_volume = 1.0 / 55_508.0` (mL per micromole). The contract documents canonical `Water` in moles
-//! (`crates/ng-contract/src/species.rs`), where liquid water is `1_000_000.0 / 55_508.0` mL/mol; the micromole
-//! regime here verifies exact volume-scaling invariance pending contract-doc reconciliation.
+//! The micromole liquid-water fixture uses `partial_volume = 1.0 / 55_508.0` mL per micromole. The contract documents
+//! canonical `Water` in moles (`crates/ng-contract/src/species.rs`), where liquid water is `1_000_000.0 / 55_508.0`
+//! mL/mol; this test checks volume-scaling agreement between the unit and micromole fixture conventions pending
+//! contract-doc reconciliation.
 
 use core::cell::RefCell;
 use core::num::NonZeroU64;
@@ -631,6 +628,18 @@ fn assert_close(label: &str, got: f64, want: f64) {
     );
 }
 
+fn assert_rel_close(label: &str, got: f64, want: f64) {
+    if want == 0.0 {
+        assert_eq!(got, 0.0, "{label}: got {got:.15e}, want exact 0.0");
+    } else {
+        let rel = (got - want).abs() / want.abs();
+        assert!(
+            rel < 1e-12,
+            "{label}: got {got:.15e}, want {want:.15e}, rel {rel:.3e}"
+        );
+    }
+}
+
 #[test]
 fn every_osmotic_species_moves_water_and_urea_is_excluded() {
     let (body, beds, root) = bench(1.0).expect("bench");
@@ -731,7 +740,7 @@ fn regularized_pump_leak_balances_local_current_handles_empty_donors_and_pays_bu
     assert_close("J_K", got_jk, j_k);
     assert_close("J_Na", got_jna, j_na);
     assert_close("W_pump", got_w, w_pump);
-    assert!((got_jk + got_jna).abs() <= 1e-12, "local current nonzero");
+    assert_eq!(got_jk + got_jna, 0.0, "local current must cancel exactly");
     assert_close(
         "int K mirrors cell K",
         r.rate(bed, Space::Interstitium, Species::Potassium),
@@ -749,9 +758,9 @@ fn regularized_pump_leak_balances_local_current_handles_empty_donors_and_pays_bu
     let ra = eval_point(&body, &beds, root, 1.0, &active);
     assert!(ra.rate(bed, Space::Cells, Species::Potassium) > 0.0);
     assert!(ra.rate(bed, Space::Cells, Species::Sodium) < 0.0);
-    assert!(
-        (ra.rate(bed, Space::Cells, Species::Potassium) + ra.rate(bed, Space::Cells, Species::Sodium)).abs()
-            <= 1e-12
+    assert_eq!(
+        ra.rate(bed, Space::Cells, Species::Potassium) + ra.rate(bed, Space::Cells, Species::Sodium),
+        0.0
     );
 
     let mut higher_r = active.clone();
@@ -790,7 +799,6 @@ fn regularized_pump_leak_balances_local_current_handles_empty_donors_and_pays_bu
     let want_d_e = (d_o2 / 6.0) * GLUCOSE_ENERGY - w_rest;
     assert_close("bed thermal rate tracks burn energy minus W_pump", d_e, want_d_e);
 
-    // Parameter sensitivities: K_m, K_mNa, P_K, rho, and V_max.
     let mut hi_km = active.clone();
     hi_km.km_k *= 2.0;
     assert!(
@@ -851,7 +859,7 @@ fn regularized_pump_leak_balances_local_current_handles_empty_donors_and_pays_bu
             jk.is_finite() && jna.is_finite() && wp.is_finite(),
             "{label} finite"
         );
-        assert!((jk + jna).abs() <= 1e-12, "{label} zero current");
+        assert_eq!(jk + jna, 0.0, "{label} local current must cancel exactly");
         if q.k_int == 0.0 {
             assert!(jk <= 0.0 && wp == 0.0, "{label} no pull from empty K_int");
         }
@@ -885,23 +893,36 @@ fn micromole_water_fixture_matches_unit_partial_volume_scaling() {
     let rb = eval_point(&body_b, &beds_b, root_b, pv_b, &p);
 
     for i in 0..4 {
+        let v_int_a = ra.held[ra.idx(|k| k == amt(beds_a[i], Space::Interstitium, Species::Water))] * pv_a;
+        let v_int_b = rb.held[rb.idx(|k| k == amt(beds_b[i], Space::Interstitium, Species::Water))] * pv_b;
+        let v_cell_a = ra.held[ra.idx(|k| k == amt(beds_a[i], Space::Cells, Species::Water))] * pv_a;
+        let v_cell_b = rb.held[rb.idx(|k| k == amt(beds_b[i], Space::Cells, Species::Water))] * pv_b;
+        for (label, space, sp, va, vb) in [
+            ("c_Ki", Space::Interstitium, Species::Potassium, v_int_a, v_int_b),
+            ("c_Kc", Space::Cells, Species::Potassium, v_cell_a, v_cell_b),
+            ("c_Nai", Space::Interstitium, Species::Sodium, v_int_a, v_int_b),
+            ("c_Nac", Space::Cells, Species::Sodium, v_cell_a, v_cell_b),
+        ] {
+            let ca = ra.held[ra.idx(|k| k == amt(beds_a[i], space, sp))] / va;
+            let cb = rb.held[rb.idx(|k| k == amt(beds_b[i], space, sp))] / vb;
+            assert_rel_close(label, cb, ca);
+        }
         let jw_a = -ra.rate(beds_a[i], Space::Interstitium, Species::Water) * pv_a;
         let jw_b = -rb.rate(beds_b[i], Space::Interstitium, Species::Water) * pv_b;
-        assert_close("physical water flow", jw_b, jw_a);
-        assert_close(
+        assert_rel_close("physical water flow", jw_b, jw_a);
+        let wp_a = ra.paid_pump_work(beds_a[i]);
+        let wp_b = rb.paid_pump_work(beds_b[i]);
+        assert_rel_close("J_p", wp_b / p.e_per_k, wp_a / p.e_per_k);
+        assert_rel_close(
             "J_K",
             rb.rate(beds_b[i], Space::Cells, Species::Potassium),
             ra.rate(beds_a[i], Space::Cells, Species::Potassium),
         );
-        assert_close(
+        assert_rel_close(
             "J_Na",
             rb.rate(beds_b[i], Space::Cells, Species::Sodium),
             ra.rate(beds_a[i], Space::Cells, Species::Sodium),
         );
-        assert_close(
-            "W_pump",
-            rb.paid_pump_work(beds_b[i]),
-            ra.paid_pump_work(beds_a[i]),
-        );
+        assert_rel_close("W_pump", wp_b, wp_a);
     }
 }

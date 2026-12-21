@@ -76,3 +76,13 @@ old = '''        match &self.pump {
 new = '''        let _ = &self.pump;
         shivering'''
 test = "-p ng-validate --test cell_water_laws regularized_pump_leak_balances_local_current_handles_empty_donors_and_pays_burn"
+
+[[mutant]]
+name = "body-17e-counts-urea-as-osmole"
+path = "crates/ng-fluids/src/cell_water.rs"
+old = '''            Creatinine,
+        );'''
+new = '''            Creatinine,
+            Urea,
+        );'''
+test = "-p ng-validate --test cell_water_laws every_osmotic_species_moves_water_and_urea_is_excluded"
