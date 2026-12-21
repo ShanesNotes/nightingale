@@ -370,6 +370,14 @@ reason = "a four-hour pass of the whole body is a job's evidence; it pins no val
 test = "the_whole_body_holds_its_breathing_books_over_one_hour"
 reason = "a one-hour pass of the whole body is a job's evidence; only a job's rerun moves its pin"
 
+[[crate.full_skip]]
+test = "a_salt_load_is_excreted_over_twenty_four_hours"
+reason = "two 24-hour passes of the whole body are a job's evidence; they pin no value"
+
+[[crate.full_skip]]
+test = "night_urine_flow_falls_below_the_days"
+reason = "a 24-hour pass of the whole body is a job's evidence; it pins no value"
+
 [[crate.host_allow]]
 file = "tests/at_once/mod.rs"
 sha256 = "798c831ccd789a26807e9bbfdb761b46f1d70815a1f7bd80fcfeadfd787461fe"

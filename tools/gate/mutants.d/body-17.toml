@@ -449,3 +449,31 @@ old = '''        .pool::<Cortisol, CapillaryBed>(Space::Interstitium);'''
 new = '''        .pool::<Cortisol, CapillaryBed>(Space::Interstitium)
         .pool::<AngiotensinII, CapillaryBed>(Space::Interstitium);'''
 test = "-p ng-validate --test body the_hold_table_is_the_compiled_bodys_coverage_manifest_row_for_row"
+
+[[mutant]]
+name = "body-17-flips-pressure-natriuresis-sign"
+path = "crates/ng-renal/src/volume_answer.rs"
+old = '''        let by_pressure = k.add(plain, term);'''
+new = '''        let by_pressure = k.subtract(plain, term);'''
+test = "-p ng-validate --test body_volume_hormones pressure_natriuresis_raises_sodium_excretion_with_hormones_held"
+
+[[mutant]]
+name = "body-17-flips-natriuretic-peptide-stress-sign"
+path = "crates/ng-endocrine/src/natriuretic_peptide.rs"
+old = '''        let above = k.subtract(zero, below);'''
+new = '''        let above = below;'''
+test = "-p ng-validate --test body_volume_hormones every_volume_hormone_loop_link_moves_its_reader_in_the_loop_direction_at_admitted_start"
+
+[[mutant]]
+name = "body-17-flips-vasopressin-osmolality-sign"
+path = "crates/ng-nervous/src/vasopressin_drive.rs"
+old = '''        let above = k.subtract(osmolality, threshold);'''
+new = '''        let above = k.subtract(threshold, osmolality);'''
+test = "-p ng-validate --test body_volume_hormones every_volume_hormone_loop_link_moves_its_reader_in_the_loop_direction_at_admitted_start"
+
+[[mutant]]
+name = "body-17-flips-aldosterone-potassium-secretion-sign"
+path = "crates/ng-renal/src/volume_answer.rs"
+old = '''        let by_aldosterone = k.add(plain, term);'''
+new = '''        let by_aldosterone = k.subtract(plain, term);'''
+test = "-p ng-validate --test body_volume_hormones every_volume_hormone_loop_link_moves_its_reader_in_the_loop_direction_at_admitted_start"
