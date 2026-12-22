@@ -1118,7 +1118,7 @@ fn the_whole_body_holds_its_rows_columns_and_digests() -> Result<(), AdmissionEr
         rows 1511 {"algebraic": 218, "amount": 1269, "memory": 24}, columns 1772, jacobian nonzeros 11932, blocks 317, largest block 1014, parameter slots 951, conserved combinations 287, held pools 225, held route columns 54
         model hash c559109ec0694773c26c943db332933358fe2c342bc75b58f7eb4fccb64012e1
         conserved basis 13bb2a1c5b39db3539a6811cde1dea7a5eae3a2116bd8193b5b7ec2d3716aa1f
-        stated packet 0ed2355884103f80649592b229eb335e104f7ce1568ffc197504769035e51cca
+        stated packet 13fb570751db0d16d92e25fccbc13f3c6291dfa9b4fdfe54d23d4d00b4196c0f
     "#]].assert_eq(&pin);
     Ok(())
 }
@@ -1404,9 +1404,9 @@ fn the_bodys_own_drift_bounds_are_its_stated_ones() -> Result<(), AdmissionError
         species: [
             (Species::Energy, 2e6),
             (Species::Water, 8e-2),
-            (Species::Sodium, 9e-3),
-            (Species::Chloride, 1e-2),
-            (Species::Potassium, 8e-4),
+            (Species::Sodium, 6e-3),
+            (Species::Chloride, 6e-3),
+            (Species::Potassium, 6e-4),
             (Species::Vasopressin, 3e-1),
             (Species::NitrogenGas, 2e4),
         ],

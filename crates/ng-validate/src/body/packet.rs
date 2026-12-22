@@ -948,12 +948,12 @@ fn table(
     set::<Concentration<Potassium>>(packet, "en.aldosterone-potassium-scale", body, 1.0)?;
     set::<Concentration<Potassium>>(packet, "en.aldosterone-potassium-width", body, 0.2)?;
     set::<Rate<Dimensionless>>(packet, "en.aldosterone-clearance", body, 1.8e-4)?;
-    set::<Rate<NatriureticPeptide>>(packet, "en.natriuretic-peptide-rate", body, 0.05)?;
-    set::<Pressure>(packet, "en.natriuretic-peptide-threshold", body, 4.0)?;
-    set::<Deviation<Pressure>>(packet, "en.natriuretic-peptide-scale", body, 1.0)?;
+    set::<Rate<NatriureticPeptide>>(packet, "en.natriuretic-peptide-rate", body, 0.50)?;
+    set::<Pressure>(packet, "en.natriuretic-peptide-threshold", body, 4.8)?;
+    set::<Deviation<Pressure>>(packet, "en.natriuretic-peptide-scale", body, 0.50)?;
     set::<Deviation<Pressure>>(packet, "en.natriuretic-peptide-width", body, 0.5)?;
     set::<Rate<Dimensionless>>(packet, "en.wall-stress-speed", body, 0.1)?;
-    set::<Rate<Dimensionless>>(packet, "en.natriuretic-peptide-clearance", body, 5e-4)?;
+    set::<Rate<Dimensionless>>(packet, "en.natriuretic-peptide-clearance", body, 5e-3)?;
     set::<Rate<Vasopressin>>(packet, "en.avp-rate", body, 0.78)?;
     set::<Dimensionless>(packet, "en.avp-day-cosine", body, AVP_DAY_COSINE)?;
     set::<Dimensionless>(packet, "en.avp-day-sine", body, AVP_DAY_SINE)?;
@@ -1724,9 +1724,9 @@ const LIVER: &str = "liver bed";
 const SPECIES_BOUNDS: [(Species, f64, f64, f64); 7] = [
     (Species::Energy, 2e6, 2e5, 9e4),
     (Species::Water, 8e-2, 7e-3, 5e-3),
-    (Species::Sodium, 9e-3, 9e-4, 4e-5),
-    (Species::Chloride, 1e-2, 1e-3, 4e-5),
-    (Species::Potassium, 8e-4, 8e-5, 3e-6),
+    (Species::Sodium, 6e-3, 6e-4, 5e-5),
+    (Species::Chloride, 6e-3, 6e-4, 4e-5),
+    (Species::Potassium, 6e-4, 6e-5, 2e-6),
     (Species::Vasopressin, 3e-1, 2e-2, 3e-3),
     (Species::NitrogenGas, 2e4, 2e1, 5.0),
 ];
@@ -2183,14 +2183,14 @@ const AVP_DAY_COSINE: f64 = 0.1;
 const AVP_DAY_SINE: f64 = 0.05;
 const FILTRATION_DAY_COSINE: f64 = -0.05;
 const FILTRATION_DAY_SINE: f64 = 0.0;
-const DUCT_SODIUM_HALF: f64 = 1e5;
-const DUCT_SODIUM_CAPACITY: f64 = 3_250.0;
+const DUCT_SODIUM_HALF: f64 = 25.0;
+const DUCT_SODIUM_CAPACITY: f64 = 12.156;
 const RENIN_MACULA_GAIN: f64 = 1.0;
 const RENIN_ANGIOTENSIN_GAIN: f64 = 0.5;
 const RECLAIM_PRESSURE_GAIN: f64 = 0.2;
-const RECLAIM_ANGIOTENSIN_GAIN: f64 = 0.2;
-const RECLAIM_ALDOSTERONE_GAIN: f64 = 0.2;
-const RECLAIM_NATRIURETIC_PEPTIDE_GAIN: f64 = 0.2;
+const RECLAIM_ANGIOTENSIN_GAIN: f64 = 0.40;
+const RECLAIM_ALDOSTERONE_GAIN: f64 = 0.41;
+const RECLAIM_NATRIURETIC_PEPTIDE_GAIN: f64 = 0.45;
 
 fn validate_volume_hormone_bounds(
     middle: f64,
@@ -2257,7 +2257,7 @@ mod volume_hormone_packet_tests {
         assert!(validate_volume_hormone_bounds(0.5, (0.75, 0.75), (0.0, 0.0), 1.0, 0.5, 0.2, 0.2).is_err());
         assert!(validate_volume_hormone_bounds(0.5, (0.0, 0.0), (0.75, 0.75), 1.0, 0.5, 0.2, 0.2).is_err());
         assert_eq!(FEEDBACK_MIDDLE, 0.5);
-        assert_eq!(DUCT_SODIUM_HALF, 1e5);
-        assert_eq!(DUCT_SODIUM_CAPACITY, 3_250.0);
+        assert_eq!(DUCT_SODIUM_HALF, 25.0);
+        assert_eq!(DUCT_SODIUM_CAPACITY, 12.156);
     }
 }

@@ -301,9 +301,9 @@ fn the_whole_body_runs_its_day_to_120_s_with_sleep_at_30_s_certified_and_folds_t
         report.push_str(&rows.line(minute));
     }
     expect![[r#"
-        reached 120.000 s certified: 23351 accepted steps, 1355 refused attempts; at most 1923567600 bytes of complete links at once
+        reached 120.000 s certified: 23354 accepted steps, 1356 refused attempts; at most 1923567600 bytes of complete links at once
         minute from 0 s: core 310.136213, skin 306.130979, set point 309.783426, sudomotor 3.322535e-3
-        minute from 60 s: core 310.136195, skin 306.113741, set point 309.780816, sudomotor 3.326359e-3
+        minute from 60 s: core 310.136195, skin 306.113742, set point 309.780816, sudomotor 3.326359e-3
     "#]].assert_eq(&report);
 }
 
