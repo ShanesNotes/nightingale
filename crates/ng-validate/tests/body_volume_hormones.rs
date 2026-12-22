@@ -1085,7 +1085,7 @@ fn a_salt_load_is_excreted_over_twenty_four_hours() {
         let init_na = sum_species(body, &session, Species::Sodium);
         let init_cl = sum_species(body, &session, Species::Chloride);
         if with_load {
-            // Isotonic saline load matching plasma sodium concentration.
+            // Salt and water in the ratio of the synthetic plasma sodium starting guess.
             let meal = Meal::new(at(600))
                 .with(finite::<Sodium>(SALT_LOAD))
                 .with(finite::<Chloride>(SALT_LOAD))
