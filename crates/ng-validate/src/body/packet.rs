@@ -816,10 +816,16 @@ fn build_packet(
         arterial_pressure()?,
         Measure::<Pressure>::new(100.0 * arterial_pressure_scale)?,
     ))?;
+    // Scale the afferent resistance starting guess with the arterial-to-glomerular pressure drop.
+    let afferent_scale = if arterial_pressure_scale == 1.0 {
+        1.0
+    } else {
+        1.0 + 4.0 * (arterial_pressure_scale - 1.0)
+    };
     packet.calibrated(
         ParameterKey::new("cv.resistance"),
         edge(arteries, glomerular),
-        Measure::<Resistance>::new(0.36 / WATER_PER_VOLUME)?,
+        Measure::<Resistance>::new(0.36 * afferent_scale / WATER_PER_VOLUME)?,
         pressure,
     )?;
     let filtered = AnchorId::new("filtration");

@@ -22,7 +22,7 @@ const POSTURE_END_S: u64 = 120;
 const STRESS_WINDOW_S: u64 = 15;
 const PRESSURE_WARM_S: u64 = 5;
 const PRESSURE_END_S: u64 = 20;
-const PRESSURE_SCALE: f64 = 1.16;
+const PRESSURE_SCALE: f64 = 1.12;
 
 fn at(seconds: u64) -> SimTime {
     SimTime::from_ns(anchor_moment().nanoseconds() + seconds * SECOND)
