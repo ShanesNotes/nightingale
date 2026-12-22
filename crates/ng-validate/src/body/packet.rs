@@ -816,8 +816,7 @@ fn build_packet(
         arterial_pressure()?,
         Measure::<Pressure>::new(100.0 * arterial_pressure_scale)?,
     ))?;
-    // Scale the afferent resistance starting guess with the arterial-to-glomerular pressure drop.
-    let afferent_scale = if arterial_pressure_scale == 1.0 {
+    let afferent_scale = if arterial_pressure_scale <= 1.0 {
         1.0
     } else {
         1.0 + 4.0 * (arterial_pressure_scale - 1.0)
@@ -2546,5 +2545,19 @@ mod volume_hormone_packet_tests {
         assert_eq!(FEEDBACK_MIDDLE, 0.5);
         assert_eq!(DUCT_SODIUM_HALF, 25.0);
         assert_eq!(DUCT_SODIUM_CAPACITY, 12.156);
+    }
+
+    #[test]
+    fn reduced_arterial_pressure_load_keeps_positive_afferent_resistance_guess() {
+        let body = crate::whole_body().expect("whole body compiles");
+        let load = || Measure::<Dimensionless>::new(0.75).expect("valid pressure scale");
+        let held = body_packet_with_hormones_held_and_arterial_load(&body, load())
+            .expect("packet with hormones held builds");
+        body.bind(held)
+            .expect("binding succeeds at reduced arterial pressure load");
+        let pressure_held = body_packet_with_hormones_and_pressure_held(&body, load())
+            .expect("packet with hormones and pressure held builds");
+        body.bind(pressure_held)
+            .expect("binding succeeds with pressure response held at reduced load");
     }
 }
