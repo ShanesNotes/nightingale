@@ -565,7 +565,7 @@ test = "-p ng-validate --test body_volume_hormones every_volume_hormone_loop_lin
 [[mutant]]
 name = "body-17-drops-salt-meal-delivery"
 path = "crates/ng-contract/src/boundary.rs"
-old = '''            .filter(|(_, amount)| *amount > 0.0)'''
-new = '''            .filter(|_| false)'''
+old = '''            self.timeline.insert(self.past.cursor + at, part);'''
+new = '''            let _ = (at, part);'''
 test = "-p ng-validate --test body_volume_hormones a_salt_meal_delivers_sodium_and_chloride_into_the_gut_ledger"
 budget = 1600
