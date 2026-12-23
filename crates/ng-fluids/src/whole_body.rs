@@ -18,6 +18,7 @@ pub(crate) fn declare<'b>(
     across_the_wall::<Glycerol>(fl, ports, water, wall, class);
     across_the_wall::<Urea>(fl, ports, water, wall, class);
     across_the_wall::<AminoAcids>(fl, ports, water, wall, class);
+    crate::exchange_hormones::declare(fl, ports, water, wall, class);
 
     let urea = ports.cell_membrane::<Beds<Liver>, Urea>(fl);
     let open = fl.site_parameter::<Beds<Liver>, Rate<Water>>(

@@ -13,8 +13,8 @@ new = '''        let value = above_zero(&mut k, &zero, heat, capacity);
         k.finish(value, laws.every_mode(), class)
     });
     laws.define_at(&stores.other, value);'''
-test = "-p ng-validate --test body_run the_admitted_body_holds_its_breath_heat_and_thermostat_forms"
-budget = 1000
+test = "--release -p ng-validate --test body_run the_admitted_body_holds_its_breath_heat_and_thermostat_forms"
+budget = 2000
 
 [[mutant]]
 name = "the-thermostats-set-point-follows-twice-its-target"

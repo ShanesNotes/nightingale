@@ -30,20 +30,20 @@ test = "-p ng-validate --test body_run the_sleeping_branch_wakes_and_holds_the_r
 [[mutant]]
 name = "chloride-drift-bound-loosened"
 path = "crates/ng-validate/src/body/packet.rs"
-old = '''(Species::Chloride, 1e-2, 1e-3, 5e-5),'''
-new = '''(Species::Chloride, 2e-2, 1e-3, 5e-5),'''
+old = '''(Species::Chloride, 6e-3, 6e-4, 4e-5),'''
+new = '''(Species::Chloride, 1e-2, 6e-4, 4e-5),'''
 test = "-p ng-validate --test body the_bodys_own_drift_bounds_are_its_stated_ones"
 
 [[mutant]]
 name = "chloride-edge-rate-loosened"
 path = "crates/ng-validate/src/body/packet.rs"
-old = '''(Species::Chloride, 1e-2, 1e-3, 5e-5),'''
-new = '''(Species::Chloride, 1e-2, 2e-3, 5e-5),'''
+old = '''(Species::Chloride, 6e-3, 6e-4, 4e-5),'''
+new = '''(Species::Chloride, 6e-3, 1e-3, 4e-5),'''
 test = "-p ng-validate --test body_policy each_figure_of_rule_is_the_bodys_policy_bit_for_bit"
 
 [[mutant]]
 name = "vasopressin-edge-rate-loosened"
 path = "crates/ng-validate/src/body/packet.rs"
-old = '''(Species::Vasopressin, 6e-2, 4e-3, 2e-4),'''
-new = '''(Species::Vasopressin, 6e-2, 5e-3, 2e-4),'''
+old = '''(Species::Vasopressin, 3e-1, 2e-2, 3e-3),'''
+new = '''(Species::Vasopressin, 3e-1, 3e-2, 3e-3),'''
 test = "-p ng-validate --test body_policy each_figure_of_rule_is_the_bodys_policy_bit_for_bit"

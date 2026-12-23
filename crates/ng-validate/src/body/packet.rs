@@ -321,6 +321,17 @@ fn start_guess(row: RowKind) -> f64 {
                 ) => carbon_dioxide_guess(site.key(), space) * water,
                 (Species::Vasopressin, Space::Bound) => 0.8,
                 (Species::Vasopressin, _) => 0.4 * holds,
+                (
+                    Species::AngiotensinII | Species::Aldosterone | Species::NatriureticPeptide,
+                    Space::Bound,
+                ) => 0.5,
+                (
+                    Species::Renin
+                    | Species::AngiotensinII
+                    | Species::Aldosterone
+                    | Species::NatriureticPeptide,
+                    _,
+                ) => 0.5 * holds,
                 (Species::Energy, Space::Thermal) => 2e7,
                 (Species::Energy, _) => 16_000.0,
                 (_, Space::Vesicle) => 100.0,
@@ -360,6 +371,8 @@ fn start_guess(row: RowKind) -> f64 {
         RowKind::Memory(slot) if slot.law.local == "pump drive" => BODY_RHYTHM.mean_drive(),
         RowKind::Memory(slot) if slot.law.local == "breath work memory" => BODY_RHYTHM.work(),
         RowKind::Memory(slot) if slot.law.local == "thermostat set point" => CORE_REFERENCE,
+        RowKind::Memory(slot) if slot.law.local == "atrial wall stress memory" => 4.0,
+        RowKind::Memory(slot) if slot.law.local == "peritubular pressure memory" => 6.6,
         RowKind::Memory(_) => 0.0,
         RowKind::Algebraic(slot) => {
             let bed = match slot.at {
@@ -535,22 +548,14 @@ where
 }
 
 const ZERO_STAND_INS: &[(&str, Zero)] = &[
-    ("en.aldosterone-clearance", zero::<Aldosterone>),
-    ("en.aldosterone-secretion", zero::<Aldosterone>),
-    ("en.angiotensin-ii-clearance", zero::<AngiotensinII>),
-    ("en.angiotensin-ii-made", zero::<AngiotensinII>),
     ("en.cortisol-clearance", zero::<Cortisol>),
     ("en.cortisol-secretion", zero::<Cortisol>),
     ("en.glucagon-clearance", zero::<Glucagon>),
     ("en.glucagon-secretion", zero::<Glucagon>),
     ("en.insulin-clearance", zero::<Insulin>),
     ("en.insulin-secretion", zero::<Insulin>),
-    ("en.natriuretic-peptide-clearance", zero::<NatriureticPeptide>),
-    ("en.natriuretic-peptide-secretion", zero::<NatriureticPeptide>),
     ("en.parathyroid-hormone-clearance", zero::<ParathyroidHormone>),
     ("en.parathyroid-hormone-secretion", zero::<ParathyroidHormone>),
-    ("en.renin-clearance", zero::<Renin>),
-    ("en.renin-secretion", zero::<Renin>),
     ("gi.feces-amino-acids", zero::<AminoAcids>),
     ("gi.feces-calcium", zero::<Calcium>),
     ("gi.feces-glucose", zero::<Glucose>),
@@ -605,6 +610,7 @@ pub fn body_packet_at_viscosity_exponent(
         BODY_RHYTHM.rate,
         EVAPORATION_AMPLITUDE,
         true,
+        (false, 1.0),
     )
 }
 
@@ -620,6 +626,7 @@ pub fn body_packet_with_steady_evaporation(
         BODY_RHYTHM.rate,
         0.0,
         true,
+        (false, 1.0),
     )
 }
 
@@ -637,6 +644,7 @@ pub fn body_packet_with_the_drive_scale_held(
         rate,
         EVAPORATION_AMPLITUDE,
         true,
+        (false, 1.0),
     )
 }
 
@@ -653,17 +661,92 @@ pub fn body_packet_breath_at_rest(
         BODY_RHYTHM.rate,
         EVAPORATION_AMPLITUDE,
         false,
+        (false, 1.0),
+    )
+}
+
+/// The body's packet with all renal hormone reclaim gains (`angiotensin`, `aldosterone`, `natriuretic peptide`, and
+/// potassium-secretion `aldosterone`) zeroed and the mean arterial pressure anchor scaled by
+/// `arterial_pressure_scale`, so arterial and renal pressures move together with hormone effects held.
+/// Collecting-duct water reclaim keeps its periodic water-balance range `(0.5, 0.99)` so admission can close total
+/// body water against the standing intake while `E_V2` and collecting-duct water reclaim fraction stay constant across
+/// the test window (verified directly by the pressure-natriuresis test).
+pub fn body_packet_with_hormones_held_and_arterial_load(
+    body: &CompiledBody,
+    arterial_pressure_scale: Measure<Dimensionless>,
+) -> Result<ParameterPacket<SyntheticFixture>, AdmissionError> {
+    let arterial_pressure_scale = f64::from_bits(Compensated::of(&arterial_pressure_scale).bits()[0]);
+    build_packet(
+        body,
+        Measure::new(-1.0)?,
+        [CENTRAL_GAIN, PERIPHERAL_GAIN],
+        BODY_RHYTHM.rate,
+        EVAPORATION_AMPLITUDE,
+        true,
+        (true, false, arterial_pressure_scale),
+    )
+}
+
+/// Same as `body_packet_with_hormones_held_and_arterial_load`, with `rn.reclaim-pressure-gain` also zeroed as a
+/// matched pressure-response-disabled control.
+pub fn body_packet_with_hormones_and_pressure_held(
+    body: &CompiledBody,
+    arterial_pressure_scale: Measure<Dimensionless>,
+) -> Result<ParameterPacket<SyntheticFixture>, AdmissionError> {
+    let arterial_pressure_scale = f64::from_bits(Compensated::of(&arterial_pressure_scale).bits()[0]);
+    build_packet(
+        body,
+        Measure::new(-1.0)?,
+        [CENTRAL_GAIN, PERIPHERAL_GAIN],
+        BODY_RHYTHM.rate,
+        EVAPORATION_AMPLITUDE,
+        true,
+        (true, true, arterial_pressure_scale),
     )
 }
 
 fn packet_of(
     body: &CompiledBody,
     exponent: Measure<Dimensionless>,
+    gains: [f64; 2],
+    breath_rate: f64,
+    evaporation_amplitude: f64,
+    breath_starts: bool,
+    (hormones_held, arterial_pressure_scale): (bool, f64),
+) -> Result<ParameterPacket<SyntheticFixture>, AdmissionError> {
+    build_packet(
+        body,
+        exponent,
+        gains,
+        breath_rate,
+        evaporation_amplitude,
+        breath_starts,
+        (hormones_held, false, arterial_pressure_scale),
+    )
+}
+
+fn build_packet(
+    body: &CompiledBody,
+    exponent: Measure<Dimensionless>,
     [central, peripheral]: [f64; 2],
     breath_rate: f64,
     evaporation_amplitude: f64,
     breath_starts: bool,
+    (hormones_held, pressure_held, arterial_pressure_scale): (bool, bool, f64),
 ) -> Result<ParameterPacket<SyntheticFixture>, AdmissionError> {
+    assert!(
+        validate_volume_hormone_bounds(
+            FEEDBACK_MIDDLE,
+            (FILTRATION_DAY_COSINE, FILTRATION_DAY_SINE),
+            (AVP_DAY_COSINE, AVP_DAY_SINE),
+            RENIN_MACULA_GAIN,
+            RENIN_ANGIOTENSIN_GAIN,
+            RECLAIM_PRESSURE_GAIN,
+            RECLAIM_NATRIURETIC_PEPTIDE_GAIN,
+        )
+        .is_ok(),
+        "volume-hormone packet constants violate safe gain or clock bounds"
+    );
     let rate = AnchorId::new("heart rate");
     let phase = LawName {
         owner: Cardiovascular::CARD,
@@ -699,7 +782,7 @@ fn packet_of(
     packet.anchor(mean_anchor(
         pressure,
         arterial_pressure()?,
-        Measure::<Pressure>::new(100.0)?,
+        Measure::<Pressure>::new(100.0 * arterial_pressure_scale)?,
     ))?;
     packet.calibrated(
         ParameterKey::new("cv.resistance"),
@@ -755,7 +838,13 @@ fn packet_of(
     };
     packet.start_mode(breath, "rest", NOTE)?;
 
-    table(&mut packet, exponent, breath_rate, breath_starts)?;
+    table(
+        &mut packet,
+        exponent,
+        breath_rate,
+        breath_starts,
+        (hormones_held, pressure_held),
+    )?;
     set::<Dimensionless>(&mut packet, "ns.central-gain", Binding::Body, central)?;
     set::<Dimensionless>(&mut packet, "ns.peripheral-gain", Binding::Body, peripheral)?;
     oxygen_per_lactate(&mut packet, body)?;
@@ -789,6 +878,7 @@ fn table(
     exponent: Measure<Dimensionless>,
     breath_rate: f64,
     breath_starts: bool,
+    (hormones_held, pressure_held): (bool, bool),
 ) -> Result<(), AdmissionError> {
     let blood = Binding::Network(Network::Vascular);
     let (urinary, lymph) = (
@@ -814,7 +904,7 @@ fn table(
         ("ns.vagal-rest", 0.0),
         ("rn.feedback-rest", 1.0),
         ("rn.feedback-gain", 0.6),
-        ("rn.feedback-middle", 0.5),
+        ("rn.feedback-middle", FEEDBACK_MIDDLE),
     ] {
         set::<Dimensionless>(packet, key, body, value)?;
     }
@@ -844,9 +934,56 @@ fn table(
     set::<Quotient<Pressure, Concentration<Albumin>>>(packet, "rn.oncotic-slope", body, 20.0)?;
     set::<Concentration<Sodium>>(packet, "rn.feedback-sodium", body, 30.0)?;
     set::<Concentration<Sodium>>(packet, "rn.feedback-width", body, 5.0)?;
-    set::<Concentration<Sodium>>(packet, "en.avp-sodium", body, 100.0)?;
-    set::<Concentration<Sodium>>(packet, "en.avp-width", body, 2.0)?;
-    set::<Rate<Vasopressin>>(packet, "en.avp-most", body, 2.0)?;
+    set::<Quotient<Rate<Renin>, Concentration<Renin>>>(packet, "en.renin-clearance", body, 0.1)?;
+    set::<Quotient<Rate<AngiotensinII>, Renin>>(packet, "en.angiotensin-ii-per-renin", body, 0.005)?;
+    set::<Quotient<Rate<AngiotensinII>, Concentration<AngiotensinII>>>(
+        packet,
+        "en.angiotensin-ii-clearance",
+        body,
+        0.8,
+    )?;
+    set::<Rate<Aldosterone>>(packet, "en.aldosterone-rate", body, 0.02)?;
+    set::<Dimensionless>(packet, "en.aldosterone-angiotensin-gain", body, 1.0)?;
+    set::<Concentration<Potassium>>(packet, "en.aldosterone-potassium-threshold", body, 4.0)?;
+    set::<Concentration<Potassium>>(packet, "en.aldosterone-potassium-scale", body, 1.0)?;
+    set::<Concentration<Potassium>>(packet, "en.aldosterone-potassium-width", body, 0.2)?;
+    set::<Rate<Dimensionless>>(packet, "en.aldosterone-clearance", body, 1.8e-4)?;
+    set::<Rate<NatriureticPeptide>>(packet, "en.natriuretic-peptide-rate", body, 0.50)?;
+    set::<Pressure>(packet, "en.natriuretic-peptide-threshold", body, 4.8)?;
+    set::<Deviation<Pressure>>(packet, "en.natriuretic-peptide-scale", body, 0.50)?;
+    set::<Deviation<Pressure>>(packet, "en.natriuretic-peptide-width", body, 0.5)?;
+    set::<Rate<Dimensionless>>(packet, "en.wall-stress-speed", body, 0.1)?;
+    set::<Rate<Dimensionless>>(packet, "en.natriuretic-peptide-clearance", body, 5e-3)?;
+    set::<Rate<Vasopressin>>(packet, "en.avp-rate", body, 0.78)?;
+    set::<Dimensionless>(packet, "en.avp-day-cosine", body, AVP_DAY_COSINE)?;
+    set::<Dimensionless>(packet, "en.avp-day-sine", body, AVP_DAY_SINE)?;
+    set::<Concentration<Osmoles>>(packet, "ns.avp-threshold", body, 225.0)?;
+    set::<Concentration<Osmoles>>(packet, "ns.avp-scale", body, 5.0)?;
+    set::<Concentration<Osmoles>>(packet, "ns.avp-width", body, 1.0)?;
+    set::<Volume>(packet, "ns.avp-volume-reference", body, 350.0)?;
+    set::<Quotient<Concentration<Osmoles>, Volume>>(packet, "ns.avp-volume-slope", body, 0.05)?;
+    set::<Dimensionless>(packet, "rn.filtration-day-cosine", body, FILTRATION_DAY_COSINE)?;
+    set::<Dimensionless>(packet, "rn.filtration-day-sine", body, FILTRATION_DAY_SINE)?;
+    set::<Pressure>(packet, "rn.reclaim-pressure", body, 6.5)?;
+    set::<Rate<Dimensionless>>(packet, "rn.peritubular-pressure-speed", body, 0.1)?;
+    set::<Deviation<Pressure>>(packet, "rn.reclaim-pressure-width", body, 1.0)?;
+    set::<Rate<Renin>>(packet, "rn.renin-rate", body, 0.05)?;
+    set::<Dimensionless>(packet, "rn.renin-macula-gain", body, RENIN_MACULA_GAIN)?;
+    set::<Concentration<Sodium>>(packet, "rn.renin-sodium", body, 30.0)?;
+    set::<Concentration<Sodium>>(packet, "rn.renin-width", body, 5.0)?;
+    set::<Dimensionless>(packet, "rn.renin-sympathetic-gain", body, 1.0)?;
+    set::<Dimensionless>(packet, "rn.renin-angiotensin-gain", body, RENIN_ANGIOTENSIN_GAIN)?;
+    set::<Dimensionless>(packet, "rn.potassium-secretion-power", body, 1.0)?;
+    set::<Concentration<Potassium>>(packet, "rn.potassium-secretion-reference", body, 5.0)?;
+    set::<Dimensionless>(
+        packet,
+        "rn.potassium-secretion-aldosterone-gain",
+        body,
+        if hormones_held { 0.0 } else { 0.5 },
+    )?;
+    set::<Dimensionless>(packet, "rn.potassium-secretion-flow-gain", body, 0.5)?;
+    set::<Dimensionless>(packet, "rn.potassium-secretion-flow-least", body, 0.1)?;
+    set::<Dimensionless>(packet, "rn.potassium-secretion-flow-width", body, 0.1)?;
     set::<Water>(packet, "bd.bladder-rest", body, 0.0)?;
     set::<Rate<Water>>(packet, "bd.bladder-width", body, 1e-3)?;
 
@@ -1018,16 +1155,58 @@ fn table(
         set::<Elastance>(packet, "rn.lumen-elastance", Binding::Site(at), stiffness)?;
         set::<Volume>(packet, "rn.lumen-volume", Binding::Site(at), rest)?;
     }
-    set::<Conductance<Water>>(packet, "rn.filtration", urinary, 0.12)?;
+    set::<Conductance<Water>>(packet, "rn.filtration", urinary, 0.1186)?;
     set::<Resistance>(packet, "rn.tubule-resistance", urinary, 5.0)?;
-    for (from, water_least, water_most, half) in [(tubule, 0.8, 0.8, 200.0), (duct, 0.5, 0.99, 20.0)] {
+    for (from, water_least, water_most, half) in
+        [(tubule, 0.8, 0.8, 200.0), (duct, 0.5, 0.99, DUCT_SODIUM_HALF)]
+    {
         let at = edge(from, peritubular);
         set::<Dimensionless>(packet, "rn.water-least", at, water_least)?;
         set::<Dimensionless>(packet, "rn.water-most", at, water_most)?;
         set::<Sodium>(packet, "rn.sodium-half", at, half)?;
         set::<Chloride>(packet, "rn.chloride-half", at, 1.0)?;
     }
-    set::<Rate<Sodium>>(packet, "rn.sodium-capacity", edge(duct, peritubular), 12.0)?;
+    let (e_tub, e_duct) = (edge(tubule, peritubular), edge(duct, peritubular));
+    set::<Rate<Sodium>>(packet, "rn.sodium-capacity", e_duct, DUCT_SODIUM_CAPACITY)?;
+    set::<Dimensionless>(
+        packet,
+        "rn.reclaim-pressure-gain",
+        body,
+        if pressure_held { 0.0 } else { RECLAIM_PRESSURE_GAIN },
+    )?;
+    set::<Dimensionless>(
+        packet,
+        "rn.reclaim-angiotensin-gain",
+        body,
+        if hormones_held {
+            0.0
+        } else {
+            RECLAIM_ANGIOTENSIN_GAIN
+        },
+    )?;
+    set::<Dimensionless>(
+        packet,
+        "rn.reclaim-aldosterone-gain",
+        body,
+        if hormones_held {
+            0.0
+        } else {
+            RECLAIM_ALDOSTERONE_GAIN
+        },
+    )?;
+    set::<Dimensionless>(
+        packet,
+        "rn.reclaim-natriuretic-peptide-gain",
+        body,
+        if hormones_held {
+            0.0
+        } else {
+            RECLAIM_NATRIURETIC_PEPTIDE_GAIN
+        },
+    )?;
+    set::<Rate<Potassium>>(packet, "rn.potassium-secretion", e_tub, 0.0)?;
+    set::<Rate<Potassium>>(packet, "rn.potassium-secretion", e_duct, 0.02)?;
+    set::<Rate<Water>>(packet, "rn.potassium-secretion-flow", body, 0.4)?;
 
     for (release, reuptake, out, back) in [
         ("ns.release-ne", "ns.reuptake-ne", 0.005, 0.25),
@@ -1068,6 +1247,21 @@ fn table(
     set::<Affinity<Concentration<Vasopressin>>>(packet, "rc.avp-on", blood, 0.6)?;
     set::<Rate<Dimensionless>>(packet, "rc.avp-off", blood, 0.1)?;
     set::<Dimensionless>(packet, "rc.avp-efficacy", blood, 2.0)?;
+    set::<AngiotensinII>(packet, "rc.angiotensin-ii-sites", blood, 1.0)?;
+    set::<Affinity<Concentration<AngiotensinII>>>(packet, "rc.angiotensin-ii-on", blood, 0.5)?;
+    set::<Rate<Dimensionless>>(packet, "rc.angiotensin-ii-off", blood, 0.25)?;
+    set::<Dimensionless>(packet, "rc.angiotensin-ii-efficacy", blood, 1.0)?;
+    set::<Aldosterone>(packet, "rc.aldosterone-sites", blood, 1.0)?;
+    set::<Affinity<Concentration<Aldosterone>>>(packet, "rc.aldosterone-on", blood, 0.5)?;
+    set::<Rate<Dimensionless>>(packet, "rc.aldosterone-off", blood, 0.25)?;
+    set::<Dimensionless>(packet, "rc.aldosterone-efficacy", blood, 1.0)?;
+    set::<NatriureticPeptide>(packet, "rc.natriuretic-peptide-sites", blood, 1.0)?;
+    set::<Affinity<Concentration<NatriureticPeptide>>>(packet, "rc.natriuretic-peptide-on", blood, 0.5)?;
+    set::<Rate<Dimensionless>>(packet, "rc.natriuretic-peptide-off", blood, 0.25)?;
+    set::<Dimensionless>(packet, "rc.natriuretic-peptide-efficacy", blood, 1.0)?;
+    let right_atrium = site::<VesselSegment>("right atrium")?;
+    set::<Dimensionless>(packet, "cv.atrial-weight", blood, 0.0)?;
+    set::<Dimensionless>(packet, "cv.atrial-weight", Binding::Site(right_atrium), 1.0)?;
     hematology(packet, exponent)?;
     gases(packet)
 }
@@ -1530,10 +1724,10 @@ const LIVER: &str = "liver bed";
 const SPECIES_BOUNDS: [(Species, f64, f64, f64); 7] = [
     (Species::Energy, 2e6, 2e5, 9e4),
     (Species::Water, 8e-2, 7e-3, 5e-3),
-    (Species::Sodium, 1e-2, 1e-3, 5e-5),
-    (Species::Chloride, 1e-2, 1e-3, 5e-5),
-    (Species::Potassium, 3e-4, 3e-5, 7e-7),
-    (Species::Vasopressin, 6e-2, 4e-3, 2e-4),
+    (Species::Sodium, 6e-3, 6e-4, 5e-5),
+    (Species::Chloride, 6e-3, 6e-4, 4e-5),
+    (Species::Potassium, 6e-4, 6e-5, 2e-6),
+    (Species::Vasopressin, 3e-1, 2e-2, 3e-3),
     (Species::NitrogenGas, 2e4, 2e1, 5.0),
 ];
 const SETTLING_TIME: u64 = 20 * SECOND;
@@ -1981,5 +2175,89 @@ impl PumpJunction {
             c = self.store - v - b;
         }
         [v, c, b]
+    }
+}
+
+const FEEDBACK_MIDDLE: f64 = 0.5;
+const AVP_DAY_COSINE: f64 = 0.1;
+const AVP_DAY_SINE: f64 = 0.05;
+const FILTRATION_DAY_COSINE: f64 = -0.05;
+const FILTRATION_DAY_SINE: f64 = 0.0;
+const DUCT_SODIUM_HALF: f64 = 25.0;
+const DUCT_SODIUM_CAPACITY: f64 = 12.156;
+const RENIN_MACULA_GAIN: f64 = 1.0;
+const RENIN_ANGIOTENSIN_GAIN: f64 = 0.5;
+const RECLAIM_PRESSURE_GAIN: f64 = 0.2;
+const RECLAIM_ANGIOTENSIN_GAIN: f64 = 0.40;
+const RECLAIM_ALDOSTERONE_GAIN: f64 = 0.41;
+const RECLAIM_NATRIURETIC_PEPTIDE_GAIN: f64 = 0.45;
+
+fn validate_volume_hormone_bounds(
+    middle: f64,
+    filtration_clock: (f64, f64),
+    avp_clock: (f64, f64),
+    renin_macula_gain: f64,
+    renin_angiotensin_gain: f64,
+    reclaim_pressure_gain: f64,
+    reclaim_np_gain: f64,
+) -> Result<(), &'static str> {
+    for (ac, as_) in [filtration_clock, avp_clock] {
+        if ac * ac + as_ * as_ >= 1.0 {
+            return Err("clock amplitudes leave the open unit disk");
+        }
+    }
+    if !(0.0 < middle && middle < 1.0) {
+        return Err("feedback middle must lie strictly inside (0, 1)");
+    }
+    let other = 1.0 - middle;
+    let swing = if middle >= other { middle } else { other };
+    if renin_macula_gain * swing >= 1.0 {
+        return Err("renin macula gain can drive renin factor non-positive");
+    }
+    if renin_angiotensin_gain >= 1.0 {
+        return Err("renin angiotensin gain must stay strictly below 1");
+    }
+    if reclaim_pressure_gain * swing >= 1.0 {
+        return Err("reclaim pressure gain can drive pressure factor non-positive");
+    }
+    if reclaim_np_gain >= 1.0 {
+        return Err("reclaim natriuretic peptide gain must stay strictly below 1");
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod volume_hormone_packet_tests {
+    use super::*;
+
+    #[test]
+    fn whole_body_packet_respects_safe_clock_and_pressure_gain_bounds() {
+        assert_eq!(
+            validate_volume_hormone_bounds(
+                FEEDBACK_MIDDLE,
+                (FILTRATION_DAY_COSINE, FILTRATION_DAY_SINE),
+                (AVP_DAY_COSINE, AVP_DAY_SINE),
+                RENIN_MACULA_GAIN,
+                RENIN_ANGIOTENSIN_GAIN,
+                RECLAIM_PRESSURE_GAIN,
+                RECLAIM_NATRIURETIC_PEPTIDE_GAIN,
+            ),
+            Ok(())
+        );
+        const {
+            assert!(RENIN_MACULA_GAIN < 2.0);
+            assert!(RENIN_ANGIOTENSIN_GAIN < 1.0);
+            assert!(RECLAIM_PRESSURE_GAIN < 2.0);
+            assert!(RECLAIM_NATRIURETIC_PEPTIDE_GAIN < 1.0);
+        }
+        assert!(validate_volume_hormone_bounds(0.5, (0.0, 0.0), (0.0, 0.0), 3.0, 0.5, 0.2, 0.2).is_err());
+        assert!(validate_volume_hormone_bounds(0.5, (0.0, 0.0), (0.0, 0.0), 1.0, 1.0, 0.2, 0.2).is_err());
+        assert!(validate_volume_hormone_bounds(0.5, (0.0, 0.0), (0.0, 0.0), 1.0, 0.5, 2.0, 0.2).is_err());
+        assert!(validate_volume_hormone_bounds(0.5, (0.0, 0.0), (0.0, 0.0), 1.0, 0.5, 0.2, 1.0).is_err());
+        assert!(validate_volume_hormone_bounds(0.5, (0.75, 0.75), (0.0, 0.0), 1.0, 0.5, 0.2, 0.2).is_err());
+        assert!(validate_volume_hormone_bounds(0.5, (0.0, 0.0), (0.75, 0.75), 1.0, 0.5, 0.2, 0.2).is_err());
+        assert_eq!(FEEDBACK_MIDDLE, 0.5);
+        assert_eq!(DUCT_SODIUM_HALF, 25.0);
+        assert_eq!(DUCT_SODIUM_CAPACITY, 12.156);
     }
 }

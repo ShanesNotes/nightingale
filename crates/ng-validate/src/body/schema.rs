@@ -108,6 +108,11 @@ pub fn body_schema() -> Result<Schema, AdmissionError> {
         schema.pool::<Acetylcholine>(site::<Junction>("skin junction")?, space)?;
     }
     schema.pool::<Vasopressin>(site::<CapillaryBed>("peritubular bed")?, Space::Bound)?;
+    schema.pool::<AngiotensinII>(site::<CapillaryBed>("glomerular bed")?, Space::Bound)?;
+    schema.pool::<AngiotensinII>(site::<CapillaryBed>("peritubular bed")?, Space::Bound)?;
+    schema.pool::<AngiotensinII>(site::<VesselSegment>("systemic arteries")?, Space::Bound)?;
+    schema.pool::<Aldosterone>(site::<CapillaryBed>("peritubular bed")?, Space::Bound)?;
+    schema.pool::<NatriureticPeptide>(site::<CapillaryBed>("peritubular bed")?, Space::Bound)?;
     let body = site::<TissueSite>("body")?;
     schema.pool::<Energy>(body, Space::Elastic)?;
     for heat in [

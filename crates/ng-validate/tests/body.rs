@@ -197,16 +197,24 @@ fn body_01() -> Vec<Row> {
         ),
         row(
             "01:SP-25..SP-28 hormones, plan row 13: no bound pool",
-            &[
-                Insulin,
-                Glucagon,
-                AngiotensinII,
-                Aldosterone,
-                NatriureticPeptide,
-                ParathyroidHormone,
-                Cortisol,
-            ],
+            &[Insulin, Glucagon, ParathyroidHormone, Cortisol],
             &[OUTSIDE_CELLS],
+        ),
+        row(
+            "01:SP-26, 17 volume hormones with bound pools at their receptor sites",
+            &[AngiotensinII],
+            &[
+                OUTSIDE_CELLS,
+                &[(
+                    &["glomerular bed", "peritubular bed", "systemic arteries"],
+                    Space::Bound,
+                )],
+            ],
+        ),
+        row(
+            "01:SP-26, 17 volume hormones with bound pools at the peritubular bed",
+            &[Aldosterone, NatriureticPeptide],
+            &[OUTSIDE_CELLS, &[(&["peritubular bed"], Space::Bound)]],
         ),
         row("01:SP-26 renin in blood only", &[Renin], &[BLOOD]),
         row("01:SP-29 albumin as the slice", &[Albumin], &[OUTSIDE_CELLS]),
@@ -357,7 +365,7 @@ fn the_whole_body_holds_its_sites_and_pools() -> Result<(), AdmissionError> {
         pooled.len(),
         pools.len()
     );
-    expect!["sites 43, sites with a pool 38, pools 1264, by space {Plasma: 352, Interstitium: 310, Cells: 160, Lumen: 386, Fluid: 2, Vesicle: 10, Cleft: 10, Bound: 11, Elastic: 1, Thermal: 14, Gas: 8}"]
+    expect!["sites 43, sites with a pool 38, pools 1269, by space {Plasma: 352, Interstitium: 310, Cells: 160, Lumen: 386, Fluid: 2, Vesicle: 10, Cleft: 10, Bound: 16, Elastic: 1, Thermal: 14, Gas: 8}"]
     .assert_eq(&pin);
     Ok(())
 }
@@ -480,25 +488,12 @@ fn each_hold_names_the_ticket_that_releases_it_and_its_body_01_line() {
         EN Route("insulin clearance") Ticket(15, "EN") 01:HO-01
         EN Route("glucagon secretion") Ticket(15, "EN") 01:EN-01, 01:HO-01
         EN Route("glucagon clearance") Ticket(15, "EN") 01:HO-01
-        EN Route("renin secretion") Ticket(17, "EN") 01:EN-03, 01:HO-02
-        EN Route("renin clearance") Ticket(17, "EN") 01:HO-02
-        EN Route("angiotensin II made") Ticket(17, "EN") 01:HO-03
-        EN Route("angiotensin II clearance") Ticket(17, "EN") 01:HO-03
-        EN Route("aldosterone secretion") Ticket(17, "EN") 01:EN-03, 01:HO-04
-        EN Route("aldosterone clearance") Ticket(17, "EN") 01:HO-04
-        EN Route("natriuretic peptide secretion") Ticket(17, "EN") 01:EN-04, 01:HO-04
-        EN Route("natriuretic peptide clearance") Ticket(17, "EN") 01:HO-04
         EN Route("parathyroid hormone secretion") Ticket(19, "EN") 01:EN-05, 01:HO-05
         EN Route("parathyroid hormone clearance") Ticket(19, "EN") 01:HO-05
         EN Route("cortisol secretion") Ticket(20, "EN") 01:EN-06, 01:HO-06
         EN Route("cortisol clearance") Ticket(20, "EN") 01:HO-06
-        EN Route("vasopressin secretion") Ticket(17, "EN") 01:EN-02, 01:HO-07, 01:RL-17
-        EN Route("vasopressin clearance") Ticket(17, "EN") 01:HO-07, 01:RL-17
         EN Pool(Insulin, Interstitium, Class(CapillaryBed)) Ticket(15, "FL") 01:FL-02, 01:SP-25
         EN Pool(Glucagon, Interstitium, Class(CapillaryBed)) Ticket(15, "FL") 01:FL-02, 01:SP-25
-        EN Pool(AngiotensinII, Interstitium, Class(CapillaryBed)) Ticket(17, "FL") 01:FL-02, 01:SP-26
-        EN Pool(Aldosterone, Interstitium, Class(CapillaryBed)) Ticket(17, "FL") 01:FL-02, 01:SP-26
-        EN Pool(NatriureticPeptide, Interstitium, Class(CapillaryBed)) Ticket(17, "FL") 01:FL-02, 01:SP-26
         EN Pool(ParathyroidHormone, Interstitium, Class(CapillaryBed)) Ticket(19, "FL") 01:FL-02, 01:SP-27
         EN Pool(Cortisol, Interstitium, Class(CapillaryBed)) Ticket(20, "FL") 01:FL-02, 01:SP-28
         MS Pool(Magnesium, Cells, Tissue(Bone)) Ticket(19, "MS") 01:RD-07, 01:MI-06
@@ -634,9 +629,9 @@ fn the_hold_table_is_the_compiled_bodys_coverage_manifest_row_for_row() -> Resul
         HOLD_TABLE.len() - routes
     );
     expect![[r#"
-        holds 113: routes 64, pools 49
-        by card {"BC": 18, "EN": 25, "GI": 7, "HC": 6, "HP": 7, "MS": 14, "MT": 36}
-        by ticket {"09": 1, "15": 9, "16": 36, "17": 34, "18": 6, "19": 14, "20": 3, "21": 9, "kept": 1}
+        holds 100: routes 54, pools 46
+        by card {"BC": 18, "EN": 12, "GI": 7, "HC": 6, "HP": 7, "MS": 14, "MT": 36}
+        by ticket {"09": 1, "15": 9, "16": 36, "17": 21, "18": 6, "19": 14, "20": 3, "21": 9, "kept": 1}
     "#]]
     .assert_eq(&pin);
     Ok(())
@@ -872,6 +867,9 @@ fn fl_crosses_each_wall_with_only_the_species_body_01_gives_it() -> Result<(), A
         capillary wall: AminoAcids by {"exchange amino acids", "starling"} at 11 beds
         capillary wall: Lactate by {"exchange lactate", "starling"} at 11 beds
         capillary wall: Urea by {"exchange urea", "starling"} at 11 beds
+        capillary wall: AngiotensinII by {"exchange angiotensin II", "starling"} at 11 beds
+        capillary wall: Aldosterone by {"exchange aldosterone", "starling"} at 11 beds
+        capillary wall: NatriureticPeptide by {"exchange natriuretic peptide", "starling"} at 11 beds
         cell membrane: Urea by {"cell membrane urea"} at 1 beds
         lymph: Water by {"lymph"} at 11 beds
         lymph: Sodium by {"lymph"} at 11 beds
@@ -884,6 +882,9 @@ fn fl_crosses_each_wall_with_only_the_species_body_01_gives_it() -> Result<(), A
         lymph: AminoAcids by {"lymph"} at 11 beds
         lymph: Lactate by {"lymph"} at 11 beds
         lymph: Urea by {"lymph"} at 11 beds
+        lymph: AngiotensinII by {"lymph"} at 11 beds
+        lymph: Aldosterone by {"lymph"} at 11 beds
+        lymph: NatriureticPeptide by {"lymph"} at 11 beds
     "#]]
     .assert_eq(&(pin.join("\n") + "\n"));
     Ok(())
@@ -1114,10 +1115,10 @@ fn the_whole_body_holds_its_rows_columns_and_digests() -> Result<(), AdmissionEr
         hex(stated),
     );
     expect![[r#"
-        rows 1493 {"algebraic": 207, "amount": 1264, "memory": 22}, columns 1668, jacobian nonzeros 11365, blocks 356, largest block 822, parameter slots 874, conserved combinations 320, held pools 258, held route columns 64
-        model hash 2940206cab1e7d271c6c11ee5407a568fbb000e49f22860124a9786163ce6321
-        conserved basis baa7671b56902608eff98c80a796515eb49e898b65ac3fd15a2ffd9eb2fa62a5
-        stated packet 3d3de0ed3813ddc55408da608eeb5d9c822e556684686ffec7b9d863e41eb7f7
+        rows 1511 {"algebraic": 218, "amount": 1269, "memory": 24}, columns 1772, jacobian nonzeros 11932, blocks 317, largest block 1014, parameter slots 951, conserved combinations 287, held pools 225, held route columns 54
+        model hash c559109ec0694773c26c943db332933358fe2c342bc75b58f7eb4fccb64012e1
+        conserved basis 13bb2a1c5b39db3539a6811cde1dea7a5eae3a2116bd8193b5b7ec2d3716aa1f
+        stated packet 13fb570751db0d16d92e25fccbc13f3c6291dfa9b4fdfe54d23d4d00b4196c0f
     "#]].assert_eq(&pin);
     Ok(())
 }
@@ -1403,10 +1404,10 @@ fn the_bodys_own_drift_bounds_are_its_stated_ones() -> Result<(), AdmissionError
         species: [
             (Species::Energy, 2e6),
             (Species::Water, 8e-2),
-            (Species::Sodium, 1e-2),
-            (Species::Chloride, 1e-2),
-            (Species::Potassium, 3e-4),
-            (Species::Vasopressin, 6e-2),
+            (Species::Sodium, 6e-3),
+            (Species::Chloride, 6e-3),
+            (Species::Potassium, 6e-4),
+            (Species::Vasopressin, 3e-1),
             (Species::NitrogenGas, 2e4),
         ],
         elements: [

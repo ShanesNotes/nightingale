@@ -37,6 +37,13 @@ name = "ng-contract"
 version = "0.0.0"
 
 [[package]]
+name = "ng-endocrine"
+version = "0.0.0"
+dependencies = [
+ "ng-contract",
+]
+
+[[package]]
 name = "ng-fluids"
 version = "0.0.0"
 dependencies = [
@@ -136,6 +143,7 @@ dependencies = [
  "ng-blood-chemistry",
  "ng-cardiovascular",
  "ng-contract",
+ "ng-endocrine",
  "ng-fluids",
  "ng-gastrointestinal",
  "ng-hematology",
