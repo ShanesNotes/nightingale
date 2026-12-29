@@ -1,7 +1,7 @@
 # 07: The sufficiency screen before the freeze
 
 Type: research
-Status: open
+Status: out-of-scope
 Blocked by: 05, 06
 Runs on: written on the workstation; runs on the heavy-run machine against the training views
 
@@ -63,3 +63,7 @@ Before the freeze, each candidate flagged as needed either joins the named schem
 ## Non-goals
 
 - Any trained model, and any claim that the totals suffice.
+
+## Comments
+
+Superseded: the first generative-physiology experiment moved from the slice's posture study to the whole-body meal study in [ticket 14](14-first-experiment-on-the-whole-body.md).

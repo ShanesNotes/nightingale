@@ -6,7 +6,7 @@ Type: task
 
 Status: open
 
-Blocked by: none
+Blocked by: `.scratch/body/issues/24-the-synthetic-day.md`
 
 **Why.** The first milestone (SRS invariant I19) is judged on the walls' energy ledger, and [native-contract 57](57-the-store-below-a-veins-unstressed-volume.md) made a marked vein's store below its unstressed volume `V_u` the work of its pressure. Two tests hold it against a sum of the vein's own pressure. The check of nightingale#168 ran 21 mutants of its own through them: 14 were caught on a value, and six survived (`~/lanes/logs/ng-wave-4/nc57/verify-coordinator/VERIFY-pr168.md`, items 2 and 3).
 

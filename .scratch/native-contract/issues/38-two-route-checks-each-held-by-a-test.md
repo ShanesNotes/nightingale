@@ -6,7 +6,7 @@ Type: task
 
 Status: open
 
-Blocked by: none
+Blocked by: `.scratch/body/issues/24-the-synthetic-day.md`
 
 The check of nightingale#138, body ticket 04's part 3b, swept mutants of its own over the route checks. Two of them survive `cargo test -p ng-contract`. Neither is a rule part 3b added, and the code is right today, but no test fails when either check breaks. The check's rows are in `~/lanes/logs/ng-body-wave-3/04-scopes-ports-census/verify-coordinator/pr138-r2-scratch/verifier-rows-r2.toml`, and its sweep beside them (`job-sweep.log`) marks both SURVIVED.
 

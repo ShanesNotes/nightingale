@@ -1,7 +1,7 @@
 # 10: Training the three models
 
 Type: task
-Status: open
+Status: out-of-scope
 Blocked by: 09
 Runs on: written on the workstation; every fit runs on the heavy-run machine
 
@@ -62,3 +62,5 @@ The plan is 4 families of fits (6 tuning hours and 5 fits of at most 1 hour each
 ## Comments
 
 Ticket 06 settles whether the heavy-run machine can reach the package index for these wheels; if it cannot, the wheels travel with the snapshot, checked against the same hashes.
+
+Superseded: the first generative-physiology experiment moved from the slice's posture study to the whole-body meal study in [ticket 14](14-first-experiment-on-the-whole-body.md).

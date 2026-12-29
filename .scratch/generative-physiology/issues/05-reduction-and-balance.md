@@ -1,7 +1,7 @@
 # 05: Named totals, derived transfers and their balance on teacher data
 
 Type: task
-Status: open
+Status: out-of-scope
 Blocked by: 03, 04, 14
 Runs on: written on the workstation; compiled, tested and checked against the audit's runs on the heavy-run machine
 
@@ -119,3 +119,7 @@ A drive piece carries the public posture payload, the trunk's sine and two leg i
 
 - Deciding whether the sixteen totals suffice (ticket 07), and the models (ticket 08).
 - Retesting the engine's own conservation, which its certificate owns. The certificate is no short-run check either, because its coverage type needs more than 24 hours (`crates/ng-validate/src/certificate.rs:43-53`).
+
+## Comments
+
+Superseded: the first generative-physiology experiment moved from the slice's posture study to the whole-body meal study in [ticket 14](14-first-experiment-on-the-whole-body.md).

@@ -6,7 +6,7 @@ Type: task
 
 Status: open
 
-Blocked by: none
+Blocked by: `.scratch/body/issues/24-the-synthetic-day.md`
 
 [Native-contract 47](47-guard-order-at-a-knot.md) made a firing at one admission knot order-free, and it left one race open. When two guards leave one value of one mode variable and both cross at one landing, the guard held first wins, in a run and on the admission ring. Compile holds guards in the order of a digest that names the unknowns each reads, so one added row can change the winner. That is the fault 47 was opened for. Nothing would show it: the tests that declare such a pair assert only that one guard fired, or that the ring and the run agree, and both hold in either order.
 

@@ -1,8 +1,7 @@
 # 14: The liver is the glucose hub
 
 Type: task
-Status: claimed
-Claimed by: b14-p6
+Status: resolved
 Blocked by: 02, 13, `.scratch/research/issues/13-law-forms-gut-and-fuels.md`
 
 **What to build:** The liver bed takes portal and arterial blood. It stores glucose as glycogen and releases it, makes glucose overnight from lactate, amino acids and glycerol as reactions, and makes urea from amino acids as a reaction ([ticket 02](02-reactions.md)) that also carries the sulfur ticket 18 posts as fixed acid, so nitrogen has its way out: the kidney filters urea and reclaims part of it. Albumin synthesis is constant, with a matching held loss until ticket 21. Insulin and glucagon are read at their portal concentrations, from held values until [ticket 15](15-insulin-and-glucagon.md).
@@ -44,3 +43,7 @@ From [ticket 04](04-scopes-ports-and-census.md):
 - A reaction at one site has one owner (record 0010). Compile refuses two cards' reactions with the same chemistry where both stand (`ReactionOwnedTwice`), and a reaction with its counts scaled is the same chemistry. So storage carries its burned share in its own counts, as above, or MT's own burn pays it. A separate burn that HP declares with MT's terms at the liver bed is refused. Glucose from lactate is written forward with `making` and its own fuel terms. Written backward, as glucose to 2 lactate on a negative rate, it would carry MT's glycolysis terms at the liver bed and be refused.
 - Urea and creatinine cross the cell membrane as other solutes, which 01:RD-07 gives to FL, and not as fuels. So FL writes each of their crossings once, at every bed, the liver's included. HP's `fuel_into_cells` takes only `CellFuel`, which leaves them out.
 - Body 01 states no first pass for glucagon at the liver, so HP's only first-pass process is `InsulinFirstPass`. This ticket adds a process for glucagon if a source gives it a first pass.
+
+## Answer
+
+Implemented in `nightingale#316` (`4ad083a`) in `crates/ng-hepatic` and the whole-body assembly: glycogen storage and release, gluconeogenesis from lactate, amino acids and glycerol, urea synthesis with renal filtration and reclaim, constant albumin synthesis, hepatic fixed-acid production, and insulin first pass. All six acceptance checks passed with targeted law tests, `tools/gate/mutants.d/body-14.toml` rows, whole-body certificate, and cost budget verification.

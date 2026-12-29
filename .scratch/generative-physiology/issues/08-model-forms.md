@@ -1,7 +1,7 @@
 # 08: The model forms and their runtime
 
 Type: task
-Status: open
+Status: out-of-scope
 Blocked by: 05, 06
 Runs on: written on the workstation; every test runs on the heavy-run machine, in the environment ticket 06 pins
 
@@ -92,3 +92,7 @@ All on manufactured cases, with no teacher data:
 
 - Training (ticket 10), the call (ticket 11) and judging (ticket 12).
 - C3, C4b and C4c, which the first experiment does not run.
+
+## Comments
+
+Superseded: the first generative-physiology experiment moved from the slice's posture study to the whole-body meal study in [ticket 14](14-first-experiment-on-the-whole-body.md).

@@ -6,7 +6,7 @@ Type: task
 
 Status: open
 
-Blocked by: none
+Blocked by: `.scratch/body/issues/24-the-synthetic-day.md`
 
 `ng_contract::Scope`, in `crates/ng-contract/src/healthy.rs`, says when a healthy range holds: during every activity, during one, or across one change of activity. [Body ticket 04](../../body/issues/04-scopes-ports-and-census.md)'s part 3a defined **Scope** in the glossary as what the code's `Assembly` issues each card, and that crate also holds `HeldScope`. [Body ticket 23](../../body/issues/23-healthy-range-and-return-checks.md) merged after it with the other meaning, and the contract's tradeoff for a window that belongs to two changes says "since a scope names one change". Neither PR was wrong alone and no Rust name clashes, but the glossary rule says a word means one thing. The last check of nightingale#133 found it.
 

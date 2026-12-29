@@ -6,7 +6,7 @@ Type: research
 
 Status: open
 
-Blocked by: none
+Blocked by: `.scratch/body/issues/24-the-synthetic-day.md`
 
 **Question:** Why do the slice's aortic and pulmonary valves shut and open again before ejection ends, and should they?
 
