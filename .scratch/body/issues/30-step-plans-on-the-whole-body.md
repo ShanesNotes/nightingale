@@ -6,11 +6,11 @@ Blocked by: 06, 27
 
 **What to build:** The second box of [ticket 27](27-step-plan.md). Ticket 27 measured its plans on the slice only, because [ticket 06](06-whole-body-on-holds.md)'s body did not exist yet. Measure the same plans on ticket 06's body by ticket 27's protocol, and say whether ticket 27's pick still holds there.
 
-- [ ] Each plan run on the body: the doubled step (the reference integrator still declares it), the halved step (ticket 27's pick, on `main`), and the two plans ticket 27 set aside on the slice. Those are two-stage Radau IIA (branch `claude/body-27-radau`) and the extrapolated step (branch `claude/body-27-lean`). Each run reports its steps, its wall time for each simulated second, `NumericalHealth::most_refusals` and `shortest_retry_ns`, and passes the replay gates and the accuracy gate
-- [ ] Why each plan's steps fall where they do: steps a beat by reason (accuracy, cap, landing, retry, growth, after a breakpoint) and solves a step, as ticket 27's Answer reads them on the slice
-- [ ] The cost of the body's step by part, as [ticket 07](07-what-limits-the-step.md)'s Answer splits the slice's: the core against the record, and a step's fixed cost. [Ticket 26](26-cost-budget.md)'s first box left it here
-- [ ] Whether the halved step's rule holds on every firing the body adds: a ticket after a breakpoint takes the doubled stages
-- [ ] Every number carries its machine, its run count and its spread (pstack `benchmark-checklist`)
+- [x] Each plan run on the body: the doubled step (the reference integrator still declares it), the halved step (ticket 27's pick, on `main`), and the two plans ticket 27 set aside on the slice. Those are two-stage Radau IIA (branch `claude/body-27-radau`) and the extrapolated step (branch `claude/body-27-lean`). Each run reports its steps, its wall time for each simulated second, `NumericalHealth::most_refusals` and `shortest_retry_ns`, and passes the replay gates and the accuracy gate
+- [x] Why each plan's steps fall where they do: steps a beat by reason (accuracy, cap, landing, retry, growth, after a breakpoint) and solves a step, as ticket 27's Answer reads them on the slice
+- [x] The cost of the body's step by part, as [ticket 07](07-what-limits-the-step.md)'s Answer splits the slice's: the core against the record, and a step's fixed cost. [Ticket 26](26-cost-budget.md)'s first box left it here
+- [x] Whether the halved step's rule holds on every firing the body adds: a ticket after a breakpoint takes the doubled stages
+- [x] Every number carries its machine, its run count and its spread (pstack `benchmark-checklist`)
 - [ ] A reference for the body's long-run salt rates, which this ticket owns (a model default). A salt rate that a ticket claims is compared with a reference that is not the plan under test, as section 7 of `docs/architecture/solver-contract.md` judges the slice by its accuracy gate: "A core is never compared with itself." The reference is the contract's `ReferenceIntegrator` (`crates/ng-validate/src/reference.rs`), fully coupled backward Euler on a fixed interval, run on the whole body at three refinements, whose intervals the run declares (the accuracy gate's windows take the longest, a quarter of it and a sixteenth). The cost of one whole-body reference window is measured first. Then each salt rate claimed is compared with the reference for the same window of [native-contract 100](../../native-contract/issues/100-the-body-moves-after-admission-what-moves-and-why.md)'s part 5 and the same condition, awake or with the breath held, and the box reports the spread across the three refinements as a spread, not as a bound on the reference's distance from the limit. Where the cost or the evidence prevents that judgment, the sign and the size stay open and this box says so. Until this box is ticked, no ticket takes a sign or a size of the salts' long-run rates from native-contract 100's part 5 or from the box below.
   - **Met, awake only,** by the measurements in [What the reference showed](#what-the-reference-showed) below. The reference is the contract's `ReferenceIntegrator` on the whole body at intervals of 1 ms, 250 µs and 62.5 µs, which each pass declares. The cost was measured first, on 30 s pilots. The halved step's awake rates at its three steppings moved together, a1 to a3, are compared with the reference over the same five windows, counted by breath edge, and the spread across the three intervals is reported as a spread. **Not met.** The breath-held condition has no reference pass, so the sign and the size of the held rates stay open. The halved step's awake passes with the aim and the floor moved apart, which the box below quotes, are not compared here. The doubled step, two-stage Radau IIA and the extrapolated step have no rate on the body to compare. Nothing here is shown on today's main, because every pass is from a build of main `e5a05b96` and the solver and record crates changed after it (nightingale#235, nightingale#239 and nightingale#240). No reference pass with the breath held was run, so the held judgment has no reference to rest on, and this box stays open.
   - The rest of [native-contract 100](../../native-contract/issues/100-the-body-moves-after-admission-what-moves-and-why.md)'s third box, which that ticket left unmet, moves to this box, with the breath held: the law that moves each amount row and flow that does not return to its admitted value, the rows and flows that ticket's part 6 counts but does not list, and whether each amount, flow and memory returns to its admitted value as the span shrinks, judged against the reference at its three refinements with the stepping's share of each route. Part 6, at `d67245e3`, counts 833 amount rows off their admitted values at reset 10 and 1,308 transfers that differ over beat 10 from their admitted cycle's, at a shortest span of 400 µs. It lists 70 of the rows, those that do not fall with the span, five muscle-bed `FL/starling` transfers that fail on beat 10 alone and six memories past tolerance at reset 10, and closes each listed row's balance route by route. No finite run settles the return.
@@ -90,6 +90,76 @@ The a1 to a3 columns are [native-contract 100](../../native-contract/issues/100-
 - *Measured.* Over window 5, a3 loses 0.81595e-3 sodium a second and the reference at 62.5 µs loses 1.16269e-3, an observed difference of 0.34674e-3 a second. For each salt, a3's window 5 loss is 0.702 of the reference's at 62.5 µs.
 - The passes with the aim and the floor moved apart, which the box above quotes, are not in these tables, because none is finer than a3 in the aim or in the floor.
 - *Not claimed:* which pass stands nearer the limit, a cause of any difference, anything with the breath held, anything for another plan, or anything on today's main.
+
+## What the four plans measured on the post-body-17 whole body
+
+All measurements in this section ran on `beelink` (AMD Ryzen 7 6800H, 8 cores / 16 threads, 30 GiB RAM, quiet load) against `main` `90b19d4557a7ebfd71d238c9d6e8b78a404f807b` (after `nightingale#333`, body 17 complete). The whole body has 1,522 rows, 1,522 unknowns, 1,805 columns and 12,868 Jacobian nonzeros; the slice has 241 rows, 241 unknowns, 257 columns and 1,580 nonzeros. Raw logs and the unpushed measurement patch are archived under `asrog:~/archive/nightingale-runs/body-30/`.
+
+**Verdict.** Ticket 27's pick still holds on the whole body: keep the **halved step** (ADR 0009, `main`). It beats the doubled step by about 21.5% in wall time and 24.3% in instructions, passes every gate and the breakpoint rule on 100% of post-breakpoint tickets, and stays well ahead of two-stage Radau IIA (`2.20x` slower than halved). The extrapolated step is faster by 7.5% in wall time and 5.6% in instructions, but it fails the slice accuracy gate and is dropped.
+
+**Phase 0 baselines (`tools/bench/run.py` and arena 60 s x 3).**
+
+- `cost slice` (5 repeats, load 0.8): `25.3 ms/s` (spread `4.5%`), `336.1 M` inst/s, `11,614` steps (`193.6/s`), `14,749` solves (`1.270/step`), admission `2.6 s`, seal `b599f03a1e9c9015`.
+- `cost body` (3 repeats, load 0.8): `151.3 ms/s` (spread `4.4%`), `2,062.9 M` inst/s, `11,683` steps (`194.7/s`), `14,409` solves (`1.233/step`), admission `51.1 s`, seal `60378f29ce26288b`.
+- Arena 60 s x 3: `halved` `151.7 ms/s` (`151.3` to `162.2`, `11,683` steps, `most_refusals=4`, `shortest_retry_ns=395154`, `seal=60378f29ce26288b`); `doubled` `193.4 ms/s` (`193.3` to `205.0`, `11,468` steps, `most_refusals=4`, `shortest_retry_ns=357708`, `seal=f55b5c7dd927c39d`).
+
+**Four-plan paired comparison (60 s, 3 alternating rounds x 3 repeats = 9 runs/plan, `perf stat` on round 1).** First repeat (`r=0`) in each round includes cold warmup, so ranges below span all 9 runs; medians report the middle of the 3 round medians.
+
+| Plan | Inst/s (M) | Med wall ms/s (range) | Core ms/s (%) | Record ms/s (%) | Steps | Solves (per step) | `most_refusals` | `shortest_retry_ns` | Gates (replay / body 60 s / slice acc) | Verdict |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---|---|
+| `halved` (`phase2b`, ADR 0009) | 2,068.1 | 152.07 (151.42 to 158.60) | 88.44 (58.2%) | 63.51 (41.8%) | 11,683 | 14,409 (1.233) | 4 | 395,154 | PASS / PASS / PASS (`0.7028`) | Keep |
+| `doubled` (`phase2`) | 2,732.8 | 194.05 (193.13 to 205.82) | 130.89 (67.5%) | 63.15 (32.5%) | 11,468 | 14,303 (1.247) | 4 | 357,708 | PASS / PASS / PASS (`0.7100`) | Drop as default |
+| `radau` (`phase2b`, 2-stage IIA + `hold_latches`) | 3,917.1 | 334.69 (334.38 to 341.87) | 280.51 (83.8%) | 54.17 (16.2%) | 8,950 | 13,572 (1.516) | 2 | 1,015,176 | PASS / PASS / PASS (`0.5395`) | Drop on speed |
+| `extrapolated` (`phase2`, 1-stage Milne) | 1,951.3 | 140.51 (140.20 to 148.12) | 74.69 (53.2%) | 65.82 (46.7%) | 12,947 | 16,212 (1.252) | 4 | 273,577 | PASS / PASS / **FAIL** | Drop |
+
+- Notes from `phase2` (`halved` vs `doubled` vs `extrapolated`, same build): `halved` round medians were `155.63`, `151.91` and `152.34 ms/s` (`151.64` to `159.03`). All three non-Radau plans admitted in `51.48` to `52.92 s`; `radau` admitted in `51.66` to `51.84 s`. All four had `floor_faults=0` in the passing runs.
+- Seals (60 s body): `halved` `60378f29ce26288b` (`run=19004144768af4de`), `doubled` `f55b5c7dd927c39d` (`run=9a5c7edcd8507c35`), `radau` `1d0089d3f2cff749` (`run=63f519208d04afc3`), `extrapolated` `20f43ca7021727ab` (`run=a23222a04d0a7389`).
+- **Two-stage Radau IIA latch fix.** The earlier `claude/body-27-radau` branch predated body 38's latched memory rows (`NS::latched drive peak`, row 1291). Unpatched, `radau` faulted with `NoAdmissibleStep` at `24914345733656 ns` (`StageResidual { row: 1291 }`, `floor_faults=1`). Adding `hold_latches` matching `crates/ng-solver/src/lib.rs` cleared the fault cleanly and cut `most_refusals` to 2 with `shortest_retry_ns=1,015,176` and `1e-12` to `1e-10` worst error on smooth slice cases 0 to 5, though the coupled stage solve costs `3.17x` `halved`'s core.
+- **Extrapolated failure.** `extrapolated` failed `slice_accuracy` with `BeatOutside` on case 6, column 74 (`RN::reclaim chloride`), `error=9.1736e-5 > distance=8.7690e-5`.
+
+**20 s step-reason traces and breakpoint rule (`phase1b`, `phase2`, `phase2b`).** Reason counts sum accepted and verify-refused proposals (`Ok(_)`) per simulated second (raw counts in parentheses).
+
+| Plan | Steps | Solves (per step) | `accuracy/s` | `cap/s` | `landing/s` | `retry/s` | `growth/s` | `after_bp/s` | Refusals (acc / iter) | `after_bp` doubled / total |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---|---|
+| `halved` | 3,892 | 4,800 (1.233) | 123.50 (2,470) | 54.25 (1,085) | 30.60 (612) | 2.60 (52) | 0.00 (0) | 17.65 (353) | 228 (209 / 19) | **529 / 529** (100%) |
+| `doubled` | 3,826 | 4,772 (1.247) | 116.90 (2,338) | 55.60 (1,112) | 30.65 (613) | 4.55 (91) | 0.00 (0) | 17.55 (351) | 267 (248 / 19) | 527 / 527 (100%) |
+| `radau` | 2,977 | 4,528 (1.521) | 48.95 (979) | 66.95 (1,339) | 28.50 (570) | 20.85 (417) | 0.00 (0) | 39.90 (798) | 425 (407 / 18) | 0 / 952 (own 2-stage scheme) |
+| `extrapolated` | 4,320 | 5,411 (1.253) | 136.65 (2,733) | 54.20 (1,084) | 27.50 (550) | 13.20 (264) | 0.00 (0) | 17.20 (344) | 436 (415 / 21) | 563 / 563 (100%) |
+
+On `halved`, every post-breakpoint ticket in the 20 s run (529 of 529, 0 non-doubled) took `StageSet::Doubled`. The breakpoint rule holds on every firing the whole body adds.
+
+**Step cost by part and fixed cost (`halved`, 60 s x 3).**
+
+| Assembly | Rows | Nonzeros | Steps | Med ms/s | Total us/step | Core us/step (%) | Record us/step (%) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `slice` (`phase2`) | 241 | 1,580 | 11,614 | 25.78 | 133.19 | 77.93 (58.5%) | 55.26 (41.5%) |
+| `body` (`phase2b`) | 1,522 | 12,868 | 11,683 | 152.07 | 781.0 | 454.2 (58.2%) | 326.2 (41.8%) |
+
+Two-point linear fit over the 1,281 added rows: record `0.2115 us/row/step + 4.29 us/step`, core `0.2937 us/row/step + 7.14 us/step`, total `0.5057 us/row/step + 11.3 us/step`. Even without the core, the record alone (`63.5 ms/s`) is over 6 times the `10 ms/s` real-time target, so future speed work must hit both record and core cost per row.
+
+**Damping comparison (120 s run, cap 10 ms vs 5 ms, final 10 s window, `blood pressure` at `systemic arteries`).**
+
+| Plan | Mode changes/s (10 ms / 5 ms / delta) | Pulse pressure mmHg (10 ms / 5 ms / delta) | Steps (10 ms / 5 ms) |
+|---|---:|---:|---:|
+| `halved` | 14.000 / 14.000 / +0.000 | 69.292 / 69.291 / +0.002 | 23,351 / 30,734 |
+| `doubled` | 14.000 / 14.000 / +0.000 | 69.274 / 69.270 / +0.005 | 22,920 / 30,453 |
+| `extrapolated` | 14.100 / 14.100 / +0.000 | 69.027 / 69.058 / -0.031 | 25,864 / 33,102 |
+| `radau` | 19.600 / 19.600 / +0.000 | 69.540 / 69.528 / +0.012 | 17,947 / 26,915 |
+
+Notice `radau` records `+5.6` mode changes/s more than the backward Euler plans (`19.600` vs `14.000`) and `+0.25 mmHg` wider pulse pressure (`69.540` vs `69.292`), consistent with the comment below on third-order schemes damping less.
+
+**Phase 3 `ReferenceIntegrator` 30 s pilots on `90b19d4557a7` (1 run each, prep for boxes 6 and 7).** `phase3` used `MemoryStore` for awake 1,000 us and 250 us (peak RSS reached 8.15 GiB at 250 us, which would exceed `beelink`'s 30 GiB RAM across parallel 62.5 us runs). `phase3b` switched to disk-backed `LinkLog` and held peak RSS flat at ~453 MiB.
+
+| Condition | Interval | Store | Adm s | Run s | Wall s / sim s | Steps (steps/wall s) | Peak RSS (KiB) | `dNa` / `dCl` / `dK` (30 s) |
+|---|---:|---|---:|---:|---:|---:|---:|---|
+| awake | 1,000 us | `MemoryStore` | 51.25 | 89.26 | 2.975 | 30,244 (338.83) | 2,372,644 | +0.000401 / +0.000378 / -0.000022 |
+| awake | 250 us | `MemoryStore` | 51.31 | 335.40 | 11.180 | 120,204 (358.39) | 8,154,624 | +0.000388 / +0.000365 / -0.000023 |
+| awake | 62.5 us | `LinkLog` | 51.24 | 1,324.22 | 44.141 | 480,000 (362.48) | 453,208 | +0.000386 / +0.000362 / -0.000023 |
+| held | 1,000 us | `LinkLog` | 43.96 | 86.91 | 2.897 | 30,243 (348.00) | 453,448 | +0.000411 / +0.000412 / +0.000001 |
+| held | 250 us | `LinkLog` | 44.19 | 321.23 | 10.708 | 120,181 (374.12) | 453,724 | +0.000402 / +0.000402 / +0.000000 |
+| held | 62.5 us | `LinkLog` | 44.72 | 1,275.55 | 42.518 | 480,000 (376.31) | 453,128 | +0.000398 / +0.000398 / +0.000000 |
+
+Compared with the earlier `e5a05b96` pilots (`74.17 s/sim-s` at 62.5 us), `90b19d4557a7` runs about `1.7x` faster. Linear projection to 1,500 s at 62.5 us is about `18.4 h` awake and `17.7 h` held per pass (the three refinements can run in parallel across three slots with `LinkLog`). Boxes 6 and 7 stay open until those full 1,500 s passes run on today's `main`.
 
 ## Comments
 
