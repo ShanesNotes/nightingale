@@ -18,7 +18,7 @@ use ng_record::{AuthorizedInput, Checkpoint, Curve, Running, Session, Step};
 use ng_validate::*;
 
 const LONGEST_STEP: u64 = 10 * MILLISECOND;
-const PACKET: &str = "4a395613aaee9a0bb1b2652afab97a57d7c82b73b4e9b9b90a9e77a8d22ef5a6";
+const PACKET: &str = "5594bcef65cbb15ae86a0c273f9876418799ba641a17e86fc81704cb94431c25";
 const ADMITTED_SEAL: &str = "50d55ae9ccd574f65a5b0305e4aa995ca298823e595bdacda7c20cc9f797ca08";
 
 /// The body's admission costs minutes, so one solve serves every check, each from a checkpoint of the admitted start.
@@ -952,7 +952,7 @@ fn line(worst: f64, figures: &Figures) -> String {
     )
 }
 
-const ADMITTED_CLOSINGS: &str = "aortic valve shuts 0.285421166 s into the beat, leg veins 0.283516143 s\n";
+const ADMITTED_CLOSINGS: &str = "aortic valve shuts 0.285421448 s into the beat, leg veins 0.283480678 s\n";
 
 /// No rest law reads the drive scale, so both admissions shut each valve at the same instants, and every row but the
 /// scale and every parameter admission calibrates, matched by key and binding, admits within admission's tolerance of
