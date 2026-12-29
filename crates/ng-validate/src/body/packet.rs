@@ -896,7 +896,7 @@ fn build_packet(
         exponent,
         breath_rate,
         breath_starts,
-        (hormones_held, pressure_held),
+        (hormones_held, pressure_held, non_thermal_clocks),
     )?;
     set::<Dimensionless>(&mut packet, "ns.central-gain", Binding::Body, central)?;
     set::<Dimensionless>(&mut packet, "ns.peripheral-gain", Binding::Body, peripheral)?;
@@ -940,7 +940,7 @@ fn table(
     exponent: Measure<Dimensionless>,
     breath_rate: f64,
     breath_starts: bool,
-    (hormones_held, pressure_held): (bool, bool),
+    (hormones_held, pressure_held, non_thermal_clocks): (bool, bool, bool),
 ) -> Result<(), AdmissionError> {
     let blood = Binding::Network(Network::Vascular);
     let (urinary, lymph) = (
