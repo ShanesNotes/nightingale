@@ -3925,6 +3925,7 @@ def sweep_case() -> list[Violation]:
                 before(root)
                 with mock.patch.dict(os.environ, {"PATH": f"{stub}:{os.environ['PATH']}"}):
                     os.environ.pop("UPDATE_EXPECT", None)
+                    os.environ.pop("NG_MUTATE_JOBS", None)
                     with contextlib.redirect_stdout(io.StringIO()):
                         tested(["-p", "ng-a"], root)
                     after(root)
@@ -3985,6 +3986,7 @@ def disabled_target_case() -> list[Violation]:
         _git_z(root, *COMMIT, "disabled targets")
         env = dict(os.environ)
         env.pop("UPDATE_EXPECT", None)
+        env.pop("NG_MUTATE_JOBS", None)
         target = str(pathlib.Path(tmp) / "target")
         env["CARGO_TARGET_DIR"] = target
         env["CARGO_BUILD_BUILD_DIR"] = target
@@ -4080,6 +4082,7 @@ def limit_case() -> list[Violation]:
         (stub / "cargo").chmod(0o755)
         with mock.patch.dict(os.environ, {"PATH": f"{stub}:{os.environ['PATH']}"}):
             os.environ.pop("UPDATE_EXPECT", None)
+            os.environ.pop("NG_MUTATE_JOBS", None)
             with contextlib.redirect_stdout(io.StringIO()):
                 tested(["-p", "ng-b"], root)
             argv = [sys.executable, "-I", MUTATE, "mutants.toml", "--budget", "1", "--tested", str(root / TESTED)]
@@ -4144,6 +4147,7 @@ def cargo_config_case() -> list[Violation]:
                 (stub / "cargo").write_text(f"#!/bin/sh\necho \"$*\" >>'{tmp}/calls'\n{PASSES}", encoding="utf-8")
                 (stub / "cargo").chmod(0o755)
                 env = {**os.environ, "PATH": f"{stub}:{os.environ['PATH']}"}
+                env.pop("NG_MUTATE_JOBS", None)
                 run = subprocess.run([sys.executable, "-I", MUTATE, "mutants.toml"], cwd=root, capture_output=True, text=True, env=env)
                 if run.returncode == 0 or (pathlib.Path(tmp) / "calls").exists() or place not in run.stderr:
                     out.append(Violation("baseline", place, f"{MUTATE} sweeps beside it, exit {run.returncode}"))
@@ -4203,7 +4207,7 @@ def step_cases() -> list[Violation]:
         stub.mkdir()
         for nextest, expected_ran in (
             ("0", "test --locked -p ng-a"),
-            ("1", "nextest run --locked --no-tests=pass -p ng-a"),
+            ("1", f"{NEXTEST_RUN} -p ng-a"),
         ):
             if nextest == "1":
                 (stub / "cargo-nextest").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
@@ -4225,12 +4229,22 @@ def step_cases() -> list[Violation]:
                             f"cargo {ran!r} exit {code} gave {got}; want {expected_ran!r} / {want}",
                         )
                     )
-    scrub_env = {**os.environ, "RUSTFLAGS": "--cap-lints allow", "RUSTC_WRAPPER": "sccache", "RUSTC_WORKSPACE_WRAPPER": "sccache"}
+    scrub_env = {
+        **os.environ,
+        "RUSTFLAGS": "--cap-lints allow",
+        "RUSTC_WRAPPER": "sccache",
+        "RUSTC_WORKSPACE_WRAPPER": "sccache",
+        "NEXTEST_PROFILE": "filtered",
+        "NEXTEST_CONFIG_FILE": "/tmp/bad.toml",
+    }
     scrub_run = subprocess.run(
         [
             "bash",
             "-c",
-            f". '{ROOT / SCRUB}' && printf '%s\\n%s\\n%s\\n' \"$RUSTFLAGS\" \"${{RUSTC_WRAPPER+set:$RUSTC_WRAPPER}}\" \"${{RUSTC_WORKSPACE_WRAPPER+set:$RUSTC_WORKSPACE_WRAPPER}}\"",
+            '. "$1" && printf "%s\\n%s\\n%s\\n%s\\n%s\\n" "$RUSTFLAGS" "${RUSTC_WRAPPER+set:$RUSTC_WRAPPER}" '
+            '"${RUSTC_WORKSPACE_WRAPPER+set:$RUSTC_WORKSPACE_WRAPPER}" "${NEXTEST_PROFILE+set}" "${NEXTEST_CONFIG_FILE+set}"',
+            "scrub",
+            str(ROOT / SCRUB),
         ],
         env=scrub_env,
         capture_output=True,
@@ -4239,9 +4253,9 @@ def step_cases() -> list[Violation]:
     scrub_lines = scrub_run.stdout.splitlines()
     if (
         scrub_run.returncode != 0
-        or len(scrub_lines) != 3
+        or len(scrub_lines) != 5
         or "--cap-lints" in scrub_lines[0]
-        or scrub_lines[1:] != ["set:", "set:"]
+        or scrub_lines[1:] != ["set:", "set:", "", ""]
     ):
         out.append(
             Violation(
@@ -4254,6 +4268,7 @@ def step_cases() -> list[Violation]:
 
 
 DRIVER_TEST = "test --locked --manifest-path tools/generative-physiology/driver/Cargo.toml"
+NEXTEST_RUN = "nextest run --locked --config-file /dev/null --user-config-file none --profile default --no-tests=pass"
 SKIPPED = "-- --include-ignored --exact --skip slow_one --skip slow_two"
 LISTED = (
     "test --locked -p ng-a -- --list",
@@ -4285,20 +4300,20 @@ SKIP_CASES: tuple[tuple[str, str, bool, tuple[str, ...]], ...] = (
 
 NEXTEST_SKIP_CASES: tuple[tuple[str, str, bool, tuple[str, ...]], ...] = (
     ("full", "", True, (BUILT, *LISTED, f"test --locked -p ng-a {SKIPPED}", f"{DRIVER_TEST} -- --include-ignored")),
-    ("merge", "", True, ("nextest run --locked --no-tests=pass -p ng-a", "test --locked -p ng-a --doc", *LISTED, DRIVER_TEST)),
+    ("merge", "", True, (f"{NEXTEST_RUN} -p ng-a", "test --locked -p ng-a --doc", *LISTED, DRIVER_TEST)),
     (
         "merge",
         "alpha",
         True,
         (
-            "nextest run --locked --no-tests=pass -p ng-a --test alpha",
-            "nextest run --locked --no-tests=pass -p ng-a --lib --test beta",
+            f"{NEXTEST_RUN} -p ng-a --test alpha",
+            f"{NEXTEST_RUN} -p ng-a --lib --test beta",
             "test --locked -p ng-a --doc",
             *LISTED,
             DRIVER_TEST,
         ),
     ),
-    ("changed", "", True, ("nextest run --locked --no-tests=pass -p ng-a", "test --locked -p ng-a --doc")),
+    ("changed", "", True, (f"{NEXTEST_RUN} -p ng-a", "test --locked -p ng-a --doc")),
 )
 
 
@@ -4541,7 +4556,7 @@ def list_cases() -> list[Violation]:
         if case.mode == "full":
             calls = (f"test --locked {pkgs} -- --include-ignored --exact --skip {case.entry}",)
         elif shutil.which("cargo-nextest") and os.environ.get("NG_GATE_NEXTEST", "1") != "0":
-            calls = (f"nextest run --locked --no-tests=pass {pkgs}", f"test --locked {pkgs} --doc")
+            calls = (f"{NEXTEST_RUN} {pkgs}", f"test --locked {pkgs} --doc")
         else:
             calls = (f"test --locked {pkgs}",)
         tests_before_check = case.mode == "merge"
@@ -5146,6 +5161,7 @@ def parallel_case() -> list[Violation]:
         (stub / "cargo").chmod(0o755)
         env = {**os.environ, "PATH": f"{stub}:{os.environ['PATH']}"}
         env.pop("CARGO_BUILD_JOBS", None)
+        env.pop("NG_MUTATE_JOBS", None)
         serial = subprocess.run(
             [sys.executable, "-I", MUTATE, "parallel.toml", "--jobs", "1"],
             cwd=root,
@@ -5504,6 +5520,77 @@ def parallel_case() -> list[Violation]:
                         out.append(
                             Violation("sweep", "parallel LPT cancel orphan", f"stub pid {raw_pid} stayed alive after cancel")
                         )
+
+        with mock.patch.dict(os.environ, {"NG_MUTATE_JOBS": "5"}):
+            if mutate.choose_lanes(None, 3, pathlib.Path(tmp)) != 3:
+                out.append(Violation("sweep", "NG_MUTATE_JOBS omitted --jobs", "did not honor NG_MUTATE_JOBS when --jobs omitted"))
+            if mutate.choose_lanes(mutate.parse_jobs("auto"), 3, pathlib.Path(tmp)) != 1:
+                out.append(Violation("sweep", "explicit --jobs auto over NG_MUTATE_JOBS", "NG_MUTATE_JOBS overrode --jobs auto"))
+
+        lpt_refuse_toml = pathlib.Path(tmp) / "lpt_refuse.toml"
+        lpt_refuse_toml.write_text(
+            '[[mutant]]\nname = "r0"\npath = "crates/ng-a/src/one.rs"\nold = "a"\nnew = "b"\ntest = "-p ng-a --test alpha"\n\n'
+            '[[mutant]]\nname = "r1"\npath = "crates/ng-a/src/one.rs"\nold = "a"\nnew = "c"\ntest = "-p ng-a --test alpha"\nbudget = 1000\n\n'
+            '[[mutant]]\nname = "r2"\npath = "crates/ng-a/src/one.rs"\nold = "a"\nnew = "d"\ntest = "-p ng-b --test beta"\nbudget = 1000\n\n'
+            '[[mutant]]\nname = "r3"\npath = "crates/ng-a/src/one.rs"\nold = "a"\nnew = "e"\ntest = "-p ng-b --test beta"\n',
+            encoding="utf-8",
+        )
+        lpt_refuse_script = (
+            f"#!/bin/sh\nif [ \"$1\" = metadata ]; then exec '{real_cargo}' \"$@\"; fi\n"
+            f"case \"$*\" in *--no-run*) exit 0 ;; esac\n"
+            "v=$(cat crates/ng-a/src/one.rs)\n"
+            "case \"$v\" in\n"
+            "  a) echo 'running 0 tests'; exit 0 ;;\n"
+            "  b) echo 'test alpha::t ... ok'; exit 0 ;;\n"
+            "  c) echo 'error[E0308]: mismatched types'; exit 101 ;;\n"
+            "  d) sleep 60 ;;\n"
+            "  e) echo 'test beta::t2 ... FAILED'; exit 101 ;;\n"
+            "esac\n"
+        )
+        (stub / "cargo").write_text(lpt_refuse_script, encoding="utf-8")
+        (stub / "cargo").chmod(0o755)
+        lpt_ref_surv = subprocess.run(
+            [sys.executable, "-I", MUTATE, str(lpt_refuse_toml), "--jobs", "2", "--stop-on-fail", "--tested", str(root / TESTED)],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=10,
+        )
+        if (
+            lpt_ref_surv.returncode != 1
+            or verdicts_of(lpt_ref_surv.stdout) != [("SURVIVED", "r0")]
+            or "must pass some test" in lpt_ref_surv.stderr
+        ):
+            out.append(
+                Violation(
+                    "sweep",
+                    "parallel LPT out-of-order refusal keeps earlier row (SURVIVED)",
+                    f"exit {lpt_ref_surv.returncode}, verdicts={verdicts_of(lpt_ref_surv.stdout)}, stderr={lpt_ref_surv.stderr!r}",
+                )
+            )
+        (stub / "cargo").write_text(lpt_refuse_script.replace("ok'; exit 0", "FAILED'; exit 101"), encoding="utf-8")
+        (stub / "cargo").chmod(0o755)
+        lpt_ref_caught = subprocess.run(
+            [sys.executable, "-I", MUTATE, str(lpt_refuse_toml), "--jobs", "2", "--stop-on-fail", "--tested", str(root / TESTED)],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=10,
+        )
+        if (
+            lpt_ref_caught.returncode != 1
+            or verdicts_of(lpt_ref_caught.stdout) != [("CAUGHT", "r0")]
+            or "must pass some test" not in lpt_ref_caught.stderr
+        ):
+            out.append(
+                Violation(
+                    "sweep",
+                    "parallel LPT out-of-order refusal keeps earlier row (CAUGHT then REFUSE)",
+                    f"exit {lpt_ref_caught.returncode}, verdicts={verdicts_of(lpt_ref_caught.stdout)}, stderr={lpt_ref_caught.stderr!r}",
+                )
+            )
     return out
 
 

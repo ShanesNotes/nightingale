@@ -512,9 +512,12 @@ def reflink_supported(directory):
         dst.unlink(missing_ok=True)
 
 
+AUTO_JOBS = "auto"
+
+
 def parse_jobs(value):
-    if value == "auto":
-        return None
+    if value == AUTO_JOBS:
+        return AUTO_JOBS
     try:
         n = int(value)
     except ValueError:
@@ -532,7 +535,7 @@ def choose_lanes(jobs_arg, row_count, work_dir):
             jobs_arg = parse_jobs(raw)
         except argparse.ArgumentTypeError as e:
             refuse(f"NG_MUTATE_JOBS: {e}")
-    if jobs_arg is not None:
+    if jobs_arg is not None and jobs_arg != AUTO_JOBS:
         return min(jobs_arg, row_count)
     if row_count < MIN_PARALLEL_ROWS or not reflink_supported(work_dir):
         return 1
@@ -962,36 +965,42 @@ def main():
                         code, verdict, detail, seconds, limit, had_base = mutated_in(row, ltree, lenv, track=track)
                         with state_lock:
                             bound = limit_rank()
-                            if abort_error is not None or (bound is not None and idx > bound):
+                            if abort_error is not None:
                                 return
+                            if bound is not None and idx > bound:
+                                continue
                         if verdict == "CAUGHT at build":
                             with state_lock:
                                 need = row["test"] in skipped_set or row["test"] in recovery_errors
                             if need:
                                 err, stopped = ensure_baseline(row["test"], ltree, lenv, idx)
                                 if stopped:
-                                    return
+                                    continue
                                 if err is not None:
                                     record_refusal(idx, err)
-                                    return
+                                    continue
                         if code is None and not had_base and row["test"] in initial_skipped:
                             with io_lock:
                                 print(f"over      {limit:.0f} s  {row['name']} runs again after its skipped baseline", flush=True)
                             err, stopped = ensure_baseline(row["test"], ltree, lenv, idx)
                             if stopped:
-                                return
+                                continue
                             if err is not None:
                                 record_refusal(idx, err)
-                                return
+                                continue
                             code, verdict, detail, seconds, limit, _ = mutated_in(row, ltree, lenv, track=track)
                             with state_lock:
                                 bound = limit_rank()
-                                if abort_error is not None or (bound is not None and idx > bound):
+                                if abort_error is not None:
                                     return
+                                if bound is not None and idx > bound:
+                                    continue
                         with state_lock:
                             bound = limit_rank()
-                            if abort_error is not None or (bound is not None and idx > bound):
+                            if abort_error is not None:
                                 return
+                            if bound is not None and idx > bound:
+                                continue
                             results[idx] = (verdict, row["name"], seconds, detail, limit)
                             if args.stop_on_fail and verdict not in ("CAUGHT", "CAUGHT at build"):
                                 stop_at = idx if stop_at is None else min(stop_at, idx)

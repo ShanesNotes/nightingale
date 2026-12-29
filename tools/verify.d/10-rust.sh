@@ -23,7 +23,7 @@ use_nextest() {
 }
 tested() {
   if use_nextest "${@:2}"; then
-    phase "$1" cargo nextest run --locked --no-tests=pass "${@:2}" || return
+    phase "$1" cargo nextest run --locked --config-file /dev/null --user-config-file none --profile default --no-tests=pass "${@:2}" || return
   else
     phase "$1" cargo test --locked "${@:2}" || return
   fi
