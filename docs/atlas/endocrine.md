@@ -37,7 +37,7 @@ Under a minute (angiotensin II, epinephrine) to minutes (insulin, vasopressin), 
 | | |
 |---|---|
 | Pulse reference | `EndocrineModel.cpp` in Pulse REL_4_3_2; today's crate cites it line by line in its source headers |
-| Proposed crate | `ng-endocrine` (see the [crate map](https://github.com/ShanesNotes/nightingale-pulse/blob/bdc01c567f6cadacbd96728c0600a2e052882a59/docs/atlas/crate-map.md)) |
+| Crate | `ng-endocrine` (see the [crate map](https://github.com/ShanesNotes/nightingale-pulse/blob/bdc01c567f6cadacbd96728c0600a2e052882a59/docs/atlas/crate-map.md)) |
 
 ## Decided
 

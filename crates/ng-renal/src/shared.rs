@@ -43,4 +43,17 @@ impl<'b> Saturable<'b> {
         let gate = k.as_dimension(ratio);
         k.scale(rate, gate)
     }
+    pub(crate) fn plasma_chloride_gate<'k>(
+        &self,
+        k: &mut Kernel<'b, 'k, Renal, ReclaimEdge>,
+        sodium: &EdgeRoute<'b, Renal, Sodium, ReclaimEdge>,
+    ) -> Expr<'b, 'k, Renal, Dimensionless> {
+        let (held, half) = (
+            k.at_edge(&sodium.to_amount::<Chloride>()),
+            k.edge_parameter(&self.chloride_half),
+        );
+        let reach = k.add(held, half);
+        let ratio = k.divide(held, reach);
+        k.as_dimension(ratio)
+    }
 }

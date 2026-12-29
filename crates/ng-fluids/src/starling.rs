@@ -48,9 +48,6 @@ pub(crate) fn declare<'b>(
     route.keeps_back::<Insulin>(fl);
     route.keeps_back::<Glucagon>(fl);
     route.keeps_back::<Renin>(fl);
-    route.keeps_back::<AngiotensinII>(fl);
-    route.keeps_back::<Aldosterone>(fl);
-    route.keeps_back::<NatriureticPeptide>(fl);
     route.keeps_back::<ParathyroidHormone>(fl);
     route.keeps_back::<Cortisol>(fl);
     let exchange = fl.site_kernel(|mut k| {

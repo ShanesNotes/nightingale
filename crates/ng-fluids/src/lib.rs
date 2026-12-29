@@ -5,6 +5,7 @@ use ng_contract::*;
 
 mod exchange_albumin;
 mod exchange_chloride;
+mod exchange_hormones;
 mod exchange_potassium;
 mod exchange_sodium;
 mod interstitial_pressure;
@@ -49,4 +50,20 @@ fn declare_with<'b>(
     }
     lymph::declare(&mut fl, &ports, &interstitial, class);
     Ok(fl.finish())
+}
+
+/// The crossings of angiotensin II, aldosterone and the natriuretic peptide alone, on the conductance the ions share
+/// and beside the water route the caller's Starling law serves, for a body whose interstitium holds the three.
+pub fn volume_hormone_exchange<'b>(
+    fl: &mut FragmentBuilder<'b, Fluids>,
+    ports: &FluidsPorts<'b>,
+    water: &SiteRoute<'b, Fluids, CapillaryBed, Water>,
+) -> Result<(), AdmissionError> {
+    let class = RateClass::new(RateBand::Reflex, EXCHANGE_NS)?;
+    let wall = fl.site_parameter::<CapillaryBed, Rate<Water>>(
+        ParameterKey::new("fl.ion-exchange"),
+        Admissible::positive(),
+    );
+    exchange_hormones::declare(fl, ports, water, &wall, class);
+    Ok(())
 }

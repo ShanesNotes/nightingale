@@ -28,9 +28,6 @@ pub(crate) fn declare<'b>(
     lymph.keeps_back::<Insulin>(fl);
     lymph.keeps_back::<Glucagon>(fl);
     lymph.keeps_back::<Renin>(fl);
-    lymph.keeps_back::<AngiotensinII>(fl);
-    lymph.keeps_back::<Aldosterone>(fl);
-    lymph.keeps_back::<NatriureticPeptide>(fl);
     lymph.keeps_back::<ParathyroidHormone>(fl);
     lymph.keeps_back::<Cortisol>(fl);
     let conductance = fl.edge_parameter::<LymphEdge, Conductance<Water>>(

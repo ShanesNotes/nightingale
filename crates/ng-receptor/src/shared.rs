@@ -12,6 +12,19 @@ pub(crate) fn in_cleft<'b, 'k, Q: Substance>(
     k.at_site(&route.from_amount())
 }
 
+/// Mass action reads a concentration (research 02), so blood that pools in a bed moves no receptor. A ligand dissolves in
+/// plasma water.
+pub(crate) fn in_plasma<'b, 'k, Q: Substance>(
+    k: &mut Kernel<'b, 'k, Receptor, Blood>,
+    route: &SiteRoute<'b, Receptor, Blood, Q>,
+) -> Expr<'b, 'k, Receptor, Concentration<Q>> {
+    let held = k.at_site(&route.from_amount());
+    let water = k.at_site(&route.from_amount());
+    let volume = k.volume(water);
+    let ratio = k.divide(held, volume);
+    k.as_dimension(ratio)
+}
+
 pub(crate) fn sites<'b, C: SiteSet, Q: Substance>(
     laws: &mut FragmentBuilder<'b, Receptor>,
     ports: &ReceptorPorts<'b>,

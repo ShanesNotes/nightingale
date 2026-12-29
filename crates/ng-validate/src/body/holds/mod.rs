@@ -19,7 +19,7 @@ macro_rules! constant_routes {
     };
 }
 mod bc;
-mod en;
+pub(super) mod en;
 mod gi;
 mod hc;
 mod hp;
@@ -62,7 +62,6 @@ fn enclosure_law<'b, S: OutsideSlice>(
 pub(super) fn hold_every_card(body: &mut Assembly<'_>) -> Result<(), AdmissionError> {
     rs::respiratory(body)?;
     gi::gastrointestinal(body)?;
-    en::endocrine(body)?;
     ms::musculoskeletal(body)?;
     bc::blood_chemistry(body)?;
     mt::metabolism(body)?;

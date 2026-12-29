@@ -118,6 +118,9 @@ fn bench() -> Result<CompiledBody, AdmissionError> {
     across_the_wall::<Glycerol>(&mut schema);
     across_the_wall::<AminoAcids>(&mut schema);
     across_the_wall::<Urea>(&mut schema);
+    across_the_wall::<AngiotensinII>(&mut schema);
+    across_the_wall::<Aldosterone>(&mut schema);
+    across_the_wall::<NatriureticPeptide>(&mut schema);
     schema.carry::<Glucose, CapillaryBed>(Space::Cells);
     schema.carry::<Lactate, CapillaryBed>(Space::Cells);
     schema.carry::<Glycerol, CapillaryBed>(Space::Cells);
@@ -1259,7 +1262,7 @@ fn slice_with_urea() -> Result<CompiledBody, AdmissionError> {
         body.add(fragment);
         let fragment = ng_fluids::declare(body.fluids()?)?;
         body.add(fragment);
-        let fragment = ng_renal::declare_in_the_whole_body(body.renal()?)?;
+        let fragment = ng_renal::declare_with_urea(body.renal()?)?;
         body.add(fragment);
         let fragment = ng_nervous::declare(body.nervous()?)?;
         body.add(fragment);

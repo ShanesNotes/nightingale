@@ -301,9 +301,9 @@ fn the_whole_body_runs_its_day_to_120_s_with_sleep_at_30_s_certified_and_folds_t
         report.push_str(&rows.line(minute));
     }
     expect![[r#"
-        reached 120.000 s certified: 23343 accepted steps, 1362 refused attempts; at most 1875086592 bytes of complete links at once
-        minute from 0 s: core 310.136209, skin 306.130984, set point 309.783426, sudomotor 3.322516e-3
-        minute from 60 s: core 310.136192, skin 306.113706, set point 309.780816, sudomotor 3.326330e-3
+        reached 120.000 s certified: 23354 accepted steps, 1356 refused attempts; at most 1923567600 bytes of complete links at once
+        minute from 0 s: core 310.136213, skin 306.130979, set point 309.783426, sudomotor 3.322535e-3
+        minute from 60 s: core 310.136195, skin 306.113742, set point 309.780816, sudomotor 3.326359e-3
     "#]].assert_eq(&report);
 }
 
@@ -510,9 +510,9 @@ fn the_leaking_body_stops_at_its_first_failure_and_is_carried_on_to_61_s_with_no
         report.push_str(&rows.line(minute));
     }
     expect![[r#"
-        stopped at 24.001 s on EdgeDrift of Element(Carbon) over 12.000 s to 24.001 s: changed 1.1476e2 against 9.6001e1
-        flight recorder from revision 0 to revision 4683; carried on to 61.001 s: 11880 accepted steps, 697 refused attempts
-        minute from 0 s: core 310.136198, skin 306.131006, set point 309.783801, sudomotor 3.320833e-3
+        stopped at 24.001 s on EdgeDrift of Element(Carbon) over 12.001 s to 24.001 s: changed 1.1476e2 against 9.6001e1
+        flight recorder from revision 0 to revision 4690; carried on to 61.001 s: 11903 accepted steps, 699 refused attempts
+        minute from 0 s: core 310.136203, skin 306.131000, set point 309.783801, sudomotor 3.320852e-3
     "#]].assert_eq(&report);
 }
 
@@ -807,34 +807,34 @@ fn the_set_points_daily_swing_shows_in_core_temperature() {
     .expect("a string takes it");
     assert!(failures.is_empty(), "{}\n{report}", failures.join("\n"));
     expect![[r#"
-        running pass: stopped at 382.878 s on Drift of Some(Element(Hydrogen)); 16768797 accepted steps, 981519 refused attempts; 1440 minutes traced
-        control: stopped at 382.873 s on Drift of Some(Element(Hydrogen)); 16793213 accepted steps, 985461 refused attempts; 1440 minutes traced
-        06:55; core 310.136206 310.136206 +0.000e0; skin 306.131033 306.131033 +0.000e0; set point 309.783801 309.783801 +0.000e0; sudomotor 3.320880e-3 3.320880e-3 +0.000e0; constrictor 4.154101e-3 4.154101e-3 +0.000e0
-        07:55; core 310.129165 310.128811 +3.537e-4; skin 306.073270 306.075446 -2.176e-3; set point 309.802997 309.783801 +1.920e-2; sudomotor 3.185966e-3 3.264944e-3 -7.898e-5; constrictor 4.452852e-3 4.305319e-3 +1.475e-4
-        08:55; core 310.131983 310.129607 +2.377e-3; skin 306.217487 306.225589 -8.103e-3; set point 309.858136 309.783801 +7.433e-2; sudomotor 3.039723e-3 3.333473e-3 -2.938e-4; constrictor 4.584608e-3 4.040458e-3 +5.441e-4
-        09:55; core 310.151022 310.144010 +7.012e-3; skin 306.277572 306.292749 -1.518e-2; set point 309.943167 309.783801 +1.594e-1; sudomotor 2.833757e-3 3.429613e-3 -5.959e-4; constrictor 5.052534e-3 3.847671e-3 +1.205e-3
-        10:55; core 310.157254 310.142954 +1.430e-2; skin 306.297077 306.317900 -2.082e-2; set point 310.049160 309.783801 +2.654e-1; sudomotor 2.551671e-3 3.436458e-3 -8.848e-4; constrictor 6.232950e-3 3.817113e-3 +2.416e-3
-        11:55; core 310.168919 310.144706 +2.421e-2; skin 306.135278 306.161842 -2.656e-2; set point 310.165199 309.783801 +3.814e-1; sudomotor 2.272677e-3 3.372531e-3 -1.100e-3; constrictor 9.627699e-3 4.045888e-3 +5.582e-3
-        12:55; core 310.197840 310.161714 +3.613e-2; skin 306.299674 306.325988 -2.631e-2; set point 310.279725 309.783801 +4.959e-1; sudomotor 2.138477e-3 3.530979e-3 -1.393e-3; constrictor 1.151810e-2 3.700356e-3 +7.818e-3
-        13:55; core 310.202300 310.150402 +5.190e-2; skin 305.963314 306.015829 -5.252e-2; set point 310.382035 309.783801 +5.982e-1; sudomotor 1.922595e-3 3.332673e-3 -1.410e-3; constrictor 3.957857e-2 4.256664e-3 +3.532e-2
-        14:55; core 310.208258 310.132959 +7.530e-2; skin 305.996149 306.099629 -1.035e-1; set point 310.463596 309.783801 +6.798e-1; sudomotor 1.821435e-3 3.293063e-3 -1.472e-3; constrictor 7.648632e-2 4.231572e-3 +7.225e-2
-        15:55; core 310.235638 310.137789 +9.785e-2; skin 306.022018 306.122714 -1.007e-1; set point 310.518918 309.783801 +7.351e-1; sudomotor 1.788439e-3 3.324180e-3 -1.536e-3; constrictor 9.234746e-2 4.157495e-3 +8.819e-2
-        16:55; core 310.255405 310.132025 +1.234e-1; skin 306.091911 306.188418 -9.651e-2; set point 310.545814 309.783801 +7.620e-1; sudomotor 1.788262e-3 3.327736e-3 -1.539e-3; constrictor 8.451501e-2 4.085552e-3 +8.043e-2
-        17:55; core 310.271085 310.128259 +1.428e-1; skin 306.035540 306.100821 -6.528e-2; set point 310.545061 309.783801 +7.613e-1; sudomotor 1.802161e-3 3.273395e-3 -1.471e-3; constrictor 8.278822e-2 4.263109e-3 +7.853e-2
-        18:55; core 310.275569 310.119560 +1.560e-1; skin 305.949362 305.972055 -2.269e-2; set point 310.519606 309.783801 +7.358e-1; sudomotor 1.830254e-3 3.183826e-3 -1.354e-3; constrictor 7.676463e-2 4.579999e-3 +7.218e-2
-        19:55; core 310.274761 310.113692 +1.611e-1; skin 306.104480 306.057929 +4.655e-2; set point 310.473555 309.783801 +6.898e-1; sudomotor 1.915326e-3 3.194842e-3 -1.280e-3; constrictor 3.390628e-2 4.453737e-3 +2.945e-2
-        20:55; core 310.272465 310.112237 +1.602e-1; skin 306.216446 306.132362 +8.408e-2; set point 310.411238 309.783801 +6.274e-1; sudomotor 2.025678e-3 3.219383e-3 -1.194e-3; constrictor 1.723435e-2 4.322691e-3 +1.291e-2
-        21:55; core 310.266740 310.110459 +1.563e-1; skin 306.115584 306.022538 +9.305e-2; set point 310.336579 309.783801 +5.528e-1; sudomotor 2.126922e-3 3.167541e-3 -1.041e-3; constrictor 1.350871e-2 4.550893e-3 +8.958e-3
-        22:55; core 310.260798 310.110702 +1.501e-1; skin 306.396959 306.292854 +1.041e-1; set point 310.252904 309.783801 +4.691e-1; sudomotor 2.337001e-3 3.280434e-3 -9.434e-4; constrictor 7.638898e-3 4.054043e-3 +3.585e-3
-        23:55; core 310.275825 310.131695 +1.441e-1; skin 306.289215 306.190594 +9.862e-2; set point 310.021564 309.642186 +3.794e-1; sudomotor 2.994689e-3 4.094825e-3 -1.100e-3; constrictor 4.598435e-3 3.320154e-3 +1.278e-3
-        00:55; core 310.267754 310.129047 +1.387e-1; skin 306.401894 306.304877 +9.702e-2; set point 309.820572 309.533838 +2.867e-1; sudomotor 3.958299e-3 5.057052e-3 -1.099e-3; constrictor 3.274701e-3 2.819294e-3 +4.554e-4
-        01:55; core 310.242899 310.111982 +1.309e-1; skin 306.289533 306.185578 +1.040e-1; set point 309.653300 309.458246 +1.951e-1; sudomotor 4.985710e-3 5.576838e-3 -5.911e-4; constrictor 2.849549e-3 2.731160e-3 +1.184e-4
-        02:55; core 310.212695 310.095875 +1.168e-1; skin 306.333740 306.214684 +1.191e-1; set point 309.514858 309.405507 +1.094e-1; sudomotor 6.407053e-3 6.108413e-3 +2.986e-4; constrictor 2.509333e-3 2.606487e-3 -9.715e-5
-        03:55; core 310.167454 310.072840 +9.461e-2; skin 306.364391 306.233874 +1.305e-1; set point 309.404472 309.368712 +3.576e-2; sudomotor 7.732525e-3 6.347889e-3 +1.385e-3; constrictor 2.338819e-3 2.557149e-3 -2.183e-4
-        04:55; core 310.118615 310.051635 +6.698e-2; skin 306.117115 305.994727 +1.224e-1; set point 309.324078 309.343042 -1.896e-2; sudomotor 7.895239e-3 6.053463e-3 +1.842e-3; constrictor 2.406804e-3 2.710072e-3 -3.033e-4
-        05:55; core 310.070052 310.028980 +4.107e-2; skin 306.150137 306.053707 +9.643e-2; set point 309.276764 309.325132 -4.837e-2; sudomotor 7.945506e-3 6.070156e-3 +1.875e-3; constrictor 2.390716e-3 2.681094e-3 -2.904e-4
-        the core's difference after the first hour: smallest +3.5373e-4 K at minute 60, largest +1.6193e-1 K at minute 800, range 1.6158e-1 K
-        the predicted set point difference peaks at minute 628, the core's difference at minute 800: 172 minutes later
+        running pass: stopped at 341.116 s on Drift of Some(Of(Chloride)); 16846646 accepted steps, 999572 refused attempts; 1440 minutes traced
+        control: stopped at 293.321 s on Drift of Some(Of(Chloride)); 16784710 accepted steps, 984306 refused attempts; 1440 minutes traced
+        06:55; core 310.136211 310.136211 +0.000e0; skin 306.131024 306.131024 +0.000e0; set point 309.783801 309.783801 +0.000e0; sudomotor 3.320897e-3 3.320897e-3 +0.000e0; constrictor 4.154083e-3 4.154083e-3 +0.000e0
+        07:55; core 310.129076 310.128814 +2.617e-4; skin 306.073899 306.075468 -1.569e-3; set point 309.802997 309.783801 +1.920e-2; sudomotor 3.185859e-3 3.264965e-3 -7.911e-5; constrictor 4.452318e-3 4.305258e-3 +1.471e-4
+        08:55; core 310.131785 310.129601 +2.184e-3; skin 306.218413 306.225702 -7.290e-3; set point 309.858136 309.783801 +7.433e-2; sudomotor 3.039335e-3 3.333500e-3 -2.942e-4; constrictor 4.584328e-3 4.040308e-3 +5.440e-4
+        09:55; core 310.150754 310.143977 +6.777e-3; skin 306.277474 306.292858 -1.538e-2; set point 309.943167 309.783801 +1.594e-1; sudomotor 2.832868e-3 3.429509e-3 -5.966e-4; constrictor 5.055493e-3 3.847705e-3 +1.208e-3
+        10:55; core 310.157195 310.142881 +1.431e-2; skin 306.294849 306.318277 -2.343e-2; set point 310.049160 309.783801 +2.654e-1; sudomotor 2.550940e-3 3.436292e-3 -8.854e-4; constrictor 6.242391e-3 3.816991e-3 +2.425e-3
+        11:55; core 310.169359 310.144471 +2.489e-2; skin 306.128992 306.162239 -3.325e-2; set point 310.165199 309.783801 +3.814e-1; sudomotor 2.272288e-3 3.371647e-3 -1.099e-3; constrictor 9.668311e-3 4.046771e-3 +5.622e-3
+        12:55; core 310.199271 310.161577 +3.769e-2; skin 306.289081 306.326684 -3.760e-2; set point 310.279725 309.783801 +4.959e-1; sudomotor 2.139157e-3 3.530644e-3 -1.391e-3; constrictor 1.157972e-2 3.700155e-3 +7.880e-3
+        13:55; core 310.205367 310.150117 +5.525e-2; skin 305.947372 306.016718 -6.935e-2; set point 310.382035 309.783801 +5.982e-1; sudomotor 1.924772e-3 3.331807e-3 -1.407e-3; constrictor 3.993428e-2 4.257113e-3 +3.568e-2
+        14:55; core 310.213333 310.132578 +8.075e-2; skin 305.976925 306.100524 -1.236e-1; set point 310.463596 309.783801 +6.798e-1; sudomotor 1.825621e-3 3.291802e-3 -1.466e-3; constrictor 7.629870e-2 4.232694e-3 +7.207e-2
+        15:55; core 310.242922 310.137264 +1.057e-1; skin 306.000166 306.123778 -1.236e-1; set point 310.518918 309.783801 +7.351e-1; sudomotor 1.794978e-3 3.322343e-3 -1.527e-3; constrictor 9.094422e-2 4.159268e-3 +8.678e-2
+        16:55; core 310.264977 310.131498 +1.335e-1; skin 306.068112 306.189150 -1.210e-1; set point 310.545814 309.783801 +7.620e-1; sudomotor 1.797497e-3 3.325737e-3 -1.528e-3; constrictor 8.185440e-2 4.087834e-3 +7.777e-2
+        17:55; core 310.283187 310.127707 +1.555e-1; skin 306.009929 306.101843 -9.191e-2; set point 310.545061 309.783801 +7.613e-1; sudomotor 1.814625e-3 3.271478e-3 -1.457e-3; constrictor 7.866992e-2 4.265247e-3 +7.440e-2
+        18:55; core 310.290398 310.118923 +1.715e-1; skin 305.922272 305.972881 -5.061e-2; set point 310.519606 309.783801 +7.358e-1; sudomotor 1.846616e-3 3.181590e-3 -1.335e-3; constrictor 7.123620e-2 4.583582e-3 +6.665e-2
+        19:55; core 310.292742 310.113037 +1.797e-1; skin 306.072237 306.058170 +1.407e-2; set point 310.473555 309.783801 +6.898e-1; sudomotor 1.937194e-3 3.192281e-3 -1.255e-3; constrictor 3.097191e-2 4.458419e-3 +2.651e-2
+        20:55; core 310.293789 310.111607 +1.822e-1; skin 306.182837 306.132401 +5.044e-2; set point 310.411238 309.783801 +6.274e-1; sudomotor 2.055547e-3 3.216800e-3 -1.161e-3; constrictor 1.595390e-2 4.327296e-3 +1.163e-2
+        21:55; core 310.291199 310.109891 +1.813e-1; skin 306.084870 306.022230 +6.264e-2; set point 310.336579 309.783801 +5.528e-1; sudomotor 2.166266e-3 3.165150e-3 -9.989e-4; constrictor 1.245093e-2 4.556195e-3 +7.895e-3
+        22:55; core 310.287672 310.110232 +1.774e-1; skin 306.372130 306.292262 +7.987e-2; set point 310.252904 309.783801 +4.691e-1; sudomotor 2.391406e-3 3.278167e-3 -8.868e-4; constrictor 7.194350e-3 4.058083e-3 +3.136e-3
+        23:55; core 310.304132 310.131292 +1.728e-1; skin 306.271553 306.190294 +8.126e-2; set point 310.021564 309.642186 +3.794e-1; sudomotor 3.092648e-3 4.091943e-3 -9.993e-4; constrictor 4.406354e-3 3.322253e-3 +1.084e-3
+        00:55; core 310.296089 310.128624 +1.675e-1; skin 306.394994 306.305576 +8.942e-2; set point 309.820572 309.533838 +2.867e-1; sudomotor 4.138250e-3 5.053477e-3 -9.152e-4; constrictor 3.164846e-3 2.820081e-3 +3.448e-4
+        01:55; core 310.269135 310.111368 +1.578e-1; skin 306.294670 306.187726 +1.069e-1; set point 309.653300 309.458246 +1.951e-1; sudomotor 5.263595e-3 5.571940e-3 -3.083e-4; constrictor 2.763144e-3 2.731388e-3 +3.176e-5
+        02:55; core 310.234582 310.094920 +1.397e-1; skin 306.351252 306.218288 +1.330e-1; set point 309.514858 309.405507 +1.094e-1; sudomotor 6.812680e-3 6.099678e-3 +7.130e-4; constrictor 2.445033e-3 2.606634e-3 -1.616e-4
+        03:55; core 310.183346 310.071421 +1.119e-1; skin 306.390886 306.238824 +1.521e-1; set point 309.404472 309.368712 +3.576e-2; sudomotor 8.190642e-3 6.333256e-3 +1.857e-3; constrictor 2.290671e-3 2.557625e-3 -2.670e-4
+        04:55; core 310.128004 310.049642 +7.836e-2; skin 306.148071 306.000719 +1.474e-1; set point 309.324078 309.343042 -1.896e-2; sudomotor 8.210786e-3 6.033391e-3 +2.177e-3; constrictor 2.367849e-3 2.711524e-3 -3.437e-4
+        05:55; core 310.073683 310.026366 +4.732e-2; skin 306.183674 306.060578 +1.231e-1; set point 309.276764 309.325132 -4.837e-2; sudomotor 8.121263e-3 6.042300e-3 +2.079e-3; constrictor 2.363618e-3 2.683665e-3 -3.200e-4
+        the core's difference after the first hour: smallest +2.6174e-4 K at minute 60, largest +1.8246e-1 K at minute 856, range 1.8220e-1 K
+        the predicted set point difference peaks at minute 628, the core's difference at minute 856: 228 minutes later
         (c) leaves out 443 minutes within 300 of the predicted difference's crossings at minutes [1297]
     "#]].assert_eq(&report);
 }
