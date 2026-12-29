@@ -10,7 +10,8 @@ use ng_record::Step;
 use ng_validate::*;
 
 const SECOND: u64 = 1_000_000_000;
-const PARTIAL_VOLUME: f64 = 1.0;
+const WATER_PER_VOLUME: f64 = 55_508.0;
+const PARTIAL_VOLUME: f64 = 1.0 / WATER_PER_VOLUME;
 
 // Synthetic constants matching `crates/ng-validate/src/body/packet.rs`.
 const THERMAL_ZERO: f64 = 273.15;
@@ -25,22 +26,22 @@ const CLOTHING_CONDUCTANCE: f64 = 1.7e5;
 const CLOTHING_VAPOUR_CONDUCTANCE: f64 = 1.8e5;
 const LEWIS_RELATION: f64 = 2.2;
 const DIFFUSION_WETTEDNESS: f64 = 0.06;
-const LATENT_HEAT: f64 = 2.2e7;
+const LATENT_HEAT: f64 = 2.2e7 / WATER_PER_VOLUME;
 const VAPOUR_REFERENCE: f64 = 7.50062;
 const VAPOUR_A: f64 = 16.6536;
 const VAPOUR_B: f64 = 4030.183;
 const VAPOUR_C: f64 = 235.0 - THERMAL_ZERO;
-const SWEAT_MAX: f64 = 0.1;
+const SWEAT_MAX: f64 = 0.1 * WATER_PER_VOLUME;
 const SWEAT_WIDTH: f64 = 4.0;
 const EVAPORATION_WIDTH: f64 = 1e3;
-const SWEAT_FLOOR: f64 = 10.0;
-const SWEAT_SLOPE: f64 = 40.0;
+const SWEAT_FLOOR: f64 = 10.0 / WATER_PER_VOLUME;
+const SWEAT_SLOPE: f64 = 40.0 / WATER_PER_VOLUME;
 const COMMAND_WIDTH: f64 = 0.1;
 const RELEASE_ACH: f64 = 0.04;
 const RELEASE_NE: f64 = 0.005;
 const BLOOD_HEAT: f64 = 1e5;
 const START_VISCOSITY: f64 = 7.115_102_244_801_436;
-const SKIN_RESISTANCE: f64 = 1.4 / 0.1;
+const SKIN_RESISTANCE: f64 = 1.4 / (0.1 * WATER_PER_VOLUME);
 const SKIN_TONE_GAIN: f64 = 6.0;
 const SKIN_DILATOR_GAIN: f64 = 9.0;
 const SKIN_WIDTH: f64 = 4.0;
@@ -49,7 +50,7 @@ const DEAD_SPACE: f64 = 3_400.0;
 const DEAD_SPACE_ELASTANCE: f64 = 6.4e-4;
 const AIRWAY_CONDUCTANCE: f64 = 15_600.0;
 const HEAD_WIDTH: f64 = 0.01;
-const WATER_VOLUME: f64 = 24_000.0;
+const WATER_VOLUME: f64 = 24_000.0 / WATER_PER_VOLUME;
 
 fn site<C: SiteClass>(key: &'static str) -> SiteId {
     let z = || Measure::new(0.0).expect("finite");
@@ -511,6 +512,10 @@ fn run_forcing_step(
                 space: Space::Thermal,
                 ..
             } => SKIN_CAPACITY * (309.15 - THERMAL_ZERO),
+            RowKind::Amount {
+                species: Species::Water,
+                ..
+            } => 1_000.0 * WATER_PER_VOLUME,
             RowKind::Amount { .. } => 1_000.0,
             RowKind::Algebraic(slot) if slot.law.local == "core_temperature" => 310.15,
             RowKind::Algebraic(slot) if slot.law.local == "tissue_temperature" => 309.15,
@@ -1003,7 +1008,7 @@ fn skin_blood_carriage_and_arteriole_opening_match_their_forms() -> Result<(), I
         clothing: 0.6,
     };
 
-    let (t_core, t_skin, flow) = (310.15, 305.15, 12.0);
+    let (t_core, t_skin, flow) = (310.15, 305.15, 12.0 * WATER_PER_VOLUME);
     let car_runs = eval_staged(
         &body,
         body_packet(&body)?,
@@ -1104,7 +1109,10 @@ fn airway_heat_and_room_vapour_match_their_forms() -> Result<(), InitializationF
 
     let t = 310.15;
     // Point 1 has V = 2000 < DEAD_SPACE (inward bulk flow dominates); point 2 has V = 5000 > DEAD_SPACE (outward).
-    let points = [(400.0, 100.0, 1_500.0, 0.005), (1_000.0, 250.0, 3_750.0, 0.015)];
+    let points = [
+        (400.0, 100.0, 1_500.0, 0.005 * WATER_PER_VOLUME),
+        (1_000.0, 250.0, 3_750.0, 0.015 * WATER_PER_VOLUME),
+    ];
     let each: Vec<_> = points
         .iter()
         .map(|&(o2, co2, n2, w)| {

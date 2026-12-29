@@ -1,4 +1,4 @@
-use super::super::schema::{CELL_WATER_OUT, FAT_FEED, GLUCOSE_FEED};
+use super::super::schema::{FAT_FEED, GLUCOSE_FEED};
 use super::FIXED;
 use ng_contract::catalog::{MyocardialWorkAndBedFlow, PlasmaGases, Reads, ShiverDrive, WorkOfBreathing};
 use ng_contract::*;
@@ -7,7 +7,6 @@ use ng_metabolism::{GasRoutes, bed_heat, burn, carbon_dioxide_diffusion, oxygen_
 pub(super) fn metabolism(body: &mut Assembly<'_>) -> Result<(), AdmissionError> {
     let mut supplies = GLUCOSE_FEED.to_vec();
     supplies.extend(FAT_FEED);
-    supplies.extend(CELL_WATER_OUT);
     let declaration = HeldDeclaration::<Metabolism>::new(supplies, Vec::new(), FIXED)
         .pool::<FattyAcids, CapillaryBed>(Space::Interstitium)
         .pool::<Triglyceride, Beds<Fat>>(Space::Cells)
@@ -26,16 +25,22 @@ pub(super) fn metabolism(body: &mut Assembly<'_>) -> Result<(), AdmissionError> 
     let work: MyocardialWorkAndBedFlow<Reads<'_, Metabolism>> = laws.receive();
     let breathing: WorkOfBreathing<Reads<'_, Metabolism>> = laws.receive();
     let shiver: ShiverDrive<Reads<'_, Metabolism>> = laws.receive();
-    burn(&mut laws, &cells, Some(work), Some(breathing), Some(shiver))?;
+    burn(
+        &mut laws,
+        &cells,
+        Some(work),
+        Some(breathing),
+        Some(shiver),
+        Some(ports.pump_work()),
+    )?;
     bed_heat(&mut laws, &ports)?;
     tissue_heat(&mut laws, &ports)?;
     body.add(laws.finish());
     Ok(())
 }
 
-/// The held feeds of glucose and fatty acids into each bed's cells, `k (N_set - N)`, and the held drain of their
-/// water, `k_w (W - W_set)`, until the cells take fuel across their membranes (ticket 16) and the fluids move cell
-/// water (ticket 17).
+/// The held feeds of glucose and fatty acids into each bed's cells, `k (N_set - N)`, until the cells take fuel across
+/// their membranes (ticket 16).
 fn feeds<'b>(
     laws: &mut FragmentBuilder<'b, Metabolism>,
     ports: &HeldPorts<'b, Metabolism>,
@@ -43,22 +48,13 @@ fn feeds<'b>(
     let class = RateClass::new(RateBand::Reflex, 1_000_000_000)?;
     let key = ParameterKey::new;
     let speed = laws.parameter::<Rate<Dimensionless>>(key("mt.feed-speed"), Admissible::nonnegative());
-    let water_speed =
-        laws.parameter::<Rate<Dimensionless>>(key("mt.cell-water-speed"), Admissible::nonnegative());
     let glucose = laws.parameter::<Glucose>(key("mt.cell-glucose-set"), Admissible::nonnegative());
     let fat = laws.parameter::<FattyAcids>(key("mt.cell-fatty-acid-set"), Admissible::nonnegative());
-    let water = laws.parameter::<Water>(key("mt.cell-water-set"), Admissible::positive());
-    for ((glucose_feed, fat_feed), water_out) in GLUCOSE_FEED.into_iter().zip(FAT_FEED).zip(CELL_WATER_OUT) {
-        restore(laws, ports, glucose_feed, (&glucose, &speed), class, Toward::Into)?;
-        restore(laws, ports, fat_feed, (&fat, &speed), class, Toward::Into)?;
-        restore(laws, ports, water_out, (&water, &water_speed), class, Toward::Out)?;
+    for (glucose_feed, fat_feed) in GLUCOSE_FEED.into_iter().zip(FAT_FEED) {
+        restore(laws, ports, glucose_feed, (&glucose, &speed), class)?;
+        restore(laws, ports, fat_feed, (&fat, &speed), class)?;
     }
     Ok(())
-}
-
-enum Toward {
-    Into,
-    Out,
 }
 
 fn restore<'b, Q: Substance>(
@@ -70,16 +66,12 @@ fn restore<'b, Q: Substance>(
         &Parameter<'b, Metabolism, Rate<Dimensionless>>,
     ),
     class: RateClass,
-    toward: Toward,
 ) -> Result<(), AdmissionError> {
     let route = ports.route::<Q>(name)?.route;
     let held = route.amount::<Q>();
     let rate = laws.kernel(|mut k| {
         let (set, held, speed) = (k.parameter(set), k.read(&held), k.parameter(speed));
-        let value = match toward {
-            Toward::Into => k.relax(set, held, speed),
-            Toward::Out => k.relax(held, set, speed),
-        };
+        let value = k.relax(set, held, speed);
         k.finish(value, laws.every_mode(), class)
     });
     laws.transfer(Transfer::new(&route, rate));

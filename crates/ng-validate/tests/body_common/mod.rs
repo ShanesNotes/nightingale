@@ -73,29 +73,14 @@ pub fn over_ceilings(counts: Counts, ceilings: Counts) -> Vec<&'static str> {
 
 pub type Figure = (f64, f64);
 
-/// Where a hydrogen combination's pools sit: all at a work's payer, else one at the liver bed, whose cells trade their
-/// fuels with the blood (body ticket 14), else anywhere. A row of another book takes `Anywhere`.
+/// Where a conserved combination's pools sit. Hydrogen is unified across all beds with cell water.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sits {
     Anywhere,
-    AtAPayer,
-    AtTheLiver,
 }
 
-impl Sits {
-    pub fn of(sites: &[SiteId]) -> Self {
-        let payer = |site: &SiteId| matches!(site.key(), "coronary bed" | "muscle bed");
-        if sites.iter().all(payer) {
-            Sits::AtAPayer
-        } else if sites.iter().any(|site| site.key() == "liver bed") {
-            Sits::AtTheLiver
-        } else {
-            Sits::Anywhere
-        }
-    }
-}
-
-pub const RULE: [(Book, Sits, [Figure; 3]); 16] = [
+pub const WATER_PER_VOLUME: f64 = 55_508.0;
+pub const RULE: [(Book, Sits, [Figure; 3]); 14] = [
     (Book::Energy, Sits::Anywhere, [(1e6, 2e6), (1e5, 2e5), (8e4, 9e4)]),
     (
         Book::Element(Element::Carbon),
@@ -105,22 +90,12 @@ pub const RULE: [(Book, Sits, [Figure; 3]); 16] = [
     (
         Book::Element(Element::Oxygen),
         Sits::Anywhere,
-        [(1e4, 2e4), (3e1, 4e1), (6.0, 7.0)],
+        [(1e4, 2e4), (3e2, 4e2), (2e2, 3e2)],
     ),
     (
         Book::Element(Element::Hydrogen),
         Sits::Anywhere,
-        [(1e-4, 2e-4), (1e-5, 2e-5), (2e-6, 3e-6)],
-    ),
-    (
-        Book::Element(Element::Hydrogen),
-        Sits::AtAPayer,
-        [(1.0, 2.0), (1e-1, 2e-1), (1e-2, 2e-2)],
-    ),
-    (
-        Book::Element(Element::Hydrogen),
-        Sits::AtTheLiver,
-        [(6e-2, 7e-2), (6e-3, 7e-3), (1e-5, 2e-5)],
+        [(7e3, 8e3), (7e2, 8e2), (4e2, 5e2)],
     ),
     (
         Book::Of(Species::NitrogenGas),
@@ -130,17 +105,21 @@ pub const RULE: [(Book, Sits, [Figure; 3]); 16] = [
     (
         Book::Of(Species::Water),
         Sits::Anywhere,
-        [(7e-2, 8e-2), (6e-3, 7e-3), (4e-3, 5e-3)],
+        [
+            (0.0, 8e-2 * WATER_PER_VOLUME),
+            (0.0, 7e-3 * WATER_PER_VOLUME),
+            (0.0, 5e-3 * WATER_PER_VOLUME),
+        ],
     ),
     (
         Book::Of(Species::Sodium),
         Sits::Anywhere,
-        [(5e-3, 6e-3), (5e-4, 6e-4), (4e-5, 5e-5)],
+        [(3e-3, 4e-3), (3e-4, 4e-4), (4e-5, 5e-5)],
     ),
     (
         Book::Of(Species::Chloride),
         Sits::Anywhere,
-        [(5e-3, 6e-3), (5e-4, 6e-4), (3e-5, 4e-5)],
+        [(4e-3, 5e-3), (4e-4, 5e-4), (4e-5, 5e-5)],
     ),
     (
         Book::Of(Species::Potassium),
@@ -150,22 +129,22 @@ pub const RULE: [(Book, Sits, [Figure; 3]); 16] = [
     (
         Book::Of(Species::Vasopressin),
         Sits::Anywhere,
-        [(2e-1, 3e-1), (1e-2, 2e-2), (2e-3, 3e-3)],
+        [(1e-1, 2e-1), (9e-3, 1e-2), (2e-3, 3e-3)],
     ),
     (
         Book::Of(Species::Renin),
         Sits::Anywhere,
-        [(1e-3, 2e-3), (9e-5, 1e-4), (1e-4, 2e-4)],
+        [(1e-3, 2e-3), (8e-5, 9e-5), (1e-4, 2e-4)],
     ),
     (
         Book::Of(Species::AngiotensinII),
         Sits::Anywhere,
-        [(1e-2, 2e-2), (7e-4, 8e-4), (3e-4, 4e-4)],
+        [(1e-2, 2e-2), (8e-4, 9e-4), (4e-4, 5e-4)],
     ),
     (
         Book::Of(Species::Aldosterone),
         Sits::Anywhere,
-        [(1e-4, 2e-4), (1e-5, 2e-5), (4e-6, 5e-6)],
+        [(3e-4, 4e-4), (2e-5, 3e-5), (4e-6, 5e-6)],
     ),
     (
         Book::Of(Species::NatriureticPeptide),
@@ -179,15 +158,7 @@ pub fn holds(body: &CompiledBody, (book, sits): (Book, Sits), quantity: Quantity
     let combination = &body.conserved_basis().combinations()[quantity.index()];
     match (book, combination.book()) {
         (Book::Energy, Book::Of(Species::Energy)) => true,
-        (Book::Element(Element::Hydrogen), Book::Element(Element::Hydrogen)) => {
-            let sites: Vec<SiteId> = (combination.terms().iter())
-                .filter_map(|(row, _)| match body.rows()[row.index()].kind() {
-                    RowKind::Amount { site, .. } => Some(site),
-                    RowKind::Memory(_) | RowKind::Algebraic(_) => None,
-                })
-                .collect();
-            Sits::of(&sites) == sits
-        }
+        (Book::Element(Element::Hydrogen), Book::Element(Element::Hydrogen)) => sits == Sits::Anywhere,
         (row, of) => row == of,
     }
 }
@@ -391,7 +362,7 @@ impl Leak {
     #[allow(dead_code)]
     pub fn size(self) -> f64 {
         match self {
-            Leak::Oxygen => 6e1,
+            Leak::Oxygen => 6e2,
             Leak::Carbon => 5e1,
             Leak::NitrogenGas => 3e1,
             Leak::Vasopressin => 3e-2,
@@ -404,10 +375,10 @@ impl Leak {
     /// atoms each carbon dioxide brings.
     pub fn route(self) -> (f64, &'static str) {
         match self {
-            Leak::Oxygen => (5.82, "oxygen gas into the arteries' blood"),
+            Leak::Oxygen => (2.87e2, "oxygen gas into the arteries' blood"),
             Leak::Carbon => (5.39e1, "carbon dioxide into the arteries' blood"),
-            Leak::NitrogenGas => (1.73e2, "nitrogen gas into the pulmonary bed's gas"),
-            Leak::Vasopressin => (2.25e-2, "vasopressin into the central veins' blood"),
+            Leak::NitrogenGas => (1.90e2, "nitrogen gas into the pulmonary bed's gas"),
+            Leak::Vasopressin => (2.45e-2, "vasopressin into the central veins' blood"),
         }
     }
 }

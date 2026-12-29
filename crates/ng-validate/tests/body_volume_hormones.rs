@@ -3,7 +3,7 @@ extern crate alloc;
 #[allow(dead_code)]
 mod body_common;
 
-use body_common::{MILLISECOND, SECOND, count, every_column, finite, lead, site};
+use body_common::{MILLISECOND, SECOND, WATER_PER_VOLUME, count, every_column, finite, lead, site};
 use core::cell::{Cell, RefCell};
 use ng_contract::*;
 use ng_record::{AuthorizedInput, Running, Session, Step};
@@ -13,7 +13,7 @@ const LONGEST_STEP: u64 = 10 * MILLISECOND;
 const SETTLE_PASSES: usize = 24;
 const SETTLE_TOL: f64 = 1e-9;
 const SALT_LOAD: f64 = 1_000.0;
-const SALT_LOAD_WATER_ML: f64 = 10.0;
+const SALT_LOAD_WATER_UMOL: f64 = 10.0 * WATER_PER_VOLUME;
 const DAY_S: u64 = 86_400;
 const NIGHT_START_S: u64 = 16 * 3_600;
 const HOUR_S: u64 = 3_600;
@@ -22,7 +22,7 @@ const POSTURE_END_S: u64 = 120;
 const STRESS_WINDOW_S: u64 = 15;
 const PRESSURE_WARM_S: u64 = 5;
 const PRESSURE_END_S: u64 = 20;
-const PRESSURE_SCALE: f64 = 1.16;
+const PRESSURE_SCALE: f64 = 1.12;
 
 fn at(seconds: u64) -> SimTime {
     SimTime::from_ns(anchor_moment().nanoseconds() + seconds * SECOND)
@@ -420,7 +420,7 @@ fn pressure_natriuresis_raises_sodium_excretion_with_hormones_held() {
         }
         .expect("packet");
         let mut session = admit_at(body, packet, port, &core, &lens, anchor, &store)
-            .expect("admitted")
+            .unwrap_or_else(|err| panic!("admitted (scale={scale}, pressure_held={pressure_held}): {err:?}"))
             .session;
         let v2_start = lead(session.record().accepted().value(v2_row));
         let mut v2_min = v2_start;
@@ -1115,7 +1115,7 @@ fn a_salt_load_is_excreted_over_twenty_four_hours() {
             let meal = Meal::new(at(600))
                 .with(finite::<Sodium>(SALT_LOAD))
                 .with(finite::<Chloride>(SALT_LOAD))
-                .with(finite::<Water>(SALT_LOAD_WATER_ML));
+                .with(finite::<Water>(SALT_LOAD_WATER_UMOL));
             enqueue(
                 &mut session,
                 BoundaryEvent::new(

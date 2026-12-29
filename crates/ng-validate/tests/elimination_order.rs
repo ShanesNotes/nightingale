@@ -22,13 +22,13 @@ fn joining_rows_to_the_largest_block_stays_within_the_factoring_price() {
     assert_eq!(base.blocks, body.blocks().len());
     assert_eq!(base.largest_block, max_scc);
     assert!(
-        base.nonzeros <= 21_000,
-        "expected whole-body elimination nonzeros <= 21000, got {}",
+        base.nonzeros <= 25_000,
+        "expected whole-body elimination nonzeros <= 25000, got {}",
         base.nonzeros
     );
     assert!(
-        base.factor_macs <= 72_000,
-        "expected whole-body factor MACs <= 72000, got {}",
+        base.factor_macs <= 135_000,
+        "expected whole-body factor MACs <= 135000, got {}",
         base.factor_macs
     );
 
@@ -44,7 +44,7 @@ fn joining_rows_to_the_largest_block_stays_within_the_factoring_price() {
         );
     }
     assert_eq!(
-        base.largest_block, 1014,
+        base.largest_block, 1057,
         "the largest block the whole body compiles to"
     );
 

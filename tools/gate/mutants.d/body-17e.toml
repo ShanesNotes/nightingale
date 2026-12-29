@@ -1,0 +1,96 @@
+[[mutant]]
+name = "body-17e-flips-cell-water-gradient"
+path = "crates/ng-fluids/src/cell_water.rs"
+old = '''        let diff = k.subtract(osm_cell, osm_int);'''
+new = '''        let diff = k.subtract(osm_int, osm_cell);'''
+test = "-p ng-validate --test cell_water_laws every_osmotic_species_moves_water_and_urea_is_excluded"
+
+[[mutant]]
+name = "body-17e-drops-bone-calcium-osmole"
+path = "crates/ng-fluids/src/cell_water.rs"
+old = '''        cell_osmoles = k.add_from(cell_osmoles, &ca_bone);'''
+new = '''        let _ = &ca_bone;'''
+test = "-p ng-validate --test cell_water_laws every_osmotic_species_moves_water_and_urea_is_excluded"
+
+[[mutant]]
+name = "body-17e-drops-tubule-ammonium-osmole"
+path = "crates/ng-fluids/src/cell_water.rs"
+old = '''        cell_osmoles = k.add_from(cell_osmoles, &nh4_tubule);'''
+new = '''        let _ = &nh4_tubule;'''
+test = "-p ng-validate --test cell_water_laws every_osmotic_species_moves_water_and_urea_is_excluded"
+
+[[mutant]]
+name = "body-17e-drops-na-donor-gate"
+path = "crates/ng-fluids/src/pump.rs"
+old = '''    k.scale(after_k, na_gate)'''
+new = '''    let _ = na_gate;
+    after_k'''
+test = "-p ng-validate --test cell_water_laws regularized_pump_leak_balances_local_current_handles_empty_donors_and_pays_burn"
+
+[[mutant]]
+name = "body-17e-drops-k-donor-gate"
+path = "crates/ng-fluids/src/pump.rs"
+old = '''    let after_k = k.scale(vmax, k_gate);'''
+new = '''    let _ = k_gate;
+    let after_k = vmax;'''
+test = "-p ng-validate --test cell_water_laws regularized_pump_leak_balances_local_current_handles_empty_donors_and_pays_burn"
+
+[[mutant]]
+name = "body-17e-drops-pump-stoichiometry"
+path = "crates/ng-fluids/src/pump.rs"
+old = '''    let r_w_ki = k.scale(w_ki, r);'''
+new = '''    let _ = r;
+    let r_w_ki = w_ki;'''
+test = "-p ng-validate --test cell_water_laws regularized_pump_leak_balances_local_current_handles_empty_donors_and_pays_burn"
+
+[[mutant]]
+name = "body-17e-flips-zero-current-sodium-sign"
+path = "crates/ng-fluids/src/pump.rs"
+old = '''        let j_na = k.subtract(cap_na, exch_na);'''
+new = '''        let j_na = k.add(cap_na, exch_na);'''
+test = "-p ng-validate --test cell_water_laws regularized_pump_leak_balances_local_current_handles_empty_donors_and_pays_burn"
+
+[[mutant]]
+name = "body-17e-flips-passive-leak-sign"
+path = "crates/ng-fluids/src/pump.rs"
+old = '''    let leak_diff = k.subtract(in_drive, out_drive);'''
+new = '''    let leak_diff = k.subtract(out_drive, in_drive);'''
+test = "-p ng-validate --test cell_water_laws regularized_pump_leak_balances_local_current_handles_empty_donors_and_pays_burn"
+
+[[mutant]]
+name = "body-17e-drops-paid-pump-work"
+path = "crates/ng-fluids/src/pump.rs"
+old = '''        let product = k.multiply(j_p, e_per_k);
+        let power = k.as_dimension::<_, Rate<Energy>>(product);'''
+new = '''        let _ = (j_p, e_per_k);
+        let power = k.zero::<Rate<Energy>>();'''
+test = "-p ng-validate --test cell_water_laws regularized_pump_leak_balances_local_current_handles_empty_donors_and_pays_burn"
+
+[[mutant]]
+name = "body-17e-drops-burn-pump-oxygen"
+path = "crates/ng-metabolism/src/burn.rs"
+old = '''        match &self.pump {
+            Some(pump) => k.add_from(shivering, pump),
+            None => shivering,
+        }'''
+new = '''        let _ = &self.pump;
+        shivering'''
+test = "-p ng-validate --test cell_water_laws regularized_pump_leak_balances_local_current_handles_empty_donors_and_pays_burn"
+
+[[mutant]]
+name = "body-17e-counts-urea-as-osmole"
+path = "crates/ng-fluids/src/cell_water.rs"
+old = '''            Creatinine,
+        );'''
+new = '''            Creatinine,
+            Urea,
+        );'''
+test = "-p ng-validate --test cell_water_laws every_osmotic_species_moves_water_and_urea_is_excluded"
+
+[[mutant]]
+name = "body-17e-drops-charge-restore"
+path = "crates/ng-fluids/src/pump.rs"
+old = '''    let q_diff = k.subtract(q_ac, q_cat);'''
+new = '''    let _ = (q_ac, q_cat);
+    let q_diff = k.zero::<Concentration<Charge>>();'''
+test = "-p ng-validate --test cell_water_laws regularized_pump_leak_balances_local_current_handles_empty_donors_and_pays_burn"

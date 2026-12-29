@@ -12,7 +12,8 @@ use ng_validate::*;
 const LONGEST_STEP: u64 = 10 * MILLISECOND;
 const PASS: u64 = 600;
 const READS: [u64; 5] = [60, 120, 180, 300, 600];
-const DRINK: f64 = 50.0;
+const WATER_PER_VOLUME: f64 = 55_508.0;
+const DRINK: f64 = 50.0 * WATER_PER_VOLUME;
 const FOUR_HOURS: u64 = 4 * 3_600;
 const STANDING: [Species; 4] = [
     Species::Water,
@@ -24,12 +25,12 @@ const FUELS: [Species; 3] = [Species::Glucose, Species::Triglyceride, Species::A
 const UNABSORBED_WATER: f64 = 0.05;
 /// Synthetic: the rate at which water leaves the central veins' blood in the liver bed's fast, and that fast's length
 /// and reads.
-const WATER_LOSS: f64 = 5.0;
+const WATER_LOSS: f64 = 5.0 * WATER_PER_VOLUME;
 const FAST: u64 = 51;
 const FAST_READS: [u64; 5] = [10, 20, 30, 40, 50];
 /// With the liver bed unmarked that loss emptied the bed, and a law that divides by its water refused, before the
 /// blood's water had fallen this far. A fast at the body's own pace did so at about 175 (body ticket 39).
-const EMPTIED_AT: f64 = 196.0;
+const EMPTIED_AT: f64 = 196.0 * WATER_PER_VOLUME;
 /// Each amount and extent is read to its leading binary64 and summed in binary64, at most 16 reads and 16 operations
 /// each off by at most `2^-53` of the sum of the terms' magnitudes; the bound is twice that.
 const BOUND: f64 = 32.0 * f64::EPSILON;
@@ -57,7 +58,7 @@ fn drink() -> BoundaryEvent {
 /// Every amount synthetic.
 fn meal() -> BoundaryEvent {
     let meal = Meal::new(at(65))
-        .with(finite::<Water>(864.0))
+        .with(finite::<Water>(864.0 * WATER_PER_VOLUME))
         .with(finite::<Sodium>(28_800.0))
         .with(finite::<Potassium>(1_440.0))
         .with(finite::<Chloride>(30_412.8))
@@ -427,7 +428,8 @@ fn a_drink_reaches_the_blood_after_the_stomach_and_the_small_intestine() {
     assert!(stomach.windows(2).all(|pair| pair[1] < pair[0]), "{report}");
     assert!(peak(&intestine) > peak(&stomach), "{report}");
     assert!(
-        blood.windows(2).all(|pair| pair[1] > pair[0]) && blood[READS.len() - 1] > 0.9 * DRINK,
+        // Open cell membranes draw a small osmotic share of the free-water drink into cells.
+        blood.windows(2).all(|pair| pair[1] > pair[0]) && blood[READS.len() - 1] > 0.85 * DRINK,
         "{report}"
     );
 }

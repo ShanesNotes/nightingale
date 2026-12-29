@@ -225,17 +225,6 @@ fn assert_body_rule(body: &CompiledBody, policy: &CertificatePolicy) {
             "{quantity:?} of {book:?}"
         );
     }
-    for (sits, count, whose) in [
-        (
-            Sits::AtAPayer,
-            2,
-            "the coronary bed's hydrogen and the muscle bed's",
-        ),
-        (Sits::AtTheLiver, 1, "the liver's hydrogen"),
-    ] {
-        let row = (RULE.iter().position(|&(_, at, _)| at == sits)).expect("its row");
-        assert_eq!(held[row], count, "{whose}");
-    }
     assert!(held.iter().all(|&count| count > 0), "{held:?}");
 }
 
@@ -262,14 +251,11 @@ fn the_bodys_policy_with_its_times_moved(late_ns: u64, longer_ns: u64) -> (Compi
         fn element(
             &self,
             element: Element,
-            sites: &[SiteId],
+            _sites: &[SiteId],
         ) -> Result<Option<Measure<Atoms>>, AdmissionError> {
-            let sits = if element == Element::Hydrogen {
-                Sits::of(sites)
-            } else {
-                Sits::Anywhere
-            };
-            bound(Book::Element(element), sits).map(Measure::new).transpose()
+            bound(Book::Element(element), Sits::Anywhere)
+                .map(Measure::new)
+                .transpose()
         }
     }
 
@@ -536,6 +522,53 @@ fn the_shiver_drive_is_zero_at_a_zero_command_rises_under_one_between_listed_com
         assert!(
             (0.0..=1.0).contains(&drive),
             "shiver_drive's doc comment: \"{BOUND}\", but at a command of {command:e} the drive is {drive:e}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn element_edge_rates_pass_combination_sites_to_drift_table() -> Result<(), AdmissionError> {
+    struct SiteSensitive(EdgeWindows);
+    impl DriftTable for SiteSensitive {
+        fn names(&self, _: Species) -> bool {
+            false
+        }
+        fn drift<Q: Substance>(&self) -> Result<Measure<Q>, AdmissionError> {
+            Measure::new(1.0)
+        }
+        fn edges(&self) -> Option<EdgeWindows> {
+            Some(self.0)
+        }
+        fn element_rate(
+            &self,
+            _: Element,
+            at: &[SiteId],
+        ) -> Result<Option<[Measure<Rate<Atoms>>; 2]>, AdmissionError> {
+            let value = if at.is_empty() { 10.0 } else { 20.0 };
+            Ok(Some([Measure::new(value)?, Measure::new(value)?]))
+        }
+    }
+
+    let body = whole_body()?;
+    let window = NonZeroU64::new(10 * SECOND).expect("a window");
+    let sliding = SlidingWindows::new(window, 60 * SECOND)?;
+    let stated = body_certificate(&body, sliding)?;
+    let (edges, _) = stated.edges().expect("windows between breath edges");
+    let policy = certificate_with(&body, sliding, &SiteSensitive(edges))?;
+    let (_, rates) = policy.edges().expect("edge rates");
+    let element_rates: Vec<_> = rates
+        .iter()
+        .filter(|rate| matches!(rate.quantity().book(), Book::Element(_)))
+        .collect();
+    assert!(!element_rates.is_empty(), "whole body has element combinations");
+    for rate in element_rates {
+        assert_eq!(lead(rate.settled()), 20.0, "{:?}", rate.quantity());
+        assert_eq!(
+            lead(rate.settling().expect("settling rate")),
+            20.0,
+            "{:?}",
+            rate.quantity()
         );
     }
     Ok(())

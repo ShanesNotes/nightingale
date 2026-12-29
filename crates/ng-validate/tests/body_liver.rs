@@ -16,6 +16,7 @@ const LIVER: &str = "liver bed";
 /// Synthetic: the meal's water, and its glucose for each unit of that water. The gut's own meal holds less glucose a
 /// unit of water than the blood does and thins the blood's glucose. This one holds more, which the first test checks.
 /// It is small enough to leave the stomach, which the standing intake keeps filling, in the pass's first half.
+const WATER_PER_VOLUME: f64 = 55_508.0;
 const WATER: f64 = 54.0;
 const GLUCOSE_A_WATER: f64 = 24.0;
 const LEFT: f64 = 0.01;
@@ -43,7 +44,7 @@ fn since(time: SimTime) -> f64 {
 fn meal() -> BoundaryEvent {
     let (sodium, potassium) = (WATER * 100.0 / 3.0, WATER * 5.0 / 3.0);
     let meal = Meal::new(at(65))
-        .with(finite::<Water>(WATER))
+        .with(finite::<Water>(WATER * WATER_PER_VOLUME))
         .with(finite::<Sodium>(sodium))
         .with(finite::<Potassium>(potassium))
         .with(finite::<Chloride>(sodium + potassium))
@@ -378,7 +379,7 @@ fn a_meal_with_more_glucose_than_the_blood_raises_the_livers_glycogen() {
     let plain = start.pass(Vec::new(), &[PASS]);
     let fed = start.pass(vec![meal()], &[PASS]);
     let blood = |species| fed[0].amount(body, "systemic arteries", Space::Lumen, species);
-    let in_the_blood = blood(Species::Glucose) / blood(Species::Water);
+    let in_the_blood = blood(Species::Glucose) / (blood(Species::Water) / WATER_PER_VOLUME);
     let store = glycogen(body);
     let crossing = one_column(body, CROSSING);
     let into_cells = count(body, crossing, |site, species, space| {

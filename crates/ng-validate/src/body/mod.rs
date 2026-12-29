@@ -13,7 +13,7 @@ pub use day_run::{
 pub use keep_back::{FluidRoute, KEEP_BACKS, KeepBack};
 pub use packet::{
     BodyBreath, body_breath, body_certificate, body_lens, body_packet, body_packet_at_viscosity_exponent,
-    body_packet_breath_at_rest, body_packet_with_hormones_and_pressure_held,
+    body_packet_breath_at_rest, body_packet_for_thermostat_day, body_packet_with_hormones_and_pressure_held,
     body_packet_with_hormones_held_and_arterial_load, body_packet_with_steady_evaporation,
     body_packet_with_the_drive_scale_held, body_start_guess,
 };
@@ -22,7 +22,7 @@ pub use table::{DEFERRED_ABSORPTION, HOLD_TABLE, Held, Hold, Release};
 
 use crate::{AssemblyCase, CaseAssembly};
 use ng_contract::*;
-use schema::{CARBON_LEAK, NITROGEN_LEAK, OXYGEN_LEAK, VASOPRESSIN_LEAK, WATER_LOSS};
+use schema::{CARBON_LEAK, NITROGEN_LEAK, OXYGEN_LEAK, VASOPRESSIN_LEAK, WATER_LOSS, WATER_PER_VOLUME};
 
 pub struct WholeBody;
 impl CaseAssembly for WholeBody {
@@ -64,7 +64,7 @@ pub fn body_standing_intake(from: SimTime, exponent: u32) -> BoundaryEvent {
     let span = seconds as f64;
     let ends = SimTime::from_ns(ends);
     let meal = Meal::new(ends)
-        .with(measure::<Water>(0.03 * span))
+        .with(measure::<Water>(0.03 * WATER_PER_VOLUME * span))
         .with(measure::<Sodium>(span))
         .with(measure::<Potassium>(0.05 * span))
         .with(measure::<Chloride>(1.05 * span));
@@ -230,7 +230,7 @@ fn assembled(schema: Schema, added: Added) -> Result<CompiledBody, AdmissionErro
         exits(&mut body, added)?;
         let fragment = ng_cardiovascular::declare_in_the_whole_body(body.cardiovascular()?)?;
         body.add(fragment);
-        let fragment = ng_fluids::declare_in_the_whole_body(body.fluids()?)?;
+        let fragment = ng_fluids::declare_in_the_whole_body_with_cells(body.fluids()?)?;
         body.add(fragment);
         let fragment = ng_renal::declare_in_the_whole_body(body.renal()?)?;
         body.add(fragment);

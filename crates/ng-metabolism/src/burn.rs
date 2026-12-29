@@ -23,6 +23,7 @@ struct OxygenRate<'a, 'b> {
     work: Option<SiteTerm<'b, Metabolism, Beds<Heart>, Rate<Oxygen>>>,
     breathing: Option<SiteTerm<'b, Metabolism, Beds<Muscle>, Rate<Oxygen>>>,
     shivering: Option<SiteTerm<'b, Metabolism, Beds<Muscle>, Rate<Oxygen>>>,
+    pump: Option<SiteTerm<'b, Metabolism, CapillaryBed, Rate<Oxygen>>>,
 }
 
 impl<'b> OxygenRate<'_, 'b> {
@@ -36,9 +37,13 @@ impl<'b> OxygenRate<'_, 'b> {
             Some(work) => k.add_from(beating, work),
             None => beating,
         };
-        match &self.shivering {
+        let shivering = match &self.shivering {
             Some(shiver) => k.add_from(breathing, shiver),
             None => breathing,
+        };
+        match &self.pump {
+            Some(pump) => k.add_from(shivering, pump),
+            None => shivering,
         }
     }
 
@@ -70,10 +75,11 @@ pub fn burn<'b>(
     work: Option<MyocardialWorkAndBedFlow<Reads<'b, Metabolism>>>,
     breathing: Option<WorkOfBreathing<Reads<'b, Metabolism>>>,
     shiver: Option<ShiverDrive<Reads<'b, Metabolism>>>,
+    pump: Option<BedPumpWork<'b>>,
 ) -> Result<(), AdmissionError> {
     let class = RateClass::new(RateBand::Reflex, BURN_NS)?;
     let key = ParameterKey::new;
-    let per = (work.is_some() || breathing.is_some()).then(|| {
+    let per = (work.is_some() || breathing.is_some() || pump.is_some()).then(|| {
         laws.parameter::<Quotient<Oxygen, Energy>>(key("mt.oxygen-per-energy"), Admissible::positive())
     });
     let rate = OxygenRate {
@@ -103,6 +109,15 @@ pub fn burn<'b>(
             laws.site_term("shiver oxygen", |mut k| {
                 let (drive, most) = (k.read(&line.shiver_drive), k.site_parameter(&most));
                 let oxygen = k.scale(most, drive);
+                k.finish_term(oxygen)
+            })
+        }),
+        pump: pump.zip(per.as_ref()).map(|(read, per)| {
+            laws.site_term("pump work oxygen", |mut k| {
+                let power = read.at_bed(&mut k);
+                let per = k.parameter(per);
+                let product = k.multiply(power, per);
+                let oxygen = k.as_dimension(product);
                 k.finish_term(oxygen)
             })
         }),
