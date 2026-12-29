@@ -760,35 +760,35 @@ fn in_a_cool_room_the_skins_vessels_narrow_then_shivering_starts_and_the_muscle_
     expect![[r#"
         the cool room from 1.000 s: air and radiant 283.15 K, air speed 15, no clothing, the rest as the body's room
         the base pass: 18 whole breaths from 5.000 s to 95.001 s; the cool pass: 18 from 5.000 s to 95.001 s
-        the base pass's resistance: mean 9.549264e-4, band 9.517622e-4 to 9.578579e-4 widened by its spread 7.387e-7
-        the base pass's flow: mean 9.246186e4, band 9.227647e4 to 9.261514e4 widened by its spread 2.321e1
-        the base pass's heat made: mean 3.438275e5, band 3.436990e5 to 3.439249e5 widened by its spread 2.005e1
-        breath 1: 5.000 s to 10.000 s; resistance x1.071431, flow x0.938457, heat made x1.000098 of the base pass's mean; constrictor 4.898069e-3, shiver 2.479146e-3, drive 2.466828e-3
-        breath 2: 10.000 s to 15.000 s; resistance x1.132177, flow x0.893030, heat made x1.000507 of the base pass's mean; constrictor 5.708878e-3, shiver 2.672692e-3, drive 2.659410e-3
-        breath 3: 15.000 s to 20.001 s; resistance x1.194450, flow x0.850073, heat made x1.000942 of the base pass's mean; constrictor 6.810750e-3, shiver 2.894283e-3, drive 2.879899e-3
-        breath 4: 20.001 s to 25.001 s; resistance x1.259175, flow x0.809600, heat made x1.001447 of the base pass's mean; constrictor 8.389640e-3, shiver 3.150490e-3, drive 3.134830e-3
-        breath 5: 25.001 s to 30.001 s; resistance x1.326640, flow x0.771340, heat made x1.002048 of the base pass's mean; constrictor 1.082323e-2, shiver 3.450087e-3, drive 3.432935e-3
-        breath 6: 30.001 s to 35.001 s; resistance x1.397692, flow x0.734769, heat made x1.002766 of the base pass's mean; constrictor 1.498205e-2, shiver 3.805071e-3, drive 3.786151e-3
-        breath 7: 35.001 s to 40.001 s; resistance x1.474358, flow x0.699028, heat made x1.003628 of the base pass's mean; constrictor 2.315607e-2, shiver 4.232287e-3, drive 4.211239e-3
-        breath 8: 40.001 s to 45.001 s; resistance x1.561901, flow x0.662279, heat made x1.004674 of the base pass's mean; constrictor 4.119148e-2, shiver 4.756178e-3, drive 4.732518e-3
-        breath 9: 45.001 s to 50.001 s; resistance x1.670493, flow x0.621794, heat made x1.005969 of the base pass's mean; constrictor 7.651417e-2, shiver 5.413649e-3, drive 5.386709e-3
-        breath 10: 50.001 s to 55.001 s; resistance x1.806316, flow x0.577615, heat made x1.007621 of the base pass's mean; constrictor 1.263847e-1, shiver 6.263001e-3, drive 6.231822e-3
-        breath 11: 55.001 s to 60.001 s; resistance x1.963250, flow x0.533747, heat made x1.009814 of the base pass's mean; constrictor 1.825201e-1, shiver 7.401092e-3, drive 7.364225e-3
-        breath 12: 60.001 s to 65.001 s; resistance x2.131723, flow x0.493475, heat made x1.012876 of the base pass's mean; constrictor 2.406107e-1, shiver 8.999749e-3, drive 8.954883e-3
-        breath 13: 65.001 s to 70.001 s; resistance x2.301052, flow x0.458640, heat made x1.017437 of the base pass's mean; constrictor 2.990694e-1, shiver 1.139091e-2, drive 1.133405e-2
-        breath 14: 70.001 s to 75.001 s; resistance x2.442165, flow x0.433124, heat made x1.024849 of the base pass's mean; constrictor 3.572447e-1, shiver 1.528375e-2, drive 1.520731e-2
-        breath 15: 75.001 s to 80.001 s; resistance x2.543275, flow x0.416537, heat made x1.038292 of the base pass's mean; constrictor 4.148072e-1, shiver 2.235118e-2, drive 2.223898e-2
-        breath 16: 80.001 s to 85.001 s; resistance x2.608551, flow x0.406504, heat made x1.065148 of the base pass's mean; constrictor 4.715760e-1, shiver 3.647385e-2, drive 3.628935e-2
-        breath 17: 85.001 s to 90.001 s; resistance x2.648380, flow x0.400328, heat made x1.115999 of the base pass's mean; constrictor 5.274497e-1, shiver 6.322418e-2, drive 6.289965e-2
-        breath 18: 90.001 s to 95.001 s; resistance x2.676239, flow x0.394639, heat made x1.191177 of the base pass's mean; constrictor 5.823799e-1, shiver 1.027881e-1, drive 1.022485e-1
-        the base pass's resistance against its closed form at 19 breath edges: worst 3.254e-9 of the form, at 75.001 s
-        the cool pass's resistance against its closed form at 20 breath edges: worst 1.405e-9 of the form, at 80.001 s
-        the base pass's shiver drive against its closed form of the shiver command at 19 breath edges: worst 8.958e-14 of the form, at 15.000 s
-        the cool pass's shiver drive against its closed form of the shiver command at 20 breath edges: worst 8.549e-14 of the form, at 15.000 s
+        the base pass's resistance: mean 9.549096e-4, band 9.517503e-4 to 9.578386e-4 widened by its spread 7.370e-7
+        the base pass's flow: mean 9.246359e4, band 9.227737e4 to 9.261821e4 widened by its spread 2.441e1
+        the base pass's heat made: mean 3.438275e5, band 3.436990e5 to 3.439247e5 widened by its spread 2.005e1
+        breath 1: 5.000 s to 10.000 s; resistance x1.071433, flow x0.938450, heat made x1.000099 of the base pass's mean; constrictor 4.898326e-3, shiver 2.479213e-3, drive 2.466894e-3
+        breath 2: 10.000 s to 15.000 s; resistance x1.132178, flow x0.893029, heat made x1.000507 of the base pass's mean; constrictor 5.709227e-3, shiver 2.672769e-3, drive 2.659487e-3
+        breath 3: 15.000 s to 20.001 s; resistance x1.194449, flow x0.850073, heat made x1.000942 of the base pass's mean; constrictor 6.811244e-3, shiver 2.894374e-3, drive 2.879989e-3
+        breath 4: 20.001 s to 25.001 s; resistance x1.259173, flow x0.809600, heat made x1.001447 of the base pass's mean; constrictor 8.390383e-3, shiver 3.150597e-3, drive 3.134937e-3
+        breath 5: 25.001 s to 30.001 s; resistance x1.326639, flow x0.771340, heat made x1.002048 of the base pass's mean; constrictor 1.082445e-2, shiver 3.450215e-3, drive 3.433063e-3
+        breath 6: 30.001 s to 35.001 s; resistance x1.397692, flow x0.734770, heat made x1.002767 of the base pass's mean; constrictor 1.498429e-2, shiver 3.805226e-3, drive 3.786306e-3
+        breath 7: 35.001 s to 40.001 s; resistance x1.474358, flow x0.699028, heat made x1.003629 of the base pass's mean; constrictor 2.316087e-2, shiver 4.232480e-3, drive 4.211430e-3
+        breath 8: 40.001 s to 45.001 s; resistance x1.561907, flow x0.662278, heat made x1.004675 of the base pass's mean; constrictor 4.120228e-2, shiver 4.756420e-3, drive 4.732759e-3
+        breath 9: 45.001 s to 50.001 s; resistance x1.670507, flow x0.621789, heat made x1.005969 of the base pass's mean; constrictor 7.653282e-2, shiver 5.413962e-3, drive 5.387021e-3
+        breath 10: 50.001 s to 55.001 s; resistance x1.806343, flow x0.577608, heat made x1.007622 of the base pass's mean; constrictor 1.264080e-1, shiver 6.263420e-3, drive 6.232239e-3
+        breath 11: 55.001 s to 60.001 s; resistance x1.963284, flow x0.533739, heat made x1.009816 of the base pass's mean; constrictor 1.825453e-1, shiver 7.401674e-3, drive 7.364805e-3
+        breath 12: 60.001 s to 65.001 s; resistance x2.131763, flow x0.493467, heat made x1.012878 of the base pass's mean; constrictor 2.406367e-1, shiver 9.000604e-3, drive 8.955734e-3
+        breath 13: 65.001 s to 70.001 s; resistance x2.301096, flow x0.458632, heat made x1.017440 of the base pass's mean; constrictor 2.990959e-1, shiver 1.139225e-2, drive 1.133539e-2
+        breath 14: 70.001 s to 75.001 s; resistance x2.442212, flow x0.433117, heat made x1.024853 of the base pass's mean; constrictor 3.572715e-1, shiver 1.528610e-2, drive 1.520965e-2
+        breath 15: 75.001 s to 80.001 s; resistance x2.543323, flow x0.416529, heat made x1.038301 of the base pass's mean; constrictor 4.148341e-1, shiver 2.235576e-2, drive 2.224354e-2
+        breath 16: 80.001 s to 85.001 s; resistance x2.608598, flow x0.406498, heat made x1.065166 of the base pass's mean; constrictor 4.716031e-1, shiver 3.648331e-2, drive 3.629877e-2
+        breath 17: 85.001 s to 90.001 s; resistance x2.648423, flow x0.400321, heat made x1.116031 of the base pass's mean; constrictor 5.274769e-1, shiver 6.324084e-2, drive 6.291622e-2
+        breath 18: 90.001 s to 95.001 s; resistance x2.676288, flow x0.394628, heat made x1.191219 of the base pass's mean; constrictor 5.824074e-1, shiver 1.028104e-1, drive 1.022707e-1
+        the base pass's resistance against its closed form at 20 breath edges: worst 4.836e-9 of the form, at 100.001 s
+        the cool pass's resistance against its closed form at 20 breath edges: worst 1.445e-9 of the form, at 80.001 s
+        the base pass's shiver drive against its closed form of the shiver command at 20 breath edges: worst 1.409e-13 of the form, at 25.001 s
+        the cool pass's shiver drive against its closed form of the shiver command at 20 breath edges: worst 9.098e-14 of the form, at 5.000 s
         the vessels narrow from breath 1; the constrictor command leaves its tail at breath 9 and the shiver command at breath 17, past 0.050
-        from the shiver command's breath, the burns' oxygen against its form over 2904 steps: worst -0.012 of the slack
-        over the same steps, the burns' heat against their oxygen times the glucose share's heat per oxygen, 1.369048e4: worst 3.429e-16 of the form
+        from the shiver command's breath, the burns' oxygen against its form over 2906 steps: worst -0.012 of the slack
+        over the same steps, the burns' heat against their oxygen times the glucose share's heat per oxygen, 1.369048e4: worst 3.054e-16 of the form
         recorded: of the base pass's mean, the resistance first passes x1.10 at breath 2, the flow x0.90 at breath 2, the heat made x1.01 at breath 12
-        recorded: the vessels narrow at breath 1, before the constrictor command leaves its tail at breath 9; there the form's terms (base resistance, constrictor, viscosity, debt's share, dilator, warmth) over the base pass's mean 1.000000, 0.999592, 0.999985, 1.000000, 0.995825, 0.937064
+        recorded: the vessels narrow at breath 1, before the constrictor command leaves its tail at breath 9; there the form's terms (base resistance, constrictor, viscosity, debt's share, dilator, warmth) over the base pass's mean 1.000000, 0.999593, 0.999985, 1.000000, 0.995825, 0.937064
     "#]].assert_eq(&report);
 }
