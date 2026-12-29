@@ -420,9 +420,7 @@ fn pressure_natriuresis_raises_sodium_excretion_with_hormones_held() {
         }
         .expect("packet");
         let mut session = admit_at(body, packet, port, &core, &lens, anchor, &store)
-            .unwrap_or_else(|err| {
-                panic!("admitted (scale={scale}, pressure_held={pressure_held}): {err:?}")
-            })
+            .unwrap_or_else(|err| panic!("admitted (scale={scale}, pressure_held={pressure_held}): {err:?}"))
             .session;
         let v2_start = lead(session.record().accepted().value(v2_row));
         let mut v2_min = v2_start;
