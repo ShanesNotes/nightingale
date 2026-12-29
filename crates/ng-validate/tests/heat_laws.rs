@@ -187,6 +187,97 @@ fn lead(value: Compensated) -> f64 {
     f64::from_bits(value.bits()[0])
 }
 
+fn independent_forcing(amplitude: f64) -> Result<f64, InitializationFailure> {
+    const NOTE: &str = "evaporation forcing probe: synthetic";
+    let z = || Measure::new(0.0).expect("finite");
+    let origin = || Position::new(z(), z(), z());
+    let mut map = AnatomyBuilder::new();
+    let root = map.site::<TissueSite>("body", origin());
+    let (a, b) = (
+        map.site::<VesselSegment>("a", origin()),
+        map.site::<VesselSegment>("b", origin()),
+    );
+    map.contain(root.id(), a.id());
+    map.contain(root.id(), b.id());
+    map.connect(Network::Vascular, a.id(), b.id());
+    let body = assemble(Schema::new(map.finish()?)?, |mut body| {
+        let wave = RateClass::new(RateBand::Wave, 3_600 * SECOND)?;
+        let (mut cv, ports) = body.cardiovascular()?.parts();
+        let route = ports.circulation(&mut cv);
+        let still = cv.edge_kernel(|mut k| {
+            let zero = k.zero::<Rate<Water>>();
+            k.finish(zero, cv.every_mode(), wave)
+        });
+        cv.transfer_along(&route, still);
+        body.add(cv.finish());
+        let (mut mt, _) = body.metabolism(None)?.parts();
+        let key = ParameterKey::new;
+        let scale = mt.parameter::<Dimensionless>(key("fixture.scale"), Admissible::finite());
+        let wandering = mt.forcing(
+            "evaporation variability",
+            key("mt.evaporation-period"),
+            key("mt.evaporation-amplitude"),
+        );
+        let factor = mt.algebraic::<Dimensionless>("factor", Admissible::finite());
+        let law = mt.kernel(|mut k| {
+            let (own, scale, drawn) = (k.algebraic(&factor), k.parameter(&scale), k.forcing(&wandering));
+            let target = k.scale(scale, drawn);
+            let residual = k.subtract(own, target);
+            k.finish(residual, mt.every_mode(), wave)
+        });
+        mt.residual(&factor, law);
+        body.add(mt.finish());
+        body.compile()
+    })?;
+    let factor_id = body.rows()[index(&body, algebraic("MT", "factor", Context::Body))].id();
+    let mut packet = ParameterPacket::new();
+    packet.synthetic::<Dimensionless>(
+        ParameterKey::new("fixture.scale"),
+        Binding::Body,
+        finite(1.0),
+        NOTE,
+    )?;
+    packet.synthetic::<Time>(
+        ParameterKey::new("mt.evaporation-period"),
+        Binding::Body,
+        finite(300.0),
+        NOTE,
+    )?;
+    packet.synthetic::<Dimensionless>(
+        ParameterKey::new("mt.evaporation-amplitude"),
+        Binding::Body,
+        finite(amplitude),
+        NOTE,
+    )?;
+    packet.start_rest(
+        &body,
+        |kind| match kind {
+            RowKind::Algebraic(_) => 1.0,
+            _ => 100.0,
+        },
+        NOTE,
+    )?;
+    packet.within(ErrorScales::uniform(finite(1e-10), finite(1e-11))?);
+    let core = ReferenceIntegrator::new(SECOND / 10);
+    let store = MemoryStore::default();
+    let lens = body.lens(Vec::new(), NonZeroU64::MIN.saturating_add(SECOND - 1))?;
+    let port = BoundaryPort::new(Vec::new())?;
+    let mut session = admit_solved(&body, packet, port, &core, &lens, &store)?.session;
+    let target = SimTime::from_ns(SECOND);
+    while session.record().accepted().time() < target {
+        let mut attempt = session.step();
+        session = loop {
+            match attempt {
+                Step::Accepted(next, _) => break next,
+                Step::Refused(retrying) => attempt = retrying.retry(),
+                Step::Faulted(faulted) => panic!("{:?}", faulted.fault()),
+            }
+        };
+    }
+    assert_eq!(session.record().accepted().time(), target);
+    Ok(lead(session.record().accepted().value(factor_id)))
+}
+
 fn forcing_fixture() -> Result<CompiledBody, AdmissionError> {
     let z = || Measure::new(0.0).expect("finite");
     let origin = || Position::new(z(), z(), z());
@@ -689,15 +780,21 @@ fn skin_evaporation_sweat_and_salts_match_their_forms() -> Result<(), Initializa
 
     let th1 = steady_runs[1].1[skin_thermal] / steady_runs[1].0;
     let th2 = steady_runs[2].1[skin_thermal] / steady_runs[2].0;
+    let heat_delta = th2 - th1;
     assert!(
-        ((th2 - th1) - want_evap).abs() <= 1e-10 * want_evap,
-        "evaporative heat delta {:e}, expected {want_evap:e}",
-        th2 - th1
+        (heat_delta - want_evap).abs() <= 1e-10 * want_evap,
+        "evaporative heat delta {heat_delta:e}, expected {want_evap:e}"
+    );
+    let w1 = steady_runs[1].1[skin_water] / steady_runs[1].0;
+    let w2 = steady_runs[2].1[skin_water] / steady_runs[2].0;
+    let water_delta = w2 - w1;
+    assert!(
+        (water_delta * LATENT_HEAT - heat_delta).abs() <= 1e-12 * heat_delta.abs(),
+        "evaporated water delta {water_delta:e} against heat {heat_delta:e} over latent heat {LATENT_HEAT:e}"
     );
 
     // Hold evap_row at zero while varying sweat_row so unevaporated sweat water and sweat salts isolate from evaporation.
     let w0 = steady_runs[0].1[skin_water] / steady_runs[0].0;
-    let w1 = steady_runs[1].1[skin_water] / steady_runs[1].0;
     let want_unevap = (e_rsw - taken) / LATENT_HEAT;
     let base_unevap = -smooth_min(0.0, e_max, EVAPORATION_WIDTH) / LATENT_HEAT;
     assert!(
@@ -719,33 +816,26 @@ fn skin_evaporation_sweat_and_salts_match_their_forms() -> Result<(), Initializa
     }
 
     // Live forcing requires a post-admission Session; admission holds forcings at 1.0.
-    let fixture = forcing_fixture()?;
-    let (skin_0, sweat_0, evap_0) = run_forcing_step(&fixture, humid_room, 0.0, 0.5)?;
-    assert!(
-        sweat_0.abs() <= 1e-12,
-        "zero ach effect must give zero sweat rate"
-    );
-    let e_max_0 = LEWIS_RELATION
-        * h_c
-        * (antoine(skin_0) - humid_room.humidity * antoine(humid_room.air))
-        * clothed(CLOTHING_VAPOUR_CONDUCTANCE, h_c, humid_room.clothing);
-    let taken_0 = smooth_min(0.0, e_max_0, EVAPORATION_WIDTH);
-    let factor = (evap_0 - (1.0 - DIFFUSION_WETTEDNESS) * taken_0) / (DIFFUSION_WETTEDNESS * e_max_0);
+    // Read the seeded forcing independently so neither run can validate an altered forcing law against itself.
+    let factor = independent_forcing(0.5)?;
     assert!(
         (factor - 1.0).abs() > 1e-3,
-        "evaporation forcing factor {factor:e} did not move off 1.0 on diffusion alone"
+        "independent evaporation forcing factor {factor:e} did not move off 1.0"
     );
-    let (skin_hi, sweat_hi, evap_hi) = run_forcing_step(&fixture, humid_room, 0.5, 0.5)?;
-    let e_max_hi = LEWIS_RELATION
-        * h_c
-        * (antoine(skin_hi) - humid_room.humidity * antoine(humid_room.air))
-        * clothed(CLOTHING_VAPOUR_CONDUCTANCE, h_c, humid_room.clothing);
-    let taken_hi = smooth_min(LATENT_HEAT * sweat_hi, e_max_hi, EVAPORATION_WIDTH);
-    let want_hi = factor * DIFFUSION_WETTEDNESS * e_max_hi + (1.0 - DIFFUSION_WETTEDNESS) * taken_hi;
-    assert!(
-        (evap_hi - want_hi).abs() <= 1e-9 * want_hi,
-        "evaporation with forcing {evap_hi:e}, expected {want_hi:e}"
-    );
+    let fixture = forcing_fixture()?;
+    for ach in [0.0, 0.5] {
+        let (skin_t, sweat_r, evap_r) = run_forcing_step(&fixture, humid_room, ach, 0.5)?;
+        let e_max_t = LEWIS_RELATION
+            * h_c
+            * (antoine(skin_t) - humid_room.humidity * antoine(humid_room.air))
+            * clothed(CLOTHING_VAPOUR_CONDUCTANCE, h_c, humid_room.clothing);
+        let taken_t = smooth_min(LATENT_HEAT * sweat_r, e_max_t, EVAPORATION_WIDTH);
+        let want_t = factor * DIFFUSION_WETTEDNESS * e_max_t + (1.0 - DIFFUSION_WETTEDNESS) * taken_t;
+        assert!(
+            (evap_r - want_t).abs() <= 1e-9 * want_t,
+            "evaporation at ach={ach} with forcing {evap_r:e}, expected {want_t:e}"
+        );
+    }
     Ok(())
 }
 
