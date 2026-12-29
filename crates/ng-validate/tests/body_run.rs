@@ -19,7 +19,7 @@ use ng_validate::*;
 
 const LONGEST_STEP: u64 = 10 * MILLISECOND;
 const PACKET: &str = "8e02a796a5318474869554e87d00d88ceeb25212fed292894357e799858906e8";
-const ADMITTED_SEAL: &str = "8355f044aad1c4837e64921e795a1ed56f31536561f39c0682a9892d1aa21a07";
+const ADMITTED_SEAL: &str = "8ff2d0823362ba08796152a94bdbbf4db2ba0cb0824a7eaa9f5c20df1c100be0";
 
 /// The body's admission costs minutes, so one solve serves every check, each from a checkpoint of the admitted start.
 struct Start {
