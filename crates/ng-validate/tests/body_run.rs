@@ -3703,6 +3703,10 @@ fn the_sleeping_branch_wakes_and_holds_the_reference_runs_pins() {
         Of(Chloride): ten seconds 2.9858e-3 from 290.000 s; between edges 2.9346e-4 a second from 285.003 s to 295.003 s, before the settling time 1.9488e-5 from 15.001 s to 25.001 s
         Of(Potassium): ten seconds 2.8684e-4 from 172.222 s; between edges 2.8664e-5 a second from 170.002 s to 180.002 s, before the settling time 8.7294e-7 from 15.001 s to 25.001 s
         Of(Vasopressin): ten seconds 7.8455e-2 from 139.677 s, inside a breath 1.0281e-1; between edges 7.7455e-3 a second from 140.002 s to 150.002 s, before the settling time 1.3250e-3 from 10.000 s to 20.001 s
+        Of(Renin): ten seconds 6.1160e-4 from 0.000 s; between edges 4.5191e-5 a second from 55.001 s to 65.001 s, before the settling time 5.2656e-5 from 5.000 s to 15.001 s
+        Of(AngiotensinII): ten seconds 5.4324e-3 from 0.000 s; between edges 3.7698e-4 a second from 150.002 s to 160.002 s, before the settling time 1.9842e-4 from 10.000 s to 20.001 s
+        Of(Aldosterone): ten seconds 7.2034e-5 from 148.199 s; between edges 5.0289e-6 a second from 30.001 s to 40.001 s, before the settling time 2.1901e-6 from 5.000 s to 15.001 s
+        Of(NatriureticPeptide): ten seconds 1.2153e-1 from 0.000 s; between edges 8.8620e-3 a second from 165.002 s to 175.002 s, before the settling time 6.3086e-3 from 5.000 s to 15.001 s
         heat made less heat lost over whole breaths, as a share of heat made: worst -5.4907e-2 from 150.002 s to 160.002 s over 54 windows
         evaporation's forcing: its period 300 s, the anchor 83 periods from the clock's zero
         Sodium over the first minute from 0 s to 60 s: gut +1.000000e0, urine -9.383903e-1, sweat -1.158729e-2, feces -4.998839e-2, gut less urine less sweat less feces +3.4049e-5 a second
