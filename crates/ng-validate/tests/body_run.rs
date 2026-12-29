@@ -243,7 +243,7 @@ fn the_body_admits_at_06_55(start: &Start) {
     assert_eq!(hex(start.identity.packet().digest()), PACKET);
     assert_eq!(hex(start.session().record().seal().digest()), ADMITTED_SEAL);
     expect![[r#"
-        aortic valve shuts 0.285421166 s into the beat, leg veins 0.283516143 s
+        aortic valve shuts 0.285421448 s into the beat, leg veins 0.283480678 s
     "#]]
     .assert_eq(&closings(&start.provenance));
     let force = value(start, &start.session(), field("MS", "pump_force", Context::Body));
@@ -879,7 +879,7 @@ fn the_certificate_passes_on_ten_second_windows_over_the_first_minute_with_its_h
         writeln!(report, "{} {} moved", route.card(), route.name()).expect("a string takes it");
     }
     expect![[r#"
-        steps 11686, quantities 254, held routes 43
+        steps 11683, quantities 254, held routes 43
         MT bone bed fatty acid feed moved
         MT bone bed glucose feed moved
         MT brain bed fatty acid feed moved
@@ -2268,23 +2268,23 @@ fn the_first_second_of_the_body_on_ng_solver_stays_where_it_was(start: &Start) {
         record.revision()
     );
     expect![[r#"
-        packet 4a395613aaee9a0bb1b2652afab97a57d7c82b73b4e9b9b90a9e77a8d22ef5a6
-        seal 6bd8a1739b315ca3c2cdcde5a940f9cb23ff8ceb5bec92d6f1b42ea8064bb1aa
+        packet 5594bcef65cbb15ae86a0c273f9876418799ba641a17e86fc81704cb94431c25
+        seal 092e249ac6e5377f457844729f48b051780c9b32efae6b0f08a4d172dc4db9be
         steps 198
-        viscosity over its reference at the start 1.001425708
+        viscosity over its reference at the start 1.001421913
     "#]]
     .assert_eq(&pin);
     expect![[r#"
-         100.350869 ms  arterial pressure 134.706041  right atrial pressure 2.919175  portal vein pressure 6.264059  leg vein pressure 3.575934  heart rate 1.064012  sympathetic traffic 0.786813  filtration 92280.169753  urine 827.345575  wall power 24641.238107  aortic flow 0.000000
-         201.241342 ms  arterial pressure 127.059096  right atrial pressure 3.366748  portal vein pressure 6.421022  leg vein pressure 3.751689  heart rate 1.081276  sympathetic traffic 0.085786  filtration 117368.948947  urine 827.345578  wall power 15614.237910  aortic flow 2197319.364299
-         302.677202 ms  arterial pressure 118.726917  right atrial pressure 3.776122  portal vein pressure 6.203058  leg vein pressure 3.939816  heart rate 1.047375  sympathetic traffic 0.016342  filtration 130691.404685  urine 827.345574  wall power 38293.151197  aortic flow 0.000000
-         402.663277 ms  arterial pressure 109.446765  right atrial pressure 3.276043  portal vein pressure 5.954761  leg vein pressure 4.281370  heart rate 1.004842  sympathetic traffic 0.012291  filtration 134223.103255  urine 827.345565  wall power 14074.335896  aortic flow 0.000000
-         503.884694 ms  arterial pressure 100.957862  right atrial pressure 1.526016  portal vein pressure 5.698334  leg vein pressure 3.976974  heart rate 0.970431  sympathetic traffic 0.023113  filtration 130627.257904  urine 827.345555  wall power 12054.674821  aortic flow 0.000000
-         608.059522 ms  arterial pressure 93.012417  right atrial pressure 0.916945  portal vein pressure 5.394860  leg vein pressure 3.272240  heart rate 0.947616  sympathetic traffic 0.075263  filtration 121713.834506  urine 827.345548  wall power 8657.838575  aortic flow 0.000000
-         708.059522 ms  arterial pressure 86.017517  right atrial pressure 0.826026  portal vein pressure 5.147354  leg vein pressure 2.686464  heart rate 0.940727  sympathetic traffic 0.263898  filtration 110517.736452  urine 827.345544  wall power 6326.970707  aortic flow 0.000000
-         808.059522 ms  arterial pressure 79.572975  right atrial pressure 0.978640  portal vein pressure 5.096100  leg vein pressure 2.422445  heart rate 0.952673  sympathetic traffic 0.644871  filtration 98376.215884  urine 827.345546  wall power 4949.639259  aortic flow 0.000000
-         908.059522 ms  arterial pressure 73.649121  right atrial pressure 1.215323  portal vein pressure 5.324146  leg vein pressure 2.493392  heart rate 0.983029  sympathetic traffic 0.905786  filtration 86166.814213  urine 827.345552  wall power 3990.931762  aortic flow 0.000000
-        1000.420182 ms  arterial pressure 68.616003  right atrial pressure 1.439935  portal vein pressure 5.655509  leg vein pressure 2.666416  heart rate 1.021914  sympathetic traffic 0.977861  filtration 75346.050103  urine 827.345557  wall power 3121.062150  aortic flow 0.000000
+         100.352663 ms  arterial pressure 134.707151  right atrial pressure 2.919160  portal vein pressure 6.264223  leg vein pressure 3.575965  heart rate 1.064016  sympathetic traffic 0.786631  filtration 92261.527435  urine 827.347360  wall power 24647.983311  aortic flow 0.000000
+         201.218137 ms  arterial pressure 127.056679  right atrial pressure 3.366629  portal vein pressure 6.421100  leg vein pressure 3.751617  heart rate 1.081270  sympathetic traffic 0.085792  filtration 117507.161223  urine 827.347362  wall power 15620.097553  aortic flow 2196853.701427
+         302.678436 ms  arterial pressure 118.719932  right atrial pressure 3.776161  portal vein pressure 6.203076  leg vein pressure 3.939852  heart rate 1.047361  sympathetic traffic 0.016346  filtration 130893.133111  urine 827.347358  wall power 38291.462331  aortic flow 0.000000
+         402.663711 ms  arterial pressure 109.440349  right atrial pressure 3.276143  portal vein pressure 5.954791  leg vein pressure 4.281516  heart rate 1.004832  sympathetic traffic 0.012300  filtration 134378.231579  urine 827.347350  wall power 14072.465023  aortic flow 0.000000
+         503.881050 ms  arterial pressure 100.954580  right atrial pressure 1.526194  portal vein pressure 5.698397  leg vein pressure 3.977161  heart rate 0.970428  sympathetic traffic 0.023135  filtration 130688.522028  urine 827.347340  wall power 12052.627174  aortic flow 0.000000
+         608.059522 ms  arterial pressure 93.012283  right atrial pressure 0.917075  portal vein pressure 5.394950  leg vein pressure 3.272426  heart rate 0.947618  sympathetic traffic 0.075320  filtration 121681.002151  urine 827.347332  wall power 8655.961156  aortic flow 0.000000
+         708.059522 ms  arterial pressure 86.020231  right atrial pressure 0.826121  portal vein pressure 5.147505  leg vein pressure 2.686669  heart rate 0.940736  sympathetic traffic 0.263977  filtration 110419.885626  urine 827.347329  wall power 6325.613912  aortic flow 0.000000
+         808.059522 ms  arterial pressure 79.577693  right atrial pressure 0.978707  portal vein pressure 5.096302  leg vein pressure 2.422627  heart rate 0.952684  sympathetic traffic 0.644850  filtration 98243.363893  urine 827.347331  wall power 4948.886328  aortic flow 0.000000
+         908.059522 ms  arterial pressure 73.654696  right atrial pressure 1.215373  portal vein pressure 5.324333  leg vein pressure 2.493497  heart rate 0.983039  sympathetic traffic 0.905739  filtration 86031.662703  urine 827.347336  wall power 3990.862393  aortic flow 0.000000
+        1000.419746 ms  arterial pressure 68.620964  right atrial pressure 1.439971  portal vein pressure 5.655678  leg vein pressure 2.666479  heart rate 1.021921  sympathetic traffic 0.977843  filtration 75243.721130  urine 827.347342  wall power 3121.735206  aortic flow 0.000000
     "#]].assert_eq(&trace);
 }
 
@@ -3572,35 +3572,35 @@ fn the_whole_body_admits_runs_its_first_minute_and_holds_its_pins() {
     report += &the_lining_moves_its_feed_and_its_draw_over_the_first_minute(&start, &minute, &watch);
     report += &each_gas_closes_on_the_airway_the_room_and_the_membrane_over_two_whole_breaths(&start, minute);
     expect![[r#"
-        over the 10 whole breaths from 5.000 s to 55.001 s: the lung's interstitial water +9.2255e-5 a second, the pulmonary lymph -1.3338e-4 off its admitted 2.899647e2
-        before the first breath edge: alveolar oxygen 101.371, carbon dioxide 28.328, venous return 4298685.32
-        breath from 5.000 s: alveolar oxygen 101.025 swinging 3.173, carbon dioxide 28.595 swinging 2.054, venous return's beat means 4132181.91 to 4681726.30 around 4336745.82, tidal volume 11512.6
-        breath from 10.000 s: alveolar oxygen 100.840 swinging 3.165, carbon dioxide 28.701 swinging 2.010, venous return's beat means 4125582.85 to 4673200.26 around 4332924.91, tidal volume 11444.5
-        breath from 15.000 s: alveolar oxygen 100.684 swinging 3.191, carbon dioxide 28.755 swinging 1.994, venous return's beat means 4117429.18 to 4671276.42 around 4332016.58, tidal volume 11426.7
-        breath from 20.001 s: alveolar oxygen 100.565 swinging 3.226, carbon dioxide 28.775 swinging 2.011, venous return's beat means 4116512.76 to 4672112.68 around 4331967.40, tidal volume 11445.7
-        breath from 25.001 s: alveolar oxygen 100.482 swinging 3.263, carbon dioxide 28.777 swinging 2.025, venous return's beat means 4116014.49 to 4672788.96 around 4331918.16, tidal volume 11479.1
-        breath from 30.001 s: alveolar oxygen 100.427 swinging 3.294, carbon dioxide 28.769 swinging 2.035, venous return's beat means 4115481.18 to 4673928.20 around 4331969.78, tidal volume 11512.4
-        breath from 35.001 s: alveolar oxygen 100.392 swinging 3.317, carbon dioxide 28.760 swinging 2.042, venous return's beat means 4115078.06 to 4674772.70 around 4331994.51, tidal volume 11539.1
-        breath from 40.001 s: alveolar oxygen 100.370 swinging 3.334, carbon dioxide 28.752 swinging 2.047, venous return's beat means 4114863.83 to 4675210.41 around 4331985.63, tidal volume 11557.6
-        breath from 45.001 s: alveolar oxygen 100.356 swinging 3.347, carbon dioxide 28.747 swinging 2.049, venous return's beat means 4114705.53 to 4675480.92 around 4331976.15, tidal volume 11569.0
-        breath from 50.001 s: alveolar oxygen 100.345 swinging 3.356, carbon dioxide 28.743 swinging 2.051, venous return's beat means 4114637.24 to 4675544.00 around 4331923.44, tidal volume 11575.0
-        highest alveolar oxygen 102.628 (4.105 times P50) at 2.024 s: plasma oxygen pressure 101.007 (4.040 times P50), bound 0.971136 of capacity
-        work of breathing: stated 5786.9, over two whole breaths from 45.001 s 5828.6
-        alveolar water over whole breaths from 20.001 s: 1.00009 of the saturated vapour share
-        drive scale at admission 1.007425052192; over the first beat, to 0.998941895 s, 0.999994869380 by the trapezoid and 1.000010957382 from the set points
-        Energy: worst 6.0043e5, from admission 6.0041e5, steady 5.1871e5, inside a breath 5.3713e5
-        Element(Carbon): worst 7.6783e1, from admission 7.6755e1, steady 1.1688e1, inside a breath 2.1957e2
-        Element(Oxygen): worst 3.4356e3, from admission 3.4356e3, steady 1.3726e3, inside a breath 6.0552e3
-        Element(Hydrogen): worst 3.0372e3, from admission 3.0371e3, steady 2.7025e3, inside a breath 2.7278e3
-        Of(NitrogenGas): worst 3.6279e3, from admission 3.6252e3, steady 8.9882e1, inside a breath 9.0589e3
+        over the 10 whole breaths from 5.000 s to 55.001 s: the lung's interstitial water +9.3965e-5 a second, the pulmonary lymph -1.2982e-4 off its admitted 2.899629e2
+        before the first breath edge: alveolar oxygen 101.371, carbon dioxide 28.328, venous return 4298757.23
+        breath from 5.000 s: alveolar oxygen 101.025 swinging 3.174, carbon dioxide 28.595 swinging 2.054, venous return's beat means 4132659.21 to 4681909.10 around 4336857.30, tidal volume 11512.6
+        breath from 10.000 s: alveolar oxygen 100.840 swinging 3.165, carbon dioxide 28.701 swinging 2.010, venous return's beat means 4125896.14 to 4673321.17 around 4332980.21, tidal volume 11444.5
+        breath from 15.000 s: alveolar oxygen 100.684 swinging 3.191, carbon dioxide 28.755 swinging 1.994, venous return's beat means 4116912.21 to 4671315.68 around 4332078.83, tidal volume 11426.7
+        breath from 20.000 s: alveolar oxygen 100.565 swinging 3.226, carbon dioxide 28.775 swinging 2.011, venous return's beat means 4116115.18 to 4672203.00 around 4332010.81, tidal volume 11445.7
+        breath from 25.001 s: alveolar oxygen 100.481 swinging 3.263, carbon dioxide 28.777 swinging 2.025, venous return's beat means 4115533.44 to 4673016.76 around 4331983.17, tidal volume 11479.1
+        breath from 30.001 s: alveolar oxygen 100.427 swinging 3.294, carbon dioxide 28.769 swinging 2.035, venous return's beat means 4115087.09 to 4673928.62 around 4331999.05, tidal volume 11512.4
+        breath from 35.001 s: alveolar oxygen 100.392 swinging 3.318, carbon dioxide 28.760 swinging 2.042, venous return's beat means 4114666.25 to 4674842.69 around 4332039.15, tidal volume 11539.1
+        breath from 40.001 s: alveolar oxygen 100.370 swinging 3.335, carbon dioxide 28.752 swinging 2.047, venous return's beat means 4114415.54 to 4675343.32 around 4332039.46, tidal volume 11557.6
+        breath from 45.001 s: alveolar oxygen 100.356 swinging 3.347, carbon dioxide 28.747 swinging 2.050, venous return's beat means 4114270.84 to 4675599.85 around 4332020.46, tidal volume 11568.9
+        breath from 50.001 s: alveolar oxygen 100.345 swinging 3.356, carbon dioxide 28.743 swinging 2.052, venous return's beat means 4114195.43 to 4675666.07 around 4331972.35, tidal volume 11574.9
+        highest alveolar oxygen 102.628 (4.105 times P50) at 2.025 s: plasma oxygen pressure 100.905 (4.036 times P50), bound 0.971062 of capacity
+        work of breathing: stated 5786.9, over two whole breaths from 45.001 s 5828.5
+        alveolar water over whole breaths from 20.000 s: 1.00009 of the saturated vapour share
+        drive scale at admission 1.007423447465; over the first beat, to 0.998941452 s, 0.999994899728 by the trapezoid and 1.000010988964 from the set points
+        Energy: worst 6.0042e5, from admission 6.0041e5, steady 5.1870e5, inside a breath 5.3712e5
+        Element(Carbon): worst 7.6781e1, from admission 7.6753e1, steady 1.1686e1, inside a breath 2.1957e2
+        Element(Oxygen): worst 3.4356e3, from admission 3.4356e3, steady 1.3721e3, inside a breath 6.0552e3
+        Element(Hydrogen): worst 3.0372e3, from admission 3.0371e3, steady 2.7024e3, inside a breath 2.7278e3
+        Of(NitrogenGas): worst 3.6279e3, from admission 3.6252e3, steady 8.9671e1, inside a breath 9.0588e3
         Of(Water): worst 0.0000e0, from admission 0.0000e0, steady 0.0000e0, inside a breath 0.0000e0
-        Of(Vasopressin): worst 1.4925e-2, from admission 3.4715e-3, steady 1.0377e-2, inside a breath 8.6057e-2
-        over 60.000 s the lining moved 13551.346581 water, its form's integral over the accepted steps 13549.638687, apart by 1.260e-4 of it
+        Of(Vasopressin): worst 1.4962e-2, from admission 3.5140e-3, steady 1.0356e-2, inside a breath 8.6021e-2
+        over 60.000 s the lining moved 13551.281007 water, its form's integral over the accepted steps 13549.563383, apart by 1.268e-4 of it
         two breaths from 60.001 s to 70.001 s
-        Oxygen: in 4832.5565, out 3874.3316, across 959.4048, along 958.3058, gained -1.1798e0
-        CarbonDioxide: in 9.2049, out 728.0478, across -718.6682, along -718.8441, gained -1.7478e-1
-        NitrogenGas: in 18170.4124, out 18169.1090, across 0.0000, along 1.1942, gained 1.3035e0
-        Water: in 0.0000, out 2295.9578, across -2295.9812, along -2295.9736, gained 2.3360e-2
+        Oxygen: in 4832.5016, out 3874.2826, across 959.4060, along 958.3001, gained -1.1870e0
+        CarbonDioxide: in 9.2048, out 728.0385, across -718.6597, along -718.8351, gained -1.7408e-1
+        NitrogenGas: in 18170.2061, out 18168.8952, across 0.0000, along 1.2006, gained 1.3109e0
+        Water: in 0.0000, out 2295.9203, across -2295.9444, along -2295.9362, gained 2.4084e-2
     "#]]
     .assert_eq(&report);
     let mut minute = format!(
@@ -3614,10 +3614,10 @@ fn the_whole_body_admits_runs_its_first_minute_and_holds_its_pins() {
         writeln!(minute, "refused {refusals} {reason}").expect("a string takes it");
     }
     expect![[r#"
-        steps 11686, solves 14401: ordinary 12373, landing 2028
+        steps 11683, solves 14409: ordinary 12370, landing 2039
         refused 74 Accuracy Algebraic(Slot { law: LawName { owner: "CV", local: "blood pressure" }, at: Site(SiteId { key: "left ventricle", class: VesselSegment }) })
-        refused 1 Accuracy Amount { site: SiteId { key: "body", class: TissueSite }, space: Elastic, species: Energy }
-        refused 241 Accuracy Memory(Slot { law: LawName { owner: "CV", local: "valves" }, at: Edge { from: SiteId { key: "left atrium", class: VesselSegment }, to: SiteId { key: "left ventricle", class: VesselSegment } } })
+        refused 2 Accuracy Amount { site: SiteId { key: "body", class: TissueSite }, space: Elastic, species: Energy }
+        refused 240 Accuracy Memory(Slot { law: LawName { owner: "CV", local: "valves" }, at: Edge { from: SiteId { key: "left atrium", class: VesselSegment }, to: SiteId { key: "left ventricle", class: VesselSegment } } })
         refused 312 Accuracy Memory(Slot { law: LawName { owner: "CV", local: "valves" }, at: Edge { from: SiteId { key: "left ventricle", class: VesselSegment }, to: SiteId { key: "systemic arteries", class: VesselSegment } } })
         refused 59 IterationLimit
     "#]]
