@@ -432,7 +432,7 @@ fn pressure_natriuresis_raises_sodium_excretion_with_hormones_held() {
         let mut art_sum = 0.0_f64;
         let mut pt_sum = 0.0_f64;
         let mut weight_ns = 0_u64;
-        let mut warm_mark: Option<(f64, f64, f64, f64, f64, f64, f64, f64, f64)> = None;
+        let mut warm_mark: Option<[f64; 9]> = None;
 
         while session.record().accepted().time().nanoseconds() < end_ns {
             session = accepted(session);
@@ -456,7 +456,7 @@ fn pressure_natriuresis_raises_sodium_excretion_with_hormones_held() {
                 let net_h = exchange_at_ns_in(body, &head, &columns, warm_ns, is_tubular, duct_out_h2o);
                 let in_na = -exchange_at_ns_in(body, &head, &columns, warm_ns, is_tubular, tubule_out_na);
                 let net_na = exchange_at_ns_in(body, &head, &columns, warm_ns, is_tubular, duct_out);
-                warm_mark = Some((u, d, b, dh, bh, in_h, net_h, in_na, net_na));
+                warm_mark = Some([u, d, b, dh, bh, in_h, net_h, in_na, net_na]);
             }
             let lo = prev_ns.max(warm_ns);
             let hi = now_ns.min(end_ns);
@@ -480,7 +480,7 @@ fn pressure_natriuresis_raises_sodium_excretion_with_hormones_held() {
             "E_V2 must stay within a tight band across every accepted step: scale={scale}, pressure_held={pressure_held}, min={v2_min:.6}, max={v2_max:.6}"
         );
         let head = session.conservation().head().expect("head");
-        let (u0, d0, b0, dh0, bh0, in0, net0, in_na0, net_na0) = warm_mark.expect("warm mark");
+        let [u0, d0, b0, dh0, bh0, in0, net0, in_na0, net_na0] = warm_mark.expect("warm mark");
         let u1 = -exchange_at_ns(body, &head, &columns, end_ns, is_urine, Species::Sodium);
         let d1 = -exchange_at_ns_in(body, &head, &columns, end_ns, is_reclaim, duct_out);
         let b1 = exchange_at_ns_in(body, &head, &columns, end_ns, is_tubular, bladder_in);
