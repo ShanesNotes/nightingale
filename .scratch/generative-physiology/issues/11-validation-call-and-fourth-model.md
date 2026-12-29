@@ -1,7 +1,7 @@
 # 11: The validation call and the fourth model
 
 Type: research
-Status: open
+Status: out-of-scope
 Blocked by: 10
 Runs on: the heavy-run machine
 
@@ -71,3 +71,7 @@ def call(scores: "ValidationScores", draws: int = 2000, seed: int = 7301) -> Dec
 ## Non-goals
 
 - Reading held-out cases, changing the rule after a result, or any model beyond R.
+
+## Comments
+
+Superseded: the first generative-physiology experiment moved from the slice's posture study to the whole-body meal study in [ticket 14](14-first-experiment-on-the-whole-body.md).

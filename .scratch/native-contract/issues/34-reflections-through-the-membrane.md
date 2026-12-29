@@ -6,7 +6,7 @@ Type: task
 
 Status: open
 
-Blocked by: none
+Blocked by: `.scratch/body/issues/24-the-synthetic-day.md`
 
 [Body ticket 03](../../body/issues/03-whole-body-lists.md) landed one `Membrane`, which gives a wall's conductance and its reflection for a species. The fluids crate still declares albumin's reflection with `FragmentBuilder::reflect` (`crates/ng-fluids/src/starling.rs`). On a fluid route the two lower to one record, so a reflection has two spellings.
 

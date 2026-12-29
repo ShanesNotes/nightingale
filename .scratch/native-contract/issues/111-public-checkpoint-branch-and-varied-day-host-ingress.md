@@ -8,7 +8,7 @@ Type: task
 
 Status: open
 
-Blocked by: none
+Blocked by: `.scratch/body/issues/24-the-synthetic-day.md`
 
 Blocks: [generative-physiology 18](../../generative-physiology/issues/18-teacher-library-and-start-proposals.md), [generative-physiology 20](../../generative-physiology/issues/20-whole-body-belief-headroom-and-metamer-study.md)
 

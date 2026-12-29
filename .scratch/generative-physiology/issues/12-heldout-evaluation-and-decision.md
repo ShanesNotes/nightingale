@@ -1,7 +1,7 @@
 # 12: The held-out evaluation and the decision
 
 Type: research
-Status: open
+Status: out-of-scope
 Blocked by: 11
 Runs on: the heavy-run machine for scoring and replays; the workstation only reads the report
 
@@ -46,3 +46,7 @@ If C1 matches C4a, the linear model is kept. That is a result, and the next expe
 
 - Retuning after the held-out read. A retune is a new ticket and a refreeze, and the old results stand, superseded.
 - Any claim about human physiology. Every number is synthetic, and levels 1 to 4 are judged by the teacher that trained the model.
+
+## Comments
+
+Superseded: the first generative-physiology experiment moved from the slice's posture study to the whole-body meal study in [ticket 14](14-first-experiment-on-the-whole-body.md).

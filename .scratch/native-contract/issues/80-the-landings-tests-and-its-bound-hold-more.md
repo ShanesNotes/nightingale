@@ -6,7 +6,7 @@ Type: task
 
 Status: open
 
-Blocked by: none
+Blocked by: `.scratch/body/issues/24-the-synthetic-day.md`
 
 **Why.** The first milestone (SRS invariant I19) runs the whole body for 48 hours. [Native-contract 64](64-the-landing-reads-a-guard-that-did-not-cross.md) made the landing read the crossed guard whose root comes first, so a step that crosses two guards lands in about 3 calls. The check of nightingale#196 found mutants that no test sees and a bound, inferred from the code, that is looser than it was (`~/lanes/logs/ng-wave-4/nc64/verify-coordinator/VERIFY-nc64.md`, items 2, 4 and 8). Its second check and the second `/no-comments` pass found a test doc that no longer fits `land` and two gaps the root does not place on its line (`VERIFY-nc64-delta.md` in the same folder, item 3, and `~/lanes/logs/ng-wave-4/nc64/no-comments.md`).
 

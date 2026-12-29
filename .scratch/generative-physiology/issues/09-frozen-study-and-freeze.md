@@ -1,7 +1,7 @@
 # 09: The frozen study and the freeze
 
 Type: task
-Status: open
+Status: out-of-scope
 Blocked by: 06, 07, 08
 Runs on: written on the workstation; the freeze and the teacher runs happen on the heavy-run machine
 
@@ -92,3 +92,7 @@ The cases are 148 runs of 900 to 1,200 s, 37 to 49 simulated hours: 8 to 20 proc
 ## Non-goals
 
 - Fitting any model (ticket 10), and any change after the freeze without a refreeze.
+
+## Comments
+
+Superseded: the first generative-physiology experiment moved from the slice's posture study to the whole-body meal study in [ticket 14](14-first-experiment-on-the-whole-body.md).

@@ -6,7 +6,7 @@ Type: task
 
 Status: open
 
-Blocked by: none
+Blocked by: `.scratch/body/issues/24-the-synthetic-day.md`
 
 **Why.** A slope computed from an op's rounded output loses what the rounding dropped. [Native-contract 66](66-what-the-gas-loop-works-around.md)'s review found it in `expm1`, whose slope read 0 under an argument of about -37, and fixed it there. Its check then measured the same loss in two ops that were on main before it (`~/lanes/logs/ng-wave-4/nc66/verify-coordinator/VERIFY-pr183.md`, "The other slopes rebuilt from an output").
 

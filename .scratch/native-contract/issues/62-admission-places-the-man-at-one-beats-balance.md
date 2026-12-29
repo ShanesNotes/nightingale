@@ -6,7 +6,7 @@ Type: task
 
 Status: open
 
-Blocked by: none
+Blocked by: `.scratch/body/issues/24-the-synthetic-day.md`
 
 **What the slice shows.** Contract §4 says admission "cannot move a conserved total, unless a boundary law reads the body: then the total answers its own flows, admission solves it, and the packet's value is a guess". On the slice that covers water (urine), sodium, potassium and chloride (the kidney), energy (heat) and vasopressin (clearance). Native-contract 52's plan started the slice's packet at -5,000 sodium in the splanchnic interstitium, with -250 potassium and -5,250 chloride. Admission gave the same sodium total, 866,616.6, to 1e-9. So a fixture amount cannot place the man in his day: admission always solves him at the balance of one beat at 06:55, and only the totals no boundary law reads (albumin, the held waters and the transmitters) keep the packet's amounts. None of those moves. Evidence: `~/lanes/logs/ng-wave-4/nc52-plan/` (`PLAN.md` §1, `smoke.sh`, `smoke-tuned.log` against `smoke-10ms.log`).
 

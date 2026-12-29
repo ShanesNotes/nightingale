@@ -6,7 +6,7 @@ Type: research
 
 Status: open
 
-Blocked by: none
+Blocked by: `.scratch/body/issues/24-the-synthetic-day.md`
 
 **Question:** Why does admission seat the slice's splanchnic veins about 10 mL below their unstressed volume at rest, supine, and should the slice's packet and the whole body's seat them above it?
 

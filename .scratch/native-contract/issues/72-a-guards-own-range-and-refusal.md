@@ -6,7 +6,7 @@ Type: task
 
 Status: open
 
-Blocked by: none
+Blocked by: `.scratch/body/issues/24-the-synthetic-day.md`
 
 On main a validity range on a guard's zero is not judged, because excursions read only the instances' programs. A guard's own refusal, under its mode variable's law, has no refusal source, because the sources come from the programs. So an explicit field's range inside a guard is not judged either. The test `written::a_fields_range_is_judged_in_a_guard_that_reads_it` (from the second break-it pass on nightingale#179) fails for that reason, and it waits on this ticket.
 
