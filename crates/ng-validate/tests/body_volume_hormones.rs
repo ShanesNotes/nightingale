@@ -567,9 +567,7 @@ fn pressure_natriuresis_raises_sodium_excretion_with_hormones_held() {
     let na_drop = base.duct_reclaim_frac - high.duct_reclaim_frac;
     let na_true_drop = base.duct_na_true_frac - high.duct_na_true_frac;
     assert!(
-        na_drop > 5.0 * h2o_shift
-            && na_drop > 5.0 * h2o_true_shift
-            && na_true_drop > 5.0 * h2o_true_shift,
+        na_drop > 5.0 * h2o_shift && na_drop > 5.0 * h2o_true_shift && na_true_drop > 5.0 * h2o_true_shift,
         "sodium reclaim drop must dwarf any residual collecting-duct water reclaim shift: na_drop={na_drop:.6}, na_true_drop={na_true_drop:.6}, h2o_shift={h2o_shift:.6}, h2o_true_shift={h2o_true_shift:.6}"
     );
     assert!(
@@ -593,8 +591,7 @@ fn pressure_natriuresis_raises_sodium_excretion_with_hormones_held() {
         high.urine_na
     );
     assert!(
-        high.duct_reclaim_frac < base.duct_reclaim_frac
-            && high.duct_na_true_frac < base.duct_na_true_frac,
+        high.duct_reclaim_frac < base.duct_reclaim_frac && high.duct_na_true_frac < base.duct_na_true_frac,
         "higher arterial pressure with hormones held must reduce collecting-duct sodium reclaim fraction: flow ({:.6}->{:.6}), delivered ({:.6}->{:.6})",
         base.duct_reclaim_frac,
         high.duct_reclaim_frac,
