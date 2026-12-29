@@ -1018,7 +1018,12 @@ fn table(
     set::<Rate<Dimensionless>>(packet, "en.natriuretic-peptide-clearance", body, 5e-3)?;
     set::<Rate<Vasopressin>>(packet, "en.avp-rate", body, 0.78)?;
     let (avp_cos, avp_sin, filt_cos, filt_sin) = if non_thermal_clocks {
-        (AVP_DAY_COSINE, AVP_DAY_SINE, FILTRATION_DAY_COSINE, FILTRATION_DAY_SINE)
+        (
+            AVP_DAY_COSINE,
+            AVP_DAY_SINE,
+            FILTRATION_DAY_COSINE,
+            FILTRATION_DAY_SINE,
+        )
     } else {
         (0.0, 0.0, 0.0, 0.0)
     };
