@@ -2,7 +2,7 @@
 
 Type: task
 Status: open
-Blocked by: [04](04-scopes-ports-and-census.md), [06](06-whole-body-on-holds.md) if the intake schema lands there, and [foundation 01](../../foundation/issues/01-arena-and-milestone.md) steps 2 and 3: the pick run and the 48 h protocol run on the slice
+Blocked by: 04, 06, 24
 
 **What to build:** [Ticket 05](05-the-days-inputs.md) put the day in the packet. A packet that holds a day makes the run's boundary events from it, and its hash covers the day (records 0004 and 0005). It took two interim steps, and this ticket ends both. Each moves the arena's event digests, so they move together, once.
 

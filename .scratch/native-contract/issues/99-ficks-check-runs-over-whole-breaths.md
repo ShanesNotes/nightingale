@@ -6,7 +6,7 @@ Type: task
 
 Status: open
 
-Blocked by: 85
+Blocked by: 85, `.scratch/body/issues/24-the-synthetic-day.md`
 
 Blocks: none
 

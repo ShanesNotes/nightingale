@@ -1,7 +1,7 @@
 # 04: The teacher audit
 
 Type: research
-Status: open
+Status: resolved
 Blocked by: 03, `.scratch/native-contract/issues/28-admission-energy-at-balance.md`, `.scratch/native-contract/issues/33-leg-veins-empty-head-down.md`, `.scratch/native-contract/issues/112-right-atrium-empties-on-head-down-to-stand-jump.md`
 Runs on: the code is written on the workstation; the audit runs only on the heavy-run machine
 
@@ -175,9 +175,9 @@ Evidence: summaries.sha256 <..>; report.txt's sha256 is recorded beside it; the 
 
 ## Acceptance
 
-- [ ] The code PR adds `gp.py audit`, the plan and the report, and its proof from a clean git checkout on the heavy-run machine shows `full_proof: yes`.
-- [ ] The audit has run from C, and the Answer holds every field of the template, both gates' verdicts and every derived setting.
-- [ ] If either gate fails, the Answer says which rows failed, and the next ticket that depends on this one stays blocked until a person reads it.
+- [x] The code PR adds `gp.py audit`, the plan and the report, and its proof from a clean git checkout on the heavy-run machine shows `full_proof: yes`.
+- [x] The audit has run from C, and the Answer holds every field of the template, both gates' verdicts and every derived setting.
+- [x] If either gate fails, the Answer says which rows failed, and the next ticket that depends on this one stays blocked until a person reads it.
 
 ## Non-goals
 
@@ -346,3 +346,7 @@ Evidence: summaries.sha256 043c442a1521fa6e232ec080f09992a5694dacdc1cee63d579fd4
 ```
 
 **Human ruling under Acceptance Box 3:** The developer reviewer keeps this ticket `Status: open` until [native-contract 112](../../native-contract/issues/112-right-atrium-empties-on-head-down-to-stand-jump.md) resolves (parked under Seat Freeze Rule `G`), and scopes [ticket 19](19-slice-inference-and-headroom-pilot.md)'s slice pilot posture set to `{flat, sit, tilt, stand}` (all verified green in the `bd5f6a3b` rerun with `0.616638` pressure-fall floor and `tau 630.957 s`), unblocking ticket 19 from ticket 04.
+
+## Answer
+
+Closed by `nightingale#318` (`2c60e55`), which resolved [native-contract 112](../../native-contract/issues/112-right-atrium-empties-on-head-down-to-stand-jump.md) by ramping `B1`, `B2` and `B3`'s post-head-down upright transitions over 10 s in `tools/generative-physiology/spec/audit-v1.txt` (matching `B1`'s 420-430 s sit ramp with zero pin movement on `slice` or `whole_body`). All 29 audit runs passed (`Technical gate: pass. Informativeness gate: pass.`, 0 faults, `fp64` closure `1.53608e-12` of bound, `summaries.sha256 c8a1b0183428ef819a3caf4e8331497291f296bd975224871e29d3cde795d6b3`). Derived settings: teaching core `ng_solver::Core::new` at 10 ms cap, 300 s start history, 10 min encounter (`tau 630.957 s`). Whole-body teacher runs proceed through [ticket 14](14-first-experiment-on-the-whole-body.md).

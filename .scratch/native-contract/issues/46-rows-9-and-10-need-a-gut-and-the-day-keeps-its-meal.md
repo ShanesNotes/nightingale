@@ -6,7 +6,7 @@ Type: task
 
 Status: open
 
-Blocked by: none
+Blocked by: `.scratch/body/issues/24-the-synthetic-day.md`
 
 Rows 9 and 10 want plasma osmolality and plasma sodium to rise over 1 to 4 h after each meal, against the same run without that meal. In the pick dry run at `43afdb7` both fall at all three meals: sodium by 3.3 to 5.0 and osmolality by 7.0 to 10.6. Main `c4760e8` gives the same figures for the 07:30 meal (`engine-bench day 10 ng-solver 16500`, ryzen).
 

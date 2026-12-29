@@ -6,7 +6,7 @@ Type: task
 
 Status: open
 
-Blocked by: none
+Blocked by: `.scratch/body/issues/24-the-synthetic-day.md`
 
 [Native-contract 51](51-per-interval-nets-depend-on-grid-phase.md) made the slice window read every value at each step of the finest refinement. Its independent check passed it and left three things open. None changes what `SliceWindow::first()` judges, which is what the pick uses. The check's report, its probe and its logs are in `~/lanes/logs/ng-wave-4/nc51-build/verify-coordinator/` (`VERIFY-pr158.md`, notes 2 to 4).
 

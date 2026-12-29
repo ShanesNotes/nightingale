@@ -1,7 +1,7 @@
 # 06: Schedules, the scripted rule and the training data
 
 Type: task
-Status: open
+Status: out-of-scope
 Blocked by: 04, 05
 Runs on: written on the workstation; the teacher runs happen on the heavy-run machine
 
@@ -101,3 +101,7 @@ Each run lasts its start history plus the encounter: 900 s with a 10-minute enco
 
 - The validation cases and the held-out set (ticket 09), and training (ticket 10).
 - Any change to the engine's error model. The table only calls its public draw.
+
+## Comments
+
+Superseded: the first generative-physiology experiment moved from the slice's posture study to the whole-body meal study in [ticket 14](14-first-experiment-on-the-whole-body.md).

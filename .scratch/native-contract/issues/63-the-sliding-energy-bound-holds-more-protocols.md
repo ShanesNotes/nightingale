@@ -6,7 +6,7 @@ Type: task
 
 Status: open
 
-Blocked by: none
+Blocked by: `.scratch/body/issues/24-the-synthetic-day.md`
 
 **Why.** The first milestone (SRS invariant I19) is judged on energy's drift over every sliding 24 h window, and native-contract 52 gave energy 4e6 for any protocol whose coverage is longer than its window. The check of nightingale#171 ran 20 mutants of its own through the two energy tests: 14 were caught, and two of the six that survived show what no test holds (`~/lanes/logs/ng-wave-4/nc52-build/verify-coordinator/VERIFY-pr171.md`, item 3).
 

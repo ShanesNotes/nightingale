@@ -48,6 +48,7 @@ old = '''    map.collapsible_bed(&liver);
 '''
 new = ''''''
 test = "-p ng-validate --test body_gut a_fast_past_the_blood_water_loss_that_emptied_the_liver_bed_leaves_water_in_it"
+budget = 1000
 
 [[mutant]]
 name = "body-liver-bed-missing-from-the-marks"

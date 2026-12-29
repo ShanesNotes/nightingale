@@ -2,7 +2,7 @@
 
 Type: task
 Status: ready-for-agent
-Blocked by: `.scratch/native-contract/issues/24-arena-ready-to-dispatch.md`, `.scratch/native-contract/issues/28-admission-energy-at-balance.md`, `.scratch/native-contract/issues/31-cross-interval-drift-check.md`
+Blocked by: `.scratch/native-contract/issues/24-arena-ready-to-dispatch.md`, `.scratch/native-contract/issues/28-admission-energy-at-balance.md`, `.scratch/native-contract/issues/31-cross-interval-drift-check.md`, `.scratch/body/issues/28-two-synthetic-days.md`, `.scratch/research/issues/03-anchors.md`, `.scratch/research/issues/04-the-day.md`, `.scratch/research/issues/05-parameters.md`, `.scratch/research/issues/06-healthy-ranges-and-lens.md`, `.scratch/research/issues/07-within-subject-variation.md`, `.scratch/research/issues/09-return-check-and-waveforms.md`, `.scratch/research/issues/10-reviewed-packet-builder.md`
 
 The path after the arena harness:
 

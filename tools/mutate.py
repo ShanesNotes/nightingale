@@ -33,9 +33,10 @@ took 1.4 times its baseline. A baseline, and the build that stands in for a skip
 the unmutated test is known to finish, so that limit only stops a hung build. Each verdict line names the row's limit.
 
 When --jobs is `auto` (the default), at least 4 rows run, and the filesystem supports reflinks, the sweep builds once
-in lane 0, clones the extract and target into K = min(4, max(1, cpus // 3)) isolated lanes under target/mutate/lanes/
-with `cp -a --reflink=auto` and bounded CARGO_BUILD_JOBS per lane, runs unskipped baselines and rows across lanes,
-flushes verdicts in exact table order, and removes target/mutate/lanes/ on exit.
+in lane 0, clones the extract and target into K = min(8, max(1, cpus // 2)) isolated lanes under target/mutate/lanes/
+with `cp -a --reflink=auto` and bounded CARGO_BUILD_JOBS per lane, dispatches heavy rows (budget or measured baseline
+>= 10 s) longest-first while keeping fast rows in table order, flushes verdicts in exact table order, and removes
+target/mutate/lanes/ on exit. NG_MUTATE_JOBS overrides auto lane count when --jobs is not passed.
 
 Exit 0 only when every row is CAUGHT. --check lists the NOT APPLIED rows and stops before any build. --since keeps the
 rows whose path, crate Cargo.toml, or test target's source or test file changed after REV (--test <bin> matches its own
@@ -91,7 +92,8 @@ SHOWN = 3
 ROW_TIMES = 2
 BASELINE_TIMES = 4
 MIN_PARALLEL_ROWS = 4
-MAX_AUTO_LANES = 4
+MAX_AUTO_LANES = 8
+LPT_THRESHOLD_S = 10
 ROW_KEYS = {"name", "path", "old", "new", "test"}
 OPTIONAL_KEYS = {"budget"}
 MOVES = {"--manifest-path", "--target-dir", "--config"}
@@ -510,9 +512,12 @@ def reflink_supported(directory):
         dst.unlink(missing_ok=True)
 
 
+AUTO_JOBS = "auto"
+
+
 def parse_jobs(value):
-    if value == "auto":
-        return None
+    if value == AUTO_JOBS:
+        return AUTO_JOBS
     try:
         n = int(value)
     except ValueError:
@@ -525,12 +530,17 @@ def parse_jobs(value):
 def choose_lanes(jobs_arg, row_count, work_dir):
     if row_count <= 1:
         return 1
-    if jobs_arg is not None:
+    if jobs_arg is None and (raw := os.environ.get("NG_MUTATE_JOBS", "").strip()):
+        try:
+            jobs_arg = parse_jobs(raw)
+        except argparse.ArgumentTypeError as e:
+            refuse(f"NG_MUTATE_JOBS: {e}")
+    if jobs_arg is not None and jobs_arg != AUTO_JOBS:
         return min(jobs_arg, row_count)
     if row_count < MIN_PARALLEL_ROWS or not reflink_supported(work_dir):
         return 1
     cpus = os.cpu_count() or 1
-    return max(1, min(MAX_AUTO_LANES, cpus // 3, row_count))
+    return max(1, min(MAX_AUTO_LANES, cpus // 2, row_count))
 
 
 def clone_lane(lane_idx, seed_tree, seed_target):
@@ -821,6 +831,11 @@ def main():
                         cancel_pgs(None)
 
             if unskipped:
+                # Start high-budget baselines first so slow whole-body baselines do not sit at the tail.
+                ordered_unskipped = sorted(
+                    unskipped,
+                    key=lambda t: -(test_budget.get(t, 0) if test_budget.get(t, 0) >= LPT_THRESHOLD_S else 0),
+                )
                 base_cursor = 0
 
                 def baseline_worker(ltree, lenv):
@@ -828,9 +843,9 @@ def main():
                     try:
                         while True:
                             with state_lock:
-                                if abort_error is not None or base_cursor >= len(unskipped):
+                                if abort_error is not None or base_cursor >= len(ordered_unskipped):
                                     return
-                                test = unskipped[base_cursor]
+                                test = ordered_unskipped[base_cursor]
                                 base_cursor += 1
                             err = run_baseline(test, tree=ltree, run_env=lenv, track=track_for(None))
                             if err is not None:
@@ -855,6 +870,13 @@ def main():
             skipped_set = set(skipped)
             recovery_box = {}
             recovery_errors = {}
+            def lpt_weight(idx):
+                row = applied[idx]
+                est = max(row.get("budget", 0), int(took.get(row["test"], 0)))
+                return est if est >= LPT_THRESHOLD_S else 0
+
+            # Longest-processing-time dispatch for slow rows prevents tail stragglers; fast rows stay in table order.
+            dispatch_order = sorted(range(len(applied)), key=lambda i: (-lpt_weight(i), i))
             cursor = 0
             next_print = 0
             results = {}
@@ -927,47 +949,58 @@ def main():
                     while True:
                         with state_lock:
                             bound = limit_rank()
-                            if abort_error is not None or cursor >= len(applied):
+                            if abort_error is not None:
                                 return
-                            if bound is not None and cursor >= bound:
+                            idx = None
+                            while cursor < len(dispatch_order):
+                                cand = dispatch_order[cursor]
+                                cursor += 1
+                                if bound is None or cand < bound:
+                                    idx = cand
+                                    break
+                            if idx is None:
                                 return
-                            idx = cursor
-                            cursor += 1
                         row = applied[idx]
                         track = track_for(idx)
                         code, verdict, detail, seconds, limit, had_base = mutated_in(row, ltree, lenv, track=track)
                         with state_lock:
                             bound = limit_rank()
-                            if abort_error is not None or (bound is not None and idx > bound):
+                            if abort_error is not None:
                                 return
+                            if bound is not None and idx > bound:
+                                continue
                         if verdict == "CAUGHT at build":
                             with state_lock:
                                 need = row["test"] in skipped_set or row["test"] in recovery_errors
                             if need:
                                 err, stopped = ensure_baseline(row["test"], ltree, lenv, idx)
                                 if stopped:
-                                    return
+                                    continue
                                 if err is not None:
                                     record_refusal(idx, err)
-                                    return
+                                    continue
                         if code is None and not had_base and row["test"] in initial_skipped:
                             with io_lock:
                                 print(f"over      {limit:.0f} s  {row['name']} runs again after its skipped baseline", flush=True)
                             err, stopped = ensure_baseline(row["test"], ltree, lenv, idx)
                             if stopped:
-                                return
+                                continue
                             if err is not None:
                                 record_refusal(idx, err)
-                                return
+                                continue
                             code, verdict, detail, seconds, limit, _ = mutated_in(row, ltree, lenv, track=track)
                             with state_lock:
                                 bound = limit_rank()
-                                if abort_error is not None or (bound is not None and idx > bound):
+                                if abort_error is not None:
                                     return
+                                if bound is not None and idx > bound:
+                                    continue
                         with state_lock:
                             bound = limit_rank()
-                            if abort_error is not None or (bound is not None and idx > bound):
+                            if abort_error is not None:
                                 return
+                            if bound is not None and idx > bound:
+                                continue
                             results[idx] = (verdict, row["name"], seconds, detail, limit)
                             if args.stop_on_fail and verdict not in ("CAUGHT", "CAUGHT at build"):
                                 stop_at = idx if stop_at is None else min(stop_at, idx)

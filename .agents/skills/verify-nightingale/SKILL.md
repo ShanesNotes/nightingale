@@ -8,7 +8,30 @@ description: >-
 
 # Verify Nightingale
 
-An agent loads this skill before it claims a change works or asks for a merge.
+Load this skill before claiming a change works or asking for a merge.
+
+## Quick commands
+
+```bash
+.agents/skills/verify-nightingale/ensure-prereqs.sh         # once per clone: toolchain + pre-push hook
+.agents/skills/verify-nightingale/prove.sh [log]            # merge proof from a clean checkout of PR head
+bash tools/verify --changed                                 # fast local check (never proof)
+bash tools/verify.d/10-docs.sh                              # standalone docs hygiene check
+bash tools/verify.d/30-data.sh                              # standalone data and frontier check
+python3 -I tools/mutate.py tools/gate/mutants.d/<f>.toml --check --only <row>
+```
+
+Besides the pinned toolchain in `rust-toolchain.toml` and Python 3.11 or newer, `50-workspace` needs Node 24 or newer with npm on the plain `PATH`, and the npm registry for `npm ci`.
+
+`ensure-prereqs.sh` sets `core.hooksPath` to the relative path `tools/gate/hooks`, so each worktree runs its own checkout's hook. It leaves an existing `core.hooksPath` or an active hook in `.git/hooks` alone and says so. `git config --unset core.hooksPath` turns the hook off, and `git push --no-verify` skips it for one push.
+
+`prove.sh` runs `tools/verify`, hashes the whole log and prints a proof block. Paste the block into the PR. Its `commit` line must be the PR head.
+
+## Read the proof block and fail closed
+
+`full_proof: yes` needs `verify_exit: 0`, the final line `verify: OK`, a `gate: mode=merge` plan line, `worktree: clean` and `head_unchanged: yes`. So a block can go in a public PR, it names the log by file name, says only whether a target dir was set, and shows its final line, its reason and the log's last 40 lines with the checkout written as `.`, and the target dir and the home directory, as given and as resolved, as `<target>` and `~`; the hash covers the log as written. The `gate_scope` and `gate_base` lines copy the plan line, and `gate_scope: docs-only` marks the docs-only proof that `AGENTS.md` names. Exit 2 means `tools/verify` passed but the run is not proof; the `reason` line says why.
+
+If a prerequisite is missing, a step exits non-zero, the log cannot be hashed, or the commit differs from the PR head, the claim is not proven. Do not claim green, hide the failing step or rerun only that step and cite it. A later `prove.sh` run on the same head can replace the proof; a push voids it.
 
 ## Three runs, one proof
 
@@ -22,9 +45,22 @@ An agent loads this skill before it claims a change works or asks for a merge.
 
 The engine's speed is in none of these runs, because a wall clock cannot gate a merge. `python3 -I tools/bench/run.py` times the engine on demand, and its header says how to read and compare the numbers.
 
-A ticket's own mutation sweep is in none of them, because its table is written for one change. `python3 -I tools/mutate.py TABLE` breaks one rule at a time on a commit and reports whether a test notices, and its header says how to write a table and read the verdicts. A row that once survived a sweep and is caught now belongs in a `.toml` file under `tools/gate/mutants.d/`, which `40-mutants` replays in filename order.
+A ticket's own mutation sweep is in none of them, because its table is written for one change. `python3 -I tools/mutate.py` breaks one rule at a time on a commit and reports whether a test notices, and its header says how to write a table and read the verdicts. A row that once survived a sweep and is caught now belongs in a `.toml` file under `tools/gate/mutants.d/`, which `40-mutants` replays in filename order.
 
-A comment pass proves itself apart from them: `python3 -I tools/gate/gate.py comments-only [--base REV]` passes only when every changed path is a Rust file whose code tokens, and each doctest's tokens and fences, match the base, by default the merge-base with `origin/main`. It reads tokens with `gate.py`'s lexer, which follows rustc where a space or a comment could move a token's edge but is not rustc, and doctests as `05-seam`'s host scan and rustdoc's hidden lines do; `10-rust` refuses a doctest that scan cannot read, and a comment PR still runs the whole gate. A local Codex pass is recorded in its rollout: `python3 -I tools/codex-provenance.py LOG...` prints the model and effort each pass ran with, and its header says what it reads and when it fails.
+A comment pass proves itself apart from them: `python3 -I tools/gate/gate.py comments-only [--base REV]` passes only when every changed path is a Rust file whose code tokens, and each doctest's tokens and fences, match the base, by default the merge-base with `origin/main`. It reads tokens with `gate.py`'s lexer, which follows rustc where a space or a comment could move a token's edge but is not rustc, and doctests as `05-seam`'s host scan and rustdoc's hidden lines do; `10-rust` refuses a doctest that scan cannot read, and a comment PR still runs the whole gate. A local Codex pass is recorded in its rollout: `python3 -I tools/codex-provenance.py` prints the model and effort each pass ran with, and its header says what it reads and when it fails.
+
+## Red-gate triage
+
+See `docs/agents/checks.md` for the full rule-to-check table. Common failures:
+
+| Failing step | Usual causes and where to look |
+|---|---|
+| `10-docs` | Em dash, ISO date, `TODO`/`FIXME`/`TBD`, status heading or text, dead relative link or backticked repo path, line cap (`AGENTS.md` 60, `README.md` 40), body 01 line citation instead of row ID, or SRS/Glossary mismatch |
+| `05-seam` | Missing crate row in `docs/architecture/solver-contract.md` or `tools/gate/paths.toml`, unlisted `seal_skip` or `host_allow`, `std` host service in a crate, or missing `tools/gate/must-fail.toml` pairing |
+| `15-f64` | Bare `f64`/`f32` in public API without a justified `f64_allow` row in `tools/gate/paths.toml` |
+| `30-data` | Schema, tier, locator, length cap, closure identity mismatch in `data/`, or unparseable `Blocked by:` / `Data:` line in `.scratch/` |
+| `40-mutants` | Mutant patch `NOT APPLIED` (line drifted) or `SURVIVED` (test no longer catches fault); check with `python3 -I tools/mutate.py <table.toml> --check --only <row>` |
+| `10-rust` | `rustfmt`, `clippy -D warnings`, banned float/host call in `clippy.toml`, compile-fail error code mismatch (`gate.py codes`), `full_skip` mismatch, or broken `tools/bench` / `tools/generative-physiology/driver` |
 
 ## The steps
 
@@ -52,23 +88,4 @@ Every log opens with the plan:
     gate: first=none
     gate: steps=01-toolchain 05-seam 10-rust 15-f64
 
-The scope is `docs-only` when every changed path is a regular file under `docs/`, a root Markdown file or a Markdown file under `.scratch/`. It is `everything` when there is no base, nothing changed, or a path runs everything, such as a toolchain, Cargo, gate or skill file or a path no rule names; mutant tables under `tools/gate/mutants.d/*.toml` stay `affected` and select `05-seam`, `10-docs` and `40-mutants`, so `40-mutants first` replays any added or edited rows and `40-mutants rest` replays touched rows without escalating the run to `everything`. Otherwise it is `affected`. The `reason` field says what decided the scope. `first` names the test targets the change adds or edits, and it is `none` outside a merge run with a base, and when a planned crate lacks a library, has a target of another kind, or turns tests or doctests off. Each step prints `== <step>`, `40-mutants` prints `== 40-mutants.sh first` and `== 40-mutants.sh rest`, and a step the plan skips adds `(not selected)`. A failing step ends the log with `verify: <step> failed`. Just before its final line, a run that passes lists the whole seconds each step took as `time: <step> <n> s`, with `40-mutants`' parts as `time: 40-mutants first <n> s` and `time: 40-mutants rest <n> s` ahead of its total. Ahead of its own line, 10-rust lists its phases as `time: 10-rust <phase> <n> s`: fmt, clippy, test (`test first`, `test` and `test doc` when the plan names a `first` target), each smoke test, doctests, codes, driver-fmt, and outside the changed run bans, bench, driver-clippy, driver-test and driver, then study, and in a full run study-real. The times only report and gate nothing.
-
-## How to run
-
-    .agents/skills/verify-nightingale/ensure-prereqs.sh   # once per clone: the toolchain and the pre-push hook
-    .agents/skills/verify-nightingale/prove.sh [log]      # from a clean checkout of the PR head
-
-Besides the pinned toolchain and Python 3.11 or newer, `50-workspace` needs Node 24 or newer with npm on the plain `PATH`, and the npm registry for `npm ci`.
-
-`ensure-prereqs.sh` sets `core.hooksPath` to the relative path `tools/gate/hooks`, so each worktree runs its own checkout's hook. It leaves an existing `core.hooksPath` or an active hook in `.git/hooks` alone and says so. `git config --unset core.hooksPath` turns the hook off, and `git push --no-verify` skips it for one push.
-
-`prove.sh` runs `tools/verify`, hashes the whole log and prints a proof block. Paste the block into the PR. Its `commit` line must be the PR head.
-
-## Read the proof block
-
-`full_proof: yes` needs `verify_exit: 0`, the final line `verify: OK`, a `gate: mode=merge` plan line, `worktree: clean` and `head_unchanged: yes`. So a block can go in a public PR, it names the log by file name, says only whether a target dir was set, and shows its final line, its reason and the log's last 40 lines with the checkout written as `.`, and the target dir and the home directory, as given and as resolved, as `<target>` and `~`; the hash covers the log as written. The `gate_scope` and `gate_base` lines copy the plan line, and `gate_scope: docs-only` marks the docs-only proof that `AGENTS.md` names. Exit 2 means `tools/verify` passed but the run is not proof; the `reason` line says why.
-
-## Fail closed
-
-If a prerequisite is missing, a step exits non-zero, the log cannot be hashed, or the commit differs from the PR head, the claim is not proven. Do not claim green, hide the failing step or rerun only that step and cite it. A later `prove.sh` run on the same head can replace the proof; a push voids it.
+The scope is `docs-only` when every changed path is a regular file under `docs/`, a root Markdown file, a Markdown file under `.scratch/`, or a Markdown file under `.agents/skills/`. It is `everything` when there is no base, nothing changed, or a path runs everything, such as a toolchain, Cargo, gate, `.claude/` or `verify-nightingale` script file or a path no rule names; mutant tables under `tools/gate/mutants.d/*.toml` stay `affected` and select `05-seam`, `10-docs` and `40-mutants`, so `40-mutants first` replays any added or edited rows and `40-mutants rest` replays touched rows without escalating the run to `everything`. Otherwise it is `affected`. The `reason` field says what decided the scope. `first` names the test targets the change adds or edits, and it is `none` outside a merge run with a base, and when a planned crate lacks a library, has a target of another kind, or turns tests or doctests off. Each step prints `== <step>`, `40-mutants` prints `== 40-mutants.sh first` and `== 40-mutants.sh rest`, and a step the plan skips adds `(not selected)`. A failing step ends the log with `verify: <step> failed`. Just before its final line, a run that passes lists the whole seconds each step took as `time: <step> <n> s`, with `40-mutants`' parts as `time: 40-mutants first <n> s` and `time: 40-mutants rest <n> s` ahead of its total. Ahead of its own line, 10-rust lists its phases as `time: 10-rust <phase> <n> s`: fmt, clippy, test (`test first`, `test` and `test doc` when the plan names a `first` target), each smoke test, doctests, codes, driver-fmt, and outside the changed run bans, bench, driver-clippy, driver-test and driver, then study, and in a full run study-real. The times only report and gate nothing.

@@ -10,13 +10,22 @@ description: >-
 
 The clinical workspace is two pages and a chart service in `clinical-workspace/`: the bedside monitor, which replays the recorded run, and the chart screen. Proof means driving both pages in a real browser against a real Postgres and reading the chart back from the chart service. The unit tests run on PGlite and never stand in for this.
 
+## Quick commands
+
+```bash
+bash .agents/skills/verify-clinical-workspace/walk.sh /tmp/cw-walk                  # full gate walk (~3 min)
+bash .agents/skills/verify-clinical-workspace/walk.sh /tmp/cw-walk monitor flowsheet # subset of features
+cd clinical-workspace && npm run dev                                                # manual launch (reuses DB)
+cd clinical-workspace && npm run reset                                              # drop manual DB container & volume
+```
+
 ## Walk
 
     bash .agents/skills/verify-clinical-workspace/walk.sh <evidence folder> [feature ...]
 
 `walk.sh` is the whole recipe: launch, doctor, every mapped feature, evidence and cleanup. With no feature named it walks all of them in order: `monitor chart-a-vital flowsheet amend chart-a-note outage device-messages tree live-stream debrief-belief`. It prints one `PASS` or `FAIL` line per check into `walk.txt` in the evidence folder and exits 0 only when every check passed. A failed launch ends the walk at once.
 
-The walk starts a Postgres container, the chart service, Vite and Chromium together, so run it as one heavy step where the machine has a heavy-step lock. It takes about three minutes.
+The walk starts a Postgres container, the chart service, Vite and Chromium together, so run it as one heavy step (~3 minutes).
 
 ## Launch
 
@@ -32,11 +41,11 @@ Before driving anything, read `.dev/state.json` in `clinical-workspace/` and che
 - `curl -s <service url>/api/run` names the spec id and the packet hash from `summary.txt` as the patient;
 - `docker ps` shows the container named in the state file, bound to `127.0.0.1` only.
 
-Drive only an instance this run started. The developer's own `npm run dev` and the `nightingale-pg17` container on port 5432 belong to other work.
+Drive only an instance this run started. The developer's own `npm run dev` and any other Postgres container on port 5432 belong to other work.
 
 ## Drive
 
-`npm run drive -- <command>` drives Chromium (`/usr/local/bin/chromium`) over the DevTools protocol, one command per call, with named tabs. `npm run drive -- help` lists the commands: `start`, `open`, `wait`, `text`, `click`, `fill`, `choose`, `eval`, `offline`, `shot`, `close` and `stop`. The walk opens the monitor in a tab named `monitor` and the chart screen in one named `workspace`. Select by the ids and data attributes the pages render: `td[data-tile="HR"]`, `#link`, `#clock`, `#feed` on the monitor; `#author`, `#vital`, `#value`, `#care`, `#chart`, `#notice`, `#service`, `#close`, `#reopen`, `#details`, `#edit`, `#versions-button` and `td[data-cell="<vital> <monitor|charted> <HH:MM>"]` on the chart screen, and below the flowsheet `#note-text`, `#note-care`, `#chart-note`, `#note-notice` and `#note-list li[data-entry="<entry id>"]` with its `[data-action="edit"]` and `[data-action="versions"]` buttons.
+`npm run drive -- <command>` drives headless Chromium over the DevTools protocol, one command per call, with named tabs. `clinical-workspace/scripts/drive.ts` auto-detects Chromium across `/usr/local/bin/chromium`, `/usr/lib/chromium/chromium` and `/usr/bin/chromium`, or uses the `CHROMIUM` environment variable. `npm run drive -- help` lists the commands: `start`, `open`, `wait`, `text`, `click`, `fill`, `choose`, `eval`, `offline`, `shot`, `close` and `stop`. The walk opens the monitor in a tab named `monitor` and the chart screen in one named `workspace`. Select by the ids and data attributes the pages render: `td[data-tile="HR"]`, `#link`, `#clock`, `#feed` on the monitor; `#author`, `#vital`, `#value`, `#care`, `#chart`, `#notice`, `#service`, `#close`, `#reopen`, `#details`, `#edit`, `#versions-button` and `td[data-cell="<vital> <monitor|charted> <HH:MM>"]` on the chart screen, and below the flowsheet `#note-text`, `#note-care`, `#chart-note`, `#note-notice` and `#note-list li[data-entry="<entry id>"]` with its `[data-action="edit"]` and `[data-action="versions"]` buttons.
 
 Foldkit paints in an animation frame, so read the page by polling for the expected text, never in the tick of the click that changes it. The walk's `expect` does that.
 
@@ -44,7 +53,7 @@ Foldkit paints in an animation frame, so read the page by polling for the expect
 
 ## Evidence
 
-The evidence folder is the one you pass, outside the repo. Use `~/lanes/logs/<lane>/walk/` for a gate walk. It keeps:
+Pass an evidence folder outside the repo (for example, `/tmp/cw-walk` or an external proof logs folder). It keeps:
 
 - `walk.txt`, every check with its result, the commit walked and the cleanup lines;
 - `NN-<feature>.png`, full-page screenshots after each step that changes what a person sees;

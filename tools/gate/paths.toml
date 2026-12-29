@@ -16,16 +16,29 @@ paths = ["tools/generative-physiology/**"]
 run = ["10-docs", "10-rust"]
 
 [[rule]]
+paths = ["tools/bench/**"]
+run = ["10-docs", "10-rust"]
+
+[[rule]]
 paths = ["tools/gate/mutants.d/*.toml"]
 run = ["05-seam", "10-docs", "40-mutants"]
 
 [[rule]]
 paths = [
   "rust-toolchain.toml", "Cargo.toml", "Cargo.lock", "clippy.toml", "rustfmt.toml", ".cargo/**",
-  "tools/**", ".agents/skills/verify-nightingale/**", ".claude/**", "crates/ng-contract/src/catalog.rs",
+  "tools/**", ".agents/skills/verify-nightingale/*.sh", ".claude/**", "crates/ng-contract/src/catalog.rs",
   "crates/ng-contract/src/system.rs", "crates/ng-contract/src/scope/blood_chemistry.rs",
 ]
 run = "everything"
+
+[[rule]]
+paths = [".agents/skills/verify-clinical-workspace/*.sh"]
+run = ["10-docs", "50-workspace"]
+
+[[rule]]
+paths = [".agents/skills/**/*.md"]
+run = ["10-docs"]
+docs_only = true
 
 [[rule]]
 paths = ["crates/*/**"]

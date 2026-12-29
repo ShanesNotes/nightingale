@@ -6,7 +6,7 @@ Type: task
 
 Status: open
 
-Blocked by: none
+Blocked by: `.scratch/body/issues/24-the-synthetic-day.md`
 
 The contract says a set point can never become the variable it guards. [Body ticket 03](../../body/issues/03-whole-body-lists.md) closed the cancellation rows to set points and deviations, and its independent check then found one older path the types still allow. A deviation leaves over a width of its own dimension as a ratio with no dimension. `scale` then multiplies a second parameter, a width declared in the guarded variable's dimension, by that ratio. With the two widths equal in value the product is the deviation as a pressure, and the measured value less that product is the set point as a pressure. The path needs two declared parameters of equal value, so a packet shows it, and no law on main takes it.
 

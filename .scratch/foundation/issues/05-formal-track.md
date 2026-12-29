@@ -2,7 +2,7 @@
 
 Type: research
 Status: open
-Blocked by: `.scratch/native-contract/issues/04-record-transaction-and-reference-core.md`
+Blocked by: `.scratch/native-contract/issues/04-record-transaction-and-reference-core.md`, `.scratch/body/issues/28-two-synthetic-days.md`
 
 **Trigger.** Once the first slice merges with a real ledger in `ng-record`, run pstack `create-formal-verification-skill` from this ticket. It picks the tool, shows each property failing on a broken variant and leaves a project-local skill. Proofs run at tier 3: nightly and before a release.
 

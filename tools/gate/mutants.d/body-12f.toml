@@ -5,6 +5,7 @@ old = '''            let drawn = k.relax(limit, held, pace);'''
 new = '''            let _ = limit;
             let drawn = k.relax(held, held, pace);'''
 test = "-p ng-validate --test body_run the_sleeping_branch_wakes_and_holds_the_reference_runs_pins"
+budget = 1000
 
 [[mutant]]
 name = "the-lining-draws-toward-the-rooms-share"
@@ -12,6 +13,7 @@ path = "crates/ng-respiratory/src/airway.rs"
 old = '''            let limit = k.scale(volume, saturated);'''
 new = '''            let limit = k.scale(volume, given);'''
 test = "-p ng-validate --test body_run the_sleeping_branch_wakes_and_holds_the_reference_runs_pins"
+budget = 1000
 
 [[mutant]]
 name = "lung-pool-late-share-loosened"
@@ -19,6 +21,7 @@ path = "crates/ng-validate/tests/body_run.rs"
 old = '''const LUNG_POOL_LATE_SHARE: f64 = 0.5;'''
 new = '''const LUNG_POOL_LATE_SHARE: f64 = 1.0;'''
 test = "-p ng-validate --test body_run the_sleeping_branch_wakes_and_holds_the_reference_runs_pins"
+budget = 1000
 
 [[mutant]]
 name = "lung-pool-late-share-compared-loosely"
@@ -26,6 +29,7 @@ path = "crates/ng-validate/tests/body_run.rs"
 old = '''    let settles = |minute: f64, late: f64| late.abs() / minute.abs() <= LUNG_POOL_LATE_SHARE;'''
 new = '''    let settles = |minute: f64, late: f64| late.abs() / minute.abs() <= 1.0;'''
 test = "-p ng-validate --test body_run the_sleeping_branch_wakes_and_holds_the_reference_runs_pins"
+budget = 1000
 
 [[mutant]]
 name = "chloride-drift-bound-loosened"

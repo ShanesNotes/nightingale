@@ -10,7 +10,7 @@ Issues and specs for this repo live as markdown files in `.scratch/`.
 - Triage state is a `Status:` line near the top of each issue file (see `triage-labels.md` for the role strings)
 - Tickets that ship in one PR each carry a `Lands with:` line near the top that names the others' paths. Claiming one claims them all, and none resolves until all do.
 - Comments and conversation history append to the bottom of the file under a `## Comments` heading
-- Orchestrate runs live in `.scratch/runs/<run-id>/` (gitignored except `run.md` and contracts); slice worktrees go under `~/worktrees`
+- Keep long-running scratch logs and proof outputs outside the tracked tree
 
 ## When a skill says "publish to the issue tracker"
 
@@ -20,9 +20,9 @@ Create a new file under `.scratch/<effort-slug>/` (creating the directory if nee
 
 Read the file at the referenced path.
 
-## Wayfinding operations
+## Map and ticket operations
 
-Used by `/wayfinder`. The **map** is a file with one **child** file per ticket.
+Each tracked effort uses a **map** with one **child** file per ticket.
 
 - **Map**: `.scratch/<effort>/map.md` (Destination / Notes / Decisions-so-far / Not yet specified / Out of scope). An effort built from a spec, such as `native-contract`, has no map: each ticket's Answer and Comments hold its decisions.
 - **Child ticket**: `.scratch/<effort>/issues/NN-<slug>.md`, numbered from `01`, with the question in the body. A `Type:` line records the ticket type (`research`/`prototype`/`grilling`/`task`); a `Status:` line records `open`/`claimed`/`resolved`/`ready-for-human`/`out-of-scope`.

@@ -6,7 +6,7 @@ Type: task
 
 Status: open
 
-Blocked by: none
+Blocked by: `.scratch/body/issues/24-the-synthetic-day.md`
 
 **Why.** A test fixture that must run at a value the whole body states, such as the oxygen reach, can share it only as a bare `f64`, which the f64 gate refuses across a crate boundary, or state it a second time, which no check holds. [Body ticket 09](../../body/issues/09-tissues-respire.md)'s third PR states the oxygen reach a second time in the gas fixture. A test cannot pass one packet's parameter on to another packet, and a `Measure` gives a test no value and no comparison.
 
