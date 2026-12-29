@@ -2070,6 +2070,24 @@ PLAN_CASES = (
     PlanCase("merge", "tools/generative-physiology/driver/clippy.toml", "everything"),
     PlanCase(
         "merge",
+        "tools/bench/run.py",
+        "affected",
+        frozenset(),
+        steps=frozenset({"10-docs", "10-rust"}),
+        forbids=frozenset({"40-mutants"}),
+    ),
+    PlanCase(
+        "merge",
+        "tools/bench/src/main.rs",
+        "affected",
+        frozenset(),
+        steps=frozenset({"10-docs", "10-rust"}),
+        forbids=frozenset({"40-mutants"}),
+    ),
+    PlanCase("merge", "tools/bench/.cargo/config.toml", "everything"),
+    PlanCase("merge", "tools/bench/clippy.toml", "everything"),
+    PlanCase(
+        "merge",
         "tools/gate/mutants.d/body-13a.toml",
         "affected",
         frozenset(),
@@ -3907,6 +3925,7 @@ def sweep_case() -> list[Violation]:
                 before(root)
                 with mock.patch.dict(os.environ, {"PATH": f"{stub}:{os.environ['PATH']}"}):
                     os.environ.pop("UPDATE_EXPECT", None)
+                    os.environ.pop("NG_MUTATE_JOBS", None)
                     with contextlib.redirect_stdout(io.StringIO()):
                         tested(["-p", "ng-a"], root)
                     after(root)
@@ -3967,6 +3986,7 @@ def disabled_target_case() -> list[Violation]:
         _git_z(root, *COMMIT, "disabled targets")
         env = dict(os.environ)
         env.pop("UPDATE_EXPECT", None)
+        env.pop("NG_MUTATE_JOBS", None)
         target = str(pathlib.Path(tmp) / "target")
         env["CARGO_TARGET_DIR"] = target
         env["CARGO_BUILD_BUILD_DIR"] = target
@@ -4062,6 +4082,7 @@ def limit_case() -> list[Violation]:
         (stub / "cargo").chmod(0o755)
         with mock.patch.dict(os.environ, {"PATH": f"{stub}:{os.environ['PATH']}"}):
             os.environ.pop("UPDATE_EXPECT", None)
+            os.environ.pop("NG_MUTATE_JOBS", None)
             with contextlib.redirect_stdout(io.StringIO()):
                 tested(["-p", "ng-b"], root)
             argv = [sys.executable, "-I", MUTATE, "mutants.toml", "--budget", "1", "--tested", str(root / TESTED)]
@@ -4126,6 +4147,7 @@ def cargo_config_case() -> list[Violation]:
                 (stub / "cargo").write_text(f"#!/bin/sh\necho \"$*\" >>'{tmp}/calls'\n{PASSES}", encoding="utf-8")
                 (stub / "cargo").chmod(0o755)
                 env = {**os.environ, "PATH": f"{stub}:{os.environ['PATH']}"}
+                env.pop("NG_MUTATE_JOBS", None)
                 run = subprocess.run([sys.executable, "-I", MUTATE, "mutants.toml"], cwd=root, capture_output=True, text=True, env=env)
                 if run.returncode == 0 or (pathlib.Path(tmp) / "calls").exists() or place not in run.stderr:
                     out.append(Violation("baseline", place, f"{MUTATE} sweeps beside it, exit {run.returncode}"))
@@ -4183,23 +4205,70 @@ def step_cases() -> list[Violation]:
         (pathlib.Path(tmp) / "tools/gate/gate.py").write_text("import sys\nprint(*sys.argv[1:])\n", encoding="utf-8")
         stub = pathlib.Path(tmp) / "bin"
         stub.mkdir()
-        for code, want in ((0, ["tested -- -p ng-a", "after"]), (101, [])):
-            (stub / "cargo").write_text(f"#!/bin/sh\necho \"$*\" >'{tmp}/ran'\nexit {code}\n", encoding="utf-8")
-            (stub / "cargo").chmod(0o755)
-            env = {**os.environ, "PATH": f"{stub}:{os.environ['PATH']}"}
-            env.pop("NG_GATE_TIMES", None)
-            script = f"set -euo pipefail\n{wrapper}\ntested test -p ng-a\necho after\n"
-            run = subprocess.run(["bash", "-c", script], cwd=tmp, env=env, capture_output=True, text=True)
-            got = [line for line in run.stdout.splitlines() if not line.startswith("time: ")]
-            ran = _read(pathlib.Path(tmp) / "ran").strip()
-            if got != want or (run.returncode == 0) != (code == 0) or ran != "test --locked -p ng-a":
-                out.append(
-                    Violation("baseline", "10-rust.sh's test wrapper", f"cargo {ran!r} exit {code} gave {got}; want {want}")
-                )
+        for nextest, expected_ran in (
+            ("0", "test --locked -p ng-a"),
+            ("1", f"{NEXTEST_RUN} -p ng-a"),
+        ):
+            if nextest == "1":
+                (stub / "cargo-nextest").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+                (stub / "cargo-nextest").chmod(0o755)
+            for code, want in ((0, ["tested -- -p ng-a", "after"]), (101, [])):
+                (stub / "cargo").write_text(f"#!/bin/sh\necho \"$*\" >'{tmp}/ran'\nexit {code}\n", encoding="utf-8")
+                (stub / "cargo").chmod(0o755)
+                env = {**os.environ, "PATH": f"{stub}:{os.environ['PATH']}", "NG_GATE_NEXTEST": nextest}
+                env.pop("NG_GATE_TIMES", None)
+                script = f"set -euo pipefail\n{wrapper}\ntested test -p ng-a\necho after\n"
+                run = subprocess.run(["bash", "-c", script], cwd=tmp, env=env, capture_output=True, text=True)
+                got = [line for line in run.stdout.splitlines() if not line.startswith("time: ")]
+                ran = _read(pathlib.Path(tmp) / "ran").strip()
+                if got != want or (run.returncode == 0) != (code == 0) or ran != expected_ran:
+                    out.append(
+                        Violation(
+                            "baseline",
+                            f"10-rust.sh's test wrapper (nextest={nextest})",
+                            f"cargo {ran!r} exit {code} gave {got}; want {expected_ran!r} / {want}",
+                        )
+                    )
+    scrub_env = {
+        **os.environ,
+        "RUSTFLAGS": "--cap-lints allow",
+        "RUSTC_WRAPPER": "sccache",
+        "RUSTC_WORKSPACE_WRAPPER": "sccache",
+        "NEXTEST_PROFILE": "filtered",
+        "NEXTEST_CONFIG_FILE": "/tmp/bad.toml",
+    }
+    scrub_run = subprocess.run(
+        [
+            "bash",
+            "-c",
+            '. "$1" && printf "%s\\n%s\\n%s\\n%s\\n%s\\n" "$RUSTFLAGS" "${RUSTC_WRAPPER+set:$RUSTC_WRAPPER}" '
+            '"${RUSTC_WORKSPACE_WRAPPER+set:$RUSTC_WORKSPACE_WRAPPER}" "${NEXTEST_PROFILE+set}" "${NEXTEST_CONFIG_FILE+set}"',
+            "scrub",
+            str(ROOT / SCRUB),
+        ],
+        env=scrub_env,
+        capture_output=True,
+        text=True,
+    )
+    scrub_lines = scrub_run.stdout.splitlines()
+    if (
+        scrub_run.returncode != 0
+        or len(scrub_lines) != 5
+        or "--cap-lints" in scrub_lines[0]
+        or scrub_lines[1:] != ["set:", "set:", "", ""]
+    ):
+        out.append(
+            Violation(
+                "baseline",
+                SCRUB,
+                f"scrub did not clear host flags/wrappers cleanly: rc={scrub_run.returncode}, lines={scrub_lines!r}",
+            )
+        )
     return out
 
 
 DRIVER_TEST = "test --locked --manifest-path tools/generative-physiology/driver/Cargo.toml"
+NEXTEST_RUN = "nextest run --locked --config-file /dev/null --user-config-file none --profile default --no-tests=pass"
 SKIPPED = "-- --include-ignored --exact --skip slow_one --skip slow_two"
 LISTED = (
     "test --locked -p ng-a -- --list",
@@ -4229,42 +4298,71 @@ SKIP_CASES: tuple[tuple[str, str, bool, tuple[str, ...]], ...] = (
 )
 
 
+NEXTEST_SKIP_CASES: tuple[tuple[str, str, bool, tuple[str, ...]], ...] = (
+    ("full", "", True, (BUILT, *LISTED, f"test --locked -p ng-a {SKIPPED}", f"{DRIVER_TEST} -- --include-ignored")),
+    ("merge", "", True, (f"{NEXTEST_RUN} -p ng-a", "test --locked -p ng-a --doc", *LISTED, DRIVER_TEST)),
+    (
+        "merge",
+        "alpha",
+        True,
+        (
+            f"{NEXTEST_RUN} -p ng-a --test alpha",
+            f"{NEXTEST_RUN} -p ng-a --lib --test beta",
+            "test --locked -p ng-a --doc",
+            *LISTED,
+            DRIVER_TEST,
+        ),
+    ),
+    ("changed", "", True, (f"{NEXTEST_RUN} -p ng-a", "test --locked -p ng-a --doc")),
+)
+
+
 def skip_cases() -> list[Violation]:
     out = []
-    for mode, first, helper_passes, want in SKIP_CASES:
-        with tempfile.TemporaryDirectory(prefix="gate-skip-") as tmp:
-            root = pathlib.Path(tmp)
-            (root / STEPS).mkdir(parents=True)
-            (root / SCRUB).parent.mkdir(parents=True)
-            shutil.copyfile(ROOT / STEPS / "10-rust.sh", root / STEPS / "10-rust.sh")
-            shutil.copyfile(ROOT / SCRUB, root / SCRUB)
-            stub = root / "bin"
-            stub.mkdir()
-            names = "printf 'slow_one\\nslow_two\\n'" if helper_passes else "echo 'gate: refused'; exit 2"
-            (stub / "python3").write_text(f'#!/bin/sh\ncase "$*" in *full-skips) {names} ;; esac\n', encoding="utf-8")
-            (stub / "cargo").write_text(f"#!/bin/sh\necho \"$*\" >>'{tmp}/ran'\n", encoding="utf-8")
-            for f in stub.iterdir():
-                f.chmod(0o755)
-            env = {
-                **os.environ,
-                "PATH": f"{stub}:{os.environ['PATH']}",
-                "NG_GATE_MODE": mode,
-                "NG_GATE_CRATES": "ng-a",
-                "NG_GATE_FIRST": first,
-                "NG_GATE_REST": "beta" if first else "",
-                "NG_GATE_SMOKE": "",
-            }
-            env.pop("NG_GATE_TIMES", None)
-            run = subprocess.run(["bash", str(root / STEPS / "10-rust.sh")], env=env, capture_output=True, text=True)
-            ran = _read(root / "ran").splitlines() if (root / "ran").exists() else []
-        got = tuple(line for line in ran if line.startswith("test "))
-        if got != want or (run.returncode == 0) != helper_passes:
-            what = f"a {mode} run" + (" with a first target" if first else "") + ("" if helper_passes else ", refused")
-            out.append(
-                Violation(
-                    "full-skips", f"10-rust.sh in {what}", f"exit {run.returncode}, cargo test {list(got)}; want {list(want)}"
+    for nextest, cases in (("0", SKIP_CASES), ("1", NEXTEST_SKIP_CASES)):
+        for mode, first, helper_passes, want in cases:
+            with tempfile.TemporaryDirectory(prefix="gate-skip-") as tmp:
+                root = pathlib.Path(tmp)
+                (root / STEPS).mkdir(parents=True)
+                (root / SCRUB).parent.mkdir(parents=True)
+                shutil.copyfile(ROOT / STEPS / "10-rust.sh", root / STEPS / "10-rust.sh")
+                shutil.copyfile(ROOT / SCRUB, root / SCRUB)
+                stub = root / "bin"
+                stub.mkdir()
+                names = "printf 'slow_one\\nslow_two\\n'" if helper_passes else "echo 'gate: refused'; exit 2"
+                (stub / "python3").write_text(f'#!/bin/sh\ncase "$*" in *full-skips) {names} ;; esac\n', encoding="utf-8")
+                (stub / "cargo").write_text(f"#!/bin/sh\necho \"$*\" >>'{tmp}/ran'\n", encoding="utf-8")
+                if nextest == "1":
+                    (stub / "cargo-nextest").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+                for f in stub.iterdir():
+                    f.chmod(0o755)
+                env = {
+                    **os.environ,
+                    "PATH": f"{stub}:{os.environ['PATH']}",
+                    "NG_GATE_MODE": mode,
+                    "NG_GATE_CRATES": "ng-a",
+                    "NG_GATE_FIRST": first,
+                    "NG_GATE_REST": "beta" if first else "",
+                    "NG_GATE_SMOKE": "",
+                    "NG_GATE_NEXTEST": nextest,
+                }
+                env.pop("NG_GATE_TIMES", None)
+                run = subprocess.run(["bash", str(root / STEPS / "10-rust.sh")], env=env, capture_output=True, text=True)
+                ran = _read(root / "ran").splitlines() if (root / "ran").exists() else []
+            got = tuple(line for line in ran if line.startswith(("test ", "nextest ")))
+            if got != want or (run.returncode == 0) != helper_passes:
+                what = (
+                    f"a {mode} run (nextest={nextest})"
+                    + (" with a first target" if first else "")
+                    + ("" if helper_passes else ", refused")
                 )
-            )
+                out.append(
+                    Violation(
+                        "full-skips",
+                        f"10-rust.sh in {what}",
+                        f"exit {run.returncode}, cargo test {list(got)}; want {list(want)}",
+                    )
+                )
     return out
 
 
@@ -4454,11 +4552,15 @@ def list_cases() -> list[Violation]:
             ran = _read(base / "ran").splitlines() if (base / "ran").exists() else []
         passes = case.want[-1].startswith("10-rust: ")
         got = [line for line in run.stdout.splitlines() if line.startswith(("full-skips: ", "10-rust: the skip "))]
-        call = f"test --locked {' '.join(f'-p {c}' for c in libs)}" + (
-            f" -- --include-ignored --exact --skip {case.entry}" if case.mode == "full" else ""
-        )
+        pkgs = " ".join(f"-p {c}" for c in libs)
+        if case.mode == "full":
+            calls = (f"test --locked {pkgs} -- --include-ignored --exact --skip {case.entry}",)
+        elif shutil.which("cargo-nextest") and os.environ.get("NG_GATE_NEXTEST", "1") != "0":
+            calls = (f"{NEXTEST_RUN} {pkgs}", f"test --locked {pkgs} --doc")
+        else:
+            calls = (f"test --locked {pkgs}",)
         tests_before_check = case.mode == "merge"
-        test_ran, want_ran = call in ran, passes or tests_before_check
+        test_ran, want_ran = all(c in ran for c in calls), passes or tests_before_check
         if (
             len(got) != len(case.want)
             or not all(g == w if passes else g.startswith(w) for g, w in zip(got, case.want))
@@ -5059,6 +5161,7 @@ def parallel_case() -> list[Violation]:
         (stub / "cargo").chmod(0o755)
         env = {**os.environ, "PATH": f"{stub}:{os.environ['PATH']}"}
         env.pop("CARGO_BUILD_JOBS", None)
+        env.pop("NG_MUTATE_JOBS", None)
         serial = subprocess.run(
             [sys.executable, "-I", MUTATE, "parallel.toml", "--jobs", "1"],
             cwd=root,
@@ -5303,6 +5406,189 @@ def parallel_case() -> list[Violation]:
                     "sweep",
                     "parallel worker exception propagation",
                     f"exit {exc_run.returncode}, stderr={exc_run.stderr!r}; worker exception must fail sweep",
+                )
+            )
+
+        lpt_toml = pathlib.Path(tmp) / "lpt.toml"
+        lpt_toml.write_text(PARALLEL_TABLE + "budget = 1000\n", encoding="utf-8")
+        lpt_order = pathlib.Path(tmp) / "lpt.order"
+        lpt_script = (
+            f"#!/bin/sh\nif [ \"$1\" = metadata ]; then exec '{real_cargo}' \"$@\"; fi\n"
+            f"case \"$*\" in *--no-run*) exit 0 ;; esac\n"
+            "v=$(cat crates/ng-a/src/one.rs)\n"
+            f"if [ \"$v\" != a ]; then echo \"$v\" >>'{lpt_order}'; fi\n"
+            "case \"$v\" in\n"
+            "  a) echo 'test t ... ok'; exit 0 ;;\n"
+            "  b) sleep 0.2; echo 'test alpha::t ... FAILED'; exit 101 ;;\n"
+            "  c) echo 'error[E0308]: mismatched types'; exit 101 ;;\n"
+            "  d) echo 'test beta::t ... FAILED'; exit 101 ;;\n"
+            "  e) sleep 0.4; echo 'test beta::t2 ... FAILED'; exit 101 ;;\n"
+            "esac\n"
+        )
+        (stub / "cargo").write_text(lpt_script, encoding="utf-8")
+        (stub / "cargo").chmod(0o755)
+        lpt_run = subprocess.run(
+            [sys.executable, "-I", MUTATE, str(lpt_toml), "--jobs", "2"],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+        dispatched = _read(lpt_order).splitlines() if lpt_order.exists() else []
+        if (
+            lpt_run.returncode != 0
+            or set(dispatched[:2]) != {"e", "b"}
+            or verdicts_of(lpt_run.stdout)
+            != [("CAUGHT", "r0"), ("CAUGHT at build", "r1"), ("CAUGHT", "r2"), ("CAUGHT", "r3")]
+        ):
+            out.append(
+                Violation(
+                    "sweep",
+                    "parallel LPT dispatch and table-order flush",
+                    f"exit {lpt_run.returncode}, dispatched={dispatched}, verdicts={verdicts_of(lpt_run.stdout)}",
+                )
+            )
+
+        lpt_stop_script = (
+            f"#!/bin/sh\nif [ \"$1\" = metadata ]; then exec '{real_cargo}' \"$@\"; fi\n"
+            f"case \"$*\" in *--no-run*) exit 0 ;; esac\n"
+            "v=$(cat crates/ng-a/src/one.rs)\n"
+            "case \"$v\" in\n"
+            "  a) echo 'test t ... ok'; exit 0 ;;\n"
+            "  b) sleep 0.2; echo 'test alpha::t ... FAILED'; exit 101 ;;\n"
+            "  c) sleep 0.3; echo 'test alpha::t ... ok'; exit 0 ;;\n"
+            "  d) sleep 60 ;;\n"
+            "  e) echo 'test beta::t2 ... ok'; exit 0 ;;\n"
+            "esac\n"
+        )
+        (stub / "cargo").write_text(lpt_stop_script, encoding="utf-8")
+        (stub / "cargo").chmod(0o755)
+        lpt_stop = subprocess.run(
+            [sys.executable, "-I", MUTATE, str(lpt_toml), "--jobs", "2", "--stop-on-fail"],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=10,
+        )
+        if lpt_stop.returncode != 1 or verdicts_of(lpt_stop.stdout) != [("CAUGHT", "r0"), ("SURVIVED", "r1")]:
+            out.append(
+                Violation(
+                    "sweep",
+                    "parallel LPT stop-on-fail keeps earlier failure",
+                    f"exit {lpt_stop.returncode}, verdicts={verdicts_of(lpt_stop.stdout)}",
+                )
+            )
+
+        lpt_cancel_pids = pathlib.Path(tmp) / "lpt_cancel.pids"
+        lpt_cancel_script = (
+            f"#!/bin/sh\nif [ \"$1\" = metadata ]; then exec '{real_cargo}' \"$@\"; fi\n"
+            f"case \"$*\" in *--no-run*) exit 0 ;; esac\n"
+            "v=$(cat crates/ng-a/src/one.rs)\n"
+            "case \"$v\" in\n"
+            "  a) echo 'test t ... ok'; exit 0 ;;\n"
+            "  b) echo 'test alpha::t ... FAILED'; exit 101 ;;\n"
+            "  c) sleep 0.2; echo 'test alpha::t ... ok'; exit 0 ;;\n"
+            "  d) sleep 60 ;;\n"
+            f"  e) echo $$ >>'{lpt_cancel_pids}'; sleep 60 ;;\n"
+            "esac\n"
+        )
+        (stub / "cargo").write_text(lpt_cancel_script, encoding="utf-8")
+        (stub / "cargo").chmod(0o755)
+        lpt_cancel = subprocess.run(
+            [sys.executable, "-I", MUTATE, str(lpt_toml), "--jobs", "2", "--stop-on-fail"],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=10,
+        )
+        if lpt_cancel.returncode != 1 or verdicts_of(lpt_cancel.stdout) != [("CAUGHT", "r0"), ("SURVIVED", "r1")]:
+            out.append(
+                Violation(
+                    "sweep",
+                    "parallel LPT stop-on-fail cancels slow high-rank row",
+                    f"exit {lpt_cancel.returncode}, verdicts={verdicts_of(lpt_cancel.stdout)}",
+                )
+            )
+        if lpt_cancel_pids.exists():
+            time.sleep(0.1)
+            for raw_pid in _read(lpt_cancel_pids).splitlines():
+                if raw_pid.isdigit():
+                    with contextlib.suppress(ProcessLookupError):
+                        os.kill(int(raw_pid), 0)
+                        out.append(
+                            Violation("sweep", "parallel LPT cancel orphan", f"stub pid {raw_pid} stayed alive after cancel")
+                        )
+
+        with mock.patch.dict(os.environ, {"NG_MUTATE_JOBS": "5"}):
+            if mutate.choose_lanes(None, 3, pathlib.Path(tmp)) != 3:
+                out.append(Violation("sweep", "NG_MUTATE_JOBS omitted --jobs", "did not honor NG_MUTATE_JOBS when --jobs omitted"))
+            if mutate.choose_lanes(mutate.parse_jobs("auto"), 3, pathlib.Path(tmp)) != 1:
+                out.append(Violation("sweep", "explicit --jobs auto over NG_MUTATE_JOBS", "NG_MUTATE_JOBS overrode --jobs auto"))
+
+        lpt_refuse_toml = pathlib.Path(tmp) / "lpt_refuse.toml"
+        lpt_refuse_toml.write_text(
+            '[[mutant]]\nname = "r0"\npath = "crates/ng-a/src/one.rs"\nold = "a"\nnew = "b"\ntest = "-p ng-a --test alpha"\n\n'
+            '[[mutant]]\nname = "r1"\npath = "crates/ng-a/src/one.rs"\nold = "a"\nnew = "c"\ntest = "-p ng-a --test alpha"\nbudget = 1000\n\n'
+            '[[mutant]]\nname = "r2"\npath = "crates/ng-a/src/one.rs"\nold = "a"\nnew = "d"\ntest = "-p ng-b --test beta"\nbudget = 1000\n\n'
+            '[[mutant]]\nname = "r3"\npath = "crates/ng-a/src/one.rs"\nold = "a"\nnew = "e"\ntest = "-p ng-b --test beta"\n',
+            encoding="utf-8",
+        )
+        lpt_refuse_script = (
+            f"#!/bin/sh\nif [ \"$1\" = metadata ]; then exec '{real_cargo}' \"$@\"; fi\n"
+            f"case \"$*\" in *--no-run*) exit 0 ;; esac\n"
+            "v=$(cat crates/ng-a/src/one.rs)\n"
+            "case \"$v\" in\n"
+            "  a) echo 'running 0 tests'; exit 0 ;;\n"
+            "  b) echo 'test alpha::t ... ok'; exit 0 ;;\n"
+            "  c) echo 'error[E0308]: mismatched types'; exit 101 ;;\n"
+            "  d) sleep 60 ;;\n"
+            "  e) echo 'test beta::t2 ... FAILED'; exit 101 ;;\n"
+            "esac\n"
+        )
+        (stub / "cargo").write_text(lpt_refuse_script, encoding="utf-8")
+        (stub / "cargo").chmod(0o755)
+        lpt_ref_surv = subprocess.run(
+            [sys.executable, "-I", MUTATE, str(lpt_refuse_toml), "--jobs", "2", "--stop-on-fail", "--tested", str(root / TESTED)],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=10,
+        )
+        if (
+            lpt_ref_surv.returncode != 1
+            or verdicts_of(lpt_ref_surv.stdout) != [("SURVIVED", "r0")]
+            or "must pass some test" in lpt_ref_surv.stderr
+        ):
+            out.append(
+                Violation(
+                    "sweep",
+                    "parallel LPT out-of-order refusal keeps earlier row (SURVIVED)",
+                    f"exit {lpt_ref_surv.returncode}, verdicts={verdicts_of(lpt_ref_surv.stdout)}, stderr={lpt_ref_surv.stderr!r}",
+                )
+            )
+        (stub / "cargo").write_text(lpt_refuse_script.replace("ok'; exit 0", "FAILED'; exit 101"), encoding="utf-8")
+        (stub / "cargo").chmod(0o755)
+        lpt_ref_caught = subprocess.run(
+            [sys.executable, "-I", MUTATE, str(lpt_refuse_toml), "--jobs", "2", "--stop-on-fail", "--tested", str(root / TESTED)],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=10,
+        )
+        if (
+            lpt_ref_caught.returncode != 1
+            or verdicts_of(lpt_ref_caught.stdout) != [("CAUGHT", "r0")]
+            or "must pass some test" not in lpt_ref_caught.stderr
+        ):
+            out.append(
+                Violation(
+                    "sweep",
+                    "parallel LPT out-of-order refusal keeps earlier row (CAUGHT then REFUSE)",
+                    f"exit {lpt_ref_caught.returncode}, verdicts={verdicts_of(lpt_ref_caught.stdout)}, stderr={lpt_ref_caught.stderr!r}",
                 )
             )
     return out

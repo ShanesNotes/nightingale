@@ -12,8 +12,21 @@ phase() {
   local line="time: 10-rust $1 $((SECONDS - start)) s"
   if [ -n "${NG_GATE_TIMES:-}" ]; then echo "$line" >>"$NG_GATE_TIMES"; else echo "$line"; fi
 }
+use_nextest() {
+  [ "${NG_GATE_NEXTEST:-1}" != 0 ] || return 1
+  command -v cargo-nextest >/dev/null 2>&1 || return 1
+  local arg
+  for arg in "$@"; do
+    case "$arg" in --doc | --) return 1 ;; esac
+  done
+  return 0
+}
 tested() {
-  phase "$1" cargo test --locked "${@:2}" || return
+  if use_nextest "${@:2}"; then
+    phase "$1" cargo nextest run --locked --config-file /dev/null --user-config-file none --profile default --no-tests=pass "${@:2}" || return
+  else
+    phase "$1" cargo test --locked "${@:2}" || return
+  fi
   python3 -I tools/gate/gate.py tested -- "${@:2}"
 }
 listed() {
@@ -52,6 +65,9 @@ if [ ${#pkgs[@]} -gt 0 ]; then
     tested "test doc" "${pkgs[@]}" --doc "${ignored[@]}"
   else
     tested test "${pkgs[@]}" "${ignored[@]}"
+    if use_nextest "${pkgs[@]}" "${ignored[@]}"; then
+      phase "test doc" cargo test --locked "${pkgs[@]}" --doc
+    fi
   fi
   [ "${NG_GATE_MODE:-}" = full ] || [ "${NG_GATE_MODE:-}" = changed ] || phase full-skips listed "${pkgs[@]}"
 fi
