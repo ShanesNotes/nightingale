@@ -1,8 +1,6 @@
 # AGENTS: working in the Nightingale repo
 
-The team contract is `~/memory/AGENTS.md`: read it if your harness has not loaded it. This file adds what is specific here.
-
-The native Rust engine for one simulated patient. `docs/srs.md` binds, and every lower doc yields to it. `docs/governance.md` says what may enter the repo and which doc to load when. Tickets are in `.scratch/`; `docs/agents/issue-tracker.md` says how to read them. This file and the docs carry no dates and no progress notes.
+The native Rust engine for one simulated patient. `docs/srs.md` binds, and every lower doc yields to it. `docs/governance.md` says what may enter the repo and which doc to load when. Tickets are in `.scratch/`; `docs/agents/issue-tracker.md` says how to read them and `python3 -I tools/frontier --in-flight` lists the live frontier. This file and the docs carry no dates and no progress notes.
 
 ## Lines of work
 
@@ -30,7 +28,7 @@ The native Rust engine for one simulated patient. `docs/srs.md` binds, and every
 Run the `verify-nightingale` skill (`.agents/skills/verify-nightingale/SKILL.md`) on the PR's current head. `.agents/skills/verify-clinical-workspace/SKILL.md` drives the workspace prototype. The proof block must show `full_proof: yes`. A push voids the proof, and the pre-push hook's `tools/verify --changed` run is never proof.
 
 - **Docs-only PR** (the proof block shows `gate_scope: docs-only`): merges on that proof plus `MERGEABLE`. Reviews on it are informational.
-- **Code PR:** also needs a `/no-comments` report and no open review thread. One local `codex review` on Omarchy of the head to be merged is advisory: a finding holds the PR only with a failing test, a repro, a checker counterexample or a quoted line plus the source text it contradicts. The author fixes or rebuts each finding in one line, the merger decides, and review does not rerun. Never request Codex through GitHub.
+- **Code PR:** also needs a comment audit matching the Comments rule above and no open review thread. An optional local review pass on the head to be merged is advisory: a finding holds the PR only with a failing test, a repro, a checker counterexample or a quoted line plus the source text it contradicts. The author fixes or rebuts each finding in one line, the merger decides, and review does not rerun. Never request Codex through GitHub.
 - **Clinical content or sourced data:** also needs a check against the cited source.
 
-Write `nightingale-pulse#N` or `nightingale#N`, never a bare `#N`. A handoff goes in the PR and in `vault-log`: paths changed, commands run with results, synthetic or clinical status, evidence hashes and the next step.
+Write `nightingale-pulse#N` or `nightingale#N`, never a bare `#N`. A handoff goes in the PR: paths changed, commands run with results, synthetic or clinical status, evidence hashes and the next step.
