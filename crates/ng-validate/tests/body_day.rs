@@ -677,7 +677,7 @@ fn pass(start: &Admitted, rows: &PairRows, events: Vec<BoundaryEvent>, end: SimT
 fn the_set_points_daily_swing_shows_in_core_temperature() {
     let start = Admitted::of(
         whole_body().expect("compiled"),
-        |body| body_packet(body).expect("a packet"),
+        |body| body_packet_for_thermostat_day(body).expect("a packet"),
         Vec::new(),
     );
     let rows = PairRows::of(&start.body);

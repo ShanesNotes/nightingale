@@ -3,7 +3,7 @@ extern crate alloc;
 #[allow(dead_code)]
 mod body_common;
 
-use body_common::{MILLISECOND, SECOND, count, every_column, finite, lead, site};
+use body_common::{MILLISECOND, SECOND, WATER_PER_VOLUME, count, every_column, finite, lead, site};
 use core::cell::{Cell, RefCell};
 use ng_contract::*;
 use ng_record::{AuthorizedInput, Running, Session, Step};
@@ -13,7 +13,7 @@ const LONGEST_STEP: u64 = 10 * MILLISECOND;
 const SETTLE_PASSES: usize = 24;
 const SETTLE_TOL: f64 = 1e-9;
 const SALT_LOAD: f64 = 1_000.0;
-const SALT_LOAD_WATER_ML: f64 = 10.0;
+const SALT_LOAD_WATER_UMOL: f64 = 10.0 * WATER_PER_VOLUME;
 const DAY_S: u64 = 86_400;
 const NIGHT_START_S: u64 = 16 * 3_600;
 const HOUR_S: u64 = 3_600;
@@ -1115,7 +1115,7 @@ fn a_salt_load_is_excreted_over_twenty_four_hours() {
             let meal = Meal::new(at(600))
                 .with(finite::<Sodium>(SALT_LOAD))
                 .with(finite::<Chloride>(SALT_LOAD))
-                .with(finite::<Water>(SALT_LOAD_WATER_ML));
+                .with(finite::<Water>(SALT_LOAD_WATER_UMOL));
             enqueue(
                 &mut session,
                 BoundaryEvent::new(

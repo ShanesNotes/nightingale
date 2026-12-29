@@ -699,7 +699,7 @@ pub fn body_packet_with_hormones_held_and_arterial_load(
         BODY_RHYTHM.rate,
         EVAPORATION_AMPLITUDE,
         true,
-        (true, false, arterial_pressure_scale),
+        (true, false, arterial_pressure_scale, true),
     )
 }
 
@@ -717,7 +717,23 @@ pub fn body_packet_with_hormones_and_pressure_held(
         BODY_RHYTHM.rate,
         EVAPORATION_AMPLITUDE,
         true,
-        (true, true, arterial_pressure_scale),
+        (true, true, arterial_pressure_scale, true),
+    )
+}
+
+/// The body's packet with vasopressin and filtration clock terms zeroed so freezing the clock in the daily thermostat
+/// control isolates the thermostat's swing alone.
+pub fn body_packet_for_thermostat_day(
+    body: &CompiledBody,
+) -> Result<ParameterPacket<SyntheticFixture>, AdmissionError> {
+    build_packet(
+        body,
+        Measure::new(-1.0)?,
+        [CENTRAL_GAIN, PERIPHERAL_GAIN],
+        BODY_RHYTHM.rate,
+        EVAPORATION_AMPLITUDE,
+        true,
+        (false, false, 1.0, false),
     )
 }
 
@@ -737,7 +753,7 @@ fn packet_of(
         breath_rate,
         evaporation_amplitude,
         breath_starts,
-        (hormones_held, false, arterial_pressure_scale),
+        (hormones_held, false, arterial_pressure_scale, true),
     )
 }
 
@@ -748,7 +764,7 @@ fn build_packet(
     breath_rate: f64,
     evaporation_amplitude: f64,
     breath_starts: bool,
-    (hormones_held, pressure_held, arterial_pressure_scale): (bool, bool, f64),
+    (hormones_held, pressure_held, arterial_pressure_scale, non_thermal_clocks): (bool, bool, f64, bool),
 ) -> Result<ParameterPacket<SyntheticFixture>, AdmissionError> {
     assert!(
         validate_volume_hormone_bounds(
@@ -1001,15 +1017,20 @@ fn table(
     set::<Rate<Dimensionless>>(packet, "en.wall-stress-speed", body, 0.1)?;
     set::<Rate<Dimensionless>>(packet, "en.natriuretic-peptide-clearance", body, 5e-3)?;
     set::<Rate<Vasopressin>>(packet, "en.avp-rate", body, 0.78)?;
-    set::<Dimensionless>(packet, "en.avp-day-cosine", body, AVP_DAY_COSINE)?;
-    set::<Dimensionless>(packet, "en.avp-day-sine", body, AVP_DAY_SINE)?;
+    let (avp_cos, avp_sin, filt_cos, filt_sin) = if non_thermal_clocks {
+        (AVP_DAY_COSINE, AVP_DAY_SINE, FILTRATION_DAY_COSINE, FILTRATION_DAY_SINE)
+    } else {
+        (0.0, 0.0, 0.0, 0.0)
+    };
+    set::<Dimensionless>(packet, "en.avp-day-cosine", body, avp_cos)?;
+    set::<Dimensionless>(packet, "en.avp-day-sine", body, avp_sin)?;
     set::<Concentration<Osmoles>>(packet, "ns.avp-threshold", body, 225.0)?;
     set::<Concentration<Osmoles>>(packet, "ns.avp-scale", body, 5.0)?;
     set::<Concentration<Osmoles>>(packet, "ns.avp-width", body, 1.0)?;
     set::<Volume>(packet, "ns.avp-volume-reference", body, 350.0)?;
     set::<Quotient<Concentration<Osmoles>, Volume>>(packet, "ns.avp-volume-slope", body, 0.05)?;
-    set::<Dimensionless>(packet, "rn.filtration-day-cosine", body, FILTRATION_DAY_COSINE)?;
-    set::<Dimensionless>(packet, "rn.filtration-day-sine", body, FILTRATION_DAY_SINE)?;
+    set::<Dimensionless>(packet, "rn.filtration-day-cosine", body, filt_cos)?;
+    set::<Dimensionless>(packet, "rn.filtration-day-sine", body, filt_sin)?;
     set::<Pressure>(packet, "rn.reclaim-pressure", body, 6.5)?;
     set::<Rate<Dimensionless>>(packet, "rn.peritubular-pressure-speed", body, 0.1)?;
     set::<Deviation<Pressure>>(packet, "rn.reclaim-pressure-width", body, 1.0)?;

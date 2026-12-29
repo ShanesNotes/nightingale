@@ -13,7 +13,7 @@ pub use day_run::{
 pub use keep_back::{FluidRoute, KEEP_BACKS, KeepBack};
 pub use packet::{
     BodyBreath, body_breath, body_certificate, body_lens, body_packet, body_packet_at_viscosity_exponent,
-    body_packet_breath_at_rest, body_packet_with_hormones_and_pressure_held,
+    body_packet_breath_at_rest, body_packet_for_thermostat_day, body_packet_with_hormones_and_pressure_held,
     body_packet_with_hormones_held_and_arterial_load, body_packet_with_steady_evaporation,
     body_packet_with_the_drive_scale_held, body_start_guess,
 };
