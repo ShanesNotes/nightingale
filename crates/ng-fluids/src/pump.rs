@@ -61,7 +61,7 @@ fn gated_pump_rate<'b, 'k>(
     k.scale(after_k, na_gate)
 }
 
-/// Regularized electroneutral sodium-potassium exchange across the cell membrane paired with a donor-gated electrostatic
+/// Regularized electroneutral sodium-potassium exchange across the cell membrane paired with a two-sided Michaelis-gated electrostatic
 /// restoring current that keeps intracellular `Na+ + K+` attracted to fixed `CellAnion`. On the neutral manifold
 /// `c_Na,c + c_K,c == c_A,c` the restoring current vanishes and local ion current cancels identically; `paid_pump_work`
 /// charges gross pump energy even at resting steady state.
