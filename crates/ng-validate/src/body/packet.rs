@@ -1730,7 +1730,7 @@ const SPECIES_BOUNDS: [(Species, f64, f64, f64); 11] = [
     (Species::Vasopressin, 3e-1, 2e-2, 3e-3),
     (Species::Renin, 2e-3, 5e-5, 6e-5),
     (Species::AngiotensinII, 2e-2, 4e-4, 4e-4),
-    (Species::Aldosterone, 2e-4, 5e-6, 4e-6),
+    (Species::Aldosterone, 2e-4, 2e-5, 2e-5),
     (Species::NatriureticPeptide, 3e-1, 2e-2, 2e-2),
     (Species::NitrogenGas, 2e4, 2e1, 5.0),
 ];

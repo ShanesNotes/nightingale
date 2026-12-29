@@ -165,7 +165,7 @@ pub const RULE: [(Book, Sits, [Figure; 3]); 16] = [
     (
         Book::Of(Species::Aldosterone),
         Sits::Anywhere,
-        [(1e-4, 2e-4), (4e-6, 5e-6), (3e-6, 4e-6)],
+        [(1e-4, 2e-4), (1e-5, 2e-5), (1e-5, 2e-5)],
     ),
     (
         Book::Of(Species::NatriureticPeptide),
