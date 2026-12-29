@@ -245,6 +245,9 @@ fn water_guess(site: &str, space: Space) -> Option<f64> {
         ("renal tubule", Space::Lumen) => 14.0,
         ("collecting duct", Space::Lumen) => 5.0,
         ("bladder", Space::Lumen) => 20.0,
+        // Seed fasting gut lumens near the standing-intake equilibrium instead of the 1 L fallback.
+        ("stomach", Space::Lumen) => 2.0,
+        ("small intestine", Space::Lumen) => 80.0,
         (bed, Space::Plasma) if new_bed.contains(&bed) => 110.0 * NEW_BED,
         (bed, Space::Interstitium) if new_bed.contains(&bed) => 2_700.0 * NEW_BED,
         _ => return None,
