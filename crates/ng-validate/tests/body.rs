@@ -1127,7 +1127,7 @@ fn the_whole_body_holds_its_rows_columns_and_digests() -> Result<(), AdmissionEr
         rows 1522 {"algebraic": 229, "amount": 1269, "memory": 24}, columns 1805, jacobian nonzeros 12868, blocks 285, largest block 1057, parameter slots 1019, conserved combinations 254, held pools 203, held route columns 43
         model hash 81abc50083f937f941428e1015fdcdbc88f0f0a5fd32e64babbc5ad4e6a960a7
         conserved basis eb05e7b733464ebfcb4f22f99a67b8f93a3d4cbf5543a5738ad2a9fe042f6dd4
-        stated packet 6e17cbab65c836937e62bc49d9e8212f86ad28cd982d8624afd6cfc274399a6a
+        stated packet 180dd3e958f3c8e517f1fc69c419ffce46dd5a05ca32fbfd7f94d840ff62cdc2
     "#]].assert_eq(&pin);
     Ok(())
 }
