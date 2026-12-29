@@ -13,8 +13,7 @@ new = '''        let value = above_zero(&mut k, &zero, heat, capacity);
         k.finish(value, laws.every_mode(), class)
     });
     laws.define_at(&stores.other, value);'''
-test = "-p ng-validate --test body_run the_admitted_body_holds_its_breath_heat_and_thermostat_forms"
-budget = 1000
+test = "-p ng-validate --test heat_laws tissue_heat_conduction_and_dry_loss_match_their_forms"
 
 [[mutant]]
 name = "the-thermostats-set-point-follows-twice-its-target"
@@ -49,24 +48,21 @@ new = '''        let load = match side {
             Side::Warm => k.subtract(from_core, from_skin),
             Side::Cold => k.add(from_core, from_skin),
         };'''
-test = "-p ng-validate --test body_run the_admitted_body_holds_its_breath_heat_and_thermostat_forms"
-budget = 1000
+test = "-p ng-validate --test heat_laws thermostat_commands_and_skin_junction_release_match_their_forms"
 
 [[mutant]]
 name = "the-constrictor-command-answers-warmth"
 path = "crates/ng-nervous/src/thermostat.rs"
 old = '''    let constrictor = command(ns, &sensed, (Side::Cold, CONSTRICTOR), reflex);'''
 new = '''    let constrictor = command(ns, &sensed, (Side::Warm, CONSTRICTOR), reflex);'''
-test = "-p ng-validate --test body_run the_admitted_body_holds_its_breath_heat_and_thermostat_forms"
-budget = 1000
+test = "-p ng-validate --test heat_laws thermostat_commands_and_skin_junction_release_match_their_forms"
 
 [[mutant]]
 name = "the-shiver-command-answers-warmth"
 path = "crates/ng-nervous/src/thermostat.rs"
 old = '''    let shiver = command(ns, &sensed, (Side::Cold, SHIVER), reflex);'''
 new = '''    let shiver = command(ns, &sensed, (Side::Warm, SHIVER), reflex);'''
-test = "-p ng-validate --test body_run the_admitted_body_holds_its_breath_heat_and_thermostat_forms"
-budget = 1000
+test = "-p ng-validate --test heat_laws thermostat_commands_and_skin_junction_release_match_their_forms"
 
 [[mutant]]
 name = "the-shiver-drive-keeps-the-caps-dip-below-zero"
@@ -90,16 +86,14 @@ path = "crates/ng-nervous/src/shared.rs"
 old = '''                let sweating = k.scale(command, share);'''
 new = '''                let twice = k.add(command, command);
                 let sweating = k.scale(twice, share);'''
-test = "-p ng-validate --test body_run the_admitted_body_holds_its_breath_heat_and_thermostat_forms"
-budget = 2000
+test = "-p ng-validate --test heat_laws thermostat_commands_and_skin_junction_release_match_their_forms"
 
 [[mutant]]
 name = "the-constrictor-share-releases-by-the-sympathetic-traffic"
 path = "crates/ng-nervous/src/shared.rs"
 old = '''        let (one, two) = (k.algebraic(first.0), k.algebraic(second.0));'''
 new = '''        let (one, two) = (k.algebraic(first.0), k.algebraic(first.0));'''
-test = "-p ng-validate --test body_run the_admitted_body_holds_its_breath_heat_and_thermostat_forms"
-budget = 2000
+test = "-p ng-validate --test heat_laws thermostat_commands_and_skin_junction_release_match_their_forms"
 
 [[mutant]]
 name = "the-carriage-carries-twice-its-temperature-difference"
@@ -107,8 +101,7 @@ path = "crates/ng-cardiovascular/src/carriage.rs"
 old = '''        let across = k.subtract(core, tissue);'''
 new = '''        let across = k.subtract(core, tissue);
         let across = k.add(across, across);'''
-test = "-p ng-validate --test body_run the_admitted_body_holds_its_breath_heat_and_thermostat_forms"
-budget = 2000
+test = "-p ng-validate --test heat_laws skin_blood_carriage_and_arteriole_opening_match_their_forms"
 
 [[mutant]]
 name = "the-carriage-reads-twice-the-skin-beds-inflow"
@@ -116,8 +109,7 @@ path = "crates/ng-cardiovascular/src/carriage.rs"
 old = '''        let flow = k.volume_flow(water);'''
 new = '''        let twice = k.add(water, water);
         let flow = k.volume_flow(twice);'''
-test = "-p ng-validate --test body_run the_admitted_body_holds_its_breath_heat_and_thermostat_forms"
-budget = 2000
+test = "-p ng-validate --test heat_laws skin_blood_carriage_and_arteriole_opening_match_their_forms"
 
 [[mutant]]
 name = "the-skin-arteriole-drops-its-dilator-gain"
@@ -125,16 +117,14 @@ path = "crates/ng-cardiovascular/src/circulation.rs"
 old = '''        let opened = k.scale(felt, gain);'''
 new = '''        let none = k.subtract(gain, gain);
         let opened = k.add(felt, none);'''
-test = "-p ng-validate --test body_run the_admitted_body_holds_its_breath_heat_and_thermostat_forms"
-budget = 1000
+test = "-p ng-validate --test heat_laws skin_blood_carriage_and_arteriole_opening_match_their_forms"
 
 [[mutant]]
 name = "the-skin-arteriole-narrows-as-the-skin-warms"
 path = "crates/ng-cardiovascular/src/circulation.rs"
 old = '''        let both = k.add(dilated, warmed);'''
 new = '''        let both = k.subtract(dilated, warmed);'''
-test = "-p ng-validate --test body_run the_admitted_body_holds_its_breath_heat_and_thermostat_forms"
-budget = 1000
+test = "-p ng-validate --test heat_laws skin_blood_carriage_and_arteriole_opening_match_their_forms"
 
 [[mutant]]
 name = "the-skin-arteriole-narrows-as-the-room-warms"
@@ -151,24 +141,21 @@ old = '''        let doublings = k.scale(widths, ln_two);'''
 new = '''        let doublings = k.scale(widths, ln_two);
         let none = k.zero();
         let doublings = k.subtract(none, doublings);'''
-test = "-p ng-validate --test body_run each_tissue_heat_law_matches_its_form_in_two_rooms_and_evaporation_posts_water_and_heat_in_one_proportion"
-budget = 1000
+test = "-p ng-validate --test heat_laws skin_evaporation_sweat_and_salts_match_their_forms"
 
 [[mutant]]
 name = "evaporation-leaves-out-its-sweat-term"
 path = "crates/ng-metabolism/src/heat.rs"
 old = '''        let value = k.add(diffusing, wetting);'''
 new = '''        let value = diffusing;'''
-test = "-p ng-validate --test body_run each_tissue_heat_law_matches_its_form_in_two_rooms_and_evaporation_posts_water_and_heat_in_one_proportion"
-budget = 1000
+test = "-p ng-validate --test heat_laws skin_evaporation_sweat_and_salts_match_their_forms"
 
 [[mutant]]
 name = "the-unevaporated-sweat-turns-its-sign"
 path = "crates/ng-metabolism/src/heat.rs"
 old = '''        let left = k.subtract(secreting, taken);'''
 new = '''        let left = k.subtract(taken, secreting);'''
-test = "-p ng-validate --test body_run each_tissue_heat_law_matches_its_form_in_two_rooms_and_evaporation_posts_water_and_heat_in_one_proportion"
-budget = 1000
+test = "-p ng-validate --test heat_laws skin_evaporation_sweat_and_salts_match_their_forms"
 
 [[mutant]]
 name = "the-salts-ride-on-the-evaporated-water"
@@ -184,8 +171,7 @@ new = '''    let carried = laws.algebraic::<Rate<Water>>("evaporated water", Adm
     });
     laws.residual(&carried, evaporated);
     let secreted = &carried;'''
-test = "-p ng-validate --test body_run each_tissue_heat_law_matches_its_form_in_two_rooms_and_evaporation_posts_water_and_heat_in_one_proportion"
-budget = 1000
+test = "-p ng-validate --test heat_laws skin_evaporation_sweat_and_salts_match_their_forms"
 
 [[mutant]]
 name = "the-forcing-moves-onto-the-sweat-term"
@@ -198,5 +184,4 @@ new = '''        let (_, taken) = taken(&mut k, &sweat.rate, (&latent, &width), 
         let dried = k.scale(taken, wettedness);
         let wetting = k.subtract(taken, dried);
         let wetting = k.scale(wetting, wandering);'''
-test = "-p ng-validate --test body_run the_admitted_body_holds_its_breath_heat_and_thermostat_forms"
-budget = 1000
+test = "-p ng-validate --test heat_laws skin_evaporation_sweat_and_salts_match_their_forms"

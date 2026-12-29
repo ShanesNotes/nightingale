@@ -4,24 +4,21 @@ path = "crates/ng-respiratory/src/airway.rs"
 old = '''        let vapour = k.scale(saturated, h);'''
 new = '''        let _ = h;
         let vapour = saturated;'''
-test = "-p ng-validate --test body_run the_admitted_body_holds_its_breath_heat_and_thermostat_forms"
-budget = 1000
+test = "-p ng-validate --test heat_laws airway_heat_and_room_vapour_match_their_forms"
 
 [[mutant]]
 name = "the-rooms-vapour-reads-the-radiant-temperature"
 path = "crates/ng-respiratory/src/airway.rs"
 old = '''        let air = k.room_air();'''
 new = '''        let air = k.room_radiant();'''
-test = "-p ng-validate --test body_run the_admitted_body_holds_its_breath_heat_and_thermostat_forms"
-budget = 1000
+test = "-p ng-validate --test heat_laws airway_heat_and_room_vapour_match_their_forms"
 
 [[mutant]]
 name = "the-rooms-vapour-turns-its-exponent-over"
 path = "crates/ng-respiratory/src/airway.rs"
 old = '''        let exponent = k.subtract(a, ratio);'''
 new = '''        let exponent = k.subtract(ratio, a);'''
-test = "-p ng-validate --test body_run the_admitted_body_holds_its_breath_heat_and_thermostat_forms"
-budget = 1000
+test = "-p ng-validate --test heat_laws airway_heat_and_room_vapour_match_their_forms"
 
 [[mutant]]
 name = "airway-heat-ignores-the-rooms-water"
@@ -29,8 +26,7 @@ path = "crates/ng-respiratory/src/airway.rs"
 old = '''            let water = k.subtract(leaving, entering);'''
 new = '''            let _ = entering;
             let water = leaving;'''
-test = "-p ng-validate --test body_run the_admitted_body_holds_its_breath_heat_and_thermostat_forms"
-budget = 1000
+test = "-p ng-validate --test heat_laws airway_heat_and_room_vapour_match_their_forms"
 
 [[mutant]]
 name = "the-airways-vapour-form-parts-from-the-skins"
@@ -40,8 +36,7 @@ old = '''    for key in ["mt.vapour-a", "rs.vapour-a"] {
     }'''
 new = '''    set::<Dimensionless>(packet, "mt.vapour-a", body, 16.6536)?;
     set::<Dimensionless>(packet, "rs.vapour-a", body, 16.6537)?;'''
-test = "-p ng-validate --test body_run the_admitted_body_holds_its_breath_heat_and_thermostat_forms"
-budget = 1000
+test = "-p ng-validate --test heat_laws airway_heat_and_room_vapour_match_their_forms"
 
 [[mutant]]
 name = "airway-heat-reads-no-dead-space-water"
@@ -53,5 +48,4 @@ new = '''            let airway = (k.read(&held.0), k.read(&held.1), k.read(&hel
             let [inward, _] = self.parts(&mut k, head);
             let room_share = self.room_water(&mut k, &room);
             let water = self.at_the_room(&mut k, inward, room_share, &per);'''
-test = "-p ng-validate --test body_run the_admitted_body_holds_its_breath_heat_and_thermostat_forms"
-budget = 1000
+test = "-p ng-validate --test heat_laws airway_heat_and_room_vapour_match_their_forms"

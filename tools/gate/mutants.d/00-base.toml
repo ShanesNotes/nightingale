@@ -5545,32 +5545,28 @@ path = "crates/ng-metabolism/src/heat.rs"
 old = '''        let gap = k.subtract(core, here);'''
 new = '''        let gap = k.subtract(core, here);
         let gap = k.add(gap, gap);'''
-test = "-p ng-validate --test body_run each_tissue_heat_law_matches_its_form_in_two_rooms_and_evaporation_posts_water_and_heat_in_one_proportion"
-budget = 1000
+test = "-p ng-validate --test heat_laws tissue_heat_conduction_and_dry_loss_match_their_forms"
 
 [[mutant]]
 name = "dry-heat-clothes-radiation-alone"
 path = "crates/ng-metabolism/src/heat.rs"
 old = '''        let value = clothed(&mut k, &clothing, both, bare);'''
 new = '''        let value = clothed(&mut k, &clothing, radiant, bare);'''
-test = "-p ng-validate --test body_run each_tissue_heat_law_matches_its_form_in_two_rooms_and_evaporation_posts_water_and_heat_in_one_proportion"
-budget = 1000
+test = "-p ng-validate --test heat_laws tissue_heat_conduction_and_dry_loss_match_their_forms"
 
 [[mutant]]
 name = "convection-adds-its-exponent"
 path = "crates/ng-metabolism/src/heat.rs"
 old = '''        let power = k.scale(log, exponent);'''
 new = '''        let power = k.add(log, exponent);'''
-test = "-p ng-validate --test body_run each_tissue_heat_law_matches_its_form_in_two_rooms_and_evaporation_posts_water_and_heat_in_one_proportion"
-budget = 1000
+test = "-p ng-validate --test heat_laws tissue_heat_conduction_and_dry_loss_match_their_forms"
 
 [[mutant]]
 name = "evaporation-reads-a-saturated-room"
 path = "crates/ng-metabolism/src/heat.rs"
 old = '''        let in_room = k.scale(in_air, humidity);'''
 new = '''        let in_room = in_air;'''
-test = "-p ng-validate --test body_run each_tissue_heat_law_matches_its_form_in_two_rooms_and_evaporation_posts_water_and_heat_in_one_proportion"
-budget = 1000
+test = "-p ng-validate --test heat_laws skin_evaporation_sweat_and_salts_match_their_forms"
 
 [[mutant]]
 name = "evaporation-posts-twice-its-heat"
@@ -5578,5 +5574,4 @@ path = "crates/ng-metabolism/src/heat.rs"
 old = '''        let value = k.algebraic(&rate);'''
 new = '''        let once = k.algebraic(&rate);
         let value = k.add(once, once);'''
-test = "-p ng-validate --test body_run each_tissue_heat_law_matches_its_form_in_two_rooms_and_evaporation_posts_water_and_heat_in_one_proportion"
-budget = 1000
+test = "-p ng-validate --test heat_laws skin_evaporation_sweat_and_salts_match_their_forms"
