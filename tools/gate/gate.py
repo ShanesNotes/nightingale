@@ -2081,6 +2081,16 @@ PLAN_CASES = (
     PlanCase("merge", "tools/gate/mutants.d/.cargo/config.toml", "everything"),
     PlanCase("merge", "tools/gate/must-fail.toml", "everything"),
     PlanCase("merge", "AGENTS.md", "docs-only", frozenset(), steps=frozenset({"10-docs"})),
+    PlanCase("merge", ".agents/skills/verify-nightingale/SKILL.md", "docs-only", frozenset(), steps=frozenset({"10-docs"})),
+    PlanCase("merge", ".agents/skills/verify-nightingale/SKILL.md", "everything", modes=(REGULAR, "100755")),
+    PlanCase("merge", ".agents/skills/verify-nightingale/prove.sh", "everything"),
+    PlanCase(
+        "merge",
+        ".agents/skills/verify-clinical-workspace/walk.sh",
+        "affected",
+        frozenset(),
+        steps=frozenset({"10-docs", "50-workspace"}),
+    ),
     PlanCase("merge", CONTRACT, "docs-only", frozenset(), steps=frozenset({"05-seam", "10-docs", "20-sketch"})),
     PlanCase(
         "merge", "docs/atlas/coupling-map.md", "docs-only", frozenset(), steps=frozenset({"10-docs", "20-sketch"})
