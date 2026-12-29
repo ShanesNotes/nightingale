@@ -512,6 +512,10 @@ fn run_forcing_step(
                 space: Space::Thermal,
                 ..
             } => SKIN_CAPACITY * (309.15 - THERMAL_ZERO),
+            RowKind::Amount {
+                species: Species::Water,
+                ..
+            } => 1_000.0 * WATER_PER_VOLUME,
             RowKind::Amount { .. } => 1_000.0,
             RowKind::Algebraic(slot) if slot.law.local == "core_temperature" => 310.15,
             RowKind::Algebraic(slot) if slot.law.local == "tissue_temperature" => 309.15,
