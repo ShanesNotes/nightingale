@@ -95,7 +95,7 @@ impl Sits {
     }
 }
 
-pub const RULE: [(Book, Sits, [Figure; 3]); 12] = [
+pub const RULE: [(Book, Sits, [Figure; 3]); 16] = [
     (Book::Energy, Sits::Anywhere, [(1e6, 2e6), (1e5, 2e5), (8e4, 9e4)]),
     (
         Book::Element(Element::Carbon),
@@ -151,6 +151,26 @@ pub const RULE: [(Book, Sits, [Figure; 3]); 12] = [
         Book::Of(Species::Vasopressin),
         Sits::Anywhere,
         [(2e-1, 3e-1), (1e-2, 2e-2), (2e-3, 3e-3)],
+    ),
+    (
+        Book::Of(Species::Renin),
+        Sits::Anywhere,
+        [(1e-3, 2e-3), (4e-5, 5e-5), (5e-5, 6e-5)],
+    ),
+    (
+        Book::Of(Species::AngiotensinII),
+        Sits::Anywhere,
+        [(1e-2, 2e-2), (3e-4, 4e-4), (3e-4, 4e-4)],
+    ),
+    (
+        Book::Of(Species::Aldosterone),
+        Sits::Anywhere,
+        [(1e-4, 2e-4), (4e-6, 5e-6), (3e-6, 4e-6)],
+    ),
+    (
+        Book::Of(Species::NatriureticPeptide),
+        Sits::Anywhere,
+        [(2e-1, 3e-1), (1e-2, 2e-2), (1e-2, 2e-2)],
     ),
 ];
 pub const WIDEST: Figure = (1e1, 2e1);

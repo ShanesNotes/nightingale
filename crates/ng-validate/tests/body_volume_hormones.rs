@@ -383,6 +383,8 @@ fn pressure_natriuresis_raises_sodium_excretion_with_hormones_held() {
     let is_reclaim = |owner: &str, local: &str| owner == Renal::CARD && local == "reclaim sodium";
     let is_reclaim_h2o = |owner: &str, local: &str| owner == Renal::CARD && local == "reclaim water";
     let is_tubular = |owner: &str, local: &str| owner == Renal::CARD && local == "tubular flow";
+    let tubule_out_na =
+        |s: SiteId, of: Species, sp: Space| s == tubule && of == Species::Sodium && sp == Space::Lumen;
     let duct_out =
         |s: SiteId, of: Species, sp: Space| s == duct && of == Species::Sodium && sp == Space::Lumen;
     let bladder_in =
@@ -400,6 +402,7 @@ fn pressure_natriuresis_raises_sodium_excretion_with_hormones_held() {
         p_mem: f64,
         urine_na: f64,
         duct_reclaim_frac: f64,
+        duct_na_true_frac: f64,
         duct_h2o_frac: f64,
         duct_h2o_true_frac: f64,
         v2_min: f64,
@@ -429,7 +432,7 @@ fn pressure_natriuresis_raises_sodium_excretion_with_hormones_held() {
         let mut art_sum = 0.0_f64;
         let mut pt_sum = 0.0_f64;
         let mut weight_ns = 0_u64;
-        let mut warm_mark: Option<(f64, f64, f64, f64, f64, f64, f64)> = None;
+        let mut warm_mark: Option<(f64, f64, f64, f64, f64, f64, f64, f64, f64)> = None;
 
         while session.record().accepted().time().nanoseconds() < end_ns {
             session = accepted(session);
@@ -451,7 +454,9 @@ fn pressure_natriuresis_raises_sodium_excretion_with_hormones_held() {
                 let bh = exchange_at_ns_in(body, &head, &columns, warm_ns, is_tubular, bladder_in_h2o);
                 let in_h = -exchange_at_ns_in(body, &head, &columns, warm_ns, is_tubular, tubule_out_h2o);
                 let net_h = exchange_at_ns_in(body, &head, &columns, warm_ns, is_tubular, duct_out_h2o);
-                warm_mark = Some((u, d, b, dh, bh, in_h, net_h));
+                let in_na = -exchange_at_ns_in(body, &head, &columns, warm_ns, is_tubular, tubule_out_na);
+                let net_na = exchange_at_ns_in(body, &head, &columns, warm_ns, is_tubular, duct_out);
+                warm_mark = Some((u, d, b, dh, bh, in_h, net_h, in_na, net_na));
             }
             let lo = prev_ns.max(warm_ns);
             let hi = now_ns.min(end_ns);
@@ -475,7 +480,7 @@ fn pressure_natriuresis_raises_sodium_excretion_with_hormones_held() {
             "E_V2 must stay within a tight band across every accepted step: scale={scale}, pressure_held={pressure_held}, min={v2_min:.6}, max={v2_max:.6}"
         );
         let head = session.conservation().head().expect("head");
-        let (u0, d0, b0, dh0, bh0, in0, net0) = warm_mark.expect("warm mark");
+        let (u0, d0, b0, dh0, bh0, in0, net0, in_na0, net_na0) = warm_mark.expect("warm mark");
         let u1 = -exchange_at_ns(body, &head, &columns, end_ns, is_urine, Species::Sodium);
         let d1 = -exchange_at_ns_in(body, &head, &columns, end_ns, is_reclaim, duct_out);
         let b1 = exchange_at_ns_in(body, &head, &columns, end_ns, is_tubular, bladder_in);
@@ -483,15 +488,25 @@ fn pressure_natriuresis_raises_sodium_excretion_with_hormones_held() {
         let bh1 = exchange_at_ns_in(body, &head, &columns, end_ns, is_tubular, bladder_in_h2o);
         let in1 = -exchange_at_ns_in(body, &head, &columns, end_ns, is_tubular, tubule_out_h2o);
         let net1 = exchange_at_ns_in(body, &head, &columns, end_ns, is_tubular, duct_out_h2o);
+        let in_na1 = -exchange_at_ns_in(body, &head, &columns, end_ns, is_tubular, tubule_out_na);
+        let net_na1 = exchange_at_ns_in(body, &head, &columns, end_ns, is_tubular, duct_out);
         let p_art = art_sum / weight_ns as f64;
         let p_pt = pt_sum / weight_ns as f64;
         let p_mem = lead(session.record().accepted().value(p_mem_row));
         let urine_na = u1 - u0;
         let duct_reclaimed_na = d1 - d0;
         let duct_to_bladder_na = b1 - b0;
+        let duct_delivered_na = in_na1 - in_na0;
         let duct_reclaimed_h2o = dh1 - dh0;
         let duct_to_bladder_h2o = bh1 - bh0;
         let duct_delivered_h2o = in1 - in0;
+        assert!(
+            ((net_na1 - net_na0) + duct_to_bladder_na - duct_delivered_na).abs() < 1e-9,
+            "tubule->duct sodium delivery must match net duct tubular inflow + duct->bladder outflow: net={:.9}, bladder={:.9}, delivered={:.9}",
+            net_na1 - net_na0,
+            duct_to_bladder_na,
+            duct_delivered_na
+        );
         assert!(
             ((net1 - net0) + duct_to_bladder_h2o - duct_delivered_h2o).abs() < 1e-9,
             "tubule->duct delivery must match net duct tubular inflow + duct->bladder outflow: net={:.9}, bladder={:.9}, delivered={:.9}",
@@ -502,11 +517,12 @@ fn pressure_natriuresis_raises_sodium_excretion_with_hormones_held() {
         assert!(
             duct_reclaimed_na > 0.0
                 && duct_to_bladder_na > 0.0
+                && duct_delivered_na > 0.0
                 && urine_na > 0.0
                 && duct_reclaimed_h2o > 0.0
                 && duct_to_bladder_h2o > 0.0
                 && duct_delivered_h2o > 0.0,
-            "expected positive duct reclaim, duct-to-bladder outflow, delivered water, and urinary sodium/water: duct_na={duct_reclaimed_na:.4e}, bladder_na={duct_to_bladder_na:.4e}, urine_na={urine_na:.4e}, duct_h2o={duct_reclaimed_h2o:.4e}, bladder_h2o={duct_to_bladder_h2o:.4e}, delivered_h2o={duct_delivered_h2o:.4e}"
+            "expected positive duct reclaim, duct-to-bladder outflow, delivered sodium/water, and urinary sodium/water: duct_na={duct_reclaimed_na:.4e}, bladder_na={duct_to_bladder_na:.4e}, delivered_na={duct_delivered_na:.4e}, urine_na={urine_na:.4e}, duct_h2o={duct_reclaimed_h2o:.4e}, bladder_h2o={duct_to_bladder_h2o:.4e}, delivered_h2o={duct_delivered_h2o:.4e}"
         );
         PnPass {
             p_art,
@@ -514,6 +530,7 @@ fn pressure_natriuresis_raises_sodium_excretion_with_hormones_held() {
             p_mem,
             urine_na,
             duct_reclaim_frac: duct_reclaimed_na / (duct_reclaimed_na + duct_to_bladder_na),
+            duct_na_true_frac: duct_reclaimed_na / duct_delivered_na,
             duct_h2o_frac: duct_reclaimed_h2o / (duct_reclaimed_h2o + duct_to_bladder_h2o),
             duct_h2o_true_frac: duct_reclaimed_h2o / duct_delivered_h2o,
             v2_min,
@@ -548,9 +565,12 @@ fn pressure_natriuresis_raises_sodium_excretion_with_hormones_held() {
         high.duct_h2o_true_frac
     );
     let na_drop = base.duct_reclaim_frac - high.duct_reclaim_frac;
+    let na_true_drop = base.duct_na_true_frac - high.duct_na_true_frac;
     assert!(
-        na_drop > 5.0 * h2o_shift && na_drop > 5.0 * h2o_true_shift,
-        "sodium reclaim drop must dwarf any residual collecting-duct water reclaim shift: na_drop={na_drop:.6}, h2o_shift={h2o_shift:.6}, h2o_true_shift={h2o_true_shift:.6}"
+        na_drop > 5.0 * h2o_shift
+            && na_drop > 5.0 * h2o_true_shift
+            && na_true_drop > 5.0 * h2o_true_shift,
+        "sodium reclaim drop must dwarf any residual collecting-duct water reclaim shift: na_drop={na_drop:.6}, na_true_drop={na_true_drop:.6}, h2o_shift={h2o_shift:.6}, h2o_true_shift={h2o_true_shift:.6}"
     );
     assert!(
         high.p_art > base.p_art,
@@ -573,10 +593,13 @@ fn pressure_natriuresis_raises_sodium_excretion_with_hormones_held() {
         high.urine_na
     );
     assert!(
-        high.duct_reclaim_frac < base.duct_reclaim_frac,
-        "higher arterial pressure with hormones held must reduce collecting-duct sodium reclaim fraction: base={:.6}, high={:.6}",
+        high.duct_reclaim_frac < base.duct_reclaim_frac
+            && high.duct_na_true_frac < base.duct_na_true_frac,
+        "higher arterial pressure with hormones held must reduce collecting-duct sodium reclaim fraction: flow ({:.6}->{:.6}), delivered ({:.6}->{:.6})",
         base.duct_reclaim_frac,
-        high.duct_reclaim_frac
+        high.duct_reclaim_frac,
+        base.duct_na_true_frac,
+        high.duct_na_true_frac
     );
 
     let high_no_p = run(PRESSURE_SCALE, true);
@@ -602,11 +625,17 @@ fn pressure_natriuresis_raises_sodium_excretion_with_hormones_held() {
         high_no_p.duct_h2o_true_frac
     );
     let ctrl_na_drop = high_no_p.duct_reclaim_frac - high.duct_reclaim_frac;
+    let ctrl_na_true_drop = high_no_p.duct_na_true_frac - high.duct_na_true_frac;
     assert!(
-        high.duct_reclaim_frac < high_no_p.duct_reclaim_frac && ctrl_na_drop > 5.0 * ctrl_h2o_true_shift,
-        "disabling rn.reclaim-pressure-gain at matched MAP must raise collecting-duct sodium reclaim fraction: high={:.6}, ctrl={:.6}, h2o_true_shift={ctrl_h2o_true_shift:.6}",
+        high.duct_reclaim_frac < high_no_p.duct_reclaim_frac
+            && high.duct_na_true_frac < high_no_p.duct_na_true_frac
+            && ctrl_na_drop > 5.0 * ctrl_h2o_true_shift
+            && ctrl_na_true_drop > 5.0 * ctrl_h2o_true_shift,
+        "disabling rn.reclaim-pressure-gain at matched MAP must raise collecting-duct sodium reclaim fraction: flow ({:.6}->{:.6}), delivered ({:.6}->{:.6}), h2o_true_shift={ctrl_h2o_true_shift:.6}",
         high.duct_reclaim_frac,
-        high_no_p.duct_reclaim_frac
+        high_no_p.duct_reclaim_frac,
+        high.duct_na_true_frac,
+        high_no_p.duct_na_true_frac
     );
 }
 

@@ -1721,13 +1721,17 @@ const PAYER_HYDROGEN: (f64, f64, f64) = (2.0, 2e-1, 2e-2);
 const PAYERS: [&str; 2] = [STROKE_PAYER, BREATH_PAYER];
 const LIVER_HYDROGEN: (f64, f64, f64) = (7e-2, 7e-3, 2e-5);
 const LIVER: &str = "liver bed";
-const SPECIES_BOUNDS: [(Species, f64, f64, f64); 7] = [
+const SPECIES_BOUNDS: [(Species, f64, f64, f64); 11] = [
     (Species::Energy, 2e6, 2e5, 9e4),
     (Species::Water, 8e-2, 7e-3, 5e-3),
     (Species::Sodium, 6e-3, 6e-4, 5e-5),
     (Species::Chloride, 6e-3, 6e-4, 4e-5),
     (Species::Potassium, 6e-4, 6e-5, 2e-6),
     (Species::Vasopressin, 3e-1, 2e-2, 3e-3),
+    (Species::Renin, 2e-3, 5e-5, 6e-5),
+    (Species::AngiotensinII, 2e-2, 4e-4, 4e-4),
+    (Species::Aldosterone, 2e-4, 5e-6, 4e-6),
+    (Species::NatriureticPeptide, 3e-1, 2e-2, 2e-2),
     (Species::NitrogenGas, 2e4, 2e1, 5.0),
 ];
 const SETTLING_TIME: u64 = 20 * SECOND;

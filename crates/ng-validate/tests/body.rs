@@ -1366,7 +1366,7 @@ fn the_meals_twelve_species_enter_the_stomachs_lumen() -> Result<(), AdmissionEr
 fn the_bodys_own_drift_bounds_are_its_stated_ones() -> Result<(), AdmissionError> {
     #[derive(Clone, Copy)]
     struct Stated {
-        species: [(Species, f64); 7],
+        species: [(Species, f64); 11],
         elements: [(Element, f64); 3],
         payer_hydrogen: f64,
         liver_hydrogen: f64,
@@ -1408,6 +1408,10 @@ fn the_bodys_own_drift_bounds_are_its_stated_ones() -> Result<(), AdmissionError
             (Species::Chloride, 6e-3),
             (Species::Potassium, 6e-4),
             (Species::Vasopressin, 3e-1),
+            (Species::Renin, 2e-3),
+            (Species::AngiotensinII, 2e-2),
+            (Species::Aldosterone, 2e-4),
+            (Species::NatriureticPeptide, 3e-1),
             (Species::NitrogenGas, 2e4),
         ],
         elements: [
