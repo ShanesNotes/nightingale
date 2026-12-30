@@ -234,6 +234,7 @@ fn the_readers_table_takes_the_collapsible_beds_beside_every_other_set_and_refus
         Sites::Airway,
         Sites::Veins,
         Sites::Speciated,
+        Sites::Contracting,
     ];
     let others = named
         .into_iter()

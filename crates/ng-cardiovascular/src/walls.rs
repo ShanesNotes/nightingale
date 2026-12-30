@@ -182,10 +182,13 @@ impl<'b, 'h> Walls<'b, 'h> {
         let above = self.stretched(k);
         self.collapsed.add_to(k, above)
     }
-    fn stretched<'k>(
+    fn stretched<'k, C: SiteSet>(
         &self,
-        k: &mut Kernel<'b, 'k, Cardiovascular, Blood>,
-    ) -> Expr<'b, 'k, Cardiovascular, Volume> {
+        k: &mut Kernel<'b, 'k, Cardiovascular, C>,
+    ) -> Expr<'b, 'k, Cardiovascular, Volume>
+    where
+        Blood: Includes<C>,
+    {
         let (volume, unstressed) = self.lumen.volumes(k);
         let stretched = k.subtract(volume, unstressed);
         let (zero, soft) = (k.zero(), k.parameter(&self.collapse));
@@ -226,14 +229,25 @@ impl<'b, 'h> Walls<'b, 'h> {
         stiffness: Expr<'b, 'k, Cardiovascular, Elastance>,
         below: &Collapse<'b, Energy>,
     ) -> Expr<'b, 'k, Cardiovascular, Energy> {
+        let held = self.stored_stretched(k, half, stiffness);
+        below.add_to(k, held)
+    }
+    pub(crate) fn stored_stretched<'k, C: SiteSet>(
+        &self,
+        k: &mut Kernel<'b, 'k, Cardiovascular, C>,
+        half: &Parameter<'b, Cardiovascular, Dimensionless>,
+        stiffness: Expr<'b, 'k, Cardiovascular, Elastance>,
+    ) -> Expr<'b, 'k, Cardiovascular, Energy>
+    where
+        Blood: Includes<C>,
+    {
         let stretched = self.stretched(k);
         let product = k.multiply(stiffness, stretched);
         let pressure: Expr<'_, '_, _, Pressure> = k.as_dimension(product);
         let product = k.multiply(pressure, stretched);
         let doubled: Expr<'_, '_, _, Energy> = k.as_dimension(product);
         let share = k.parameter(half);
-        let held = k.scale(doubled, share);
-        below.add_to(k, held)
+        k.scale(doubled, share)
     }
     /// Below `V_u` the wall of a marked vein or a collapsible bed holds the work its pressure did, `E share Psi` with
     /// `Psi = (V_u / n) ((V - V_u) - (V_u / (1 - n)) ((V / V_u)^(1 - n) - 1))`, the integral of the collapse branch's
@@ -318,7 +332,7 @@ impl<'b, 'h> Walls<'b, 'h> {
         self.elastic_energy(cv, &half, &elastic, &below, wave);
         self.stroke_work(cv, ports, heart, &half, &contracting, wave);
         if emit_work {
-            self.myocardial_work(cv, heart, &half, &contracting, wave);
+            self.myocardial_work(cv, heart, &half, wave);
         }
         gravity_work::declare(cv, ports, head, wave);
 

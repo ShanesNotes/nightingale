@@ -3620,6 +3620,7 @@ fn bind(
                     ParameterContext::Site(Sites::CollapsibleBeds) => {
                         Some(Binding::Network(Network::Vascular))
                     }
+                    ParameterContext::Site(Sites::Contracting) => Some(Binding::Network(Network::Vascular)),
                     ParameterContext::Edge(network) => Some(Binding::Network(*network)),
                 },
                 admissible: *set,

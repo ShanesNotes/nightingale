@@ -466,6 +466,19 @@
 //!     map.collapsible_bed(bed);
 //! }
 //! ```
+//! Only a vessel segment is marked as contracting.
+//! ```compile_fail,E0308
+//! use ng_contract::*;
+//! fn mark(map: &mut AnatomyBuilder, bed: &Site<CapillaryBed>) {
+//!     map.contracting(bed);
+//! }
+//! ```
+//! ```
+//! use ng_contract::*;
+//! fn mark(map: &mut AnatomyBuilder, segment: &Site<VesselSegment>) {
+//!     map.contracting(segment);
+//! }
+//! ```
 //! A law reads across sets only from a set that includes its own.
 //! ```compile_fail,E0277
 //! use ng_contract::*;
@@ -590,6 +603,21 @@
 //! fn fluids<'b, 'k>(k: &mut Kernel<'b, 'k, Fluids, Blood>, base: Expr<'b, 'k, Fluids, Volume>,
 //!     collapse: &SiteTerm<'b, Cardiovascular, CollapsibleBeds, Volume>) -> Expr<'b, 'k, Fluids, Volume> {
 //!     k.add_from(base, collapse)
+//! }
+//! ```
+//! Contracting segments are blood sites too, and only a law on blood or a contracting segment reads their parameters.
+//! ```compile_fail,E0277
+//! use ng_contract::*;
+//! fn blood<'b, 'k>(k: &mut Kernel<'b, 'k, Cardiovascular, Blood>,
+//!     active: &SiteParameter<'b, Cardiovascular, Contracting, Elastance>) -> Expr<'b, 'k, Cardiovascular, Elastance> {
+//!     k.site_parameter_in(active)
+//! }
+//! ```
+//! ```
+//! use ng_contract::*;
+//! fn chamber<'b, 'k>(k: &mut Kernel<'b, 'k, Cardiovascular, Contracting>,
+//!     active: &SiteParameter<'b, Cardiovascular, Blood, Elastance>) -> Expr<'b, 'k, Cardiovascular, Elastance> {
+//!     k.site_parameter_in(active)
 //! }
 //! ```
 //! A route comes from a scope, whole: a hand-made route does not compile. A binding is a transfer of one ligand between

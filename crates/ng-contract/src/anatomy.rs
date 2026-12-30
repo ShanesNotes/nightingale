@@ -77,6 +77,8 @@ pub enum Sites {
     Speciated,
     /// The capillary beds the map marks as collapsible.
     CollapsibleBeds,
+    /// The vessel segments the map marks as contracting.
+    Contracting,
 }
 mod sets {
     pub trait Sealed {}
@@ -155,6 +157,13 @@ impl SiteSet for CollapsibleBeds {
     const SET: Sites = Sites::CollapsibleBeds;
 }
 impl Includes<CollapsibleBeds> for Blood {}
+/// The vessel segments `AnatomyBuilder::contracting` marks.
+pub enum Contracting {}
+impl sets::Sealed for Contracting {}
+impl SiteSet for Contracting {
+    const SET: Sites = Sites::Contracting;
+}
+impl Includes<Contracting> for Blood {}
 
 site_classes!(
     CapillaryBed,
@@ -215,6 +224,7 @@ impl Seal for Sites {
             Sites::Veins => (7, 0),
             Sites::Speciated => (8, 0),
             Sites::CollapsibleBeds => (9, 0),
+            Sites::Contracting => (10, 0),
         };
         out.number(set);
         out.number(argument);
@@ -387,6 +397,10 @@ pub enum AnatomyDefect {
     SampledOffVascularNetwork {
         site: &'static str,
     },
+    /// A contracting segment no vascular edge reaches, which would put it outside the blood sites.
+    ContractingOffVascularNetwork {
+        site: &'static str,
+    },
 }
 
 struct Declared {
@@ -413,6 +427,7 @@ pub struct AnatomyBuilder {
     veins: Vec<SiteId>,
     sampled: Vec<SiteId>,
     collapsible_beds: Vec<SiteId>,
+    contracting: Vec<SiteId>,
 }
 impl AnatomyBuilder {
     pub fn new() -> Self {
@@ -501,6 +516,11 @@ impl AnatomyBuilder {
     pub fn collapsible_bed(&mut self, bed: &Site<CapillaryBed>) {
         self.collapsible_beds.push(bed.id());
     }
+    /// This vessel segment contracts. A repeat is one fact, and `finish` refuses a segment this anatomy does not
+    /// declare or off the vascular network.
+    pub fn contracting(&mut self, segment: &Site<VesselSegment>) {
+        self.contracting.push(segment.id());
+    }
     /// Runs every check and refuses at the first that fails. An identical repeat of a relation is one
     /// fact, so neither repeats nor declaration order change the result.
     pub fn finish(self) -> Result<Anatomy, AdmissionError> {
@@ -531,6 +551,7 @@ struct Facts {
     veins: Vec<SiteId>,
     sampled: Vec<SiteId>,
     collapsible_beds: Vec<SiteId>,
+    contracting: Vec<SiteId>,
 }
 impl Facts {
     fn resolve(builder: AnatomyBuilder) -> Result<Self, AnatomyDefect> {
@@ -569,6 +590,7 @@ impl Facts {
         .chain(builder.veins.iter().copied())
         .chain(builder.sampled.iter().copied())
         .chain(builder.collapsible_beds.iter().copied())
+        .chain(builder.contracting.iter().copied())
         .chain(
             builder
                 .landmarks
@@ -593,6 +615,7 @@ impl Facts {
             veins: relation(builder.veins, same)?,
             sampled: relation(builder.sampled, same)?,
             collapsible_beds: relation(builder.collapsible_beds, same)?,
+            contracting: relation(builder.contracting, same)?,
             contains: relation(builder.contains, pair)?,
             vascular: relation(builder.vascular, pair)?,
             encloses: relation(builder.encloses, pair)?,
@@ -657,6 +680,11 @@ impl Facts {
         let sampled = (self.sampled.iter()).find(|segment| !ends().any(|site| self.key(site) == segment.key));
         if let Some(segment) = sampled {
             return Err(AnatomyDefect::SampledOffVascularNetwork { site: segment.key });
+        }
+        let contracting =
+            (self.contracting.iter()).find(|segment| !ends().any(|site| self.key(site) == segment.key));
+        if let Some(segment) = contracting {
+            return Err(AnatomyDefect::ContractingOffVascularNetwork { site: segment.key });
         }
         match (self.veins.iter()).find(|vein| !ends().any(|site| self.key(site) == vein.key)) {
             Some(vein) => Err(AnatomyDefect::VeinOffVascularNetwork { site: vein.key }),
@@ -902,6 +930,7 @@ pub struct Anatomy {
     veins: Vec<SiteId>,
     sampled: Vec<SiteId>,
     collapsible_beds: Vec<SiteId>,
+    contracting: Vec<SiteId>,
 }
 impl Anatomy {
     fn lay_out(facts: Facts, tree: Tree, enclosure: Enclosure) -> Self {
@@ -940,6 +969,7 @@ impl Anatomy {
             veins: facts.veins,
             sampled: facts.sampled,
             collapsible_beds: facts.collapsible_beds,
+            contracting: facts.contracting,
         }
     }
 
@@ -960,6 +990,7 @@ impl Anatomy {
             veins,
             sampled,
             collapsible_beds,
+            contracting,
         } = self;
         let mut bytes = Canonical::new("ng-contract anatomy 1");
         let index = |bytes: &mut Canonical, site: usize| bytes.number(site as u64);
@@ -1077,6 +1108,13 @@ impl Anatomy {
                 bed.seal(&mut bytes);
             }
         }
+        if !contracting.is_empty() {
+            bytes.number(u64::MAX - 4);
+            bytes.length(contracting.len());
+            for segment in contracting {
+                segment.seal(&mut bytes);
+            }
+        }
         bytes.digest()
     }
 
@@ -1159,6 +1197,7 @@ impl Anatomy {
                 Sites::Veins => self.veins.binary_search(&site).is_ok(),
                 Sites::Speciated => bed(site) || self.sampled.binary_search(&site).is_ok(),
                 Sites::CollapsibleBeds => self.collapsible_beds.binary_search(&site).is_ok(),
+                Sites::Contracting => self.contracting.binary_search(&site).is_ok(),
             })
             .collect()
     }

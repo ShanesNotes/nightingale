@@ -37,14 +37,13 @@ impl<'b, 'h> Walls<'b, 'h> {
 
     /// Line 78's work is a memory that follows the stroke work in systole and falls in diastole at one speed, so its
     /// mean over a beat is the stroke work's: the instant work holds by the rhythm's modes, which no algebraic row may.
-    /// Each site's stroke work is its store per unit of activation times the activation's rate, so the sum of the
-    /// stores times that rate is the work every stroke-work route moves.
+    /// Each contracting site's stroke work is its store per unit of activation times the activation's rate, so summing
+    /// over `Contracting` gives the work without summing passive sites or collapse branches (body ticket 37).
     pub(crate) fn myocardial_work(
         &self,
         cv: &mut FragmentBuilder<'b, Cardiovascular>,
         heart: &Heart<'b>,
         half: &Parameter<'b, Cardiovascular, Dimensionless>,
-        below: &Collapse<'b, Energy>,
         wave: RateClass,
     ) {
         let line: MyocardialWorkAndBedFlow<Defines<'b, Cardiovascular>> = cv.emit();
@@ -53,9 +52,9 @@ impl<'b, 'h> Walls<'b, 'h> {
             let value = k.algebraic(&store);
             k.finish(value, cv.every_mode(), wave)
         });
-        let each = cv.site_kernel::<Blood, _, _>(|mut k| {
+        let each = cv.site_kernel::<Contracting, _, _>(|mut k| {
             let contractile = self.contractile(&mut k);
-            let value = self.stored(&mut k, half, contractile, below);
+            let value = self.stored_stretched(&mut k, half, contractile);
             k.finish(value, cv.every_mode(), wave)
         });
         cv.sum_at(&store, row, each);

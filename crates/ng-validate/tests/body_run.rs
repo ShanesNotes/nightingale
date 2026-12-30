@@ -18,8 +18,8 @@ use ng_record::{AuthorizedInput, Checkpoint, Curve, Running, Session, Step};
 use ng_validate::*;
 
 const LONGEST_STEP: u64 = 10 * MILLISECOND;
-const PACKET: &str = "8e02a796a5318474869554e87d00d88ceeb25212fed292894357e799858906e8";
-const ADMITTED_SEAL: &str = "8ff2d0823362ba08796152a94bdbbf4db2ba0cb0824a7eaa9f5c20df1c100be0";
+const PACKET: &str = "ab05d6a60dc8885fe1fdbf2c6ffc84ab97fd932a73641c3916dd32630a4c9b26";
+const ADMITTED_SEAL: &str = "336a629521bfb2964abbce0e4e4a5dbf6978827ecbc976f69f06ffe469097226";
 
 /// The body's admission costs minutes, so one solve serves every check, each from a checkpoint of the admitted start.
 struct Start {
@@ -2268,8 +2268,8 @@ fn the_first_second_of_the_body_on_ng_solver_stays_where_it_was(start: &Start) {
         record.revision()
     );
     expect![[r#"
-        packet 8e02a796a5318474869554e87d00d88ceeb25212fed292894357e799858906e8
-        seal 84c0efae1174ade5c0ce82f4f9ee74e9b668265f3c508f9ccf98d031d6614b47
+        packet ab05d6a60dc8885fe1fdbf2c6ffc84ab97fd932a73641c3916dd32630a4c9b26
+        seal 47326010d5853434b4ab4a516bc1b0de84bec4a8a683aa2b65dfb61b2bbd924b
         steps 198
         viscosity over its reference at the start 1.001421913
     "#]]
@@ -3641,7 +3641,7 @@ fn the_held_body_matches_admission_and_the_awake_loop_drives_ventilation() {
     expect![[r#"
         controlled admission: aortic valve shuts 0.285421448 s into the beat, leg veins 0.283480678 s
         held admission: aortic valve shuts 0.285421448 s into the beat, leg veins 0.283480678 s
-        largest difference over every row but the drive scale 3.941e-9, 6.134e-2 of admission's tolerance, at Some(Amount { site: SiteId { key: "muscle bed", class: CapillaryBed }, space: Interstitium, species: Aldosterone }); over the 3 calibrated parameters 1.504e-10, 5.819e-13 of its value and 5.602e-3 of admission's tolerance, at Some(Parameter { key: ParameterKey { key: "rn.sodium-capacity" }, binding: Edge { from: SiteId { key: "renal tubule", class: VesselSegment }, to: SiteId { key: "peritubular bed", class: CapillaryBed } } })
+        largest difference over every row but the drive scale 3.443e-9, 5.359e-2 of admission's tolerance, at Some(Amount { site: SiteId { key: "muscle bed", class: CapillaryBed }, space: Interstitium, species: Aldosterone }); over the 3 calibrated parameters 1.435e-10, 5.555e-13 of its value and 5.348e-3 of admission's tolerance, at Some(Parameter { key: ParameterKey { key: "rn.sodium-capacity" }, binding: Edge { from: SiteId { key: "renal tubule", class: VesselSegment }, to: SiteId { key: "peritubular bed", class: CapillaryBed } } })
         held run: the drive scale and latched drive peak hold their rest's bits at all 11679 accepted steps; R(1) 1, D(1) 1
         held Energy: worst 5.9413e5, from admission 5.9411e5, steady 5.0770e5, inside a breath 5.3008e5
         held Element(Carbon): worst 7.2421e1, from admission 7.2392e1, steady 1.1279e1, inside a breath 2.1612e2
@@ -3721,7 +3721,7 @@ fn the_sleeping_branch_wakes_and_holds_the_reference_runs_pins() {
         Of(Water): ten seconds 0.0000e0 from 0.000 s, inside a breath 0.0000e0; between edges 0.0000e0 a second from 20.000 s to 30.001 s, before the settling time 0.0000e0 from 5.000 s to 15.000 s
         Of(Sodium): ten seconds 1.9637e-3 from 290.000 s; between edges 1.9294e-4 a second from 285.003 s to 295.003 s, before the settling time 2.1892e-5 from 15.000 s to 25.001 s
         Of(Chloride): ten seconds 2.1661e-3 from 290.000 s; between edges 2.1333e-4 a second from 285.003 s to 295.003 s, before the settling time 2.1023e-5 from 15.000 s to 25.001 s
-        Of(Potassium): ten seconds 2.7172e-4 from 168.978 s; between edges 2.7167e-5 a second from 170.002 s to 180.002 s, before the settling time 8.6810e-7 from 15.000 s to 25.001 s
+        Of(Potassium): ten seconds 2.7172e-4 from 168.978 s; between edges 2.7167e-5 a second from 170.002 s to 180.002 s, before the settling time 8.6809e-7 from 15.000 s to 25.001 s
         Of(Vasopressin): ten seconds 4.7928e-2 from 139.668 s, inside a breath 9.1577e-2; between edges 4.6923e-3 a second from 140.002 s to 150.002 s, before the settling time 1.1402e-3 from 10.000 s to 20.000 s
         Of(Renin): ten seconds 6.1422e-4 from 0.000 s; between edges 4.3309e-5 a second from 55.001 s to 65.001 s, before the settling time 5.2813e-5 from 5.000 s to 15.000 s
         Of(AngiotensinII): ten seconds 5.4909e-3 from 0.000 s; between edges 4.1555e-4 a second from 150.002 s to 160.002 s, before the settling time 2.0061e-4 from 10.000 s to 20.000 s
@@ -4611,9 +4611,9 @@ fn over_admissions_cycle_each_tissue_heat_stores_transfers_net_within_its_tolera
         MethodHistory::new(core.resolution().policy(), at, Vec::new()),
     )?;
     expect![[r#"
-        body: nets +4.142e-10 over the cycle against 1.31441e-1
-        skin heat site: nets -4.034e-10 over the cycle against 2e-3
-        conducting airway: nets -6.451e-11 over the cycle against 2e-3
+        body: nets -3.654e-10 over the cycle against 1.31441e-1
+        skin heat site: nets +3.438e-10 over the cycle against 2e-3
+        conducting airway: nets +5.772e-11 over the cycle against 2e-3
     "#]]
     .assert_eq(&report);
     Ok(())

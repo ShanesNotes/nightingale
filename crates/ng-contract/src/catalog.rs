@@ -1136,7 +1136,8 @@ const fn same_sites(a: Sites, b: Sites) -> bool {
         | (Sites::Airway, Sites::Airway)
         | (Sites::Veins, Sites::Veins)
         | (Sites::Speciated, Sites::Speciated)
-        | (Sites::CollapsibleBeds, Sites::CollapsibleBeds) => true,
+        | (Sites::CollapsibleBeds, Sites::CollapsibleBeds)
+        | (Sites::Contracting, Sites::Contracting) => true,
         _ => false,
     }
 }
