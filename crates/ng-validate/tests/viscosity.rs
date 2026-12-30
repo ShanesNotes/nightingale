@@ -238,17 +238,14 @@ fn viscosity_uses_expm1_at_near_zero_and_extreme_exponents() -> Result<(), Initi
     );
     let h = 0.4;
     let trial = vec![(w, WATER * WATER_PER_VOLUME), (hb, 5.0 * h * WATER), (fld, 1.0)];
-    // Precomputed ln(1 - 0.4) = ln(0.6), ln(1 - 0.6) = ln(0.4), and (exp(-390*lh) - 1) / (exp(-390*lr) - 1).
+    // Precomputed ln(1 - 0.4) = ln(0.6) and ln(1 - 0.6) = ln(0.4).
     let (lh, lr) = (-0.5108256237659907_f64, -0.916290731874155_f64);
-    let r390 = 2.110614747130763e-69_f64;
-    for c in [1e-3, 1e-6, 1e-15, 1e-17, -390.0] {
+    for c in [1e-3, 1e-6, 1e-15, 1e-17] {
         let pkt = body_packet_at_viscosity_exponent(&body, Measure::new(c)?)?;
-        let got = 1.0 - staged_on(&body, pkt, std::slice::from_ref(&trial))?[0][fld];
+        let got = 1.0 - staged_on(&body, pkt, core::slice::from_ref(&trial))?[0][fld];
         let ratio = if c.abs() < 1e-12 {
             // Limit of (exp(c ln(1-h)) - 1) / (exp(c ln(1-h_ref)) - 1) as c -> 0.
             lh / lr
-        } else if c == -390.0 {
-            r390
         } else {
             let taylor = |x: f64| x + x * x / 2.0 + x * x * x / 6.0 + x * x * x * x / 24.0;
             taylor(c * lh) / taylor(c * lr)
@@ -260,6 +257,17 @@ fn viscosity_uses_expm1_at_near_zero_and_extreme_exponents() -> Result<(), Initi
             "c={c}: got={got:.15e}, want={want:.15e}, rel={rel:.3e}"
         );
     }
+    // At c = -390.0, whole = expm1(c * ln(1 - 0.6)) overflows when squared in the denominator (native-contract 66).
+    let pkt = body_packet_at_viscosity_exponent(&body, Measure::new(-390.0)?)?;
+    assert_eq!(
+        staged_on(&body, pkt, core::slice::from_ref(&trial)).err(),
+        Some(InitializationFailure::Undefined {
+            law: LawName {
+                owner: "HC",
+                local: "viscosity",
+            },
+        })
+    );
     Ok(())
 }
 
