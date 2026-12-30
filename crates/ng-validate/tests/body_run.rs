@@ -2268,8 +2268,8 @@ fn the_first_second_of_the_body_on_ng_solver_stays_where_it_was(start: &Start) {
         record.revision()
     );
     expect![[r#"
-        packet ab05d6a60dc8885fe1fdbf2c6ffc84ab97fd932a73641c3916dd32630a4c9b26
-        seal 47326010d5853434b4ab4a516bc1b0de84bec4a8a683aa2b65dfb61b2bbd924b
+        packet 62f1b5c0b215c1f1f9e071d2e10116b5c3e9c95ac9567b147ebe30552c212274
+        seal adeab99ac879d29f5d62ba9057457314fc3dbe2ded5e2d39c6f779d37d9c4c42
         steps 198
         viscosity over its reference at the start 1.001421913
     "#]]
