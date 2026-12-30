@@ -83,8 +83,10 @@ test = "-p ng-contract --test map_reads a_parameter_on_the_collapsible_beds_defa
 name = "collapsible-beds-match-no-set"
 path = "crates/ng-contract/src/catalog.rs"
 old = '''        | (Sites::Speciated, Sites::Speciated)
-        | (Sites::CollapsibleBeds, Sites::CollapsibleBeds) => true,'''
-new = '''        | (Sites::Speciated, Sites::Speciated) => true,'''
+        | (Sites::CollapsibleBeds, Sites::CollapsibleBeds)
+        | (Sites::Contracting, Sites::Contracting) => true,'''
+new = '''        | (Sites::Speciated, Sites::Speciated)
+        | (Sites::Contracting, Sites::Contracting) => true,'''
 test = "-p ng-contract --test census the_readers_table_takes_the_collapsible_beds_beside_every_other_set_and_refuses_them_twice"
 
 [[mutant]]

@@ -3408,13 +3408,7 @@ test = "-p ng-validate --test arena_body a_window_starting_at_a_beat_edge_keeps_
 name = "store-squared-below"
 path = "crates/ng-cardiovascular/src/walls.rs"
 old = '''
-        let stretched = self.stretched(k);
-        let product = k.multiply(stiffness, stretched);
-        let pressure: Expr<'_, '_, _, Pressure> = k.as_dimension(product);
-        let product = k.multiply(pressure, stretched);
-        let doubled: Expr<'_, '_, _, Energy> = k.as_dimension(product);
-        let share = k.parameter(half);
-        let held = k.scale(doubled, share);
+        let held = self.stored_stretched(k, half, stiffness);
         below.add_to(k, held)'''
 new = '''
         let stretched = self.stressed(k);
