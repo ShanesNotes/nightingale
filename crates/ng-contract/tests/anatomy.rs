@@ -821,7 +821,7 @@ fn a_map_seals_its_contracting_segments_after_its_collapsible_beds_and_refuses_s
         map.finish().err(),
         refused(AnatomyDefect::ContractingOffVascularNetwork { site: "stray" })
     );
-    let Manufactured { mut map, .. } = manufactured()?;
+    let Manufactured { map, .. } = manufactured()?;
     let first = map.finish()?.digest();
     let Manufactured { mut map, vessel, .. } = manufactured()?;
     map.contracting(&vessel);
