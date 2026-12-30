@@ -681,8 +681,8 @@ impl Facts {
         if let Some(segment) = sampled {
             return Err(AnatomyDefect::SampledOffVascularNetwork { site: segment.key });
         }
-        let contracting = (self.contracting.iter())
-            .find(|segment| !ends().any(|site| self.key(site) == segment.key));
+        let contracting =
+            (self.contracting.iter()).find(|segment| !ends().any(|site| self.key(site) == segment.key));
         if let Some(segment) = contracting {
             return Err(AnatomyDefect::ContractingOffVascularNetwork { site: segment.key });
         }

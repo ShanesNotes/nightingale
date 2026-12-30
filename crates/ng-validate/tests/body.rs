@@ -447,7 +447,10 @@ fn the_contractile_store_sums_only_the_contracting_ventricles() -> Result<(), Ad
             _ => None,
         })
         .collect();
-    assert!(collapse_reads.is_empty(), "unexpected collapse reads: {collapse_reads:?}");
+    assert!(
+        collapse_reads.is_empty(),
+        "unexpected collapse reads: {collapse_reads:?}"
+    );
     let sites: BTreeSet<&str> = (body.instances().iter())
         .filter(|instance| instance.target() == Target::Row(store))
         .filter_map(|instance| match instance.context() {
