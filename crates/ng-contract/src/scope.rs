@@ -1483,6 +1483,7 @@ mod tests {
             (Sites::Veins, [7, 0]),
             (Sites::Speciated, [8, 0]),
             (Sites::CollapsibleBeds, [9, 0]),
+            (Sites::Contracting, [10, 0]),
         ];
         for (sites, words) in pinned {
             let mut sealed = Canonical::new("");

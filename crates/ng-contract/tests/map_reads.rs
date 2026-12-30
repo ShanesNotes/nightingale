@@ -738,6 +738,61 @@ fn a_parameter_on_the_collapsible_beds_defaults_from_the_vascular_network()
 }
 
 #[test]
+fn a_law_on_contracting_segments_stands_only_at_marked_segments_and_defaults_from_vascular()
+-> Result<(), AdmissionError> {
+    let mut map = AnatomyBuilder::new();
+    let root = map.site::<TissueSite>("body", at()?);
+    let ventricle = map.site::<VesselSegment>("ventricle", at()?);
+    let bed = map.site::<CapillaryBed>("bed", at()?);
+    let vein = map.site::<VesselSegment>("vein", at()?);
+    let sites = [ventricle.id(), bed.id(), vein.id()];
+    for (i, &s) in sites.iter().enumerate() {
+        map.contain(root.id(), s);
+        map.connect(Network::Vascular, s, sites[(i + 1) % sites.len()]);
+    }
+    map.unsupplied(&sites);
+    map.contracting(&ventricle);
+    let mut sc = Schema::new(map.finish()?)?;
+    sc.partial_volume(Measure::new(1.0)?)?;
+    sc.leave_out(Space::Interstitium, "bench");
+    sc.leave_out(Space::Cells, "bench");
+    let body = assemble(sc, |mut b| {
+        let class = fast()?;
+        let (mut cv, ports) = b.cardiovascular()?.parts();
+        zero_circ(&mut cv, &ports, class);
+        let gain = cv.site_parameter::<Contracting, Dimensionless>(
+            ParameterKey::new("cv.contract-gain"),
+            Admissible::finite(),
+        );
+        let (field, _) =
+            cv.site_field::<Contracting, Dimensionless>("contracting field", Admissible::finite());
+        let held = cv.site_kernel(|mut k| {
+            let v = k.site_parameter(&gain);
+            k.finish(v, cv.every_mode(), class)
+        });
+        cv.define_at(&field, held);
+        b.add(cv.finish());
+        b.compile()
+    })?;
+    assert_eq!(rows_of(&body, "contracting field"), vec![ventricle.id()]);
+    let key = ParameterKey::new("cv.contract-gain");
+    let slots: Vec<_> = body
+        .parameters()
+        .iter()
+        .filter(|s| s.key() == key)
+        .map(|s| (s.binding(), s.default_binding()))
+        .collect();
+    assert_eq!(
+        slots,
+        vec![(
+            Binding::Site(ventricle.id()),
+            Some(Binding::Network(Network::Vascular)),
+        )]
+    );
+    Ok(())
+}
+
+#[test]
 fn junction_supply_spellings_and_dimension_checks() -> Result<(), InitializationFailure> {
     assert!(read_in(Reader::Site, Nerve::Supplied, Spelling::Plain).is_ok());
     assert!(read_in(Reader::Site, Nerve::Supplied, Spelling::Accepting).is_ok());

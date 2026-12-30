@@ -419,12 +419,10 @@ fn the_whole_body_marks_the_slices_four_veins_and_no_other_vessel() -> Result<()
     Ok(())
 }
 
-/// The whole body keeps a contractile store, which the slice does not. A site's collapse reaches that store through
-/// its stroke-work term, the store's one read of the collapse share. The liver bed's active elastance is zero, so no
-/// value shows its term there.
+/// The whole body sums the contractile store only over its contracting chambers (body ticket 37), with no collapse
+/// share read and no passive site or vein in the sum.
 #[test]
-fn the_contractile_store_reads_a_collapse_share_at_the_four_veins_and_the_liver_bed()
--> Result<(), AdmissionError> {
+fn the_contractile_store_sums_only_the_contracting_ventricles() -> Result<(), AdmissionError> {
     let body = whole_body()?;
     let law = LawName {
         owner: "CV",
@@ -436,18 +434,28 @@ fn the_contractile_store_reads_a_collapse_share_at_the_four_veins_and_the_liver_
         .expect("the contractile store's row")
         .id();
     let share = ParameterKey::new("cv.collapse-share");
-    let reads: BTreeSet<&str> = (body.instances().iter())
+    let collapse_reads: BTreeSet<&str> = (body.instances().iter())
         .filter(|instance| instance.target() == Target::Row(store))
         .filter(|instance| {
-            let mut read = instance.parameters().iter();
-            read.any(|id| body.parameters()[id.index()].key() == share)
+            instance
+                .parameters()
+                .iter()
+                .any(|id| body.parameters()[id.index()].key() == share)
         })
         .filter_map(|instance| match instance.context() {
             Context::Site(site) => Some(site.key()),
             _ => None,
         })
         .collect();
-    assert_eq!(reads, BTreeSet::from(COLLAPSING));
+    assert!(collapse_reads.is_empty(), "unexpected collapse reads: {collapse_reads:?}");
+    let sites: BTreeSet<&str> = (body.instances().iter())
+        .filter(|instance| instance.target() == Target::Row(store))
+        .filter_map(|instance| match instance.context() {
+            Context::Site(site) => Some(site.key()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(sites, BTreeSet::from(["left ventricle", "right ventricle"]));
     Ok(())
 }
 

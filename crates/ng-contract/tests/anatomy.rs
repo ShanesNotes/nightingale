@@ -791,3 +791,52 @@ fn a_collapsible_bed_off_the_vascular_network_is_refused_as_any_bed_is() -> Resu
     }
     Ok(())
 }
+
+#[test]
+fn a_map_seals_its_contracting_segments_after_its_collapsible_beds_and_refuses_strays()
+-> Result<(), AdmissionError> {
+    for (with_bed, with_chamber) in [(false, false), (true, true)] {
+        let (mut map, bed) = ring_map(true, &["upper vein"], &["artery"])?;
+        let mut by_hand = ring_bytes(true, &["upper vein"], &["artery"]);
+        if with_bed {
+            map.collapsible_bed(&bed);
+            number(&mut by_hand, u64::MAX - 3);
+            number(&mut by_hand, 1);
+            site_id(&mut by_hand, "bed", Class::CapillaryBed);
+        }
+        if with_chamber {
+            let artery = AnatomyBuilder::new().site::<VesselSegment>("artery", at(0.0)?);
+            map.contracting(&artery);
+            number(&mut by_hand, u64::MAX - 4);
+            number(&mut by_hand, 1);
+            site_id(&mut by_hand, "artery", Class::VesselSegment);
+        }
+        assert_eq!(map.finish()?.digest(), Digest::of_canonical(&by_hand));
+    }
+    let Manufactured { mut map, organ, .. } = manufactured()?;
+    let stray = map.site::<VesselSegment>("stray", at(1.0)?);
+    map.contain(organ.id(), stray.id());
+    map.contracting(&stray);
+    assert_eq!(
+        map.finish().err(),
+        refused(AnatomyDefect::ContractingOffVascularNetwork { site: "stray" })
+    );
+    let Manufactured { mut map, .. } = manufactured()?;
+    let first = map.finish()?.digest();
+    let Manufactured { mut map, artery, .. } = manufactured()?;
+    map.contracting(&artery);
+    let one = map.finish()?.digest();
+    let Manufactured { mut map, artery, .. } = manufactured()?;
+    map.contracting(&artery);
+    map.contracting(&artery);
+    assert_ne!(one, first);
+    assert_eq!(map.finish()?.digest(), one);
+    let Manufactured { mut map, .. } = manufactured()?;
+    let elsewhere = AnatomyBuilder::new().site::<VesselSegment>("elsewhere", at(0.0)?);
+    map.contracting(&elsewhere);
+    assert_eq!(
+        map.finish().err(),
+        refused(AnatomyDefect::Undeclared { site: "elsewhere" })
+    );
+    Ok(())
+}

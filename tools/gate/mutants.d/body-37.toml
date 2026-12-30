@@ -1,0 +1,23 @@
+[[mutant]]
+name = "body-37-contractile-store-sums-all-blood"
+path = "crates/ng-cardiovascular/src/walls/stroke_work.rs"
+test = "-p ng-validate --test body the_contractile_store_sums_only_the_contracting_ventricles"
+old = '''let each = cv.site_kernel::<Contracting, _, _>(|mut k| {
+            let contractile = self.contractile(&mut k);
+            let value = self.stored_stretched(&mut k, half, contractile);
+            k.finish(value, cv.every_mode(), wave)
+        });'''
+new = '''let each = cv.site_kernel::<Blood, _, _>(|mut k| {
+            let contractile = self.contractile(&mut k);
+            let value = self.stored_stretched(&mut k, half, contractile);
+            k.finish(value, cv.every_mode(), wave)
+        });'''
+
+[[mutant]]
+name = "body-37-drops-left-ventricle-contracting-mark"
+path = "crates/ng-validate/src/body/anatomy.rs"
+test = "-p ng-validate --test body the_contractile_store_sums_only_the_contracting_ventricles"
+old = '''    for chamber in [&right_ventricle, &left_ventricle] {
+        map.contracting(chamber);
+    }'''
+new = '''    map.contracting(&right_ventricle);'''
