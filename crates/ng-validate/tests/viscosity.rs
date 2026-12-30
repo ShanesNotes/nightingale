@@ -151,7 +151,7 @@ fn saturated(body: &CompiledBody) -> Vec<(usize, f64)> {
 fn viscosity_exponents_whole_body_scope_and_all_circulation_edges() -> Result<(), InitializationFailure> {
     let body = whole_body()?;
     let reads = |b: &CompiledBody| {
-        let key = ParameterKey::new("cv.reference-viscosity-reciprocal");
+        let key = ParameterKey::new("cv.reference-viscosity");
         (
             b.parameters().iter().any(|s| s.key() == key),
             b.rows().iter().any(|r| r.kind() == viscosity()),
@@ -225,6 +225,49 @@ fn the_chest_rests_at_the_pressure_its_beds_lymph_thresholds_are_stated_over()
         ),
     );
     assert!(staged(&body, &[vec![(pleura, rest)]])?[0][pleura].abs() < 1e-12);
+    Ok(())
+}
+
+#[test]
+fn viscosity_uses_expm1_at_near_zero_and_extreme_exponents() -> Result<(), InitializationFailure> {
+    let body = whole_body()?;
+    let (hb, w, fld) = (
+        index(&body, veins(Species::Hemoglobin)),
+        index(&body, veins(Species::Water)),
+        index(&body, viscosity()),
+    );
+    let h = 0.4;
+    let trial = vec![(w, WATER * WATER_PER_VOLUME), (hb, 5.0 * h * WATER), (fld, 1.0)];
+    // Precomputed ln(1 - 0.4) = ln(0.6) and ln(1 - 0.6) = ln(0.4).
+    let (lh, lr) = (-0.5108256237659907_f64, -0.916290731874155_f64);
+    for c in [1e-3, 1e-6, 1e-15, 1e-17] {
+        let pkt = body_packet_at_viscosity_exponent(&body, Measure::new(c)?)?;
+        let got = 1.0 - staged_on(&body, pkt, core::slice::from_ref(&trial))?[0][fld];
+        let ratio = if c.abs() < 1e-12 {
+            // Limit of (exp(c ln(1-h)) - 1) / (exp(c ln(1-h_ref)) - 1) as c -> 0.
+            lh / lr
+        } else {
+            let taylor = |x: f64| x + x * x / 2.0 + x * x * x / 6.0 + x * x * x * x / 24.0;
+            taylor(c * lh) / taylor(c * lr)
+        };
+        let want = 2.0 * 1.25 * (1.0 + 3.0 * 1.25 * ratio);
+        let rel = (got - want).abs() / want;
+        assert!(
+            got.is_finite() && rel < 1e-12,
+            "c={c}: got={got:.15e}, want={want:.15e}, rel={rel:.3e}"
+        );
+    }
+    // At c = -390.0, whole = expm1(c * ln(1 - 0.6)) overflows when squared in the denominator (native-contract 66).
+    let pkt = body_packet_at_viscosity_exponent(&body, Measure::new(-390.0)?)?;
+    assert_eq!(
+        staged_on(&body, pkt, core::slice::from_ref(&trial)).err(),
+        Some(InitializationFailure::Undefined {
+            law: LawName {
+                owner: "HC",
+                local: "viscosity",
+            },
+        })
+    );
     Ok(())
 }
 

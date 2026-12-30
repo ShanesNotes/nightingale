@@ -7,7 +7,7 @@ use ng_validate::*;
 const SECOND: u64 = 1_000_000_000;
 const ELASTANCE: f64 = 1.3;
 const PARTIAL_VOLUME: f64 = 0.8;
-const OPERATORS: [&str; 18] = [
+const OPERATORS: [&str; 19] = [
     "Input",
     "Zero",
     "Add",
@@ -19,6 +19,7 @@ const OPERATORS: [&str; 18] = [
     "SmoothMax",
     "SmoothMin",
     "Exp",
+    "Expm1",
     "Logistic",
     "Ln",
     "Deviation",
@@ -133,7 +134,8 @@ fn every_operator() -> Result<(CompiledBody, SiteId), AdmissionError> {
             let sum = k.add(hi, lo);
             let tilted = k.add(sum, hi);
             let (ex, y2) = (k.exp(tilted), k.state(&second));
-            let lg = k.logistic(y2);
+            let em = k.expm1(y2);
+            let lg = k.logistic(em);
             let (tgt, x2, rt) = (k.scale(ex, lg), k.state(&first), k.algebraic(&pace));
             let out = k.relax(tgt, x2, rt);
             k.finish(out, ns.every_mode(), wave)
@@ -279,14 +281,14 @@ fn operator_coverage_and_pinned_value_bits() {
         writeln!(trace, "{hi:016x} {lo:016x}  {:?}", row.kind()).unwrap();
     }
     expect![[r#"
-        identity 064be8bb1ee0d7f65008786c21903b8c3b1e2b01c696188ef193f2edf2a30ea9
-        revision 8 at 4000000000 ns, seal 31fa2756f31fc183ab102b9c8f41fde5b38d2b80603120a121a9fa00791921b0
+        identity fa4c571b30bd3009ba47109b1c7b9907107bcc63e6a3d005abceec7c798287bb
+        revision 8 at 4000000000 ns, seal 67e5411157e0b8a582bf066450f8c9d34cb0536eca3243805e07e6148ea02f79
         40044c1e7011589f bcacc00000000000  Amount { site: SiteId { key: "a", class: VesselSegment }, space: Lumen, species: Water }
         3ff44c1e7011589f bc9cc00000000000  Amount { site: SiteId { key: "a", class: VesselSegment }, space: Lumen, species: Albumin }
         4003b3e18feea761 3cacc00000000000  Amount { site: SiteId { key: "b", class: VesselSegment }, space: Lumen, species: Water }
         3ff080ae5cbb742e 3c89800000000000  Amount { site: SiteId { key: "b", class: VesselSegment }, space: Lumen, species: Albumin }
-        3fd765bb838e1f0b 0000000000000000  Memory(Slot { law: LawName { owner: "NS", local: "first" }, at: Body })
-        bfe6a57ac474d34e 0000000000000000  Memory(Slot { law: LawName { owner: "NS", local: "second" }, at: Body })
+        3fd986e211b010c4 0000000000000000  Memory(Slot { law: LawName { owner: "NS", local: "first" }, at: Body })
+        bfea56af772bb263 0000000000000000  Memory(Slot { law: LawName { owner: "NS", local: "second" }, at: Body })
         3fb999999999999a 0000000000000000  Memory(Slot { law: LawName { owner: "NS", local: "set point" }, at: Body })
         3fe6666666666666 0000000000000000  Algebraic(Slot { law: LawName { owner: "NS", local: "pace" }, at: Body })
         3ff8000000000000 0000000000000000  Algebraic(Slot { law: LawName { owner: "NS", local: "third" }, at: Body })
@@ -315,6 +317,6 @@ fn every_operators_slope_stays_on_the_bits_of_a_rings_matrix() {
         hex(Digest::of_canonical(&bits)),
         slopes.len()
     );
-    expect!["ring slopes 5b78cfd2b0b2ea74f913be71dda11e789c55534adeaac6e928748c8ea7392fe5 over 252 entries"]
+    expect!["ring slopes d71a80384215b0a89853b51f8d0a358ae83ba9cac7acc4a506d13e04207e7814 over 252 entries"]
         .assert_eq(&trace);
 }

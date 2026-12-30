@@ -1402,12 +1402,7 @@ fn hematology(
     ] {
         packet.synthetic(ParameterKey::new(key), body, value, NOTE)?;
     }
-    set::<Quotient<Dimensionless, Viscosity>>(
-        packet,
-        "cv.reference-viscosity-reciprocal",
-        body,
-        1.0 / START_VISCOSITY,
-    )
+    set::<Viscosity>(packet, "cv.reference-viscosity", body, START_VISCOSITY)
 }
 
 fn gases(packet: &mut ParameterPacket<SyntheticFixture>) -> Result<(), AdmissionError> {

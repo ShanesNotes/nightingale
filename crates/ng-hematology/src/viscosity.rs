@@ -38,14 +38,12 @@ pub(crate) fn viscosity<'b>(
         let (c, one) = (k.parameter(&exponent), k.parameter(&unit));
         let log = k.ln(plasma_share);
         let power = k.scale(c, log);
-        let raised = k.exp(power);
-        let at = k.subtract(raised, one);
+        let at = k.expm1(power);
         let reference = k.parameter(&reference);
         let reference_share = k.subtract(one, reference);
         let log = k.ln(reference_share);
         let power = k.scale(c, log);
-        let raised = k.exp(power);
-        let whole = k.subtract(raised, one);
+        let whole = k.expm1(power);
         let (product, square) = (k.scale(at, whole), k.scale(whole, whole));
         let quotient = k.divide(product, square);
         let fraction: Expr<'_, '_, _, Dimensionless> = k.as_dimension(quotient);

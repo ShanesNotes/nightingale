@@ -25,11 +25,11 @@ pub(crate) fn plain_edges<'b>(
     let feedback: TubuloglomerularFeedback<Reads<'_, Cardiovascular>> = cv.receive();
     let viscosity = whole_body.then(|| {
         let line: BloodViscosity<Reads<'b, Cardiovascular>> = cv.receive();
-        let reciprocal = cv.parameter::<Quotient<Dimensionless, Viscosity>>(
-            ParameterKey::new("cv.reference-viscosity-reciprocal"),
+        let reference = cv.parameter::<Viscosity>(
+            ParameterKey::new("cv.reference-viscosity"),
             Admissible::positive(),
         );
-        (line.viscosity, reciprocal)
+        (line.viscosity, reference)
     });
     let debt = whole_body.then(|| {
         let line: OxygenDebtPerBed<Reads<'b, Cardiovascular>> = cv.receive();
@@ -58,9 +58,9 @@ pub(crate) fn plain_edges<'b>(
         let shared = k.scale(extra, weight);
         let total = k.add(with_tone, shared);
         let total = match &viscosity {
-            Some((mu, reciprocal)) => {
-                let (mu, reciprocal) = (k.read(mu), k.parameter(reciprocal));
-                let ratio = k.multiply(reciprocal, mu);
+            Some((mu, reference)) => {
+                let (mu, reference) = (k.read(mu), k.parameter(reference));
+                let ratio = k.divide(mu, reference);
                 let ratio: Expr<'_, '_, _, Dimensionless> = k.as_dimension(ratio);
                 k.scale(total, ratio)
             }
