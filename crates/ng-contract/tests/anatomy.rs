@@ -823,12 +823,12 @@ fn a_map_seals_its_contracting_segments_after_its_collapsible_beds_and_refuses_s
     );
     let Manufactured { mut map, .. } = manufactured()?;
     let first = map.finish()?.digest();
-    let Manufactured { mut map, artery, .. } = manufactured()?;
-    map.contracting(&artery);
+    let Manufactured { mut map, vessel, .. } = manufactured()?;
+    map.contracting(&vessel);
     let one = map.finish()?.digest();
-    let Manufactured { mut map, artery, .. } = manufactured()?;
-    map.contracting(&artery);
-    map.contracting(&artery);
+    let Manufactured { mut map, vessel, .. } = manufactured()?;
+    map.contracting(&vessel);
+    map.contracting(&vessel);
     assert_ne!(one, first);
     assert_eq!(map.finish()?.digest(), one);
     let Manufactured { mut map, .. } = manufactured()?;
