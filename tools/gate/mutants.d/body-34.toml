@@ -1,0 +1,22 @@
+[[mutant]]
+name = "body-34-viscosity-reverts-at-expm1"
+path = "crates/ng-hematology/src/viscosity.rs"
+test = "-p ng-validate --test viscosity viscosity_uses_expm1_at_near_zero_and_extreme_exponents"
+old = '''        let at = k.expm1(power);'''
+new = '''        let raised = k.exp(power);
+        let at = k.subtract(raised, one);'''
+
+[[mutant]]
+name = "body-34-viscosity-reverts-whole-expm1"
+path = "crates/ng-hematology/src/viscosity.rs"
+test = "-p ng-validate --test viscosity viscosity_uses_expm1_at_near_zero_and_extreme_exponents"
+old = '''        let whole = k.expm1(power);'''
+new = '''        let raised = k.exp(power);
+        let whole = k.subtract(raised, one);'''
+
+[[mutant]]
+name = "body-34-plain-edge-inverts-viscosity-ratio"
+path = "crates/ng-cardiovascular/src/circulation.rs"
+test = "-p ng-validate --test viscosity a_plain_edges_flow_falls_as_viscosity_over_its_reference_rises"
+old = '''                let ratio = k.divide(mu, reference);'''
+new = '''                let ratio = k.divide(reference, mu);'''

@@ -327,7 +327,7 @@ impl Readers {
             feeder: [
                 admitted.bound("cv.resistance", &feeder),
                 admitted.bound("cv.tone-gain", &feeder),
-                admitted.parameter("cv.reference-viscosity-reciprocal"),
+                admitted.parameter("cv.reference-viscosity"),
                 admitted.bound("cv.debt-share", &at_bed),
                 admitted.bound("cv.debt-half", &at_bed),
                 admitted.bound("cv.skin-dilator-gain", &at_bed),
@@ -395,7 +395,7 @@ impl Readers {
         let [
             resistance,
             tone,
-            reciprocal,
+            reference_viscosity,
             share,
             half,
             dilator,
@@ -407,7 +407,7 @@ impl Readers {
         [
             resistance,
             1.0 + tone * moment.effects[1],
-            reciprocal * moment.viscosity,
+            moment.viscosity / reference_viscosity,
             (half + (owed - share * owed)) / (owed + half),
             1.0 + dilator * moment.effects[0],
             exp(ln_two * (moment.skin - reference) / width),

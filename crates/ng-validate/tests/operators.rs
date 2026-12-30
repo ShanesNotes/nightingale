@@ -7,7 +7,7 @@ use ng_validate::*;
 const SECOND: u64 = 1_000_000_000;
 const ELASTANCE: f64 = 1.3;
 const PARTIAL_VOLUME: f64 = 0.8;
-const OPERATORS: [&str; 18] = [
+const OPERATORS: [&str; 19] = [
     "Input",
     "Zero",
     "Add",
@@ -19,6 +19,7 @@ const OPERATORS: [&str; 18] = [
     "SmoothMax",
     "SmoothMin",
     "Exp",
+    "Expm1",
     "Logistic",
     "Ln",
     "Deviation",
@@ -133,7 +134,8 @@ fn every_operator() -> Result<(CompiledBody, SiteId), AdmissionError> {
             let sum = k.add(hi, lo);
             let tilted = k.add(sum, hi);
             let (ex, y2) = (k.exp(tilted), k.state(&second));
-            let lg = k.logistic(y2);
+            let em = k.expm1(y2);
+            let lg = k.logistic(em);
             let (tgt, x2, rt) = (k.scale(ex, lg), k.state(&first), k.algebraic(&pace));
             let out = k.relax(tgt, x2, rt);
             k.finish(out, ns.every_mode(), wave)

@@ -5238,7 +5238,7 @@ fn the_skin_arteriole_opens_with_the_dilator_and_the_skins_warmth_and_no_other_e
             to.key()
         );
     }
-    let viscous = number("cv.reference-viscosity-reciprocal") * at(field("HC", "viscosity", Context::Body));
+    let viscous = at(field("HC", "viscosity", Context::Body)) / number("cv.reference-viscosity");
     let (owed, share, half) = (
         at(field("MT", "oxygen_debt_per_bed", Context::Site(skin_bed))),
         bound_at(start, "cv.debt-share", &bed),
@@ -5346,7 +5346,7 @@ struct SkinBed {
     debt: RowId,
     resistance: f64,
     tone: f64,
-    reciprocal: f64,
+    reference_viscosity: f64,
     share: f64,
     half: f64,
     dilator: f64,
@@ -5424,7 +5424,7 @@ impl SkinBed {
             debt: row(field("MT", "oxygen_debt_per_bed", Context::Site(bed))),
             resistance: bound_at(start, "cv.resistance", &feeder),
             tone: bound_at(start, "cv.tone-gain", &feeder),
-            reciprocal: number("cv.reference-viscosity-reciprocal"),
+            reference_viscosity: number("cv.reference-viscosity"),
             share: bound_at(start, "cv.debt-share", &at_bed),
             half: bound_at(start, "cv.debt-half", &at_bed),
             dilator: bound_at(start, "cv.skin-dilator-gain", &at_bed),
@@ -5458,7 +5458,7 @@ impl SkinBed {
         [
             self.resistance,
             1.0 + self.tone * moment.effects[1],
-            self.reciprocal * moment.viscosity,
+            moment.viscosity / self.reference_viscosity,
             (self.half + (owed - self.share * owed)) / (owed + self.half),
             1.0 + self.dilator * moment.effects[0],
             exp(self.ln_two * (moment.skin - self.reference) / self.width),
