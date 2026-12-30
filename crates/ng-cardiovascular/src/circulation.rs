@@ -25,8 +25,10 @@ pub(crate) fn plain_edges<'b>(
     let feedback: TubuloglomerularFeedback<Reads<'_, Cardiovascular>> = cv.receive();
     let viscosity = whole_body.then(|| {
         let line: BloodViscosity<Reads<'b, Cardiovascular>> = cv.receive();
-        let reference =
-            cv.parameter::<Viscosity>(ParameterKey::new("cv.reference-viscosity"), Admissible::positive());
+        let reference = cv.parameter::<Viscosity>(
+            ParameterKey::new("cv.reference-viscosity"),
+            Admissible::positive(),
+        );
         (line.viscosity, reference)
     });
     let debt = whole_body.then(|| {

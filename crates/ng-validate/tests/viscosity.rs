@@ -238,7 +238,9 @@ fn viscosity_uses_expm1_at_near_zero_and_extreme_exponents() -> Result<(), Initi
     );
     let h = 0.4;
     let trial = vec![(w, WATER * WATER_PER_VOLUME), (hb, 5.0 * h * WATER), (fld, 1.0)];
-    let (lh, lr) = ((1.0_f64 - h).ln(), (1.0_f64 - 0.6).ln());
+    // Precomputed ln(1 - 0.4) = ln(0.6), ln(1 - 0.6) = ln(0.4), and (exp(-390*lh) - 1) / (exp(-390*lr) - 1).
+    let (lh, lr) = (-0.5108256237659907_f64, -0.916290731874155_f64);
+    let r390 = 2.110614747130763e-69_f64;
     for c in [1e-3, 1e-6, 1e-15, 1e-17, -390.0] {
         let pkt = body_packet_at_viscosity_exponent(&body, Measure::new(c)?)?;
         let got = 1.0 - staged_on(&body, pkt, std::slice::from_ref(&trial))?[0][fld];
@@ -246,8 +248,7 @@ fn viscosity_uses_expm1_at_near_zero_and_extreme_exponents() -> Result<(), Initi
             // Limit of (exp(c ln(1-h)) - 1) / (exp(c ln(1-h_ref)) - 1) as c -> 0.
             lh / lr
         } else if c == -390.0 {
-            // Both (1-h)^(-390) and (1-h_ref)^(-390) are large normal floats where exp - 1 is accurate.
-            ((c * lh).exp() - 1.0) / ((c * lr).exp() - 1.0)
+            r390
         } else {
             let taylor = |x: f64| x + x * x / 2.0 + x * x * x / 6.0 + x * x * x * x / 24.0;
             taylor(c * lh) / taylor(c * lr)
